@@ -1,16 +1,19 @@
 //! Criar uma sala, entrar em uma e conversar com ela a partir da tela.
 
 use std::io::ErrorKind;
+use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
-use bandolargo_protocol::{Invite, Member, PeerId, Refusal, Request, clean_name, random_secret};
+use bandolargo_protocol::{
+    Codec, Invite, Member, PeerId, Refusal, Request, Stream, clean_name, random_secret,
+};
 
-use crate::node::{Command, Continuity, Hosting, Node};
+use crate::node::{Command, Continuity, Hosting, MyScreen, Node};
 use crate::peer::Peer;
 use crate::snapshot::{self, Board, End, Event, Phase, Snapshot, View};
 use crate::sockets::Sockets;
-use crate::{Network, Result, Sinks, VoiceSink, entrance};
+use crate::{Network, Result, Sink, Sinks, entrance};
 
 /// Sala em que esta pessoa está. Descartar sai dela.
 pub struct Room {
@@ -19,14 +22,29 @@ pub struct Room {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Caminho da voz até as outras pessoas, para a thread de áudio.
+/// Caminho da voz, do som e da tela até as outras pessoas, para as threads que os produzem.
+/// `captured_at` está no relógio deste computador.
 #[derive(Clone)]
-pub struct VoiceSender(Sender<Command>);
+pub struct MediaSender(Sender<Command>);
 
-impl VoiceSender {
-    /// `captured_at` está no relógio deste computador.
-    pub fn send(&self, captured_at: u64, packet: &[u8]) {
+impl MediaSender {
+    pub fn voice(&self, captured_at: u64, packet: &[u8]) {
         let _ = self.0.send(Command::Voice(captured_at, packet.into()));
+    }
+
+    /// Som que acompanha a tela.
+    pub fn sound(&self, captured_at: u64, packet: &[u8]) {
+        let _ = self.0.send(Command::Sound(captured_at, packet.into()));
+    }
+
+    /// Só vai para quem está assistindo.
+    pub fn picture(&self, captured_at: u64, codec: Codec, data: Arc<[u8]>) {
+        let _ = self.0.send(Command::Picture(captured_at, codec, data));
+    }
+
+    /// Pede a esta pessoa uma imagem completa da tela dela.
+    pub fn ask_keyframe(&self, from: PeerId) {
+        let _ = self.0.send(Command::AskKeyframe(from));
     }
 }
 
@@ -66,6 +84,7 @@ impl Room {
             muted,
             attempts: 0,
             entered: true,
+            screen: MyScreen::default(),
         };
         board.tell(Event::Entered);
         let sender = commands.clone();
@@ -113,8 +132,23 @@ impl Room {
         self.view.poll()
     }
 
-    pub fn voice(&self) -> VoiceSender {
-        VoiceSender(self.commands.clone())
+    pub fn media(&self) -> MediaSender {
+        MediaSender(self.commands.clone())
+    }
+
+    /// Formatos de vídeo que este computador consegue mostrar.
+    pub fn set_plays(&self, codecs: Vec<Codec>) {
+        self.command(Command::Plays(codecs));
+    }
+
+    /// Começa, muda ou para de compartilhar. `bitrate` é a taxa desejada, em bits por segundo.
+    pub fn share(&self, stream: Option<Stream>, bitrate: u32) {
+        self.command(Command::Share(stream, bitrate));
+    }
+
+    /// Passa a receber, ou deixa de receber, a tela desta pessoa.
+    pub fn watch(&self, person: PeerId, on: bool) {
+        self.command(Command::Watch(person, on));
     }
 
     fn command(&self, command: Command) {
@@ -247,6 +281,7 @@ fn enter(
         muted,
         attempts: 0,
         entered: false,
+        screen: MyScreen::default(),
     })
 }
 
@@ -254,8 +289,8 @@ fn enter(
 #[derive(Default)]
 pub struct LateSink;
 
-impl VoiceSink for LateSink {
-    fn play(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
+impl Sink for LateSink {
+    fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
         0
     }
 }

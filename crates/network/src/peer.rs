@@ -4,19 +4,32 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
-use bandolargo_protocol::{Control, Member};
+use bandolargo_protocol::{Codec, Control, Member, Stream};
+use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::ChannelId;
-use str0m::media::{Direction, Frequency, MediaData, MediaKind, MediaTime, Mid};
+use str0m::format::Codec as WireCodec;
+use str0m::media::{
+    Direction, Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid,
+};
 use str0m::net::{Protocol, Receive};
 use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::offset::{self, Offset};
 use crate::snapshot::Path;
 use crate::sockets::Sockets;
-use crate::{Result, VoiceSink};
+use crate::{Picture, Result, Sink};
 
 const VOICE_RATE: u64 = 48_000;
+const VIDEO_RATE: u64 = 90_000;
+/// Palpite inicial da banda, até a primeira medida.
+const START_BPS: u32 = 8_000_000;
+/// O resto da banda fica para voz e retransmissões, em porcentagem.
+const VIDEO_SHARE: u64 = 80;
+/// Abaixo disto a imagem não presta. Melhor atrasar.
+const MIN_VIDEO_BPS: u32 = 300_000;
+/// Intervalo para tentar de novo quando a banda medida é menor que a desejada.
+const PROBE_EVERY: Duration = Duration::from_secs(3);
 /// Silêncio total por este tempo significa que a pessoa sumiu. Os ecos são bem mais frequentes.
 const SILENCE_LIMIT: Duration = Duration::from_secs(3);
 /// Espera pela conexão direta.
@@ -34,14 +47,26 @@ pub struct Peer {
     pub voice_received: u32,
     pub voice_lost: u32,
     pub path: Option<Path>,
+    /// O que esta pessoa compartilha.
+    pub stream: Option<Stream>,
+    /// Ela quer receber a minha tela.
+    pub watches_me: bool,
+    pub plays: Vec<Codec>,
     rtc: Rtc,
     offer: Option<SdpPendingOffer>,
     /// Número da proposta que fiz.
     pub attempt: u32,
     audio: Option<Mid>,
+    sound: Option<Mid>,
+    video: Option<Mid>,
+    /// Banda medida até esta pessoa, em bits por segundo.
+    bandwidth: Option<u32>,
+    /// Banda que a minha tela precisa. Zero quando ela não está assistindo.
+    needed: u32,
+    probed: Instant,
     channel: Option<ChannelId>,
     offset: Offset,
-    sink: Box<dyn VoiceSink>,
+    sink: Box<dyn Sink>,
     created: Instant,
     last_heard: Instant,
     timeout: Instant,
@@ -51,16 +76,21 @@ pub struct Peer {
 pub enum Notice {
     Connected,
     Said(Control),
+    /// Precisa de uma imagem completa da minha tela.
+    KeyframeWanted,
     /// Caiu, ou não chegou a se formar.
     Gone,
 }
 
 impl Peer {
-    fn new(member: Member, sink: Box<dyn VoiceSink>, sockets: &Sockets) -> Result<Self> {
+    fn new(member: Member, sink: Box<dyn Sink>, sockets: &Sockets) -> Result<Self> {
         let now = Instant::now();
         let mut rtc = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
+            .enable_av1(true)
+            .enable_h264(true)
+            .enable_bwe(Some(Bitrate::from(f64::from(START_BPS))))
             .set_reordering_timeout_audio(Some(Duration::from_millis(30)))
             .build(now);
         for candidate in sockets.candidates()? {
@@ -75,10 +105,18 @@ impl Peer {
             voice_received: 0,
             voice_lost: 0,
             path: None,
+            stream: None,
+            watches_me: false,
+            plays: Vec::new(),
             rtc,
             offer: None,
             attempt: 0,
             audio: None,
+            sound: None,
+            video: None,
+            bandwidth: None,
+            needed: 0,
+            probed: now,
             channel: None,
             offset: Offset::default(),
             sink,
@@ -89,15 +127,14 @@ impl Peer {
     }
 
     /// Propõe uma conexão. O texto vai para a outra pessoa.
-    pub fn offer(
-        member: Member,
-        sink: Box<dyn VoiceSink>,
-        sockets: &Sockets,
-    ) -> Result<(String, Self)> {
+    pub fn offer(member: Member, sink: Box<dyn Sink>, sockets: &Sockets) -> Result<(String, Self)> {
         let mut peer = Self::new(member, sink, sockets)?;
         let mut changes = peer.rtc.sdp_api();
         let both = Direction::SendRecv;
+        // A ordem importa: a outra pessoa reconhece a voz e o som da tela por ela.
         peer.audio = Some(changes.add_media(MediaKind::Audio, both, None, None, None));
+        peer.sound = Some(changes.add_media(MediaKind::Audio, both, None, None, None));
+        peer.video = Some(changes.add_media(MediaKind::Video, both, None, None, None));
         changes.add_channel("controle".into());
         let (offer, waiting) = changes.apply().ok_or("oferta vazia")?;
         peer.offer = Some(waiting);
@@ -107,7 +144,7 @@ impl Peer {
     /// Aceita uma proposta e devolve a resposta.
     pub fn answer(
         member: Member,
-        sink: Box<dyn VoiceSink>,
+        sink: Box<dyn Sink>,
         sockets: &Sockets,
         offer: &str,
     ) -> Result<(String, Self)> {
@@ -185,8 +222,10 @@ impl Peer {
     fn react(&mut self, event: Event, notices: &mut Vec<Notice>) {
         match event {
             // Quem recebeu a proposta só conhece a mídia aqui.
-            Event::MediaAdded(media) if media.kind == MediaKind::Audio => {
-                self.audio = Some(media.mid);
+            Event::MediaAdded(media) if self.offer.is_none() => self.found(media.mid, media.kind),
+            Event::KeyframeRequest(_) => notices.push(Notice::KeyframeWanted),
+            Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
+                self.bandwidth = Some(bits(estimate.as_f64()));
             }
             Event::ChannelOpen(id, _) if self.channel.is_none() => {
                 self.channel = Some(id);
@@ -204,25 +243,55 @@ impl Peer {
                 None => {}
             },
             Event::MediaData(media) if Some(media.mid) == self.audio => self.hear(&media),
+            Event::MediaData(media) if Some(media.mid) == self.sound => {
+                let at = self.captured_at(&media, VOICE_RATE);
+                self.sink.sound(**media.seq_range.start(), &media.data, at);
+            }
+            Event::MediaData(media) if Some(media.mid) == self.video => self.see(&media),
             _ => {}
         }
     }
 
+    /// Quem recebeu a proposta descobre as mídias uma a uma, na ordem dela.
+    fn found(&mut self, mid: Mid, kind: MediaKind) {
+        let known = [self.audio, self.sound, self.video];
+        if known.contains(&Some(mid)) {
+            return;
+        }
+        match kind {
+            MediaKind::Audio if self.audio.is_none() => self.audio = Some(mid),
+            MediaKind::Audio => self.sound = Some(mid),
+            MediaKind::Video => self.video = Some(mid),
+        }
+    }
+
+    fn see(&mut self, media: &MediaData) {
+        let Some(codec) = ours(media.params.spec().codec) else { return };
+        self.sink.picture(Picture {
+            codec,
+            data: media.data.clone(),
+            is_keyframe: media.is_keyframe(),
+            contiguous: media.contiguous,
+            captured_at: self.captured_at(media, VIDEO_RATE),
+        });
+    }
+
     fn hear(&mut self, media: &MediaData) {
-        let at = self.captured_at(media, clock::now());
-        self.voice_lost += self.sink.play(**media.seq_range.start(), &media.data, at);
+        let at = self.captured_at(media, VOICE_RATE);
+        self.voice_lost += self.sink.voice(**media.seq_range.start(), &media.data, at);
         self.voice_received += 1;
     }
 
-    /// Quando a voz foi captada, no relógio deste computador.
+    /// Quando a mídia foi captada, no relógio deste computador.
     ///
     /// Até o primeiro eco não se conhece o relógio do outro lado. Nesse instante inicial,
     /// conta a partir da chegada.
-    fn captured_at(&self, media: &MediaData, now: u64) -> u64 {
+    fn captured_at(&self, media: &MediaData, rate: u64) -> u64 {
+        let now = clock::now();
         if !self.offset.is_known() {
             return now;
         }
-        let age = offset::age(media.time.numer(), self.offset.remote(now), VOICE_RATE);
+        let age = offset::age(media.time.numer(), self.offset.remote(now), rate);
         now.saturating_sub(clock::nanos(age))
     }
 
@@ -255,7 +324,7 @@ impl Peer {
     }
 
     /// Troca a saída de voz, quando só depois da proposta se sabe quem é a pessoa.
-    pub fn replace_sink(&mut self, sink: Box<dyn VoiceSink>) {
+    pub fn replace_sink(&mut self, sink: Box<dyn Sink>) {
         self.sink = sink;
     }
 
@@ -264,15 +333,59 @@ impl Peer {
     }
 
     pub fn speak(&mut self, at: u64, packet: &[u8]) {
+        let time = MediaTime::new(offset::mark(at, VOICE_RATE), Frequency::FORTY_EIGHT_KHZ);
+        self.write(self.audio, None, time, packet);
+    }
+
+    pub fn play(&mut self, at: u64, packet: &[u8]) {
+        let time = MediaTime::new(offset::mark(at, VOICE_RATE), Frequency::FORTY_EIGHT_KHZ);
+        self.write(self.sound, None, time, packet);
+    }
+
+    pub fn show(&mut self, at: u64, codec: Codec, data: &[u8]) {
+        let time = MediaTime::new(offset::mark(at, VIDEO_RATE), Frequency::NINETY_KHZ);
+        self.write(self.video, Some(codec), time, data);
+    }
+
+    fn write(&mut self, mid: Option<Mid>, codec: Option<Codec>, time: MediaTime, data: &[u8]) {
         if !self.connected {
             return;
         }
-        let time = MediaTime::new(offset::mark(at, VOICE_RATE), Frequency::FORTY_EIGHT_KHZ);
-        let Some(writer) = self.audio.and_then(|mid| self.rtc.writer(mid)) else { return };
-        let Some(pt) = writer.payload_params().next().map(str0m::format::PayloadParams::pt) else {
+        let Some(writer) = mid.and_then(|mid| self.rtc.writer(mid)) else { return };
+        let pt = writer
+            .payload_params()
+            .find(|params| ours(params.spec().codec) == codec)
+            .map(str0m::format::PayloadParams::pt);
+        if let Some(pt) = pt {
+            let _ = writer.write(pt, Instant::now(), time, data.to_vec());
+        }
+    }
+
+    pub fn ask_keyframe(&mut self) {
+        if let Some(mut writer) = self.video.and_then(|mid| self.rtc.writer(mid)) {
+            // Antes do primeiro quadro não há a quem pedir.
+            let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
+        }
+    }
+
+    /// Diz quanto a minha tela precisa, em bits por segundo. Com zero, nada é sondado.
+    pub fn need_video(&mut self, bitrate: u32, now: Instant) {
+        let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
+        let is_short = self.bandwidth.is_some_and(|bandwidth| bandwidth < needed);
+        if needed == self.needed && !(is_short && now - self.probed > PROBE_EVERY) {
             return;
-        };
-        let _ = writer.write(pt, Instant::now(), time, packet.to_vec());
+        }
+        // Só um pedido maior que o anterior faz a conexão procurar mais banda.
+        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::ZERO);
+        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(f64::from(needed)));
+        (self.needed, self.probed) = (needed, now);
+    }
+
+    /// Quanto do que a tela pede cabe nesta conexão.
+    pub fn video_limit(&self, bitrate: u32) -> u32 {
+        let bandwidth = u64::from(self.bandwidth.unwrap_or(START_BPS));
+        let share = u32::try_from(bandwidth * VIDEO_SHARE / 100).unwrap_or(u32::MAX);
+        share.clamp(MIN_VIDEO_BPS.min(bitrate), bitrate)
     }
 
     /// Despede-se, para a outra pessoa não esperar pelo silêncio.
@@ -280,4 +393,18 @@ impl Peer {
         let _ = self.rtc.close();
         let _ = self.advance(sockets, Instant::now(), &mut Vec::new());
     }
+}
+
+const fn ours(codec: WireCodec) -> Option<Codec> {
+    match codec {
+        WireCodec::H264 => Some(Codec::H264),
+        WireCodec::Av1 => Some(Codec::Av1),
+        _ => None,
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn bits(rate: f64) -> u32 {
+    // A conversão já limita ao que cabe.
+    rate as u32
 }

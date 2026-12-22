@@ -4,6 +4,8 @@
 //! computadores, sem passar por ele. Se ele sair ou cair, outra pessoa assume. Uma única
 //! thread cuida de todas as conexões.
 
+use std::sync::Arc;
+
 mod entrance;
 mod mapper;
 mod node;
@@ -15,21 +17,38 @@ mod sockets;
 mod traversal;
 
 pub use bandolargo_domain::{Action, Role};
-pub use bandolargo_protocol::{Invite, PeerId, Refusal, clean_name};
-pub use room::{Room, VoiceSender};
+pub use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream, clean_name};
+pub use room::{MediaSender, Room};
 pub use snapshot::{Arrival, Blocked, End, Event, Path, Person, Phase, Reach, Snapshot};
 pub use traversal::{Outcome, check_stun};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Toca a voz de uma pessoa.
-pub trait VoiceSink: Send {
-    /// `captured_at` está no relógio deste computador. Devolve quantos pacotes faltaram antes.
-    fn play(&mut self, sequence: u64, packet: &[u8], captured_at: u64) -> u32;
+/// Para onde vai o que chega de uma pessoa. `captured_at` está no relógio deste computador.
+pub trait Sink: Send {
+    /// Devolve quantos pacotes de voz faltaram antes deste.
+    fn voice(&mut self, sequence: u64, packet: &[u8], captured_at: u64) -> u32;
+
+    /// Som que acompanha a tela.
+    fn sound(&mut self, _sequence: u64, _packet: &[u8], _captured_at: u64) {}
+
+    fn picture(&mut self, _picture: Picture) {}
 }
 
-/// Cria a saída de voz de cada pessoa que chega.
-pub type Sinks = Box<dyn Fn(PeerId) -> Box<dyn VoiceSink> + Send>;
+/// Quadro de uma tela, ainda codificado.
+#[derive(Debug, Clone)]
+pub struct Picture {
+    pub codec: Codec,
+    pub data: Arc<[u8]>,
+    /// Imagem completa, que não depende das anteriores.
+    pub is_keyframe: bool,
+    /// Nada se perdeu desde a anterior.
+    pub contiguous: bool,
+    pub captured_at: u64,
+}
+
+/// Cria a saída de cada pessoa que chega.
+pub type Sinks = Box<dyn Fn(PeerId) -> Box<dyn Sink> + Send>;
 
 /// Retransmissor do próprio usuário, para redes que não deixam ligar direto.
 #[derive(Debug, Clone, PartialEq, Eq)]

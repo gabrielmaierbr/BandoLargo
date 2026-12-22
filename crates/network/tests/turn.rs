@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{Network, Outcome, Path, Room, Turn, VoiceSink, check_stun};
+use bandolargo_network::{Network, Outcome, Path, Room, Sink, Turn, check_stun};
 use rtc_shared::{TransportContext, TransportProtocol};
 use rtc_stun::integrity::MessageIntegrity;
 use rtc_turn::server::{AllocationId, Authenticator, Event, Server, ServerConfig};
@@ -103,8 +103,8 @@ fn start_server(running: Arc<AtomicBool>) -> SocketAddr {
 
 struct Counter(Arc<AtomicU32>);
 
-impl VoiceSink for Counter {
-    fn play(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
+impl Sink for Counter {
+    fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
         self.0.fetch_add(1, Ordering::Relaxed);
         0
     }
@@ -125,7 +125,7 @@ fn voice_goes_through_the_relay_when_nothing_else_works() {
     let heard = Arc::new(AtomicU32::new(0));
     let sinks = || {
         let heard = heard.clone();
-        Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn VoiceSink>)
+        Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn Sink>)
     };
     let host = Room::host("Ana", "Sala", (false, false), network("ninja"), sinks()).unwrap();
     let invite = host.snapshot().invite.unwrap_or_else(|| {
@@ -136,7 +136,7 @@ fn voice_goes_through_the_relay_when_nothing_else_works() {
     let limit = Instant::now() + Duration::from_secs(15);
     while heard.load(Ordering::Relaxed) < 20 {
         assert!(Instant::now() < limit, "{:?}", guest.snapshot());
-        guest.voice().send(bandolargo_clock::now(), &[1; 40]);
+        guest.media().voice(bandolargo_clock::now(), &[1; 40]);
         thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(host.snapshot().people[0].path, Some(Path::Relayed));

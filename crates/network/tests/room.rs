@@ -5,16 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{
-    End, Event, Invite, Network, PeerId, Phase, Refusal, Room, Sinks, VoiceSink,
-};
+use bandolargo_network::{End, Event, Invite, Network, PeerId, Phase, Refusal, Room, Sink, Sinks};
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
 
 struct Ear(PeerId, Heard);
 
-impl VoiceSink for Ear {
-    fn play(&mut self, _: u64, packet: &[u8], _: u64) -> u32 {
+impl Sink for Ear {
+    fn voice(&mut self, _: u64, packet: &[u8], _: u64) -> u32 {
         self.1.lock().unwrap().insert(self.0, packet.to_vec());
         0
     }
@@ -61,7 +59,7 @@ impl Friend {
         self.heard.lock().unwrap().clear();
         until("vozes", || {
             for other in others {
-                other.room.voice().send(bandolargo_clock::now(), &[7; 40]);
+                other.room.media().voice(bandolargo_clock::now(), &[7; 40]);
             }
             (self.heard.lock().unwrap().len() == others.len()).then_some(())
         });
@@ -109,7 +107,7 @@ fn everyone_hears_everyone_and_sees_who_leaves() {
     let all: Vec<_> = std::iter::once(&host).chain(&friends).collect();
     until("vozes", || {
         for (index, friend) in all.iter().enumerate() {
-            friend.room.voice().send(bandolargo_clock::now(), &[index as u8; 40]);
+            friend.room.media().voice(bandolargo_clock::now(), &[index as u8; 40]);
         }
         all.iter().all(|friend| friend.heard.lock().unwrap().len() == 3).then_some(())
     });

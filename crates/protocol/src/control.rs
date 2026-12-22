@@ -28,6 +28,22 @@ pub struct Member {
     pub addresses: Vec<SocketAddr>,
 }
 
+/// Formato de vídeo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Codec {
+    H264,
+    Av1,
+}
+
+/// Tela que alguém está compartilhando.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stream {
+    pub size: (u32, u32),
+    pub fps: u32,
+    /// Vai junto o som do computador ou da janela.
+    pub has_sound: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Control {
     /// Hora de quem pergunta.
@@ -39,6 +55,12 @@ pub enum Control {
         mic: bool,
         all: bool,
     },
+    /// Formatos de vídeo que o computador de quem envia consegue mostrar.
+    Plays(Vec<Codec>),
+    /// O que quem envia está compartilhando.
+    Sharing(Option<Stream>),
+    /// Quem envia quer, ou não quer mais, receber a sua tela.
+    Watching(bool),
     /// Quem está na sala, na ordem de chegada. Só vale vindo do anfitrião.
     Members(Vec<Member>),
     /// Proposta de conexão direta entre dois convidados, levada pelo anfitrião. A resposta repete
@@ -108,6 +130,8 @@ mod tests {
             Control::Members(vec![member]),
             Control::Offer { from: PeerId(1), to: PeerId(2), attempt: 3, sdp: "v=0\r\n".into() },
             Control::Closed,
+            Control::Plays(vec![Codec::Av1, Codec::H264]),
+            Control::Sharing(Some(Stream { size: (2560, 1440), fps: 60, has_sound: true })),
             Control::NewHost { epoch: 3, addresses: vec!["[::1]:5".parse().unwrap()] },
         ] {
             assert_eq!(Control::decode(&message.encode()), Some(message));

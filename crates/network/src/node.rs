@@ -4,6 +4,7 @@
 
 mod continuity;
 mod hosting;
+mod screen;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -11,10 +12,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
-use bandolargo_protocol::{Control, Member, PeerId, clean_name};
+use bandolargo_protocol::{Codec, Control, Member, PeerId, Stream, clean_name};
 
 pub use continuity::{Continuity, Returned};
 pub use hosting::Hosting;
+pub use screen::MyScreen;
 
 use crate::entrance::Knock;
 use crate::peer::{Notice, Peer};
@@ -35,6 +37,15 @@ pub enum Command {
     Knock(Knock),
     /// Voz codificada e quando foi captada.
     Voice(u64, Arc<[u8]>),
+    /// Som da tela.
+    Sound(u64, Arc<[u8]>),
+    /// Quadro da minha tela e quando foi captado.
+    Picture(u64, Codec, Arc<[u8]>),
+    AskKeyframe(PeerId),
+    Plays(Vec<Codec>),
+    /// O que compartilho e a taxa desejada.
+    Share(Option<Stream>, u32),
+    Watch(PeerId, bool),
     Muted {
         mic: bool,
         all: bool,
@@ -85,6 +96,7 @@ pub struct Node {
     pub attempts: u32,
     /// Já recebi a primeira lista de pessoas.
     pub entered: bool,
+    pub screen: MyScreen,
 }
 
 impl Node {
@@ -140,6 +152,7 @@ impl Node {
             peer.ping();
         }
         self.introduce_myself();
+        self.tune_video(now);
         if self.is_host() {
             self.review_arrivals(now);
         }
@@ -197,6 +210,10 @@ impl Node {
                     None
                 }
                 Notice::Said(message) => self.listen(from, message),
+                Notice::KeyframeWanted => {
+                    self.board.tell(Event::KeyframeWanted);
+                    None
+                }
                 Notice::Gone => self.gone(from),
             };
             if end.is_some() {
@@ -211,6 +228,7 @@ impl Node {
     fn connected(&mut self, id: PeerId) {
         let (mic, all) = self.muted;
         self.send(id, &Control::Muted { mic, all });
+        self.introduce_screen(id);
         if self.is_host() {
             self.welcome(id);
         } else if id == self.host {
@@ -222,6 +240,9 @@ impl Node {
     fn gone(&mut self, id: PeerId) -> Option<End> {
         let position = self.peers.iter().position(|peer| peer.member.id == id)?;
         let peer = self.peers.remove(position);
+        if peer.stream.is_some() {
+            self.board.tell(Event::ShareEnded(id));
+        }
         if self.is_host() {
             self.missed(id);
         } else if id == self.host {
@@ -253,6 +274,14 @@ impl Node {
                     (peer.mic_muted, peer.deafened) = (mic, all);
                 }
             }
+            Control::Plays(codecs) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.plays = codecs;
+                    peer.plays.truncate(4);
+                }
+            }
+            Control::Sharing(stream) => self.they_share(from, stream),
+            Control::Watching(on) => self.they_watch(from, on),
             Control::Bye => self.said_goodbye(from),
             Control::HostLost { epoch } => self.heard_host_lost(from, epoch),
             Control::NewHost { epoch, addresses } => self.new_host(from, epoch, addresses),
@@ -363,6 +392,19 @@ impl Node {
                 self.muted = (mic, all);
                 self.broadcast(&Control::Muted { mic, all });
             }
+            Command::Sound(at, packet) => self.send_sound(at, &packet),
+            Command::Picture(at, codec, data) => self.send_picture(at, codec, &data),
+            Command::AskKeyframe(from) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.ask_keyframe();
+                }
+            }
+            Command::Plays(codecs) => {
+                self.broadcast(&Control::Plays(codecs.clone()));
+                self.screen.plays = codecs;
+            }
+            Command::Share(stream, bitrate) => self.share(stream, bitrate),
+            Command::Watch(person, on) => self.watch(person, on),
             Command::Returned(returned) => self.returned(*returned),
             Command::Unplug(out) => self.sockets.unplugged = out,
             Command::Knock(_) if self.sockets.unplugged => {}
@@ -412,10 +454,15 @@ impl Node {
                 path: peer.and_then(|peer| peer.path),
                 voice_received: peer.map_or(0, |peer| peer.voice_received),
                 voice_lost: peer.map_or(0, |peer| peer.voice_lost),
+                stream: peer.and_then(|peer| peer.stream),
+                watched: self.screen.watching.contains(&member.id),
+                watches_me: peer.is_some_and(|peer| peer.watches_me),
+                plays: peer.map_or_else(Vec::new, |peer| peer.plays.clone()),
             }
         };
         let others = self.members.iter().filter(|member| member.id != self.me.id);
         let people = others.map(person).collect();
+        let video_limit = self.video_limit();
         self.board.update(|snapshot| {
             snapshot.phase = match (self.entered, self.continuity.is_orphan()) {
                 (false, _) => Phase::Entering,
@@ -425,6 +472,7 @@ impl Node {
             snapshot.room.clone_from(&self.room);
             snapshot.is_host = self.is_host();
             snapshot.people = people;
+            snapshot.video_limit = video_limit;
             snapshot.arrivals.clear();
             if let Some(hosting) = &self.hosting {
                 snapshot.invite = Some(hosting.invite.clone());

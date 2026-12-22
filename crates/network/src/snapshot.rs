@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bandolargo_domain::Role;
-use bandolargo_protocol::{Invite, PeerId, Refusal};
+use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -45,6 +45,14 @@ pub struct Person {
     pub path: Option<Path>,
     pub voice_received: u32,
     pub voice_lost: u32,
+    /// A tela que ela compartilha.
+    pub stream: Option<Stream>,
+    /// Estou recebendo a tela dela.
+    pub watched: bool,
+    /// Ela está recebendo a minha.
+    pub watches_me: bool,
+    /// Formatos que o computador dela mostra.
+    pub plays: Vec<Codec>,
 }
 
 impl Person {
@@ -96,6 +104,8 @@ pub struct Snapshot {
     pub approval: bool,
     pub arrivals: Vec<Arrival>,
     pub people: Vec<Person>,
+    /// Quanto o vídeo pode usar, em bits por segundo, para todos que assistem acompanharem.
+    pub video_limit: Option<u32>,
 }
 
 impl Snapshot {
@@ -110,6 +120,11 @@ pub enum Event {
     Entered,
     Joined(PeerId),
     Left(PeerId),
+    /// Esta pessoa começou a compartilhar a tela.
+    ShareStarted(PeerId),
+    ShareEnded(PeerId),
+    /// Alguém precisa de uma imagem completa da minha tela.
+    KeyframeWanted,
     /// Alguém pediu para entrar.
     Arrived,
     /// Outra pessoa passou a ser a anfitriã. Pode ser eu.
