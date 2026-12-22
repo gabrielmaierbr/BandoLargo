@@ -16,7 +16,6 @@ const REFRESH: u32 = 10;
 pub struct Encoder {
     raw: Raw,
     size: (u32, u32),
-    fps: u32,
     is_first: bool,
 }
 
@@ -37,7 +36,7 @@ impl Encoder {
             .background_detection(true)
             .vui(VuiConfig::bt709());
         let raw = Raw::with_api_config(OpenH264API::from_source(), config)?;
-        Ok(Self { raw, size, fps, is_first: true })
+        Ok(Self { raw, size, is_first: true })
     }
 
     pub fn encode(&mut self, picture: &Planar) -> Result<Vec<u8>> {
@@ -75,10 +74,6 @@ impl Encoder {
             api.set_option(ENCODER_OPTION_MAX_BITRATE, (&raw mut info).cast());
             api.set_option(ENCODER_OPTION_BITRATE, (&raw mut info).cast());
         }
-    }
-
-    pub const fn fps(&self) -> u32 {
-        self.fps
     }
 }
 

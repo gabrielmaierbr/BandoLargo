@@ -83,7 +83,11 @@ jobs:
           sleep 3; pw-cli ls Node
           export BANDO_NODE=$(pw-dump | python3 -c "import json,sys; print(next(o['id'] for o in json.load(sys.stdin) if o.get('info') and (o['info'].get('props') or {}).get('node.name')=='prova'))")
           echo "nó $BANDO_NODE"
-          cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture
+          timeout 10 gst-launch-1.0 -v pipewiresrc path=$BANDO_NODE num-buffers=3 ! fakesink 2>&1 | tail -5
+          if ! cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture; then
+            PIPEWIRE_DEBUG=4 timeout 60 cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture 2>&1 | grep -v alsa | head -300
+            exit 1
+          fi
           FIM
           dbus-run-session -- bash /tmp/prova.sh
 

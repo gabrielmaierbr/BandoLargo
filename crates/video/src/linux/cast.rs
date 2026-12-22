@@ -1,10 +1,8 @@
 //! Recebe a tela pelo PipeWire.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use pipewire as pw;
@@ -28,33 +26,26 @@ pub struct Origin {
 }
 
 /// Captura em andamento. Descartar encerra.
-pub struct Cast {
-    quit: pw::channel::Sender<()>,
-    ended: Arc<AtomicBool>,
-}
+pub struct Cast(pw::channel::Sender<()>);
 
 impl Drop for Cast {
     fn drop(&mut self) {
-        let _ = self.quit.send(());
+        let _ = self.0.send(());
     }
 }
 
 impl Cast {
-    /// `on_frame` roda na thread do PipeWire e precisa ser breve: a imagem é do sistema.
+    /// `on_frame` roda na thread do PipeWire e precisa ser breve: a imagem é do sistema. Ele é
+    /// descartado quando a captura acaba, por pedido, porque a janela fechou ou por uma falha.
     pub fn start(origin: Origin, fps: u32, on_frame: impl FnMut(Raw<'_>) + Send + 'static) -> Self {
         let (quit, quitting) = pw::channel::channel();
-        let ended = Arc::new(AtomicBool::new(false));
-        let end = ended.clone();
         thread::spawn(move || {
-            // Acaba quando pedem, quando a janela fecha ou quando o sistema interrompe.
-            let _ = run(origin, fps, quitting, on_frame);
-            end.store(true, Ordering::Relaxed);
+            if let Err(error) = run(origin, fps, quitting, on_frame) {
+                // Para quem abriu o programa por um terminal.
+                eprintln!("captura de tela: {error}");
+            }
         });
-        Self { quit, ended }
-    }
-
-    pub fn has_ended(&self) -> bool {
-        self.ended.load(Ordering::Relaxed)
+        Self(quit)
     }
 }
 
@@ -90,6 +81,8 @@ fn run(
     )?;
     let stop = mainloop.clone();
     let started = Rc::new(Cell::new(false));
+    let failure = Rc::new(RefCell::new(None));
+    let failed = failure.clone();
     let state = State { format: VideoInfoRaw::default(), on_frame };
     let _listener = stream
         .add_local_listener_with_user_data(state)
@@ -97,7 +90,10 @@ fn run(
             use pw::stream::StreamState::{Error, Paused, Streaming, Unconnected};
             match new {
                 Paused | Streaming => started.set(true),
-                Error(_) => stop.quit(),
+                Error(reason) => {
+                    *failed.borrow_mut() = Some(reason);
+                    stop.quit();
+                }
                 // A janela fechou.
                 Unconnected if started.get() => stop.quit(),
                 _ => {}
@@ -169,7 +165,7 @@ fn run(
         &mut [pod],
     )?;
     mainloop.run();
-    Ok(())
+    failure.take().map_or(Ok(()), |reason: String| Err(reason.into()))
 }
 
 fn serialize(object: Object) -> Result<Vec<u8>> {
