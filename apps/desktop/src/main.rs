@@ -4,8 +4,10 @@
 mod app;
 mod bootstrap;
 mod call;
+mod graphics;
 mod ui;
 
 fn main() -> iced::Result {
+    graphics::prefer_direct3d12();
     bootstrap::run()
 }
