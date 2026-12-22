@@ -71,6 +71,7 @@ pub enum Message {
     MicVolume(u16),
     AutoGain(bool),
     OutputVolume(u16),
+    Boost(bool),
     PersonVolume(PeerId, u16),
     /// Abre ou fecha o volume no cartão da pessoa.
     ShowVolume(PeerId),
@@ -349,6 +350,11 @@ impl App {
             Message::OutputVolume(volume) => {
                 self.settings.audio.output_volume = volume;
                 self.apply_volumes();
+            }
+            Message::Boost(on) => {
+                self.settings.audio.set_boost(on);
+                self.apply_volumes();
+                self.persist();
             }
             Message::PersonVolume(id, volume) => {
                 if let Stage::Call(call) = &self.stage
@@ -1035,6 +1041,7 @@ impl App {
             mic_volume: self.settings.audio.input_volume,
             auto_gain: self.settings.audio.auto_gain,
             output_volume: self.settings.audio.output_volume,
+            limit: self.settings.audio.limit(),
             internet: self.settings.network.internet,
         }
     }

@@ -40,6 +40,8 @@ pub(crate) static TEXTS: Texts = Texts {
         mic_volume: "Volume do microfone",
         auto_gain: "Ganho automático",
         auto_gain_hint: "Deixa a sua voz em um volume bom, seja qual for o microfone.",
+        boost: "Volume além do limite",
+        boost_hint: "Libera até 250% no microfone, na chamada e em cada pessoa. Alto demais, o som distorce.",
         output_volume: "Volume da chamada",
         level: "Medidor de voz",
         level_hint: "Fale para testar. Só você vê este medidor.",

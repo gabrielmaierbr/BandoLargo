@@ -1,6 +1,7 @@
 //! Antes de entrar: conferir microfone, saída e apelido.
 
 use bandolargo_i18n::Texts;
+use bandolargo_storage::Audio;
 use iced::widget::{checkbox, column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill, Shrink};
 
@@ -18,7 +19,7 @@ use crate::app::{DeviceChoice, Message};
 
 const TWO_COLUMNS: f32 = 700.0;
 /// Lado a lado, os dois cartões têm a mesma altura.
-const HEIGHT: f32 = 484.0;
+const HEIGHT: f32 = 556.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Lobby<'a> {
@@ -39,6 +40,8 @@ pub struct Lobby<'a> {
     pub mic_volume: u16,
     pub auto_gain: bool,
     pub output_volume: u16,
+    /// O maior volume que os controles mostram.
+    pub limit: u16,
     /// Permissão para receber gente de fora da rede.
     pub internet: bool,
 }
@@ -65,14 +68,15 @@ pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool) -> Element<'a, Message> {
         select(lobby.inputs.to_vec(), chosen(lobby.inputs, lobby.input), Message::Input),
     )]
     .push(missing)
-    .push(volume(t.mic_volume, lobby.mic_volume, Message::MicVolume))
+    .push(volume(t.mic_volume, lobby.mic_volume, lobby.limit, Message::MicVolume))
     .push(option(t.auto_gain, t.auto_gain_hint, lobby.auto_gain, Message::AutoGain))
     .push(level)
     .push(field(
         t.output,
         select(lobby.outputs.to_vec(), chosen(lobby.outputs, lobby.output), Message::Output),
     ))
-    .push(volume(t.output_volume, lobby.output_volume, Message::OutputVolume))
+    .push(volume(t.output_volume, lobby.output_volume, lobby.limit, Message::OutputVolume))
+    .push(option(t.boost, t.boost_hint, lobby.limit > Audio::USUAL_LIMIT, Message::Boost))
     .spacing(16)
     .into()
 }

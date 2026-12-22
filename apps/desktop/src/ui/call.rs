@@ -362,6 +362,7 @@ impl<'a> CallView<'a> {
                 id: person.id,
                 label: (self.t.room.person_volume)(&person.name),
                 percent: self.audio.volume_of(&person.name),
+                limit: self.audio.limit(),
                 open: self.volume_of == Some(person.id),
             }),
         }
@@ -517,6 +518,7 @@ impl<'a> CallView<'a> {
         let volume = widgets::volume(
             (t.person_volume)(&person.name),
             self.audio.volume_of(&person.name),
+            self.audio.limit(),
             |percent| Message::PersonVolume(person.id, percent),
         );
         container(column![who, volume].push(screen).push(actions).spacing(10))
@@ -581,6 +583,7 @@ struct TileVolume {
     id: PeerId,
     label: String,
     percent: u16,
+    limit: u16,
     open: bool,
 }
 
@@ -621,7 +624,7 @@ impl<'a> Tile<'a> {
             .spacing(8);
         let slider = volume.filter(|volume| volume.open).map(|volume| {
             let id = volume.id;
-            let bar = widgets::volume(volume.label, volume.percent, move |percent| {
+            let bar = widgets::volume(volume.label, volume.percent, volume.limit, move |percent| {
                 Message::PersonVolume(id, percent)
             });
             container(bar).padding([8, 12]).style(theme::panel)

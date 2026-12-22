@@ -4,8 +4,6 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, Text, center, column, container, pick_list, row, space, text};
 use iced::{Center, Element, Fill, Theme};
 
-use bandolargo_storage::Audio;
-
 use super::button::{Button, button, mark};
 use super::fonts;
 use super::icons::{self, Icon};
@@ -118,13 +116,14 @@ where
         .into()
 }
 
-/// Volume de 0 a 200%. Só grava ao soltar.
+/// Volume de 0 a `limit` por cento. Só grava ao soltar.
 pub fn volume<'a>(
     label: impl text::IntoFragment<'a>,
     percent: u16,
+    limit: u16,
     on_change: impl Fn(u16) -> crate::app::Message + 'a,
 ) -> Element<'a, crate::app::Message> {
-    let bar = iced::widget::slider(0..=Audio::MAX_VOLUME, percent, on_change)
+    let bar = iced::widget::slider(0..=limit, percent, on_change)
         .step(5_u16)
         .on_release(crate::app::Message::Persist)
         .style(theme::slide);

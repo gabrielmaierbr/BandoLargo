@@ -112,13 +112,13 @@ impl Engine {
         self.shared.hearing.store(on, Ordering::Relaxed);
     }
 
-    /// De 0 a 200. Com o ganho automático, 100 é o volume ideal.
+    /// De 0 a [`crate::MAX_VOLUME`]. Com o ganho automático, 100 é o volume ideal.
     pub fn set_microphone(&self, percent: u16, automatic: bool) {
         self.shared.microphone.volume.set_percent(percent);
         self.shared.microphone.automatic.store(automatic, Ordering::Relaxed);
     }
 
-    /// De 0 a 200, para tudo que vem da chamada.
+    /// De 0 a [`crate::MAX_VOLUME`], para tudo que vem da chamada.
     pub fn set_output_volume(&self, percent: u16) {
         lock(&self.shared.mixer).volume.set_percent(percent);
     }

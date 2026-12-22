@@ -126,6 +126,8 @@ pub struct LobbyTexts {
     pub mic_volume: &'static str,
     pub auto_gain: &'static str,
     pub auto_gain_hint: &'static str,
+    pub boost: &'static str,
+    pub boost_hint: &'static str,
     pub output_volume: &'static str,
     pub level: &'static str,
     pub level_hint: &'static str,

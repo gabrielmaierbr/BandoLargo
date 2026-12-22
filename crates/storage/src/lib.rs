@@ -54,6 +54,8 @@ pub struct Audio {
     pub auto_gain: bool,
     /// De 0 a 200, para tudo que vem da chamada.
     pub output_volume: u16,
+    /// Permite passar de [`Audio::USUAL_LIMIT`].
+    pub boost: bool,
     /// Volume de cada pessoa, pelo apelido. Só os diferentes de 100.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub people: BTreeMap<String, u16>,
@@ -68,6 +70,7 @@ impl Default for Audio {
             input_volume: 100,
             auto_gain: true,
             output_volume: 100,
+            boost: false,
             people: BTreeMap::new(),
         }
     }
@@ -75,7 +78,19 @@ impl Default for Audio {
 
 impl Audio {
     /// O maior volume, em porcentagem.
-    pub const MAX_VOLUME: u16 = 200;
+    pub const USUAL_LIMIT: u16 = 200;
+    /// O mesmo, para quem pediu mais.
+    pub const BOOST_LIMIT: u16 = 250;
+
+    pub const fn limit(&self) -> u16 {
+        if self.boost { Self::BOOST_LIMIT } else { Self::USUAL_LIMIT }
+    }
+
+    /// Sem a permissão, o que estava acima volta ao limite de sempre.
+    pub fn set_boost(&mut self, on: bool) {
+        self.boost = on;
+        self.fit();
+    }
 
     pub fn volume_of(&self, name: &str) -> u16 {
         self.people.get(name).copied().unwrap_or(100)
@@ -89,12 +104,18 @@ impl Audio {
         }
     }
 
-    fn checked(mut self) -> Self {
-        self.input_volume = self.input_volume.min(Self::MAX_VOLUME);
-        self.output_volume = self.output_volume.min(Self::MAX_VOLUME);
-        for volume in self.people.values_mut() {
-            *volume = (*volume).min(Self::MAX_VOLUME);
+    fn fit(&mut self) {
+        let limit = self.limit();
+        for volume in [&mut self.input_volume, &mut self.output_volume]
+            .into_iter()
+            .chain(self.people.values_mut())
+        {
+            *volume = (*volume).min(limit);
         }
+    }
+
+    fn checked(mut self) -> Self {
+        self.fit();
         self
     }
 }
@@ -434,7 +455,8 @@ mod tests {
                 input_volume: 150,
                 auto_gain: false,
                 output_volume: 80,
-                people: BTreeMap::from([("Zé “Aspas”".into(), 170)]),
+                boost: true,
+                people: BTreeMap::from([("Zé “Aspas”".into(), 240)]),
             },
             sounds: Sounds { enabled: false, volume: 30 },
             network: Network {
@@ -488,6 +510,12 @@ mod tests {
         assert_eq!(store.load(), Settings::default());
         assert!(store.path("audio", "invalid.toml").exists());
         assert!(store.path("network", "invalid.toml").exists());
+        // Sem a permissão, ninguém passa do limite.
+        let mut loud = Audio { input_volume: 250, boost: true, ..Audio::default() };
+        loud.set_volume_of("Bia", 230);
+        assert_eq!(loud.clone().checked(), loud);
+        loud.set_boost(false);
+        assert_eq!((loud.input_volume, loud.volume_of("Bia")), (200, 200));
         // Campo que falta usa o padrão, sem perder o resto.
         fs::write(store.path("audio", "toml"), "version = 1\n[alerts]\nvolume = 200").unwrap();
         assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100 });

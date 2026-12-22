@@ -21,8 +21,8 @@ pub(crate) struct Counters {
 }
 
 /// O maior volume que se pode escolher, em porcentagem.
-pub const MAX_VOLUME: u16 = 200;
-/// Reforço em 200%, em decibéis.
+pub const MAX_VOLUME: u16 = 250;
+/// Reforço a cada 100% acima de 100%, em decibéis.
 const BOOST: f32 = 12.0;
 
 /// Volume de 0 a 1, ou mais para reforçar. Clonar compartilha o mesmo valor.
@@ -37,10 +37,10 @@ impl Default for Volume {
 
 impl Volume {
     pub fn set(&self, volume: f32) {
-        self.0.store(volume.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
+        self.0.store(volume.clamp(0.0, 8.0).to_bits(), Ordering::Relaxed);
     }
 
-    /// De 0 a 200. Até 100 é proporcional. Acima, cada passo reforça o mesmo tanto ao ouvido.
+    /// De 0 a [`MAX_VOLUME`]. Até 100 é proporcional. Acima, cada passo reforça o mesmo tanto ao ouvido.
     pub fn set_percent(&self, percent: u16) {
         let part = f32::from(percent.min(MAX_VOLUME)) / 100.0;
         self.set(if part <= 1.0 { part } else { 10.0_f32.powf((part - 1.0) * BOOST / 20.0) });
@@ -276,7 +276,8 @@ mod tests {
         };
         let near = |a: f32, b: f32| (a - b).abs() < 0.001;
         assert!(near(hear(100, 100), 0.1) && near(hear(50, 100), 0.05));
-        // 200% são 12 dB, quase quatro vezes.
+        // 200% são 12 dB, quase quatro vezes. 250% são 18 dB, quase oito, sem passar do máximo.
+        assert!((0.75..0.8).contains(&hear(250, 100)) && hear(250, 250) <= 1.0);
         assert!(near(hear(200, 100), 0.398) && near(hear(200, 50), 0.199));
     }
 }

@@ -40,6 +40,8 @@ pub(crate) static TEXTS: Texts = Texts {
         mic_volume: "Microphone volume",
         auto_gain: "Automatic gain",
         auto_gain_hint: "Keeps your voice at a good volume, whatever the microphone.",
+        boost: "Volume beyond the limit",
+        boost_hint: "Allows up to 250% for the microphone, the call and each person. Too loud, the sound distorts.",
         output_volume: "Call volume",
         level: "Voice meter",
         level_hint: "Speak to test it. Only you see this meter.",

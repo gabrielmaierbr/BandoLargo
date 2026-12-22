@@ -105,9 +105,9 @@ impl<'a> Home<'a> {
                 .align_y(Bottom);
         let choices: Element<'_, Message> = if side_by_side {
             let line = container(space()).width(1).height(Fill).style(theme::plain(|c| c.edge));
-            row![self.create(true), line, self.join(true)].spacing(24).height(CHOICE).into()
+            row![self.join(true), line, self.create(true)].spacing(24).height(CHOICE).into()
         } else {
-            column![self.create(false), divider(), self.join(false)].spacing(20).into()
+            column![self.join(false), divider(), self.create(false)].spacing(20).into()
         };
         card(column![who, divider(), choices].spacing(20)).width(Fill).into()
     }
