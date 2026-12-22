@@ -84,7 +84,12 @@ fn placed(mut settings: window::Settings) -> window::Settings {
 }
 
 #[cfg(not(windows))]
-fn placed(settings: window::Settings) -> window::Settings {
+fn placed(mut settings: window::Settings) -> window::Settings {
+    let content = |size: bandolargo_window::Size| Size::new(size.width, size.height);
+    settings.size = content(bandolargo_window::IDEAL);
+    settings.min_size = Some(content(bandolargo_window::MINIMUM));
+    // Liga a janela ao ícone e ao nome do programa.
+    "BandoLargo".clone_into(&mut settings.platform_specific.application_id);
     settings
 }
 

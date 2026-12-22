@@ -20,6 +20,9 @@ pub use linux::{
 #[cfg(any(not(windows), test))]
 mod folders;
 
+/// Onde fica o endereço do Wayland quando o programa prefere o X11.
+pub const KEPT_WAYLAND: &str = "BANDO_KEPT_WAYLAND";
+
 /// Tamanho da janela quando a tela permite.
 pub const IDEAL: Size = Size { width: 1280.0, height: 800.0 };
 /// Menor tamanho em que todas as telas do programa funcionam.

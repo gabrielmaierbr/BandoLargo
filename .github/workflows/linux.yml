@@ -86,3 +86,55 @@ jobs:
           cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture
           FIM
           dbus-run-session -- bash /tmp/prova.sh
+
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      LIBGL_ALWAYS_SOFTWARE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy $PACKAGES squashfs-tools librsvg2-bin
+          tools/pipewire-headers.sh "$RUNNER_TEMP/pipewire"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pipewire/pkgconfig" >> "$GITHUB_ENV"
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Compila
+        run: |
+          cargo build --release --locked -p bandolargo
+          mkdir -p saida; tools/appimage.sh target/release/BandoLargo saida/BandoLargo.AppImage
+          echo "Do que precisa no sistema:"; ldd target/release/BandoLargo
+          objdump -T target/release/BandoLargo | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ github.sha }}
+          path: saida/BandoLargo.AppImage
+          retention-days: 7
+      - name: Lançamento de mentira
+        run: |
+          mkdir -p prova/lancamento; echo nada > prova/BandoLargo.exe; key=$RUNNER_TEMP/teste.key
+          cargo run -q --release --locked -p bandolargo-updater --example release -- key "$key" > prova/publica
+          export BANDO_TEST_KEY=$(cat prova/publica)
+          export BANDO_TEST_RELEASES=http://127.0.0.1:8799 BANDO_TEST_VERSION=0.0.1
+          cargo build --release --locked -p bandolargo
+          tools/appimage.sh target/release/BandoLargo prova/antigo.AppImage
+          cargo run -q --release --locked -p bandolargo-updater --example release -- \
+            sign "$key" 9.9.9 prova/lancamento prova/BandoLargo.exe saida/BandoLargo.AppImage LICENSE THIRD-PARTY-LICENSES.txt
+          ls -la prova/lancamento; unzip -Z prova/lancamento/*linux*.zip
+      - name: Prova do AppImage
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=caixa
+          xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- \
+            tools/appimage-test.sh saida/BandoLargo.AppImage prova/antigo.AppImage prova/lancamento 9.9.9 fotos
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: fotos
+          path: fotos
+          retention-days: 7

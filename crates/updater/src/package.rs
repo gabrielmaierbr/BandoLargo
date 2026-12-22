@@ -9,15 +9,18 @@ use zip::{ZipArchive, ZipWriter};
 
 use crate::{FOLDER, MAX_PACKAGE, Result};
 
-/// Junta os arquivos em `package`, todos direto na pasta do programa.
+/// Junta o programa e os outros arquivos em `package`, todos direto na pasta do programa.
 ///
 /// # Errors
 /// Quando um arquivo não pode ser lido, ou o pacote não pode ser gravado.
-pub fn pack(files: &[&Path], package: &Path) -> Result<()> {
+pub fn pack(program: &Path, others: &[&Path], package: &Path) -> Result<()> {
     let mut zip = ZipWriter::new(File::create(package)?);
     let options = SimpleFileOptions::default();
     zip.add_directory(format!("{FOLDER}/"), options)?;
-    for file in files {
+    for file in std::iter::once(&program).chain(others) {
+        // No Linux só abre o que tiver permissão, e ela vai no pacote.
+        let mode = if *file == program { 0o755 } else { 0o644 };
+        let options = options.unix_permissions(mode);
         let name = file.file_name().and_then(|name| name.to_str()).ok_or("arquivo sem nome")?;
         zip.start_file(format!("{FOLDER}/{name}"), options)?;
         io::copy(&mut File::open(file)?, &mut zip)?;

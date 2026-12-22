@@ -17,6 +17,7 @@ mod update;
 mod watching;
 
 fn main() -> iced::Result {
+    graphics::prefer_x11();
     if update::take_over() {
         return Ok(());
     }

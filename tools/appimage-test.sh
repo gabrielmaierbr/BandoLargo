@@ -1,0 +1,60 @@
+#!/bin/bash
+# Prova um AppImage de verdade, em uma tela de mentira: abre, desenha, entra em uma sala, guarda os
+# dados ao lado dele e troca a si mesmo por uma versão nova.
+# Uso: tools/appimage-test.sh <AppImage> <AppImage de teste> <pasta do lançamento> <versão> <fotos>
+#
+# O de teste diz ser a 0.0.1 e procura em http://127.0.0.1:8799, com a chave de teste.
+set -euo pipefail
+real=$(realpath "$1"); old=$(realpath "$2"); release=$(realpath "$3"); version=$4
+photos=$(realpath -m "$5"); mkdir -p "$photos"
+root=$(dirname "$(dirname "$(realpath "$0")")")
+home=$(mktemp -d); export HOME="$home" LANG=pt_BR.UTF-8
+unset WAYLAND_DISPLAY XDG_CONFIG_HOME XDG_DATA_HOME
+fail() { echo "FALHOU: $1"; import -window root "$photos/falha.png" || true; exit 1; }
+photo() { import -window root "$photos/$1.png"; }
+window() { xdotool search --sync --onlyvisible --name BandoLargo | head -1; }
+
+echo "== abre e guarda os dados ao lado"
+place="$home/Meu Bando"; mkdir -p "$place"; cp "$real" "$place/Bando.AppImage"
+mkdir -p "$place/Data/Settings"
+printf 'version = 2\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' \
+    > "$place/Data/Settings/interface.toml"
+"$place/Bando.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
+timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma janela"
+sleep 5; photo inicio
+kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
+id=$(window); xdotool windowfocus --sync "$id" || true
+# Cinco controles até “Criar nova sala”, e treze até “Entrar na chamada”.
+for _ in 1 2 3 4 5; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
+for _ in $(seq 13); do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 8; photo sala
+ls -la "$place/Data/Settings"
+[ -s "$place/Data/Settings/identity.toml" ] || fail "não guardou a identidade"
+[ "$(stat -c %a "$home/.config/BandoLargo/key")" = 600 ] || fail "a chave não está protegida"
+kill $pid; wait $pid 2>/dev/null || true
+
+echo "== pasta que não aceita escrita"
+if [ "$(id -u)" != 0 ]; then
+    closed="$home/fechada"; mkdir "$closed"; cp "$real" "$closed/"; chmod 555 "$closed"
+    "$closed/$(basename "$real")" > /dev/null 2>&1 & pid=$!
+    sleep 6; kill $pid; wait $pid 2>/dev/null || true; chmod 755 "$closed"
+    [ -d "$home/.local/share/BandoLargo/Settings" ] || fail "não usou a pasta da pessoa"
+    [ ! -e "$closed/Data" ] || fail "escreveu onde não devia"
+fi
+
+echo "== troca a si mesmo"
+swap="$home/troca"; mkdir -p "$swap/Data/Settings"; cp "$old" "$swap/Outro nome.AppImage"
+printf 'version = 2\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"
+python3 "$root/tools/release-server.py" "$release" "$version" & server=$!
+trap 'kill $server' EXIT; sleep 1
+"$swap/Outro nome.AppImage" & pid=$!
+for _ in $(seq 60); do [ -e "$swap/Data/Update/update.json" ] && break; sleep 0.5; done
+[ -e "$swap/Data/Update/update.json" ] || fail "não baixou"
+kill $pid; wait $pid 2>/dev/null || true; sleep 1
+"$swap/Outro nome.AppImage" & sleep 8; photo atualizado
+cmp "$swap/Outro nome.AppImage" "$real" || fail "não virou a versão nova"
+[ -x "$swap/Outro nome.AppImage" ] || fail "perdeu a permissão"
+pgrep -f "Outro nome.AppImage" > /dev/null || fail "a nova não abriu"
+grep -q Fica "$swap/Data/Settings/interface.toml" || fail "perdeu os dados"
+ls -la "$swap"
+pkill -f "Outro nome.AppImage" || true
+echo "tudo certo"

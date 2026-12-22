@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! release key <chave>                          cria a chave, se ainda não existir
-//! release sign <chave> <versão> <pasta> <programa> <outros arquivos>…
+//! release sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <outros arquivos>…
 //! ```
 
 use std::error::Error;
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-use bandolargo_updater::{MANIFEST, Manifest, PROGRAM, SIGNATURE, hex, pack, package_name};
+use bandolargo_updater::{KEY, MANIFEST, Manifest, Release, SIGNATURE, System, hex, pack};
 
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -22,30 +22,36 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             }
             println!("{}", hex(open(key)?.public_key().as_ref()));
         }
-        ["sign", key, version, folder, program, ref others @ ..] => {
+        ["sign", key, version, folder, windows, linux, ref others @ ..] => {
             let pair = open(key)?;
-            let expected = include_str!("../release.pub").trim();
-            if hex(pair.public_key().as_ref()) != expected {
+            if hex(pair.public_key().as_ref()) != KEY.trim() {
                 return Err("esta não é a chave que os programas já distribuídos aceitam".into());
             }
             let folder = Path::new(folder);
-            let package = folder.join(package_name(version));
-            let files: Vec<_> = std::iter::once(program).chain(others.iter().copied()).collect();
-            let files: Vec<_> = files.into_iter().map(Path::new).collect();
-            pack(&files, &package)?;
-            let manifest = Manifest::describe(version, Path::new(program), &package)?;
+            let others: Vec<_> = others.iter().map(Path::new).collect();
+            let build = |system: System,
+                         program: &str|
+             -> Result<_, Box<dyn Error + Send + Sync>> {
+                let (program, package) = (Path::new(program), folder.join(system.package(version)));
+                if program.file_name() != Some(system.program().as_ref()) {
+                    return Err(format!("o programa precisa se chamar {}", system.program()).into());
+                }
+                pack(program, &others, &package)?;
+                println!("{}", package.display());
+                Ok(Release::of(program, &package)?)
+            };
+            let linux = build(System::Linux, linux)?;
+            let manifest = Manifest::new(version, build(System::Windows, windows)?, Some(linux));
             let text = serde_json::to_vec_pretty(&manifest)?;
             // Solto, só para quem ainda está na 0.3.0 ou antes: elas não conhecem o pacote.
-            fs::copy(program, folder.join(PROGRAM))?;
+            fs::copy(windows, folder.join(System::Windows.program()))?;
             fs::write(folder.join(SIGNATURE), pair.sign(&text))?;
             fs::write(folder.join(MANIFEST), text)?;
-            println!("{}", package.display());
         }
         _ => {
-            return Err(
-                "uso: release key <chave> | sign <chave> <versão> <pasta> <programa> <outros>…"
-                    .into(),
-            );
+            return Err("uso: release key <chave> | \
+                 sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <outros>…"
+                .into());
         }
     }
     Ok(())
