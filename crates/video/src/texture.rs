@@ -142,6 +142,7 @@ impl TextureRing {
 /// Devolve `None` se a janela não usa Direct3D 12 ou está em outra placa.
 pub fn import(
     device: &wgpu::Device,
+    _: &wgpu::Queue,
     shared: &SharedTexture,
     size: wgpu::Extent3d,
 ) -> Option<wgpu::Texture> {
@@ -177,6 +178,9 @@ pub fn import(
         ))
     }
 }
+
+/// Nada a fazer: a textura é a mesma da captura.
+pub const fn refresh(_: &wgpu::Queue, _: &wgpu::Texture, _: &SharedTexture) {}
 
 /// Identifica a placa usada pela janela, se ela usa Direct3D 12.
 pub fn adapter(device: &wgpu::Device) -> Option<i64> {

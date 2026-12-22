@@ -13,6 +13,7 @@ const TOLERANCE: Duration = Duration::from_millis(1);
 ///
 /// Cada quadro recebido é convertido na placa. Receber os 144 de um laptop para usar 60
 /// atrasava o codificador dele.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn capture_interval(hertz: u32, fps: u32) -> Duration {
     if hertz == 0 {
         return Duration::ZERO;

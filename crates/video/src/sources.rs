@@ -35,6 +35,12 @@ pub fn list() -> Vec<Source> {
     sources
 }
 
+/// No Windows a lista é nossa: não há o que perguntar ao sistema.
+#[allow(clippy::unnecessary_wraps)]
+pub const fn pick(_: bool) -> crate::Result<Option<SourceId>> {
+    Ok(None)
+}
+
 fn monitors() -> Vec<Source> {
     let primary = Monitor::primary().map(|monitor| monitor.as_raw_hmonitor() as isize).ok();
     let mut monitors: Vec<_> = Monitor::enumerate()

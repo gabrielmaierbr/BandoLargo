@@ -5,14 +5,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use crate::Stats;
+#[cfg(not(windows))]
+pub use crate::linux::SharedTexture;
 #[cfg(windows)]
 pub use crate::texture::SharedTexture;
-
-#[cfg(not(windows))]
-#[derive(Debug)]
-pub struct SharedTexture {
-    pub id: u64,
-}
 
 /// Imagem na placa de vídeo. Enquanto este `Arc` existir, ninguém a reutiliza.
 #[derive(Debug)]
@@ -63,7 +59,6 @@ impl Screen {
         lock(&self.latest).clone()
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn publish(&self, frame: Frame, delay: std::time::Duration) {
         let mut meter = lock(&self.meter);
         let since = *meter.since.get_or_insert_with(Instant::now);
@@ -89,7 +84,6 @@ impl Screen {
         lock(&self.failure).clone()
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn fail(&self, reason: String) {
         *lock(&self.failure) = Some(reason);
     }

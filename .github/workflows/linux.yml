@@ -14,19 +14,21 @@ concurrency:
   group: linux-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PACKAGES: >-
+    nasm clang libpulse-dev libpipewire-0.3-dev pulseaudio pulseaudio-utils pipewire
+    pipewire-media-session gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
+    xvfb xdotool imagemagick mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+
 jobs:
-  linux:
+  testes:
     # A mais antiga que o GitHub oferece: um programa feito nela abre em qualquer sistema mais novo.
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Dependências
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy nasm clang libpulse-dev libpipewire-0.3-dev \
-            pulseaudio pulseaudio-utils pipewire xvfb xdotool imagemagick \
-            mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+        run: sudo apt-get update -q && sudo apt-get install -qy $PACKAGES
       - name: Rust
         run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2
@@ -41,6 +43,37 @@ jobs:
           pactl set-default-sink caixa
           pactl set-default-source caixa.monitor
       - name: Testes
+        if: success() || failure()
         run: xvfb-run -a cargo test --locked -p 'bandolargo*'
       - name: Testes de som
+        if: success() || failure()
         run: cargo test --locked -p bandolargo-audio -- --ignored --nocapture --test-threads 1
+
+  video:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências
+        run: sudo apt-get update -q && sudo apt-get install -qy $PACKAGES
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Compila
+        run: cargo test --locked --release -p bandolargo-video --no-run
+      - name: Velocidade
+        run: cargo test --locked --release -p bandolargo-video speed -- --ignored --nocapture
+      - name: Captura pelo PipeWire
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u); sudo mkdir -p $XDG_RUNTIME_DIR; sudo chown $(id -u) $XDG_RUNTIME_DIR
+          cat > /tmp/prova.sh <<'FIM'
+          pipewire & sleep 1; pipewire-media-session & sleep 1
+          gst-launch-1.0 -q videotestsrc is-live=true pattern=ball ! video/x-raw,format=BGRx,width=1280,height=720,framerate=60/1 ! pipewiresink mode=provide stream-properties="props,media.class=Video/Source,node.name=prova" &
+          sleep 3; pw-cli ls Node
+          export BANDO_NODE=$(pw-dump | python3 -c "import json,sys; print(next(o['id'] for o in json.load(sys.stdin) if o.get('info') and (o['info'].get('props') or {}).get('node.name')=='prova'))")
+          echo "nó $BANDO_NODE"
+          cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture
+          FIM
+          dbus-run-session -- bash /tmp/prova.sh

@@ -574,13 +574,18 @@ mod tests {
             }),
         )
         .unwrap();
-        thread::sleep(Duration::from_millis(5200));
+        // Um aparelho de mentira pode levar uns dois segundos para engrenar.
+        thread::sleep(Duration::from_secs(4));
+        let (settled, before) = (clock::now(), heard.lock().unwrap().1);
+        thread::sleep(Duration::from_secs(4));
         assert!(!speaker.has_failed() && !microphone.has_failed());
         drop((speaker, microphone));
         let (times, total) = &*heard.lock().unwrap();
         println!("{total} amostras, estalos ouvidos em {times:?}, feitos em {clicks:?}");
-        assert!((4 * 48_000..6 * 48_000).contains(total), "{total}");
-        assert!(times.len() >= 3);
+        let captured = total - before;
+        assert!((180_000..205_000).contains(&captured), "{captured}");
+        let times: Vec<_> = times.iter().filter(|time| **time > settled).collect();
+        assert!(times.len() >= 2);
         for time in times {
             let near = clicks.lock().unwrap().iter().map(|made| made.abs_diff(*time)).min();
             assert!(near.unwrap() < 60_000_000, "{near:?}");

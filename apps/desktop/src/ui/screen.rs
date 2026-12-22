@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bandolargo_video::{Frame, Screen, adapter, import};
+use bandolargo_video::{Frame, Screen, adapter, import, refresh};
 use iced::widget::shader;
 use iced::{Element, Fill, Rectangle, mouse, wgpu};
 
@@ -90,7 +90,7 @@ impl shader::Primitive for Primitive {
         let bytes: Vec<u8> = scale.iter().flat_map(|value| value.to_ne_bytes()).collect();
         queue.write_buffer(&slot.uniforms, 0, &bytes);
         if slot.current.as_ref().is_some_and(|current| Arc::ptr_eq(current, frame))
-            || !slot.load(device, render, sampler, frame)
+            || !slot.load((device, queue), render, sampler, frame)
         {
             return;
         }
@@ -115,6 +115,7 @@ struct Image {
     /// Identificador da textura compartilhada.
     id: u64,
     size: (u32, u32),
+    texture: wgpu::Texture,
     bindings: wgpu::BindGroup,
 }
 
@@ -195,7 +196,7 @@ impl Slot {
     /// Deixa a imagem pronta para desenhar. `false` se a textura não puder ser aberta.
     fn load(
         &mut self,
-        device: &wgpu::Device,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
         render: &wgpu::RenderPipeline,
         sampler: &wgpu::Sampler,
         frame: &Frame,
@@ -203,12 +204,14 @@ impl Slot {
         let id = frame.texture.id;
         let known = |image: &Image| image.id == id && image.size == frame.size;
         if let Some(index) = self.images.iter().position(known) {
+            // Onde a imagem vem pela memória, a textura é a mesma e o conteúdo é outro.
+            refresh(queue, &self.images[index].texture, &frame.texture);
             self.shown = index;
             return true;
         }
         let (width, height) = frame.size;
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-        let Some(texture) = import(device, &frame.texture, size) else { return false };
+        let Some(texture) = import(device, queue, &frame.texture, size) else { return false };
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tela"),
@@ -228,7 +231,7 @@ impl Slot {
         if self.images.len() == MAX_IMAGES {
             self.images.remove(0);
         }
-        self.images.push(Image { id, size: frame.size, bindings });
+        self.images.push(Image { id, size: frame.size, texture, bindings });
         self.shown = self.images.len() - 1;
         true
     }

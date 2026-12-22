@@ -15,7 +15,6 @@ mod encoder;
 mod gpu;
 #[cfg(windows)]
 mod nvenc;
-#[cfg(windows)]
 mod pace;
 #[cfg(windows)]
 mod publisher;
@@ -35,18 +34,18 @@ pub use camera::{Camera, cameras};
 #[cfg(windows)]
 pub use publisher::{Publisher, cards, playable, preferred_adapter};
 #[cfg(windows)]
-pub use sources::{list, measure, preview};
+pub use sources::{list, measure, pick, preview};
 #[cfg(windows)]
-pub use texture::{adapter, import};
+pub use texture::{adapter, import, refresh};
 #[cfg(windows)]
 pub use viewer::Viewer;
 
 #[cfg(not(windows))]
-mod unsupported;
+mod linux;
 #[cfg(not(windows))]
-pub use unsupported::{
-    Camera, Publisher, Viewer, adapter, cameras, cards, import, list, measure, playable,
-    preferred_adapter, preview,
+pub use linux::{
+    Camera, Publisher, Viewer, adapter, cameras, cards, import, list, measure, pick, playable,
+    preferred_adapter, preview, refresh,
 };
 
 pub use codec::{
@@ -54,5 +53,8 @@ pub use codec::{
     Source, SourceId, Stats, region_size,
 };
 pub use frame::{Frame, Screen, SharedTexture};
+
+/// Quem mostra a lista do que compartilhar é o sistema, e não o programa.
+pub const SYSTEM_PICKS: bool = cfg!(not(windows));
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
