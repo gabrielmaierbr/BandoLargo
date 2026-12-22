@@ -65,6 +65,9 @@ pub struct CallTexts {
     pub codec: &'static str,
     pub voice_lost: &'static str,
     pub repairs: &'static str,
+    pub measure: &'static str,
+    pub measuring: &'static str,
+    pub measured: &'static str,
     pub call_failed: fn(&str) -> String,
     pub screen_failed: fn(&str) -> String,
 }

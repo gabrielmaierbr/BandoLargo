@@ -1,28 +1,20 @@
 //! De onde vêm os quadros: tela ou entrada padrão.
 
-use std::error::Error;
 use std::io::{ErrorKind, Read};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D};
-use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::d3d11::create_d3d_device;
-use windows_capture::frame::Frame as RawFrame;
-use windows_capture::graphics_capture_api::InternalCaptureControl;
-use windows_capture::monitor::Monitor;
-use windows_capture::settings::{
-    ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
-    MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings as CaptureSettings,
-};
 
 use crate::container::Writer;
 use crate::options::{Input, Options};
 use crate::report::Report;
 use prototipo_video::Result;
-use prototipo_video::encoder::{Encoder, Frame, Message, Settings};
-use prototipo_video::gpu::{Converter, Pool, nv12_len, share_between_threads, upload};
+use prototipo_video::encoder::{Encoder, Frame, Message, Settings, Tuning};
+use prototipo_video::gpu::{Pool, nv12_len, share_between_threads, upload};
+use prototipo_video::screen::Screen;
 
 /// Um sendo codificado, um na fila, o último guardado e dois de folga.
 const TEXTURES: usize = 5;
@@ -43,7 +35,13 @@ fn encode(
     returns: &Sender<ID3D11Texture2D>,
     (sender, receiver): (Sender<Message>, &Receiver<Message>),
 ) -> Result<Report> {
-    let settings = Settings { codec: options.codec, size, fps: options.fps, mbps: options.mbps };
+    let settings = Settings {
+        codec: options.codec,
+        size,
+        fps: options.fps,
+        mbps: options.mbps,
+        tuning: Tuning::default(),
+    };
     let mut writer = options
         .save
         .as_ref()
@@ -114,74 +112,16 @@ fn read_frames(
     }
 }
 
-type HandlerError = Box<dyn Error + Send + Sync>;
-
-struct Start {
-    frames: Sender<Message>,
-    size: (u32, u32),
-    opened: Sender<(ID3D11Device, Sender<ID3D11Texture2D>)>,
-}
-
-struct Handler {
-    frames: Sender<Message>,
-    pool: Pool,
-    converter: Converter,
-    dropped: u32,
-}
-
-impl GraphicsCaptureApiHandler for Handler {
-    type Flags = Start;
-    type Error = HandlerError;
-
-    fn new(context: Context<Self::Flags>) -> std::result::Result<Self, Self::Error> {
-        let Start { frames, size, opened } = context.flags;
-        let (device, context) = (context.device, context.device_context);
-        share_between_threads(&context)?;
-        let pool = Pool::new(&device, size, TEXTURES)?;
-        let converter = Converter::to_nv12(&device, &context, size)?;
-        opened.send((device, pool.returns()))?;
-        Ok(Self { frames, pool, converter, dropped: 0 })
-    }
-
-    fn on_frame_arrived(
-        &mut self,
-        raw: &mut RawFrame,
-        _control: InternalCaptureControl,
-    ) -> std::result::Result<(), Self::Error> {
-        let arrived = Instant::now();
-        let Some(texture) = self.pool.try_take() else {
-            self.dropped += 1;
-            return Ok(());
-        };
-        self.converter.convert(raw.as_raw_texture(), 0, &texture)?;
-        let _ = self.frames.send(Message::Frame(Frame { texture, arrived }));
-        Ok(())
-    }
-}
-
 fn from_screen(options: &Options) -> Result<Report> {
-    let monitor = Monitor::primary()?;
-    let size = (monitor.width()?, monitor.height()?);
     let (sender, receiver) = channel();
-    let (opened, device) = channel();
-    let capture = Handler::start_free_threaded(CaptureSettings::new(
-        monitor,
-        CursorCaptureSettings::Default,
-        DrawBorderSettings::WithoutBorder,
-        SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Default,
-        DirtyRegionSettings::Default,
-        ColorFormat::Bgra8,
-        Start { frames: sender.clone(), size, opened },
-    ))?;
-    let (device, returns) = device.recv()?;
+    let screen = Screen::start(options.fps, false, sender.clone())?;
+    let (size, device, returns) = (screen.size, screen.device.clone(), screen.returns.clone());
     let (frames, run_for) = (sender.clone(), options.run_for);
     let stopper = thread::spawn(move || {
         thread::sleep(run_for);
-        let handler = capture.callback();
-        let result = capture.stop().map_err(|error| error.to_string());
         let _ = frames.send(Message::End);
-        result.map(|()| handler.lock().dropped)
+        let skipped = screen.skipped();
+        screen.stop().map(|()| skipped)
     });
     let mut report = encode(options, size, &device, &returns, (sender, &receiver))?;
     report.dropped = stopper.join().map_err(|_| "a captura parou")??;

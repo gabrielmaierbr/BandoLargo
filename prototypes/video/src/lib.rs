@@ -5,6 +5,7 @@ pub mod decoder;
 pub mod encoder;
 pub mod gpu;
 pub mod pace;
+pub mod screen;
 pub mod timer;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

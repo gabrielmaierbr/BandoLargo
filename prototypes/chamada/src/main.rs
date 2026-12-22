@@ -12,6 +12,8 @@ mod control;
 #[cfg(windows)]
 mod invite;
 #[cfg(windows)]
+mod measure;
+#[cfg(windows)]
 mod options;
 #[cfg(windows)]
 mod session;

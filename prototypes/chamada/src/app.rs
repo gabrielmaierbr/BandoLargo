@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_i18n::Language;
 use iced::widget::{
-    button, center, column, container, pick_list, row, shader, space, stack, text, text_input,
+    button, center, column, container, pick_list, progress_bar, row, shader, space, stack, text,
+    text_input,
 };
 use iced::{Center, Element, Fill, Subscription, Task, clipboard, window};
 use prototipo_captura::fonts;
@@ -15,6 +16,7 @@ use prototipo_voz::cues::{Cue, CuePlayer};
 
 use crate::call::{Attempt, Call, Config};
 use crate::invite::Invite;
+use crate::measure::{CASES, Measurement, Progress};
 use crate::options::Options;
 use crate::signaling::Host;
 
@@ -37,6 +39,8 @@ enum Stage {
     Hosting(Attempt, Invite, bool),
     Joining(Attempt),
     InCall(Box<Call>),
+    /// Ajustes já medidos.
+    Measuring(Measurement, usize),
 }
 
 /// O que explicar na tela inicial.
@@ -44,6 +48,8 @@ enum Notice {
     InvalidInvite,
     Ended,
     Failed(String),
+    /// Texto das medidas.
+    Measured(String),
 }
 
 /// Medidas mostradas embaixo e no resumo.
@@ -77,6 +83,7 @@ impl Numbers {
 pub enum Message {
     LanguageSelected(Language),
     Host,
+    Measure,
     Typed(String),
     Join,
     CopyInvite,
@@ -105,7 +112,9 @@ impl App {
                 .inspect_err(|error| eprintln!("sons do programa indisponíveis: {error}"))
                 .ok(),
         };
-        if app.options.host.is_some() {
+        if app.options.measure {
+            app.stage = Stage::Measuring(Measurement::start(), 0);
+        } else if app.options.host.is_some() {
             app.host();
         } else if app.options.join.is_some() {
             app.join();
@@ -121,6 +130,7 @@ impl App {
         match message {
             Message::LanguageSelected(language) => self.language = language,
             Message::Host => self.host(),
+            Message::Measure => self.stage = Stage::Measuring(Measurement::start(), 0),
             Message::Typed(text) => self.typed = text,
             Message::Join => self.join(),
             Message::CopyInvite => {
@@ -214,6 +224,17 @@ impl App {
                 Some(Err(error)) => self.finish(Notice::Failed(error.to_string())),
                 None => {}
             },
+            Stage::Measuring(measurement, done) => match measurement.poll() {
+                Some(Progress::Done(count)) => *done = count,
+                Some(Progress::Finished(text)) => {
+                    save(&text);
+                    if self.options.measure {
+                        return iced::exit();
+                    }
+                    self.finish(Notice::Measured(text));
+                }
+                None => {}
+            },
             Stage::InCall(call) => {
                 if call.has_ended() {
                     let notice = call.state.details().error.map_or(Notice::Ended, Notice::Failed);
@@ -259,15 +280,8 @@ impl App {
     ///
     /// Só tem medidas: nada do que foi dito ou mostrado, nem o convite.
     fn report(&self) {
-        let Some(summary) = self.summary() else { return };
-        println!("{summary}");
-        let saved = std::env::current_exe().and_then(|program| {
-            let path = program.with_file_name("resumo-chamadas.txt");
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
-            writeln!(file, "{summary}\n")
-        });
-        if let Err(error) = saved {
-            eprintln!("resumo não gravado: {error}");
+        if let Some(summary) = self.summary() {
+            save(&summary);
         }
     }
 
@@ -294,7 +308,8 @@ impl App {
              {:.1} Mbps, {} reparos\n\
              rede: ida e volta {:.2} ms, banda {:.1} Mbps, combinados {:?}, recebendo {:?}, \
              enviando {:?}, erro {:?}\n\
-             própria tela: {} Hz, {} quadros enviados, {} perdidos, codificação média {:.1} ms",
+             própria tela: {} Hz, {} quadros enviados, {} perdidos, codificação média {:.1} ms, \
+             dos quais {:.1} esperando",
             read(&call.state.voice_received),
             read(&call.state.voice_lost),
             at(50),
@@ -316,6 +331,7 @@ impl App {
             read(&call.state.frames_sent),
             read(&call.state.frames_skipped),
             call.state.encoding_time().as_secs_f64() * 1000.0,
+            call.state.waiting_time().as_secs_f64() * 1000.0,
         ))
     }
 
@@ -331,6 +347,7 @@ impl App {
             Stage::Home => self.home(),
             Stage::Hosting(_, invite, copied) => self.hosting(invite, *copied),
             Stage::Joining(_) => self.joining(),
+            Stage::Measuring(_, done) => self.measuring(*done),
             Stage::InCall(call) => self.in_call(call),
         };
         container(content).padding(16).into()
@@ -354,6 +371,7 @@ impl App {
                 Notice::InvalidInvite => t.invalid_invite.to_owned(),
                 Notice::Ended => t.ended.to_owned(),
                 Notice::Failed(reason) => (t.call_failed)(reason),
+                Notice::Measured(text) => format!("{}\n\n{text}", t.measured),
             })
         });
         let join = row![
@@ -364,7 +382,8 @@ impl App {
             action(t.join, Message::Join).style(button::secondary),
         ]
         .spacing(8);
-        let form = column![text(t.intro), action(t.host, Message::Host), join]
+        let measure = action(t.measure, Message::Measure).style(button::text);
+        let form = column![text(t.intro), action(t.host, Message::Host), join, measure]
             .push(notice)
             .spacing(24)
             .max_width(560);
@@ -394,6 +413,20 @@ impl App {
         let form =
             column![text(t.connecting), action(t.cancel, Message::Cancel).style(button::secondary)]
                 .spacing(16);
+        column![self.languages(), center(form)].into()
+    }
+
+    fn measuring(&self, done: usize) -> Element<'_, Message> {
+        let t = &self.language.texts().call;
+        // A barra anda sem parar para a tela sempre ter quadros novos.
+        let phase = self.numbers.refreshed.elapsed().as_secs_f32() / 2.0;
+        let form = column![
+            text(t.measuring),
+            text(format!("{done} / {CASES}")).size(18).font(fonts::BOLD),
+            progress_bar(0.0..=1.0, phase.fract()),
+        ]
+        .spacing(16)
+        .max_width(560);
         column![self.languages(), center(form)].into()
     }
 
@@ -482,6 +515,19 @@ impl Numbers {
         ]
         .spacing(8)
         .into()
+    }
+}
+
+/// Mostra o texto e o acrescenta ao arquivo de medidas, ao lado do programa.
+fn save(text: &str) {
+    println!("{text}");
+    let saved = std::env::current_exe().and_then(|program| {
+        let path = program.with_file_name("resumo-chamadas.txt");
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        writeln!(file, "{text}\n")
+    });
+    if let Err(error) = saved {
+        eprintln!("resumo não gravado: {error}");
     }
 }
 

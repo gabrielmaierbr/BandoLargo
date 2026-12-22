@@ -22,6 +22,7 @@ pub struct State {
     pub frames_skipped: AtomicU32,
     pub frames_sent: AtomicU32,
     encoding_nanos: AtomicU64,
+    waiting_nanos: AtomicU64,
     monitor_hertz: AtomicU32,
     round_trip: AtomicU64,
     /// Banda estimada, em bits por segundo.
@@ -50,17 +51,27 @@ impl State {
         change(&mut self.details.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
-    /// Conta um quadro codificado e o tempo desde a captura.
-    pub fn sent_frame(&self, took: Duration) {
+    /// Conta um quadro codificado, o tempo desde a captura e a parte que foi só espera.
+    pub fn sent_frame(&self, took: Duration, waited: Duration) {
         self.frames_sent.fetch_add(1, Ordering::Relaxed);
-        let nanos = u64::try_from(took.as_nanos()).unwrap_or(0);
-        self.encoding_nanos.fetch_add(nanos, Ordering::Relaxed);
+        let nanos = |time: Duration| u64::try_from(time.as_nanos()).unwrap_or(0);
+        self.encoding_nanos.fetch_add(nanos(took), Ordering::Relaxed);
+        self.waiting_nanos.fetch_add(nanos(waited), Ordering::Relaxed);
     }
 
     /// Tempo médio da captura até o quadro codificado.
     pub fn encoding_time(&self) -> Duration {
+        self.per_frame(&self.encoding_nanos)
+    }
+
+    /// Quanto desse tempo foi esperando o codificador aceitar o quadro.
+    pub fn waiting_time(&self) -> Duration {
+        self.per_frame(&self.waiting_nanos)
+    }
+
+    fn per_frame(&self, total: &AtomicU64) -> Duration {
         let frames = u64::from(self.frames_sent.load(Ordering::Relaxed)).max(1);
-        Duration::from_nanos(self.encoding_nanos.load(Ordering::Relaxed) / frames)
+        Duration::from_nanos(total.load(Ordering::Relaxed) / frames)
     }
 
     pub fn set_monitor_hertz(&self, hertz: u32) {

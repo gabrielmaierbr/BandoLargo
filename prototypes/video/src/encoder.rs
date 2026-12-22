@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
@@ -46,6 +46,15 @@ pub struct Settings {
     pub size: (u32, u32),
     pub fps: u32,
     pub mbps: u32,
+    pub tuning: Tuning,
+}
+
+/// Ajustes que variam por marca. `None` usa o que já se sabe da placa.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tuning {
+    pub low_latency: Option<bool>,
+    /// De 0, mais rápido, a 100, mais qualidade.
+    pub quality: Option<u32>,
 }
 
 /// Codificador e fila de eventos, livres para trocar de thread.
@@ -132,7 +141,10 @@ impl Encoder {
         }
 
         let mut waiting: VecDeque<Frame> = VecDeque::new();
-        let mut encoding: VecDeque<Frame> = VecDeque::new();
+        let mut encoding: VecDeque<(Frame, Instant)> = VecDeque::new();
+        // Depois do fim, a captura ainda pode mandar quadros. Os codificadores da Intel e da
+        // NVIDIA recusam a entrada enquanto encerram.
+        let mut closed = false;
         let mut last: Option<ID3D11Texture2D> = None;
         let (mut requests, mut sent, mut ending) = (0, 0_i64, false);
         let mut late: Option<(Frame, Instant)> = None;
@@ -152,6 +164,9 @@ impl Encoder {
                 None => messages.recv()?,
             };
             match message {
+                Message::Frame(frame) | Message::Late(frame, _) if closed => {
+                    let _ = returns.send(frame.texture);
+                }
                 Message::Frame(frame) => {
                     if let Some((old, _)) = late.take() {
                         let _ = returns.send(old.texture);
@@ -170,23 +185,32 @@ impl Encoder {
                 Message::Keyframe => {
                     self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1);
                     // Tela parada não gera quadro novo: repete o último.
-                    if waiting.is_empty()
+                    if !closed
+                        && waiting.is_empty()
                         && encoding.is_empty()
                         && let Some(texture) = last.take()
                     {
                         waiting.push_back(Frame { texture, arrived: Instant::now() });
                     }
                 }
-                Message::End => ending = true,
+                Message::End => {
+                    ending = true;
+                    closed = true;
+                    if let Some((frame, _)) = late.take() {
+                        let _ = returns.send(frame.texture);
+                    }
+                }
                 Message::Failed(error) => return Err(error.into()),
                 Message::Event(kind) if kind == METransformNeedInput => requests += 1,
                 Message::Event(kind) if kind == METransformHaveOutput => {
                     let Some((data, is_keyframe)) = self.take_output()? else { continue };
-                    let frame = encoding.pop_front().ok_or("saída sem quadro correspondente")?;
+                    let (frame, entered) =
+                        encoding.pop_front().ok_or("saída sem quadro correspondente")?;
                     if let Some(previous) = last.replace(frame.texture) {
                         let _ = returns.send(previous);
                     }
-                    on_output(Output { data, is_keyframe, arrived: frame.arrived })?;
+                    let waited = entered.saturating_duration_since(frame.arrived);
+                    on_output(Output { data, is_keyframe, arrived: frame.arrived, waited })?;
                 }
                 Message::Event(kind) if kind == METransformDrainComplete => break,
                 Message::Event(_) => {}
@@ -194,8 +218,9 @@ impl Encoder {
             while requests > 0
                 && let Some(frame) = waiting.pop_front()
             {
+                let entered = Instant::now();
                 self.send(&frame.texture, sent)?;
-                encoding.push_back(frame);
+                encoding.push_back((frame, entered));
                 sent += 1;
                 requests -= 1;
             }
@@ -274,6 +299,8 @@ pub struct Output {
     pub is_keyframe: bool,
     /// Quando o quadro original chegou.
     pub arrived: Instant,
+    /// Espera até o codificador aceitar o quadro.
+    pub waited: Duration,
 }
 
 pub(crate) const fn subtype(codec: Codec) -> GUID {
@@ -369,8 +396,9 @@ fn configure(transform: &IMFTransform, name: &str, settings: &Settings) {
         return;
     };
     let bitrate = settings.mbps * 1_000_000;
+    let low_latency = settings.tuning.low_latency.unwrap_or_else(|| wants_low_latency_flag(name));
     let mode = eAVEncCommonRateControlMode_PeakConstrainedVBR.0.cast_unsigned();
-    let values: [(&str, GUID, VARIANT); 7] = [
+    let mut values: Vec<(&str, GUID, VARIANT)> = vec![
         // Taxa constante enche os quadros fáceis com dados inúteis e gasta upload à toa.
         ("taxa variável", CODECAPI_AVEncCommonRateControlMode, mode.into()),
         ("taxa", CODECAPI_AVEncCommonMeanBitRate, bitrate.into()),
@@ -380,8 +408,11 @@ fn configure(transform: &IMFTransform, name: &str, settings: &Settings) {
         // Quadro completo a cada dez segundos. Na chamada, será pedido quando alguém entrar.
         ("intervalo", CODECAPI_AVEncMPVGOPSize, (settings.fps * 10).into()),
         ("sem quadros B", CODECAPI_AVEncMPVDefaultBPictureCount, 0_u32.into()),
-        ("baixo atraso", CODECAPI_AVLowLatencyMode, wants_low_latency_flag(name).into()),
+        ("baixo atraso", CODECAPI_AVLowLatencyMode, low_latency.into()),
     ];
+    if let Some(quality) = settings.tuning.quality {
+        values.push(("qualidade", CODECAPI_AVEncCommonQualityVsSpeed, quality.into()));
+    }
     for (name, key, value) in &values {
         // SAFETY: chave e valor vivem durante a chamada.
         if let Err(error) = unsafe { api.SetValue(key, value) } {
