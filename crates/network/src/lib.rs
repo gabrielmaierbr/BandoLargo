@@ -12,6 +12,7 @@ mod mapper;
 mod meeting;
 mod node;
 mod offset;
+mod pace;
 mod peer;
 mod room;
 mod seal;
@@ -23,10 +24,14 @@ pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
     Codec, Invite, MAX_TEXT_LETTERS, PeerId, Refusal, Stream, clean_name, clean_text,
 };
+pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
 pub use meeting::{check as check_meeting, clean_server};
 pub use room::{MediaSender, Room};
-pub use snapshot::{Arrival, Blocked, End, Event, Key, Path, Person, Phase, Reach, Snapshot};
+pub use snapshot::{
+    Arrival, Blocked, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,
+    TransferState,
+};
 pub use traversal::{Outcome, check_stun};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

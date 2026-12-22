@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
-use bandolargo_protocol::{Codec, Control, Member, Stream};
+use bandolargo_protocol::{Block, Codec, Control, Member, Stream};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::ChannelId;
@@ -17,10 +17,16 @@ use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::feed::{Each, Feed};
 use crate::offset::{self, Offset};
+use crate::pace::Pace;
 use crate::snapshot::Path;
 use crate::sockets::Sockets;
 use crate::{Picture, Result, Sink};
 
+/// Nomes dos canais de dados.
+const CONTROL: &str = "controle";
+const FILES: &str = "arquivos";
+/// Fila de saída dos canais. Bem maior que a dos arquivos, para os avisos sempre caberem.
+const SEND_QUEUE: usize = 2 * 1024 * 1024;
 const VOICE_RATE: u64 = 48_000;
 const VIDEO_RATE: u64 = 90_000;
 /// Palpite inicial da banda, até a primeira medida.
@@ -68,6 +74,10 @@ pub struct Peer {
     /// O pedido foi reduzido e sobe na próxima volta.
     lowered: bool,
     channel: Option<ChannelId>,
+    /// Por onde mando arquivos. Aberto só quando ela aceita o primeiro.
+    files: Option<ChannelId>,
+    pace: Pace,
+    pinged: Instant,
     offset: Offset,
     sink: Box<dyn Sink>,
     created: Instant,
@@ -81,6 +91,8 @@ pub enum Notice {
     Said(Control),
     /// Precisa de uma imagem completa da minha tela ou câmera.
     KeyframeWanted(Feed),
+    /// Pedaço de um arquivo dela.
+    Block(Block),
     /// Caiu, ou não chegou a se formar.
     Gone,
 }
@@ -93,6 +105,7 @@ impl Peer {
             .enable_opus(true, false)
             .enable_av1(true)
             .enable_h264(true)
+            .set_sctp_max_buffered_amount(SEND_QUEUE)
             .enable_bwe(Some(Bitrate::from(f64::from(START_BPS))))
             .set_reordering_timeout_audio(Some(Duration::from_millis(30)))
             .build(now);
@@ -122,6 +135,9 @@ impl Peer {
             probed: now,
             lowered: false,
             channel: None,
+            files: None,
+            pace: Pace::new(now),
+            pinged: now,
             offset: Offset::default(),
             sink,
             created: now,
@@ -141,7 +157,7 @@ impl Peer {
         peer.sound = Some(changes.add_media(MediaKind::Audio, both, None, None, None));
         peer.video.camera = Some(changes.add_media(MediaKind::Video, both, None, None, None));
         peer.video.screen = Some(changes.add_media(MediaKind::Video, both, None, None, None));
-        changes.add_channel("controle".into());
+        changes.add_channel(CONTROL.into());
         let (offer, waiting) = changes.apply().ok_or("oferta vazia")?;
         peer.offer = Some(waiting);
         Ok((offer.to_sdp_string(), peer))
@@ -237,10 +253,13 @@ impl Peer {
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
                 self.bandwidth = Some(bits(estimate.as_f64()));
             }
-            Event::ChannelOpen(id, _) if self.channel.is_none() => {
+            Event::ChannelOpen(id, label) if self.channel.is_none() && label != FILES => {
                 self.channel = Some(id);
                 self.connected = true;
                 notices.push(Notice::Connected);
+            }
+            Event::ChannelData(data) if Some(data.id) != self.channel => {
+                notices.extend(Block::decode(data.data).map(Notice::Block));
             }
             Event::ChannelData(data) => match Control::decode(&data.data) {
                 Some(Control::Ping(sent)) => self.send(&Control::Pong(sent, clock::now())),
@@ -248,6 +267,7 @@ impl Peer {
                     let now = clock::now();
                     self.offset.add(sent, remote, now);
                     self.round_trip = Duration::from_nanos(now.saturating_sub(sent));
+                    self.pace.heard(self.round_trip, Instant::now());
                 }
                 Some(message) => notices.push(Notice::Said(message)),
                 None => {}
@@ -345,12 +365,49 @@ impl Peer {
         }
     }
 
+    /// Abre o canal dos arquivos, se ainda não existir.
+    pub fn open_files(&mut self) {
+        if self.files.is_none() && self.connected {
+            let mut changes = self.rtc.sdp_api();
+            self.files = Some(changes.add_channel(FILES.into()));
+            // Só o primeiro canal da conexão precisa de um novo acordo.
+            let _ = changes.apply();
+        }
+    }
+
+    /// Se cabe mais um bloco agora, sem atrasar a voz nem os avisos.
+    pub fn has_room(&mut self, now: Instant) -> bool {
+        let Some(channel) = self.files.and_then(|id| self.rtc.channel(id)) else { return false };
+        let mut channel = channel;
+        let queued = channel.buffered_amount();
+        self.pace.allows(queued, now)
+    }
+
+    pub fn send_block(&mut self, block: &[u8]) -> bool {
+        let Some(mut channel) = self.files.and_then(|id| self.rtc.channel(id)) else {
+            return false;
+        };
+        let is_sent = channel.write(true, block).unwrap_or(false);
+        if is_sent {
+            self.pace.spend(block.len());
+        }
+        is_sent
+    }
+
     /// Troca a saída de voz, quando só depois da proposta se sabe quem é a pessoa.
     pub fn replace_sink(&mut self, sink: Box<dyn Sink>) {
         self.sink = sink;
     }
 
+    /// Para medir de perto enquanto um arquivo sai.
+    pub fn ping_every(&mut self, interval: Duration) {
+        if self.pinged.elapsed() >= interval {
+            self.ping();
+        }
+    }
+
     pub fn ping(&mut self) {
+        self.pinged = Instant::now();
         self.send(&Control::Ping(clock::now()));
     }
 

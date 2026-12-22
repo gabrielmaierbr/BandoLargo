@@ -418,6 +418,7 @@ dependencies = [
  "bandolargo-clock",
  "bandolargo-domain",
  "bandolargo-protocol",
+ "bandolargo-transfer",
  "if-addrs",
  "igd-next",
  "rtc-crypto",
@@ -454,6 +455,14 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "toml",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "bandolargo-transfer"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
  "windows 0.62.2",
 ]
 

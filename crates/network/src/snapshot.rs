@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,6 +12,7 @@ use bandolargo_domain::Role;
 use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream};
 
 use crate::feed::{Each, Feed};
+use bandolargo_transfer::FileTrouble;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -65,6 +67,41 @@ impl Person {
         let total = f64::from(self.voice_received) + f64::from(self.voice_lost);
         if total > 0.0 { 100.0 * f64::from(self.voice_lost) / total } else { 0.0 }
     }
+}
+
+/// Um arquivo na sala. Sem `owner`, é meu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FileId {
+    pub owner: Option<PeerId>,
+    pub number: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferState {
+    /// Falta responder.
+    Offered,
+    Running,
+    Paused {
+        by_me: bool,
+    },
+    /// Conferido e guardado.
+    Kept,
+    Refused,
+    /// Alguém desistiu no meio, ou saiu.
+    Cancelled,
+    Failed(FileTrouble),
+}
+
+/// Andamento de um arquivo com uma pessoa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transfer {
+    pub id: FileId,
+    pub peer: PeerId,
+    /// Bytes já gravados por quem recebe.
+    pub done: u64,
+    pub state: TransferState,
+    /// Onde ficou, quando fui eu que recebi.
+    pub path: Option<PathBuf>,
 }
 
 /// Quem está na porta, à espera do anfitrião.
@@ -148,6 +185,8 @@ pub struct Snapshot {
     pub video_limit: Each<Option<u32>>,
     /// Mensagens minhas que ainda não chegaram, e a quem.
     pub undelivered: Vec<(u32, PeerId)>,
+    /// Um por arquivo e pessoa.
+    pub transfers: Vec<Transfer>,
 }
 
 impl Snapshot {
@@ -173,6 +212,15 @@ pub enum Event {
         text: String,
         private: bool,
     },
+    /// Alguém ofereceu um arquivo. O nome já é seguro para gravar.
+    FileOffered {
+        id: FileId,
+        name: String,
+        size: u64,
+        private: bool,
+    },
+    /// Um arquivo que aceitei está guardado.
+    FileKept(FileId),
     /// Alguém pediu para entrar.
     Arrived,
     /// Outra pessoa passou a ser a anfitriã. Pode ser eu.

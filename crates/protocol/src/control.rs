@@ -4,6 +4,8 @@ use std::net::SocketAddr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::file::FileNote;
+
 /// Nenhuma mensagem legítima chega perto disto.
 const MAX_MESSAGE: usize = 64 * 1024;
 
@@ -74,6 +76,8 @@ pub enum Control {
     },
     /// Recebi as suas mensagens até este número.
     Heard(u32),
+    /// Sobre um arquivo.
+    File(FileNote),
     /// Quem está na sala, na ordem de chegada. Só vale vindo do anfitrião.
     Members(Vec<Member>),
     /// Proposta de conexão direta entre dois convidados, levada pelo anfitrião. A resposta repete
@@ -145,6 +149,7 @@ mod tests {
             Control::Closed,
             Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true },
             Control::Heard(1),
+            Control::File(FileNote::Digest { number: 1, digest: [255; 32] }),
             Control::Camera(None),
             Control::WatchingCamera(true),
             Control::Plays(vec![Codec::Av1, Codec::H264]),

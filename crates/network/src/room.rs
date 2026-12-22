@@ -2,6 +2,7 @@
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -12,11 +13,13 @@ use bandolargo_protocol::{
     Codec, Invite, Member, PeerId, Refusal, Reply, Request, Stream, clean_name, random_secret,
 };
 
+use bandolargo_transfer::clean_file_name;
+
 use crate::feed::Feed;
 use crate::meeting::{self, clean_server};
-use crate::node::{Chat, Command, Continuity, Hosting, MyVideo, Node};
+use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outgoing};
 use crate::peer::Peer;
-use crate::snapshot::{self, Board, End, Event, Key, Phase, Snapshot, View};
+use crate::snapshot::{self, Board, End, Event, FileId, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
 use crate::{Network, Result, Sink, Sinks, entrance};
 
@@ -159,6 +162,29 @@ impl Room {
         let number = self.said.fetch_add(1, Ordering::Relaxed) + 1;
         self.command(Command::Say(number, to, text));
         number
+    }
+
+    /// Oferece um arquivo a uma pessoa, ou a todos. Nada é enviado até alguém aceitar.
+    pub fn offer_file(&self, to: Option<PeerId>, path: PathBuf, size: u64) -> FileId {
+        let number = self.said.fetch_add(1, Ordering::Relaxed) + 1;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = clean_file_name(&name);
+        self.command(Command::OfferFile(Outgoing { number, to, path, name, size }));
+        FileId { owner: None, number }
+    }
+
+    /// Aceita um arquivo. `target` precisa ter sido escolhido pela pessoa.
+    pub fn take_file(&self, id: FileId, target: PathBuf) {
+        self.command(Command::TakeFile(id, target));
+    }
+
+    /// Recusa, ou desiste de receber ou de mandar.
+    pub fn stop_file(&self, id: FileId) {
+        self.command(Command::StopFile(id));
+    }
+
+    pub fn hold_file(&self, id: FileId, on: bool) {
+        self.command(Command::HoldFile(id, on));
     }
 
     fn command(&self, command: Command) {
@@ -365,6 +391,7 @@ impl Visitor {
             entered: true,
             video: self.video,
             chat: Chat::default(),
+            files: Files::default(),
             conflicts: self.conflicts,
         })
     }
@@ -439,6 +466,7 @@ impl Visitor {
             entered: false,
             video: self.video,
             chat: Chat::default(),
+            files: Files::default(),
             conflicts: 0,
         }
     }

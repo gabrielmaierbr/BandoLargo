@@ -10,6 +10,7 @@ aws-lc-rs = { version = "1", default-features = false }
 bandolargo-clock = { path = "../clock" }
 bandolargo-domain = { path = "../domain" }
 bandolargo-protocol = { path = "../protocol" }
+bandolargo-transfer = { path = "../transfer" }
 if-addrs = "0.15"
 igd-next = "0.18"
 rtc-crypto = { version = "0.21.5", default-features = false, features = ["crypto-aws-lc-rs"] }

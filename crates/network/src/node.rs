@@ -4,10 +4,12 @@
 
 mod chat;
 mod continuity;
+mod files;
 mod hosting;
 mod video;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -17,19 +19,25 @@ use bandolargo_protocol::{Codec, Control, Invite, Member, PeerId, Stream, clean_
 
 pub use chat::Chat;
 pub use continuity::{Continuity, Returned};
+pub use files::{Files, Outgoing};
 pub use hosting::Hosting;
 pub use video::MyVideo;
+
+use bandolargo_transfer::{Digest, FileTrouble, Progress};
 
 use crate::entrance::Knock;
 use crate::feed::{Each, Feed};
 use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
-use crate::snapshot::{Arrival, Blocked, Board, End, Event, Key, Path, Person, Phase};
+use crate::snapshot::{Arrival, Blocked, Board, End, Event, FileId, Key, Path, Person, Phase};
 use crate::sockets::Sockets;
 use crate::{Network, Sinks};
 
 const TICK: Duration = Duration::from_millis(500);
+const PUMP: Duration = Duration::from_millis(2);
+/// Com arquivo saindo, os ecos dizem cedo se a conexão está enchendo.
+const PING_WHILE_SENDING: Duration = Duration::from_millis(100);
 /// Tempo para a despedida chegar a todos.
 const FAREWELL: Duration = Duration::from_millis(250);
 
@@ -53,6 +61,17 @@ pub enum Command {
     Watch(Feed, PeerId, bool),
     /// Mensagem escrita, com o número dela. Para uma pessoa, ou para todos.
     Say(u32, Option<PeerId>, String),
+    /// Oferece um arquivo.
+    OfferFile(Outgoing),
+    /// Aceita, gravando neste caminho.
+    TakeFile(FileId, PathBuf),
+    /// Recusa ou desiste.
+    StopFile(FileId),
+    HoldFile(FileId, bool),
+    /// O disco avançou.
+    Stored(PeerId, u32, Progress),
+    /// O resumo de um arquivo meu ficou pronto.
+    Hashed(u32, Result<Digest, FileTrouble>),
     Muted {
         mic: bool,
         all: bool,
@@ -111,6 +130,7 @@ pub struct Node {
     pub entered: bool,
     pub video: MyVideo,
     pub chat: Chat,
+    pub files: Files,
     /// Ver [`Visitor::conflicts`].
     pub conflicts: u8,
 }
@@ -174,10 +194,13 @@ impl Node {
                     return Stop::Elsewhere;
                 }
             }
+            self.send_blocks(now);
             let (wake, end) = self.poll(now);
             if let Some(end) = end {
                 return Stop::Over(end);
             }
+            // Com arquivo saindo, volta logo para mandar mais.
+            let wake = if self.files.is_sending() { wake.min(now + PUMP) } else { wake };
             let wait = wake.min(next_tick).saturating_duration_since(Instant::now());
             match commands.recv_timeout(wait) {
                 Ok(Command::Crash) => return Stop::Crash,
@@ -270,6 +293,10 @@ impl Node {
                     self.board.tell(Event::KeyframeWanted(feed));
                     None
                 }
+                Notice::Block(block) => {
+                    self.receive_block(from, block);
+                    None
+                }
                 Notice::Gone => self.gone(from),
             };
             if end.is_some() {
@@ -286,6 +313,7 @@ impl Node {
         self.send(id, &Control::Muted { mic, all });
         self.introduce_video(id);
         self.repeat_messages(id);
+        self.resume_files(id);
         if self.is_host() {
             self.welcome(id);
         } else if id == self.host {
@@ -297,6 +325,7 @@ impl Node {
     fn gone(&mut self, id: PeerId) -> Option<End> {
         let position = self.peers.iter().position(|peer| peer.member.id == id)?;
         let peer = self.peers.remove(position);
+        self.files.suspend(id);
         for feed in Feed::ALL {
             if peer.stream[feed].is_some() {
                 self.board.tell(Event::ShareEnded(feed, id));
@@ -319,6 +348,7 @@ impl Node {
         self.peers.retain(|peer| peer.member.id != id);
         self.continuity.forget(id);
         self.chat.forget(id);
+        self.files.forget(id);
         let removed = self.members.len() != before;
         if removed {
             self.board.tell(Event::Left(id));
@@ -346,6 +376,7 @@ impl Node {
             Control::WatchingCamera(on) => self.they_watch(Feed::Camera, from, on),
             Control::Say { number, text, private } => self.they_said(from, number, &text, private),
             Control::Heard(number) => self.they_heard(from, number),
+            Control::File(said) => self.they_noted(from, said),
             Control::Bye => self.said_goodbye(from),
             Control::HostLost { epoch } => self.heard_host_lost(from, epoch),
             Control::NewHost { epoch, addresses } => self.new_host(from, epoch, addresses),
@@ -430,6 +461,7 @@ impl Node {
             for member in self.members.iter().filter(|member| new(&members, member.id)) {
                 self.board.tell(Event::Left(member.id));
                 self.chat.forget(member.id);
+                self.files.forget(member.id);
             }
         } else {
             self.entered = true;
@@ -475,6 +507,12 @@ impl Node {
             Command::Share(feed, stream, bitrate) => self.share(feed, stream, bitrate),
             Command::Watch(feed, person, on) => self.watch(feed, person, on),
             Command::Say(number, to, text) => self.say(number, to, &text),
+            Command::OfferFile(file) => self.offer_file(file),
+            Command::TakeFile(id, target) => self.take_file(id, target),
+            Command::StopFile(id) => self.stop_file(id),
+            Command::HoldFile(id, on) => self.hold_file(id, on),
+            Command::Stored(from, number, progress) => self.stored(from, number, progress),
+            Command::Hashed(number, result) => self.hashed(number, result),
             Command::Returned(returned) => self.returned(*returned),
             Command::Unplug(out) => self.sockets.unplugged = out,
             Command::Knock(_) if self.sockets.unplugged => {}
@@ -548,6 +586,7 @@ impl Node {
             snapshot.people = people;
             snapshot.video_limit = video_limit;
             snapshot.undelivered = self.chat.undelivered();
+            snapshot.transfers = self.files.shown();
             snapshot.arrivals.clear();
             if let Some(hosting) = &self.hosting {
                 snapshot.invite = hosting.ready_invite();
