@@ -396,6 +396,8 @@ fn share_page(kinds: Kinds, selected: Option<SourceId>) -> Page {
             window(6, "Navegador", (900, 1200)),
         ],
         sound: true,
+        programs: vec![(4, "Jogo de plataforma".into()), (6, "Navegador".into())],
+        system_picks: false,
     }));
     page.update(ShareMessage::Kinds(kinds));
     if let Some(id) = selected {
@@ -842,6 +844,28 @@ fn photos() {
     page.update(ShareMessage::Region(Region { x: 0.2, y: 0.3, width: 0.5, height: 0.4 }));
     page.update(ShareMessage::Sound(SoundChoice::Programs));
     page.update(ShareMessage::Program(4, true));
+    let mut linux = Page::new(SharedSound::Window, None);
+    let picked = |sources| {
+        let programs = vec![(4, "Firefox".into())];
+        ShareMessage::Found(Found { sources, sound: true, programs, system_picks: true })
+    };
+    linux.update(picked(Vec::new()));
+    linux.update(ShareMessage::Refused("org.freedesktop.portal.ScreenCast".into()));
+    photo("tela-linux-vazia", false, SMALLEST, share(es, &linux).view());
+    let source = |id| Choosable {
+        source: Source {
+            id,
+            name: String::new(),
+            size: (1920, 1080),
+            hertz: 0,
+            process: None,
+            is_primary: false,
+        },
+        picture: Some(picture((480, 270))),
+    };
+    linux.update(picked(vec![source(SourceId::Window(2)), source(SourceId::Monitor(1))]));
+    linux.update(ShareMessage::Sound(SoundChoice::Programs));
+    photo("tela-linux", true, USUAL, share(pt, &linux).view());
     photo("tela-regiao", true, Size::new(1264.0, 1500.0), share(pt, &page).view());
     let shown = tiles();
     let mut watched = tiles();

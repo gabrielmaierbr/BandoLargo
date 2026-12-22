@@ -5,7 +5,9 @@ use std::fmt;
 
 use bandolargo_i18n::Texts;
 use bandolargo_storage::{Encoder, SharedSound, Video, VideoFormat};
-use bandolargo_video::{Device, Quality, Region, Source, SourceId, list, preview};
+use bandolargo_video::{
+    Device, Quality, Region, SYSTEM_PICKS, Source, SourceId, list, measure, preview,
+};
 use iced::widget::image::{self, Handle};
 use iced::widget::{checkbox, column, container, grid, radio, responsive, row, stack, text};
 use iced::{Center, ContentFit, Element, Fill};
@@ -60,8 +62,12 @@ pub struct Choosable {
 #[derive(Debug, Clone)]
 pub struct Found {
     pub sources: Vec<Choosable>,
-    /// Este Windows separa o som por programa.
+    /// Este sistema separa o som por programa.
     pub sound: bool,
+    /// Programas cujo som pode ir junto, uma vez cada.
+    pub programs: Vec<(u32, String)>,
+    /// Quem mostra a lista de telas e janelas é o sistema.
+    pub system_picks: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +76,10 @@ pub enum ShareMessage {
     Close,
     Kinds(Kinds),
     Refresh,
+    /// Pede ao sistema para a pessoa escolher.
+    Choose,
+    /// O sistema não ofereceu a escolha.
+    Refused(String),
     Found(Found),
     Pick(SourceId),
     Region(Region),
@@ -96,8 +106,20 @@ pub fn find() -> Found {
         let preview = preview(source, limit)?;
         Some(Handle::from_rgba(preview.size.0, preview.size.1, preview.pixels))
     };
-    let sources = list().into_iter().map(|source| Choosable { picture: picture(&source), source });
-    Found { sources: sources.collect(), sound: bandolargo_audio::ScreenSound::is_supported() }
+    let sources = list().into_iter().map(|source| {
+        let picture = picture(&source);
+        // No Linux o tamanho de verdade só se sabe depois da primeira imagem.
+        let size = measure(source.id).unwrap_or(source.size);
+        Choosable { picture, source: Source { size, ..source } }
+    });
+    let sources: Vec<_> = sources.collect();
+    let mut seen = BTreeSet::new();
+    let windows =
+        sources.iter().filter_map(|it| Some((it.source.process?, it.source.name.clone())));
+    let sounding = bandolargo_audio::playing().into_iter().map(|it| (it.process, it.name));
+    let programs = windows.chain(sounding).filter(|(id, _)| seen.insert(*id)).collect();
+    let sound = bandolargo_audio::ScreenSound::is_supported();
+    Found { sources, sound, programs, system_picks: SYSTEM_PICKS }
 }
 
 /// Quem codifica, como escolhido em Preferências.
@@ -119,6 +141,8 @@ pub struct Page {
     region: Option<Region>,
     sound: SoundChoice,
     programs: BTreeSet<u32>,
+    /// Por que o sistema não abriu a escolha.
+    refused: Option<String>,
 }
 
 impl Page {
@@ -137,6 +161,7 @@ impl Page {
             region: None,
             sound,
             programs: BTreeSet::new(),
+            refused: None,
         };
         if let Some(choice) = current {
             page.region = choice.region;
@@ -169,11 +194,23 @@ impl Page {
             ShareMessage::Found(found) => {
                 let is_there = |id: SourceId| found.sources.iter().any(|it| it.source.id == id);
                 self.window = self.window.filter(|id| is_there(*id));
-                let mut all = found.sources.iter().map(|it| it.source.id);
-                let first = all.find(|id| matches!(id, SourceId::Monitor(_)));
-                self.monitor = self.monitor.filter(|id| is_there(*id)).or(first);
+                let first = |windows| {
+                    let mut all = found.sources.iter().map(|it| it.source.id);
+                    all.find(|id| matches!(id, SourceId::Window(_)) == windows)
+                };
+                self.monitor = self.monitor.filter(|id| is_there(*id)).or(first(false));
+                if found.system_picks {
+                    // A mais nova vem primeiro: é a que a pessoa acabou de escolher.
+                    let monitor = first(false);
+                    if self.monitor != monitor {
+                        self.region = None;
+                    }
+                    (self.window, self.monitor) = (first(true), monitor);
+                }
+                self.refused = None;
                 self.found = Some(found);
             }
+            ShareMessage::Refused(reason) => self.refused = Some(reason),
             ShareMessage::Pick(id @ SourceId::Window(_)) => self.window = Some(id),
             ShareMessage::Pick(id) => {
                 if self.monitor != Some(id) {
@@ -198,12 +235,22 @@ impl Page {
         self.found.as_ref()?.sources.iter().find(|it| it.source.id == id)
     }
 
+    /// O sistema diz de que programa é a janela escolhida?
+    fn has_window_sound(&self) -> bool {
+        self.kinds == Kinds::Windows && self.found.as_ref().is_none_or(|found| !found.system_picks)
+    }
+
+    /// O tipo que a pessoa está procurando.
+    pub fn wants_window(&self) -> bool {
+        self.kinds == Kinds::Windows
+    }
+
     /// Só o que é possível aqui. Nunca troca por algo mais amplo do que a pessoa pediu.
     pub fn sound(&self) -> SoundChoice {
         let supported = self.found.as_ref().is_none_or(|found| found.sound);
         match self.sound {
             _ if !supported => SoundChoice::Nothing,
-            SoundChoice::Window if self.kinds != Kinds::Windows => SoundChoice::Nothing,
+            SoundChoice::Window if !self.has_window_sound() => SoundChoice::Nothing,
             sound => sound,
         }
     }
@@ -350,6 +397,9 @@ impl<'a> Share<'a> {
             return container(quiet(t.loading)).center_x(Fill).height(PICTURE).into();
         };
         let wants_windows = self.page.kinds == Kinds::Windows;
+        if found.system_picks {
+            return self.system_pick();
+        }
         let sources: Vec<_> = found
             .sources
             .iter()
@@ -376,11 +426,33 @@ impl<'a> Share<'a> {
             .into()
     }
 
+    /// No Linux só o sistema conhece as telas e janelas, e é ele que pergunta.
+    fn system_pick(self) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let chosen = self.page.chosen();
+        let label = if chosen.is_some() { t.pick_again } else { t.pick };
+        let kind = if chosen.is_some() { Kind::Secondary } else { Kind::Primary };
+        let pick = action(label, kind, theme::LARGE).on_press(Message::Share(ShareMessage::Choose));
+        let refused = self.page.refused.as_deref();
+        let refused = refused.map(|reason| alert(|c| c.warning, "", (t.pick_failed)(reason), None));
+        let is_region = self.page.kinds == Kinds::Region;
+        let card =
+            chosen.filter(|_| !is_region).map(|it| container(self.source(0, it)).max_width(300));
+        column![row![pick, quiet(t.pick_hint)].spacing(12).align_y(Center)]
+            .push(refused)
+            .push(card)
+            .push((is_region && chosen.is_some()).then(|| self.region()))
+            .spacing(12)
+            .into()
+    }
+
     fn source(self, index: usize, it: &'a Choosable) -> Element<'a, Message> {
         let t = &self.t.share;
         let Source { id, name, size: (width, height), hertz, is_primary, .. } = &it.source;
         let is_monitor = matches!(id, SourceId::Monitor(_));
+        let system_picks = self.page.found.as_ref().is_some_and(|found| found.system_picks);
         let name = match (is_monitor, is_primary) {
+            _ if system_picks => if is_monitor { t.monitor } else { t.window }.to_owned(),
             (false, _) => shorten(name, LONGEST_NAME),
             (true, true) => (t.main_monitor)(&(index + 1).to_string()),
             (true, false) => (t.monitor_name)(&(index + 1).to_string()),
@@ -444,7 +516,7 @@ impl<'a> Share<'a> {
         let choice = |value: SoundChoice, label: &'a str| -> Element<'a, Message> {
             let possible = match value {
                 SoundChoice::Nothing => true,
-                SoundChoice::Window => supported && self.page.kinds == Kinds::Windows,
+                SoundChoice::Window => supported && self.page.has_window_sound(),
                 SoundChoice::Computer | SoundChoice::Programs => supported,
             };
             if possible {
@@ -478,12 +550,11 @@ impl<'a> Share<'a> {
         card(content).width(Fill).into()
     }
 
-    /// Programas com janela aberta, uma vez cada.
+    /// Programas com janela aberta, ou tocando algo.
     fn programs(self) -> Element<'a, Message> {
-        let mut seen = BTreeSet::new();
-        let sources = self.page.found.iter().flat_map(|found| &found.sources);
-        let programs = sources.filter_map(|it| Some((it.source.process?, &it.source.name)));
-        let boxes = programs.filter(|(id, _)| seen.insert(*id)).map(|(id, name)| {
+        let programs = self.page.found.iter().flat_map(|found| &found.programs);
+        let boxes = programs.map(|(id, name)| {
+            let id = *id;
             let on = self.page.programs.contains(&id);
             let message = move |on| Message::Share(ShareMessage::Program(id, on));
             let check = checkbox(on)
@@ -495,7 +566,10 @@ impl<'a> Share<'a> {
                 .style(theme::check);
             toggle(container(check).width(Fill).clip(true), message(!on))
         });
-        let boxes: Vec<Element<'_, Message>> = boxes.collect();
+        let mut boxes: Vec<Element<'_, Message>> = boxes.collect();
+        if boxes.is_empty() {
+            boxes.push(quiet(self.t.share.no_programs).into());
+        }
         container(column(boxes).spacing(8)).padding(12).width(Fill).style(theme::inset).into()
     }
 
@@ -573,6 +647,8 @@ mod tests {
                 source(SourceId::Window(3), Some(30)),
             ],
             sound: supported,
+            programs: vec![(20, "Jogo".into()), (30, "Jogo".into())],
+            system_picks: false,
         }));
         page
     }
@@ -593,6 +669,37 @@ mod tests {
         assert_eq!(page.choice(&video).unwrap().sound, Sound::Programs(vec![20]));
         let old = self::page(SharedSound::Computer, false);
         assert_eq!(old.sound(), SoundChoice::Nothing);
+    }
+
+    #[test]
+    fn newest_system_pick_is_used_and_never_takes_sound_by_itself() {
+        let video = Video::default();
+        let mut page = Page::new(SharedSound::Window, None);
+        let found = |sources: Vec<Choosable>| {
+            let (sound, programs, system_picks) = (true, vec![(7, "Música".into())], true);
+            ShareMessage::Found(Found { sources, sound, programs, system_picks })
+        };
+        page.update(found(Vec::new()));
+        assert!(page.choice(&video).is_none());
+        page.update(ShareMessage::Refused("sem portal".into()));
+        page.update(found(vec![source(SourceId::Window(1), None)]));
+        assert!(page.refused.is_none());
+        page.update(found(vec![
+            source(SourceId::Monitor(3), None),
+            source(SourceId::Window(2), None),
+            source(SourceId::Window(1), None),
+        ]));
+        let choice = page.choice(&video).unwrap();
+        // O sistema não diz de quem é a janela: nada de som, em vez de som de mais.
+        assert_eq!((choice.source.id, choice.sound), (SourceId::Window(2), Sound::Nothing));
+        page.update(ShareMessage::Sound(SoundChoice::Programs));
+        page.update(ShareMessage::Program(7, true));
+        page.update(ShareMessage::Kinds(Kinds::Monitors));
+        let choice = page.choice(&video).unwrap();
+        assert_eq!(
+            (choice.source.id, choice.sound),
+            (SourceId::Monitor(3), Sound::Programs(vec![7]))
+        );
     }
 
     #[test]

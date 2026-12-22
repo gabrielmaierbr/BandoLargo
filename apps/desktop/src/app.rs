@@ -781,6 +781,20 @@ impl App {
                 return in_background(share::find)
                     .and_then(|found| Task::done(Message::Share(ShareMessage::Found(found))));
             }
+            ShareMessage::Choose => {
+                let Some(windows) = self.page.as_ref().map(Page::wants_window) else {
+                    return Task::none();
+                };
+                // Espera a pessoa escolher, o quanto ela demorar.
+                return in_background(move || match bandolargo_video::pick(windows) {
+                    Ok(Some(_)) => Some(ShareMessage::Found(share::find())),
+                    Ok(None) => None,
+                    Err(error) => Some(ShareMessage::Refused(error.to_string())),
+                })
+                .and_then(|answer| {
+                    answer.map_or_else(Task::none, |it| Task::done(Message::Share(it)))
+                });
+            }
             ShareMessage::Close => self.page = None,
             ShareMessage::Height(height) => video.height = height,
             ShareMessage::Rate(rate) => video.fps = rate,
