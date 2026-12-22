@@ -146,3 +146,84 @@ fn camera_shows_to_me_and_to_the_others() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(gone.trouble(), Some(CameraTrouble::Gone));
 }
+
+/// Quanto do processador este programa usou, em segundos.
+fn processor_time() -> f64 {
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command"])
+        .arg(format!("[int](1000 * (Get-Process -Id {}).CPU)", std::process::id()))
+        .output()
+        .unwrap();
+    let milliseconds: f64 = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap();
+    milliseconds / 1000.0
+}
+
+/// Mede resoluções altas e várias telas assistidas ao mesmo tempo. Antes, em outra janela:
+/// `cargo run --release -p prototipo-chamada --example jogo_simulado 90 3840 2160`
+///
+/// Quem assiste a três telas decodifica três vezes. Aqui são cópias da mesma, o que dá o mesmo
+/// trabalho sem precisar de três computadores enviando.
+#[test]
+#[ignore = "precisa de placa de vídeo e do jogo simulado em 4K"]
+fn high_resolutions_and_several_screens() {
+    Screen::set_window_adapter(preferred_adapter().unwrap());
+    let source = list().into_iter().find(|it| it.name.contains("simulado")).expect("abra o jogo");
+    println!("fonte {:?}", source.size);
+    let av1 = playable()[0];
+    let mut cases = vec![(1440, Codec::H264, 1), (2160, Codec::H264, 1)];
+    for viewers in [1, 3, 4] {
+        cases.extend([(1080, av1, viewers), (1440, av1, viewers), (2160, av1, viewers)]);
+    }
+    for (height, codec, count) in cases {
+        let quality = Quality { height: Some(height), fps: 60 };
+        let screens: Vec<_> = (0..count).map(|_| Arc::new(Screen::default())).collect();
+        let asked = Arc::new(AtomicBool::new(false));
+        let start = |screen: &Arc<Screen>| {
+            let ask = asked.clone();
+            Viewer::start(screen.clone(), move || ask.store(true, Ordering::Relaxed))
+        };
+        let viewers: Vec<_> = screens.iter().map(start).collect();
+        let (bytes, frames) = (Arc::new(AtomicU64::new(0)), AtomicU64::new(0));
+        let total = bytes.clone();
+        let wanted = Broadcast {
+            source: source.clone(),
+            region: None,
+            quality,
+            codecs: vec![codec],
+            bitrate: quality.bitrate(source.size, codec),
+            device: Device::Automatic,
+        };
+        let publisher = Publisher::start(wanted, move |encoded| {
+            let is_keyframe = frames.fetch_add(1, Ordering::Relaxed) == 0;
+            total.fetch_add(encoded.data.len() as u64, Ordering::Relaxed);
+            for viewer in &viewers {
+                viewer.push(Packet {
+                    codec: encoded.codec,
+                    data: encoded.data.clone(),
+                    is_keyframe,
+                    contiguous: true,
+                    captured_at: encoded.captured_at,
+                });
+            }
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        let (before, sent) = (processor_time(), bytes.load(Ordering::Relaxed));
+        let since = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(3000));
+        let time = since.elapsed().as_secs_f64();
+        let used = 100.0 * (processor_time() - before) / since.elapsed().as_secs_f64();
+        #[allow(clippy::cast_precision_loss)]
+        let rate = (bytes.load(Ordering::Relaxed) - sent) as f64 * 8e-6 / time;
+        let out = publisher.stats();
+        let seen: Vec<_> = screens.iter().map(|screen| screen.stats()).collect();
+        let slowest = seen.iter().map(|stats| stats.fps).fold(f32::MAX, f32::min);
+        let delay = seen.iter().map(|stats| stats.delay).max().unwrap();
+        println!(
+            "{height}p60 {codec:?} x{count}: envia {:.1} FPS em {:?}, vê {slowest:.1} FPS, atraso \
+             {delay:?}, {rate:.1} Mbps, {used:.0}% de um núcleo",
+            out.fps, out.delay
+        );
+        assert_eq!((publisher.ended(), out.size), (None, quality.output(source.size)));
+        assert!(screens.iter().all(|screen| screen.failure().is_none()));
+    }
+}
