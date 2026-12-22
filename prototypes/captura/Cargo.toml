@@ -1,0 +1,17 @@
+[package]
+name = "prototipo-captura"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bandolargo-i18n = { path = "../../crates/i18n" }
+bytemuck = "1"
+iced = { version = "0.14", features = ["wgpu", "advanced", "tokio"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-capture = "2.0.1"
+
+[lints]
+workspace = true

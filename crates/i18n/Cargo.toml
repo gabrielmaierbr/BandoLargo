@@ -1,0 +1,12 @@
+[package]
+name = "bandolargo-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sys-locale = "0.3.2"
+
+[lints]
+workspace = true
