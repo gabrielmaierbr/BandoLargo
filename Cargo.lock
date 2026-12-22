@@ -379,6 +379,7 @@ name = "bandolargo"
 version = "0.4.0"
 dependencies = [
  "bandolargo-audio",
+ "bandolargo-hotkeys",
  "bandolargo-i18n",
  "bandolargo-network",
  "bandolargo-session",
@@ -417,6 +418,13 @@ dependencies = [
 [[package]]
 name = "bandolargo-domain"
 version = "0.0.0"
+
+[[package]]
+name = "bandolargo-hotkeys"
+version = "0.0.0"
+dependencies = [
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "bandolargo-i18n"

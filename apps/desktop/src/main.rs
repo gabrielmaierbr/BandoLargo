@@ -8,6 +8,7 @@ mod camera;
 mod chat;
 mod graphics;
 mod sharing;
+mod shortcuts;
 mod ui;
 mod update;
 mod watching;

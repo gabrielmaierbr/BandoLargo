@@ -2,9 +2,12 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
+use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     End, Event, Feed, FileId, Invite, Key as RoomKey, Network, Outcome, PeerId, Refusal, Turn,
@@ -19,6 +22,7 @@ use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme
 use crate::call::Call;
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line};
 use crate::sharing::Trouble;
+use crate::shortcuts::{Action, active, assign, listen};
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
 use crate::ui::chat::FIELD;
@@ -122,6 +126,15 @@ pub enum Message {
     OpenVoice,
     CloseSettings,
     Tab(Tab),
+    PushToTalk(bool),
+    /// Começa a escolher as teclas de uma ação, ou desiste.
+    Record(Action),
+    Recorded(Action, Option<Combo>),
+    ClearShortcut(Action),
+    /// Um atalho foi apertado ou solto, talvez com outro programa na frente.
+    Shortcut(Action, bool),
+    /// A nossa janela ganhou ou perdeu a vez.
+    Focused(bool),
     Language(Language),
     Theme(ThemeChoice),
     SystemTheme(Mode),
@@ -208,6 +221,12 @@ pub struct App {
     maximized: bool,
     /// De quem o volume está aberto no cartão.
     volume_of: Option<PeerId>,
+    /// A nossa janela está na frente.
+    focused: bool,
+    /// Escolhendo as teclas desta ação. O sinal cancela a espera.
+    recording: Option<(Action, Arc<AtomicBool>)>,
+    /// A ação que perdeu o atalho para outra.
+    robbed: Option<Action>,
     /// Sala guardada que a pessoa talvez queira esquecer.
     forgetting: Option<usize>,
     /// A sala desta chamada em `settings.rooms`, pela chave.
@@ -274,6 +293,9 @@ impl App {
             full_screen: None,
             maximized: false,
             volume_of: None,
+            focused: true,
+            recording: None,
+            robbed: None,
             forgetting: None,
             saved_as: None,
             invited: false,
@@ -504,7 +526,46 @@ impl App {
             Message::OpenSettings => self.open_settings(Tab::Look),
             Message::OpenVoice => self.open_settings(Tab::Voice),
             Message::CloseSettings => self.close_settings(),
-            Message::Tab(tab) => self.tab = Some(tab),
+            Message::Tab(tab) => {
+                self.stop_recording();
+                self.tab = Some(tab);
+            }
+            Message::PushToTalk(on) => {
+                self.settings.shortcuts.push_to_talk = on;
+                if let Stage::Call(call) = &mut self.stage {
+                    call.set_push_to_talk(on);
+                }
+                self.persist();
+            }
+            Message::Record(action) => {
+                let again = self.recording.as_ref().is_some_and(|(current, _)| *current == action);
+                self.stop_recording();
+                if again {
+                    return Task::none();
+                }
+                let cancelled = Arc::new(AtomicBool::new(false));
+                self.recording = Some((action, cancelled.clone()));
+                return in_background(move || {
+                    let combo = bandolargo_hotkeys::record(&cancelled);
+                    (!cancelled.load(Ordering::Relaxed)).then_some(combo)
+                })
+                .and_then(|answer| answer.map_or_else(Task::none, Task::done))
+                .map(move |combo| Message::Recorded(action, combo));
+            }
+            Message::Recorded(action, combo) => {
+                self.recording = None;
+                if combo.is_some() {
+                    self.robbed = assign(&mut self.settings.shortcuts, action, combo);
+                    self.persist();
+                }
+            }
+            Message::ClearShortcut(action) => {
+                self.stop_recording();
+                assign(&mut self.settings.shortcuts, action, None);
+                self.persist();
+            }
+            Message::Shortcut(action, on) => return self.shortcut(action, on),
+            Message::Focused(on) => self.focused = on,
             Message::Language(language) => {
                 self.language = language;
                 self.settings.interface.language = Some(language.code().to_owned());
@@ -939,6 +1000,10 @@ impl App {
     }
 
     fn escape(&mut self) -> Task<Message> {
+        // Esc desiste da escolha das teclas, e quem percebe é ela.
+        if self.recording.is_some() {
+            return Task::none();
+        }
         if self.full_screen.is_some() {
             return self.set_full_screen(false);
         }
@@ -964,6 +1029,7 @@ impl App {
 
     /// Os campos de texto só são gravados aqui.
     fn close_settings(&mut self) {
+        self.stop_recording();
         self.tab = None;
         self.test = None;
         self.meeting_test = None;
@@ -991,6 +1057,35 @@ impl App {
             meeting: filled(&net.meeting),
             only_meeting: false,
         }
+    }
+
+    /// Desiste de escolher teclas, se estava escolhendo.
+    fn stop_recording(&mut self) {
+        self.robbed = None;
+        if let Some((_, cancelled)) = self.recording.take() {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn shortcut(&mut self, action: Action, on: bool) -> Task<Message> {
+        // Escrevendo aqui, uma letra é uma letra.
+        let is_writing = self.focused && (self.side == Some(Side::Chat) || self.tab.is_some());
+        let is_letter =
+            action.combo(&self.settings.shortcuts).is_some_and(|combo| combo.is_typing());
+        if on && is_writing && is_letter {
+            return Task::none();
+        }
+        match (action, on) {
+            (Action::Talk, _) => {
+                if let Stage::Call(call) = &mut self.stage {
+                    call.hold_to_talk(on);
+                }
+            }
+            (Action::ToggleMic, true) => return self.update(Message::ToggleMic),
+            (Action::ToggleDeafen, true) => return self.update(Message::ToggleDeafen),
+            (_, false) => {}
+        }
+        Task::none()
     }
 
     fn apply_audio(&self) {
@@ -1125,7 +1220,10 @@ impl App {
             }
         };
         match call {
-            Ok(call) => self.stage = Stage::Call(Box::new(call)),
+            Ok(mut call) => {
+                call.set_push_to_talk(self.settings.shortcuts.push_to_talk);
+                self.stage = Stage::Call(Box::new(call));
+            }
             Err(error) => self.notice = Some((self.t().end.failed)(&error)),
         }
     }
@@ -1174,6 +1272,7 @@ impl App {
             self.news = None;
         }
         let Stage::Call(call) = &mut self.stage else { return };
+        call.follow_key();
         let events = call.refresh();
         let trouble = call.follow_share();
         let video = &self.settings.video;
@@ -1272,21 +1371,33 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let keys = keyboard::listen().filter_map(|event| match event {
-            keyboard::Event::KeyPressed { key, modifiers, repeat: false, .. } => {
-                match key.as_ref() {
-                    Key::Named(key::Named::Escape) => Some(Message::Escape),
-                    Key::Character("m") if modifiers.command() => Some(Message::ToggleMic),
-                    Key::Character("d") if modifiers.command() => Some(Message::ToggleDeafen),
-                    _ => None,
+        let shortcuts = active(&self.settings.shortcuts);
+        // Os atalhos da janela dão a vez ao mesmo atalho escolhido para qualquer programa. Sem
+        // isto, um toque valeria duas vezes.
+        let taken = |letter| shortcuts.iter().any(|(_, combo)| combo.is_ctrl_with(letter));
+        let is_taken = (taken('M'), taken('D'));
+        let keys =
+            keyboard::listen().with(is_taken).filter_map(|((mic, all), event)| match event {
+                keyboard::Event::KeyPressed { key, modifiers, repeat: false, .. } => {
+                    match key.as_ref() {
+                        Key::Named(key::Named::Escape) => Some(Message::Escape),
+                        Key::Character("m") if modifiers.command() && !mic => {
+                            Some(Message::ToggleMic)
+                        }
+                        Key::Character("d") if modifiers.command() && !all => {
+                            Some(Message::ToggleDeafen)
+                        }
+                        _ => None,
+                    }
                 }
-            }
-            _ => None,
-        });
+                _ => None,
+            });
         let mut all = vec![
             keys,
             window::close_requests().map(Message::CloseWindow),
             iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
                 iced::Event::Window(window::Event::FileHovered(_)) => Some(Message::Dragging(true)),
                 iced::Event::Window(window::Event::FilesHoveredLeft) => {
                     Some(Message::Dragging(false))
@@ -1305,6 +1416,10 @@ impl App {
         }
         if !matches!(self.stage, Stage::Home) {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
+        }
+        if matches!(self.stage, Stage::Call(_)) && self.recording.is_none() && !shortcuts.is_empty()
+        {
+            all.push(Subscription::run_with(shortcuts, listen));
         }
         let is_choosing = self.camera_page.is_some();
         if is_choosing
@@ -1369,6 +1484,9 @@ impl App {
                 language: self.language,
                 theme: self.settings.interface.theme,
                 sounds: &self.settings.sounds,
+                shortcuts: &self.settings.shortcuts,
+                recording: self.recording.as_ref().map(|(action, _)| *action),
+                robbed: self.robbed,
                 not_saved: self.not_saved,
                 devices: self.lobby(),
                 network: &self.settings.network,
@@ -1416,6 +1534,7 @@ impl App {
                 nickname: &self.settings.interface.nickname,
                 snapshot: &call.snapshot,
                 mute: call.mute(),
+                shortcuts: &self.settings.shortcuts,
                 speaking: &self.speaking,
                 am_speaking: call.am_speaking(),
                 has_microphone: call.engine().has_microphone(),
@@ -1786,6 +1905,26 @@ mod tests {
         assert!(heard.voice_received > 400 && heard.voice_lost < 5);
         assert!(stats.latency < Duration::from_millis(120), "{stats:?}");
         assert_eq!(call(&ana).snapshot.people[0].voice_received, 0, "mudo não pode enviar");
+
+        // Apertar para falar: a voz só sai com a tecla, e mais um instante depois de soltar.
+        let _ = ana.update(Message::PushToTalk(true));
+        let heard = |leo: &App| call(leo).snapshot.people[0].voice_received;
+        let wait = |ana: &mut App, leo: &mut App, time: u64| {
+            let start = Instant::now();
+            until([ana, leo], "tempo", |_, _| start.elapsed() > Duration::from_millis(time));
+        };
+        wait(&mut ana, &mut leo, 600);
+        let before = heard(&leo);
+        wait(&mut ana, &mut leo, 1000);
+        assert!(heard(&leo) - before < 5, "falou sem a tecla");
+        assert!(!call(&leo).snapshot.people[0].mic_muted, "esperar a tecla não é estar mudo");
+        let _ = ana.update(Message::Shortcut(Action::Talk, true));
+        wait(&mut ana, &mut leo, 1000);
+        let _ = ana.update(Message::Shortcut(Action::Talk, false));
+        wait(&mut ana, &mut leo, 1000);
+        let spoken = heard(&leo) - before;
+        assert!((100..150).contains(&spoken), "{spoken} pacotes em 1,2 s");
+        let _ = ana.update(Message::PushToTalk(false));
 
         // Leo escreve em particular. Ana vê o aviso, abre o chat e responde a todos.
         let write = |app: &mut App, text: &str| {

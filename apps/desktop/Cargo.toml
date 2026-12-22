@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 bandolargo-audio = { path = "../../crates/audio" }
+bandolargo-hotkeys = { path = "../../crates/hotkeys" }
 bandolargo-i18n = { path = "../../crates/i18n" }
 bandolargo-network = { path = "../../crates/network" }
 bandolargo-session = { path = "../../crates/session" }

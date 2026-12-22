@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume};
 use bandolargo_network::{
@@ -14,6 +15,9 @@ use crate::camera::{MyCamera, budgets};
 use crate::sharing::{Choice, Sharing, Trouble};
 use crate::watching::Screens;
 
+/// Quanto a voz continua saindo depois de soltar a tecla de falar.
+const TAIL: Duration = Duration::from_millis(200);
+
 /// Quanto cada pessoa fala, e o volume escolhido para ela.
 type Voices = Arc<Mutex<HashMap<PeerId, (Level, Volume)>>>;
 
@@ -22,6 +26,8 @@ pub struct Call {
     room: Room,
     engine: Engine,
     mute: MuteState,
+    /// A tecla de falar foi solta: a voz sai até aqui, para não cortar o fim da frase.
+    talk_until: Option<Instant>,
     voices: Voices,
     screens: Screens,
     sharing: Option<Sharing>,
@@ -133,6 +139,7 @@ impl Call {
             room,
             engine,
             mute,
+            talk_until: None,
             voices,
             screens,
             sharing: None,
@@ -291,11 +298,37 @@ impl Call {
         change
     }
 
+    pub fn set_push_to_talk(&mut self, on: bool) {
+        self.mute.set_push_to_talk(on);
+        self.talk_until = None;
+        self.engine.set_sending(self.mute.sends_voice());
+    }
+
+    /// A tecla de falar foi apertada ou solta.
+    pub fn hold_to_talk(&mut self, on: bool) {
+        if on {
+            self.talk_until = None;
+            self.mute.hold_to_talk(true);
+            self.engine.set_sending(self.mute.sends_voice());
+        } else if self.mute.push_to_talk() == Some(true) {
+            self.talk_until = Some(Instant::now() + TAIL);
+        }
+    }
+
+    /// Fecha o microfone depois que a tecla foi solta. Chamar várias vezes por segundo.
+    pub fn follow_key(&mut self) {
+        if self.talk_until.is_some_and(|until| Instant::now() >= until) {
+            self.talk_until = None;
+            self.mute.hold_to_talk(false);
+            self.engine.set_sending(self.mute.sends_voice());
+        }
+    }
+
     fn apply(&self) {
-        let (sending, deafened) = (self.mute.sends_voice(), self.mute.is_deafened());
-        self.engine.set_sending(sending);
+        let deafened = self.mute.is_deafened();
+        self.engine.set_sending(self.mute.sends_voice());
         self.engine.set_hearing(!deafened);
-        self.room.set_muted(!sending, deafened);
+        self.room.set_muted(self.mute.is_mic_muted(), deafened);
     }
 
     pub const fn mute(&self) -> MuteState {

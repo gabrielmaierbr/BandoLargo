@@ -1,6 +1,7 @@
 use crate::{
     ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
-    FileTexts, HomeTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts,
+    UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -267,6 +268,25 @@ pub(crate) static TEXTS: Texts = Texts {
         theirs: |a0| format!("Cámara de {a0}"),
         hide: "Ocultar cámara",
         show: "Mostrar cámara",
+    },
+    keys: KeyTexts {
+        tab: "Atajos",
+        hint: "Funcionan durante la llamada, con cualquier programa delante. La excepción son los juegos abiertos como administrador.",
+        mode: "Cuándo se envía tu voz",
+        open: "Micrófono abierto",
+        push: "Pulsar para hablar",
+        talk: "Hablar mientras mantienes",
+        toggle_mic: "Silenciar el micrófono",
+        toggle_all: "Silenciar todo",
+        choose: "Elegir",
+        press: "Pulsa las teclas…",
+        clear: "Quitar el atajo",
+        moved: |a0| format!("El atajo era de “{a0}”, que quedó sin ninguno."),
+        missing: "Elige una tecla para hablar. Sin ella, nadie te oye.",
+        mouse: |a0| format!("Botón {a0} del ratón"),
+        waiting: "En espera",
+        talking: "Hablando",
+        hold: |a0| format!("Mantén {a0} para hablar"),
     },
     chat: ChatTexts {
         button: "Chat",

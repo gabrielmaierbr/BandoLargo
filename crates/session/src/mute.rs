@@ -5,6 +5,8 @@
 pub struct MuteState {
     mic_muted: bool,
     deafened: bool,
+    /// No modo de apertar para falar, se a tecla está apertada.
+    push: Option<bool>,
 }
 
 /// O que um comando mudou. Cada mudança toca um som só.
@@ -18,7 +20,7 @@ pub enum Change {
 
 impl MuteState {
     pub const fn new(mic_muted: bool) -> Self {
-        Self { mic_muted, deafened: false }
+        Self { mic_muted, deafened: false, push: None }
     }
 
     /// `None` com o áudio total desligado: o microfone fica bloqueado até ele voltar.
@@ -33,11 +35,37 @@ impl MuteState {
     /// Ao voltar, o microfone fica como estava antes.
     pub fn toggle_deafen(&mut self) -> Change {
         self.deafened = !self.deafened;
+        // Ao voltar, falar exige apertar de novo.
+        self.push = self.push.map(|_| false);
         if self.deafened { Change::DeafenOn } else { Change::DeafenOff }
     }
 
     pub const fn sends_voice(self) -> bool {
-        !self.mic_muted && !self.deafened
+        !self.mic_muted && !self.deafened && !matches!(self.push, Some(false))
+    }
+
+    /// Como os outros me veem. Esperar a tecla não é estar mudo.
+    pub const fn is_mic_muted(self) -> bool {
+        self.mic_muted || self.deafened
+    }
+
+    /// Liga ou desliga o modo de apertar para falar.
+    pub fn set_push_to_talk(&mut self, on: bool) {
+        if self.push.is_some() != on {
+            self.push = on.then_some(false);
+        }
+    }
+
+    /// A tecla de falar foi apertada ou solta. Com o áudio total desligado, não vale.
+    pub fn hold_to_talk(&mut self, on: bool) {
+        if let Some(held) = &mut self.push {
+            *held = on && !self.deafened;
+        }
+    }
+
+    /// `None` com o microfone sempre aberto. Dentro, se a tecla está apertada.
+    pub const fn push_to_talk(self) -> Option<bool> {
+        self.push
     }
 
     pub const fn is_deafened(self) -> bool {
@@ -60,6 +88,30 @@ mod tests {
             assert_eq!(state.toggle_deafen(), Change::DeafenOff);
             assert_eq!(state, MuteState::new(muted));
         }
+    }
+
+    #[test]
+    fn voice_goes_out_only_while_the_key_is_held() {
+        let mut state = MuteState::default();
+        state.set_push_to_talk(true);
+        assert!(!state.sends_voice() && !state.is_mic_muted());
+        state.hold_to_talk(true);
+        assert!(state.sends_voice());
+        // Silenciar tudo com a tecla apertada: ao voltar, é preciso apertar de novo.
+        state.toggle_deafen();
+        state.hold_to_talk(true);
+        assert!(!state.sends_voice());
+        state.toggle_deafen();
+        assert!(!state.sends_voice());
+        state.hold_to_talk(true);
+        // Mudo vale mais que a tecla.
+        state.toggle_mic();
+        assert!(!state.sends_voice() && state.is_mic_muted());
+        state.toggle_mic();
+        state.set_push_to_talk(false);
+        assert!(state.sends_voice());
+        state.hold_to_talk(false);
+        assert!(state.sends_voice());
     }
 
     #[test]

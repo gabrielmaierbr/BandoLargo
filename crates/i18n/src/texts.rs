@@ -12,6 +12,7 @@ pub struct Texts {
     pub actions: ActionTexts,
     pub share: ShareTexts,
     pub camera: CameraTexts,
+    pub keys: KeyTexts,
     pub chat: ChatTexts,
     pub files: FileTexts,
     pub cues: CueTexts,
@@ -378,6 +379,28 @@ pub struct CameraTexts {
     pub theirs: fn(&str) -> String,
     pub hide: &'static str,
     pub show: &'static str,
+}
+
+/// Atalhos de teclado e mouse.
+#[derive(Debug)]
+pub struct KeyTexts {
+    pub tab: &'static str,
+    pub hint: &'static str,
+    pub mode: &'static str,
+    pub open: &'static str,
+    pub push: &'static str,
+    pub talk: &'static str,
+    pub toggle_mic: &'static str,
+    pub toggle_all: &'static str,
+    pub choose: &'static str,
+    pub press: &'static str,
+    pub clear: &'static str,
+    pub moved: fn(&str) -> String,
+    pub missing: &'static str,
+    pub mouse: fn(&str) -> String,
+    pub waiting: &'static str,
+    pub talking: &'static str,
+    pub hold: fn(&str) -> String,
 }
 
 /// Conversa escrita da chamada.

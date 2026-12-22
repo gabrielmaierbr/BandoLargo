@@ -287,6 +287,17 @@ impl SavedRoom {
     pub const MOST_PEOPLE: usize = 10;
 }
 
+/// Atalhos que valem com qualquer programa na frente, em `hotkeys.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcuts {
+    /// A voz só sai com a tecla `talk` apertada.
+    pub push_to_talk: bool,
+    pub talk: Option<String>,
+    pub toggle_mic: Option<String>,
+    pub toggle_deafen: Option<String>,
+}
+
 /// `rooms.toml`, a mais recente primeiro.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -301,6 +312,7 @@ pub struct Settings {
     pub sounds: Sounds,
     pub network: Network,
     pub video: Video,
+    pub shortcuts: Shortcuts,
     pub rooms: Vec<SavedRoom>,
 }
 
@@ -350,6 +362,7 @@ impl Store {
             sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
             network: self.read_network(),
             video: self.read::<Video>("video").checked(),
+            shortcuts: self.read("hotkeys"),
             rooms: self.read_rooms(),
         };
         let password = &mut settings.network.turn_password;
@@ -366,6 +379,7 @@ impl Store {
         // Já está em `audio.toml`. Se não der para apagar, só sobra um arquivo sem uso.
         let _ = fs::remove_file(self.path(OLD_SOUNDS, "toml"));
         self.write("video", &settings.video)?;
+        self.write("hotkeys", &settings.shortcuts)?;
         // Cada cifra sai diferente. Regravar só quando a senha mudou evita escrever à toa.
         let saved: Network = self.read("network");
         let password = &settings.network.turn_password;
@@ -503,6 +517,12 @@ mod tests {
                 camera: Some("\\\\?\\usb#vid".into()),
                 camera_height: 480,
                 camera_fps: 60,
+            },
+            shortcuts: Shortcuts {
+                push_to_talk: true,
+                talk: Some("05".into()),
+                toggle_mic: Some("ctrl+4D".into()),
+                toggle_deafen: None,
             },
             rooms: if cfg!(windows) {
                 vec![SavedRoom {

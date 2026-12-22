@@ -1,6 +1,7 @@
 use crate::{
     ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
-    FileTexts, HomeTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts,
+    UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -265,6 +266,25 @@ pub(crate) static TEXTS: Texts = Texts {
         theirs: |a0| format!("{a0}'s camera"),
         hide: "Hide camera",
         show: "Show camera",
+    },
+    keys: KeyTexts {
+        tab: "Shortcuts",
+        hint: "They work during a call, with any program in front. The exception is games run as administrator.",
+        mode: "When your voice is sent",
+        open: "Open microphone",
+        push: "Push to talk",
+        talk: "Talk while holding",
+        toggle_mic: "Mute the microphone",
+        toggle_all: "Mute everything",
+        choose: "Choose",
+        press: "Press the keys…",
+        clear: "Remove shortcut",
+        moved: |a0| format!("That shortcut belonged to “{a0}”, which now has none."),
+        missing: "Choose a key to talk. Without it, no one hears you.",
+        mouse: |a0| format!("Mouse button {a0}"),
+        waiting: "Standing by",
+        talking: "Talking",
+        hold: |a0| format!("Hold {a0} to talk"),
     },
     chat: ChatTexts {
         button: "Chat",

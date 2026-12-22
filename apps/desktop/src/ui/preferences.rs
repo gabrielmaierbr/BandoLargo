@@ -2,7 +2,7 @@
 
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
-use bandolargo_storage::{Network, Sounds, ThemeChoice, Video};
+use bandolargo_storage::{Network, Shortcuts, Sounds, ThemeChoice, Video};
 use iced::widget::{column, container, row, slider, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
@@ -13,15 +13,17 @@ use super::motion::enter;
 use super::share::{self, ShareMessage};
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, input, option, scroll, segmented, select, title,
+    action, alert, caption, card, field, input, option, scroll, segmented, select, shorten, title,
 };
 use crate::app::Message;
+use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Voice,
     Sounds,
+    Keys,
     Stream,
     Look,
     Connection,
@@ -35,6 +37,11 @@ pub struct Preferences<'a> {
     pub language: Language,
     pub theme: ThemeChoice,
     pub sounds: &'a Sounds,
+    pub shortcuts: &'a Shortcuts,
+    /// Esperando as teclas desta ação.
+    pub recording: Option<Action>,
+    /// A ação que acabou de perder o atalho para outra.
+    pub robbed: Option<Action>,
     pub not_saved: bool,
     pub devices: Lobby<'a>,
     pub network: &'a Network,
@@ -61,6 +68,7 @@ impl<'a> Preferences<'a> {
         let tabs = [
             (Tab::Voice, Icon::Mic, t.voice),
             (Tab::Sounds, Icon::Sound, t.sounds),
+            (Tab::Keys, Icon::Keyboard, self.t.keys.tab),
             (Tab::Stream, Icon::Screen, self.t.share.settings),
             (Tab::Look, Icon::Gear, t.look),
             (Tab::Connection, Icon::Pulse, t.connection),
@@ -76,6 +84,7 @@ impl<'a> Preferences<'a> {
         let page = match self.tab {
             Tab::Voice => self.voice(),
             Tab::Sounds => self.sounds(),
+            Tab::Keys => self.keys(),
             Tab::Stream => self.stream(),
             Tab::Look => self.look(),
             Tab::Connection => self.connection(),
@@ -144,6 +153,59 @@ impl<'a> Preferences<'a> {
             row![text(name).size(14).width(Fill), listen].align_y(Center).into()
         });
         column![title(t.sounds), card(column![switch, volume].spacing(16)), column(cues).spacing(8)]
+            .spacing(16)
+            .into()
+    }
+
+    fn keys(self) -> Element<'a, Message> {
+        let t = &self.t.keys;
+        let is_push = self.shortcuts.push_to_talk;
+        let modes = [(false, t.open), (true, t.push)];
+        let mode = field(t.mode, segmented(modes, &is_push, Message::PushToTalk));
+        let missing = (is_push && Action::Talk.combo(self.shortcuts).is_none())
+            .then(|| alert(|c| c.warning, "", t.missing, None));
+        let label = |action| match action {
+            Action::Talk => t.talk,
+            Action::ToggleMic => t.toggle_mic,
+            Action::ToggleDeafen => t.toggle_all,
+        };
+        let all = Action::ALL.into_iter().filter(|action| is_push || *action != Action::Talk);
+        let rows = all.map(|action| {
+            let combo = action.combo(self.shortcuts);
+            let (words, kind) = if self.recording == Some(action) {
+                (t.press.to_owned(), Kind::Selected)
+            } else {
+                let name = combo.map(|combo| name(&combo, self.t));
+                (name.unwrap_or_else(|| t.choose.to_owned()), Kind::Secondary)
+            };
+            let words = shorten(&words, 26);
+            let choose = super::button::button(iced::widget::center(
+                text(words).size(13).font(super::fonts::SEMIBOLD),
+            ))
+            .kind(kind)
+            .padding([0, theme::BUTTON_PADDING])
+            .width(theme::LARGE)
+            .height(theme::CONTROL)
+            .on_press(Message::Record(action));
+            let clear =
+                super::button::button(iced::widget::center(super::button::mark(Icon::Close, 11.0)))
+                    .kind(Kind::Quiet)
+                    .padding(0)
+                    .width(theme::CONTROL)
+                    .height(theme::CONTROL)
+                    .on_press_maybe(combo.is_some().then_some(Message::ClearShortcut(action)));
+            let clear = super::call::hinted(clear, t.clear);
+            row![text(label(action)).size(14).width(Fill), choose, clear]
+                .spacing(8)
+                .align_y(Center)
+                .into()
+        });
+        let robbed = self.robbed.map(|action| caption((t.moved)(label(action))));
+        let head = column![title(t.tab), caption(t.hint)].spacing(2);
+        column![head, mode]
+            .push(missing)
+            .push(card(column(rows).spacing(12)))
+            .push(robbed)
             .spacing(16)
             .into()
     }

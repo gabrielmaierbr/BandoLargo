@@ -8,7 +8,9 @@ use bandolargo_network::{
     Stream, Transfer, TransferState,
 };
 use bandolargo_session::MuteState;
-use bandolargo_storage::{Audio, Network, SavedRoom, SharedSound, Sounds, ThemeChoice, Video};
+use bandolargo_storage::{
+    Audio, Network, SavedRoom, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
+};
 use bandolargo_video::{Region, Source, SourceId};
 use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
@@ -24,6 +26,7 @@ use super::stage::{Owner, StageMessage, Tile};
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
+use crate::shortcuts::Action;
 use crate::update::Status;
 
 /// A menor janela.
@@ -152,6 +155,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         nickname: "Gabriel",
         snapshot,
         mute: MuteState::default(),
+        shortcuts: shortcuts(),
         speaking,
         am_speaking: true,
         has_microphone: true,
@@ -237,6 +241,16 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
     (chat, transfers)
 }
 
+fn shortcuts() -> &'static Shortcuts {
+    static SHORTCUTS: std::sync::OnceLock<Shortcuts> = std::sync::OnceLock::new();
+    SHORTCUTS.get_or_init(|| Shortcuts {
+        push_to_talk: true,
+        talk: Some("05".into()),
+        toggle_mic: Some("ctrl+shift+4D".into()),
+        toggle_deafen: None,
+    })
+}
+
 fn audio() -> &'static Audio {
     static AUDIO: std::sync::OnceLock<Audio> = std::sync::OnceLock::new();
     AUDIO.get_or_init(|| {
@@ -264,6 +278,9 @@ fn preferences<'a>(
         language: Language::Spanish,
         theme: ThemeChoice::Dark,
         sounds,
+        shortcuts: shortcuts(),
+        recording: None,
+        robbed: None,
         not_saved: false,
         devices: lobby(t, devices),
         network,
@@ -479,7 +496,15 @@ fn main_buttons_are_reachable(language: Language) {
         ));
         let sent = click(open(), size, t.room.make_host);
         assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
-        for tab in [Tab::Voice, Tab::Sounds, Tab::Stream, Tab::Look, Tab::Connection, Tab::About] {
+        for tab in [
+            Tab::Voice,
+            Tab::Sounds,
+            Tab::Keys,
+            Tab::Stream,
+            Tab::Look,
+            Tab::Connection,
+            Tab::About,
+        ] {
             let sounds = Sounds::default();
             let net = Network::default();
             let view = preferences(t, tab, &net, &sounds, &devices).view();
@@ -572,7 +597,19 @@ fn every_label_fits_its_fixed_button() {
             [r.invite, r.copied, r.people_button, s.back]
                 .map(|label| (label, theme::SMALL, 12.0, SEMIBOLD, 22.0)),
         );
-        let media = [r.mic, r.mic_muted, r.mic_locked, r.mic_missing, r.all, r.all_muted];
+        let k = &t.keys;
+        labels.push((k.press, theme::LARGE, 13.0, SEMIBOLD, 0.0));
+        labels.push((k.choose, theme::LARGE, 13.0, SEMIBOLD, 0.0));
+        let media = [
+            k.waiting,
+            k.talking,
+            r.mic,
+            r.mic_muted,
+            r.mic_locked,
+            r.mic_missing,
+            r.all,
+            r.all_muted,
+        ];
         labels.extend(media.map(|label| (label, theme::MEDIA_NARROW, 13.0, SEMIBOLD, 25.0)));
         let cam = &t.camera;
         labels.extend(
@@ -587,7 +624,7 @@ fn every_label_fits_its_fixed_button() {
         labels.push((cam.search, theme::LARGE, 12.0, BOLD, 0.0));
         labels.extend([cam.hide, cam.show].map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
         labels.extend(
-            [s.voice, s.sounds, s.look, s.connection]
+            [s.voice, s.sounds, s.look, s.connection, t.keys.tab]
                 .map(|label| (label, 206.0, 13.0, SEMIBOLD, 25.0)),
         );
         for (label, space, size, file, icon) in labels {
@@ -700,6 +737,19 @@ fn photos() {
     let entering = Snapshot { phase: Phase::Entering, ..room(0) };
     photo("entrando", true, USUAL, call(pt, &entering, &[]).view());
     photo("pref-voz", true, USUAL, preferences(pt, Tab::Voice, &net, &sounds, &devices).view());
+    let keys = preferences(pt, Tab::Keys, &net, &sounds, &devices);
+    photo("pref-atalhos", true, USUAL, keys.view());
+    let keys = Preferences {
+        shortcuts: Box::leak(Box::new(Shortcuts { push_to_talk: true, ..Shortcuts::default() })),
+        recording: Some(Action::Talk),
+        robbed: Some(Action::ToggleMic),
+        ..preferences(es, Tab::Keys, &net, &sounds, &devices)
+    };
+    photo("pref-atalhos-min-es", false, SMALLEST, keys.view());
+    let mut push = MuteState::default();
+    push.set_push_to_talk(true);
+    push.hold_to_talk(true);
+    photo("barra-falando", true, USUAL, CallView { mute: push, ..call(pt, &some, &[]) }.view());
     photo("pref-sons", false, USUAL, preferences(es, Tab::Sounds, &net, &sounds, &devices).view());
     let look =
         Preferences { not_saved: true, ..preferences(en, Tab::Look, &net, &sounds, &devices) };

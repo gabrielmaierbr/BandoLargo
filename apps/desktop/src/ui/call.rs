@@ -5,7 +5,7 @@ use bandolargo_network::{
     Action, Arrival, Blocked, Feed, Path, PeerId, Person, Phase, Reach, Snapshot,
 };
 use bandolargo_session::MuteState;
-use bandolargo_storage::{Audio, Video};
+use bandolargo_storage::{Audio, Shortcuts, Video};
 use iced::widget::{
     column, container, mouse_area, opaque, responsive, row, space, stack, text, tooltip,
 };
@@ -27,6 +27,7 @@ use super::{fonts, widgets};
 use crate::app::{Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
+use crate::shortcuts::{Action as Shortcut, name};
 
 /// Abaixo desta largura o painel do lado passa por cima do palco.
 const NARROW: f32 = 960.0;
@@ -54,6 +55,7 @@ pub struct CallView<'a> {
     pub nickname: &'a str,
     pub snapshot: &'a Snapshot,
     pub mute: MuteState,
+    pub shortcuts: &'a Shortcuts,
     pub speaking: &'a [PeerId],
     pub am_speaking: bool,
     pub has_microphone: bool,
@@ -378,7 +380,7 @@ impl<'a> CallView<'a> {
 
     fn me(self, size: Size) -> Element<'a, Message> {
         let host = self.snapshot.is_host.then_some(self.t.room.host);
-        let status = (!self.mute.sends_voice(), self.mute.is_deafened());
+        let status = (self.mute.is_mic_muted(), self.mute.is_deafened());
         Tile {
             name: self.nickname,
             index: 0,
@@ -430,6 +432,14 @@ impl<'a> CallView<'a> {
             hinted(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.locked_hint)
         } else if !self.has_microphone {
             media(Icon::MicOff, t.mic_missing, Kind::Muted).on_press(Message::OpenVoice).into()
+        } else if let Some(held) = self.mute.push_to_talk().filter(|_| !self.mute.is_mic_muted()) {
+            let k = &self.t.keys;
+            let (label, kind) =
+                if held { (k.talking, Kind::Selected) } else { (k.waiting, Kind::Media) };
+            let key = Shortcut::Talk.combo(self.shortcuts);
+            let hint =
+                key.map_or_else(|| k.missing.to_owned(), |key| (k.hold)(&name(&key, self.t)));
+            hinted(media(Icon::Mic, label, kind).on_press(Message::ToggleMic), hint)
         } else if self.mute.sends_voice() {
             media(Icon::Mic, t.mic, Kind::Media).on_press(Message::ToggleMic).into()
         } else {
@@ -661,7 +671,10 @@ fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
 }
 
 /// Botão com explicação ao passar o mouse.
-pub fn hinted<'a>(button: Button<'a, Message>, why: &'a str) -> Element<'a, Message> {
+pub fn hinted<'a>(
+    button: Button<'a, Message>,
+    why: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
     let hint = container(text(why).size(12)).padding(8).max_width(260).style(theme::panel);
     tooltip(button, hint, tooltip::Position::Top).gap(8).into()
 }
