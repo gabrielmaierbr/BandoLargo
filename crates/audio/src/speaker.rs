@@ -1,4 +1,4 @@
-//! Voz de uma pessoa, da rede até a fila de reprodução.
+//! Voz de uma pessoa, ou som da tela dela, da rede até a fila de reprodução.
 
 use rtrb::Producer;
 
@@ -19,8 +19,9 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    pub(crate) fn new(ready: Producer<Block>, level: Level) -> Result<Self> {
-        Ok(Self { decoder: VoiceDecoder::new()?, ready, next: None, level })
+    /// `channels` é 1 para voz e 2 para o som da tela.
+    pub(crate) fn new(ready: Producer<Block>, level: Level, channels: usize) -> Result<Self> {
+        Ok(Self { decoder: VoiceDecoder::new(channels)?, ready, next: None, level })
     }
 
     /// Toca um pacote e disfarça os que faltaram antes dele. Devolve quantos faltaram.
@@ -64,7 +65,7 @@ mod tests {
     #[test]
     fn fills_small_gaps_only() {
         let (ready, mut played) = RingBuffer::new(64);
-        let mut speaker = Speaker::new(ready, Level::default()).unwrap();
+        let mut speaker = Speaker::new(ready, Level::default(), 1).unwrap();
         let mut encoder = VoiceEncoder::new(64_000).unwrap();
         let packet = encoder.encode(&Block { len: FRAME, ..Block::empty() }).unwrap().to_vec();
         let step = samples_to_nanos(FRAME);

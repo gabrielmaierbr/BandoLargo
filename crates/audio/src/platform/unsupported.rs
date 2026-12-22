@@ -1,6 +1,6 @@
 //! Sistemas ainda sem som. O Linux chega na etapa 6.
 
-use super::{Device, Flow, OnInput, OnOutput};
+use super::{Device, Flow, Heard, OnInput, OnOutput};
 use crate::Result;
 
 pub struct Stream;
@@ -20,6 +20,10 @@ pub fn record(_: Option<&str>, _: OnInput) -> Result<Stream> {
 }
 
 pub fn play(_: Option<&str>, _: u32, _: OnOutput) -> Result<Stream> {
+    Err("som ainda não disponível neste sistema".into())
+}
+
+pub fn listen(_: Heard, _: OnInput) -> Result<Stream> {
     Err("som ainda não disponível neste sistema".into())
 }
 

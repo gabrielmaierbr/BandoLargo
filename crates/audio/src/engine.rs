@@ -13,7 +13,7 @@ use crate::codec::VoiceEncoder;
 use crate::keeper::Keeper;
 use crate::level::Level;
 use crate::platform::{self, Flow};
-use crate::player::{Counters, Mixer, Player};
+use crate::player::{Counters, Mixer, Player, Volume};
 use crate::speaker::Speaker;
 
 const BITRATE: i32 = 64_000;
@@ -21,6 +21,8 @@ const BITRATE: i32 = 64_000;
 pub(crate) const FRAME: usize = 480;
 /// Folga contra a variação da rede, em quadros de 10 ms.
 const MARGIN: usize = 2;
+/// O som da tela acompanha o vídeo, que chega um pouco depois da voz.
+const SCREEN_MARGIN: usize = 3;
 
 /// Recebe a voz codificada e quando ela foi captada.
 type Send = Box<dyn Fn(u64, &[u8]) + std::marker::Send>;
@@ -161,8 +163,21 @@ impl Speakers {
     /// Quando o decodificador de voz não abre.
     pub fn add(&self, level: Level) -> Result<Speaker> {
         let (ready, to_play) = RingBuffer::new(64);
-        let speaker = Speaker::new(ready, level)?;
+        let speaker = Speaker::new(ready, level, 1)?;
         lock(&self.0.mixer).add(Player::new(to_play, self.0.counters.clone(), MARGIN));
+        Ok(speaker)
+    }
+
+    /// Som da tela de uma pessoa, com volume próprio.
+    ///
+    /// # Errors
+    /// Quando o decodificador não abre.
+    pub fn add_screen(&self, volume: Volume) -> Result<Speaker> {
+        let (ready, to_play) = RingBuffer::new(64);
+        let speaker = Speaker::new(ready, Level::default(), 2)?;
+        // As medidas do atraso são só da voz.
+        let player = Player::new(to_play, Arc::default(), SCREEN_MARGIN);
+        lock(&self.0.mixer).add(player.stereo(volume));
         Ok(speaker)
     }
 }

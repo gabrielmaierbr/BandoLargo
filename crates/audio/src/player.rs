@@ -19,7 +19,27 @@ pub(crate) struct Counters {
     pub dropped: AtomicU32,
 }
 
-/// Voz de uma pessoa.
+/// Volume de 0 a 1, ou mais para reforçar. Clonar compartilha o mesmo valor.
+#[derive(Debug, Clone)]
+pub struct Volume(Arc<AtomicU32>);
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU32::new(1.0_f32.to_bits())))
+    }
+}
+
+impl Volume {
+    pub fn set(&self, volume: f32) {
+        self.0.store(volume.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
+/// Voz de uma pessoa, ou o som da tela dela.
 pub(crate) struct Player {
     blocks: Consumer<Block>,
     counters: Arc<Counters>,
@@ -28,11 +48,28 @@ pub(crate) struct Player {
     /// Quadros esperados antes de começar ou recomeçar.
     margin: usize,
     playing: bool,
+    /// Amostras seguidas do mesmo instante, uma por lado.
+    channels: usize,
+    volume: Volume,
 }
 
 impl Player {
     pub fn new(blocks: Consumer<Block>, counters: Arc<Counters>, margin: usize) -> Self {
-        Self { blocks, counters, current: Block::empty(), position: 0, margin, playing: false }
+        Self {
+            blocks,
+            counters,
+            current: Block::empty(),
+            position: 0,
+            margin,
+            playing: false,
+            channels: 1,
+            volume: Volume::default(),
+        }
+    }
+
+    /// Som da tela, com os dois lados e volume próprio.
+    pub fn stereo(self, volume: Volume) -> Self {
+        Self { channels: 2, volume, ..self }
     }
 
     /// A pessoa saiu e tudo que ela disse já tocou.
@@ -46,25 +83,32 @@ impl Player {
             let _ = self.blocks.pop();
             self.counters.dropped.fetch_add(1, Ordering::Relaxed);
         }
+        let volume = self.volume.get();
         for (index, frame) in output.chunks_exact_mut(channels).enumerate() {
-            let sample = self.next(plays_at + samples_to_nanos(index));
-            if audible {
-                for slot in frame {
-                    *slot += sample;
-                }
+            let [left, right] = self.next(plays_at + samples_to_nanos(index));
+            if !audible {
+                continue;
+            }
+            if let [only] = frame {
+                *only += (left + right) / 2.0 * volume;
+                continue;
+            }
+            // Em aparelhos com mais caixas, o par da frente se repete nas outras.
+            for (side, slot) in frame.iter_mut().enumerate() {
+                *slot += if side % 2 == 0 { left } else { right } * volume;
             }
         }
     }
 
-    fn next(&mut self, plays_at: u64) -> f32 {
+    fn next(&mut self, plays_at: u64) -> [f32; 2] {
         if self.position == self.current.len {
             if !self.playing && self.blocks.slots() <= self.margin {
-                return 0.0;
+                return [0.0; 2];
             }
             let Ok(block) = self.blocks.pop() else {
                 self.playing = false;
                 self.counters.underruns.fetch_add(1, Ordering::Relaxed);
-                return 0.0;
+                return [0.0; 2];
             };
             self.playing = true;
             let latency = plays_at.saturating_sub(block.captured_at);
@@ -72,9 +116,10 @@ impl Player {
             self.current = block;
             self.position = 0;
         }
-        let sample = self.current.samples[self.position];
-        self.position += 1;
-        sample
+        let left = self.current.samples[self.position];
+        let right = self.current.samples[self.position + self.channels - 1];
+        self.position += self.channels;
+        [left, right]
     }
 }
 
@@ -134,6 +179,27 @@ mod tests {
         mixer.fill(&mut output, 2, 50_000_000, true);
         assert_eq!(output, [0.0; 960]);
         assert_eq!(counters.underruns.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn screen_sound_keeps_sides_and_volume() {
+        let (mut blocks, _, player) = voice(0);
+        let volume = Volume::default();
+        volume.set(0.5);
+        let mut stereo = Block { len: 960, ..block(0) };
+        for pair in stereo.samples.chunks_mut(2) {
+            pair.copy_from_slice(&[0.8, 0.2]);
+        }
+        blocks.push(stereo).unwrap();
+        blocks.push(stereo).unwrap();
+        let mut mixer = Mixer(vec![player.stereo(volume)]);
+        let mut output = [0.0; 960];
+        mixer.fill(&mut output, 2, 0, true);
+        assert_eq!(output[..2], [0.4, 0.1]);
+        assert_eq!(output[958..], [0.4, 0.1]);
+        let mut mono = [0.0; 4];
+        mixer.fill(&mut mono, 1, 0, true);
+        assert_eq!(mono, [0.25; 4]);
     }
 
     #[test]

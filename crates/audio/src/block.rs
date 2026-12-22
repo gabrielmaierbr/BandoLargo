@@ -1,10 +1,11 @@
 //! Pedaços de áudio de duração fixa, com o instante em que foram captados.
 
 pub const SAMPLE_RATE: u32 = 48_000;
-/// 20 ms em 48 kHz, o maior quadro usado aqui.
+/// Um canal com 20 ms em 48 kHz, ou dois com 10 ms.
 pub const MAX_SAMPLES: usize = 960;
 
-/// Quadro mono. Tamanho fixo, para trafegar entre threads sem alocar.
+/// Quadro de voz, em mono, ou do som da tela, com os dois lados intercalados. Tamanho fixo,
+/// para trafegar entre threads sem alocar.
 #[derive(Debug, Clone, Copy)]
 pub struct Block {
     /// Instante da primeira amostra, em nanossegundos do relógio de áudio.

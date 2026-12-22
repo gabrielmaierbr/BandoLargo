@@ -150,13 +150,21 @@ fn spawn(
     device: Option<&str>,
     run: impl FnOnce(&Open, &AtomicBool) -> Result<()> + Send + 'static,
 ) -> Result<Stream> {
+    let wanted = device.map(HSTRING::from);
+    launch(move || Open::new(flow, wanted.as_ref()), run)
+}
+
+/// Abre e usa o som em uma thread própria, com prioridade de áudio.
+pub(super) fn launch(
+    open: impl FnOnce() -> Result<Open> + Send + 'static,
+    run: impl FnOnce(&Open, &AtomicBool) -> Result<()> + Send + 'static,
+) -> Result<Stream> {
     let (opened_tx, opened) = mpsc::channel();
     let running = Arc::new(AtomicBool::new(true));
     let failed = Arc::new(AtomicBool::new(false));
     let (active, failure) = (running.clone(), failed.clone());
-    let wanted = device.map(HSTRING::from);
     let thread = thread::spawn(move || {
-        let opened = Com::new().and_then(|com| Open::new(flow, wanted.as_ref()).map(|d| (com, d)));
+        let opened = Com::new().and_then(|com| open().map(|device| (com, device)));
         match opened {
             Ok((_com, device)) => {
                 let _ = opened_tx.send(Ok(device.id.clone()));
@@ -250,12 +258,18 @@ impl Drop for MixFormat {
 }
 
 /// Aparelho pronto para começar.
-struct Open {
-    id: String,
-    client: IAudioClient,
-    channels: usize,
-    period: u32,
-    event: OwnedHandle,
+pub(super) struct Open {
+    pub id: String,
+    pub client: IAudioClient,
+    pub channels: usize,
+    pub period: u32,
+    pub event: OwnedHandle,
+}
+
+/// Toma posse de um identificador recém-criado.
+pub(super) unsafe fn owned(handle: HANDLE) -> OwnedHandle {
+    // SAFETY: quem chama garante que é o único dono.
+    unsafe { OwnedHandle::from_raw_handle(handle.0) }
 }
 
 impl Open {
@@ -274,8 +288,7 @@ impl Open {
             } else {
                 (CONVERTED_CHANNELS, converted(&client)?)
             };
-            let event = CreateEventW(None, false, false, PCWSTR::null())?;
-            let event = OwnedHandle::from_raw_handle(event.0);
+            let event = owned(CreateEventW(None, false, false, PCWSTR::null())?);
             client.SetEventHandle(HANDLE(event.as_raw_handle()))?;
             Ok(Self { id: id(&device)?, client: client.cast()?, channels, period, event })
         }
@@ -316,20 +329,25 @@ unsafe fn short_period(client: &IAudioClient3, format: &MixFormat) -> Result<u32
     Ok(periods.min)
 }
 
-const CONVERTED_CHANNELS: usize = 2;
+pub(super) const CONVERTED_CHANNELS: usize = 2;
 
-/// Aparelho em outra frequência, como 44,1 kHz: o Windows converte, com um pouco mais de atraso.
-unsafe fn converted(client: &IAudioClient) -> Result<u32> {
+/// Dois canais em 48 kHz, para o que o Windows converte por nós.
+pub(super) const fn common_format() -> WAVEFORMATEX {
     let channels = CONVERTED_CHANNELS as u16;
-    let format = WAVEFORMATEX {
+    WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
         nChannels: channels,
         nSamplesPerSec: SAMPLE_RATE,
-        nAvgBytesPerSec: SAMPLE_RATE * u32::from(channels) * 4,
+        nAvgBytesPerSec: SAMPLE_RATE * channels as u32 * 4,
         nBlockAlign: channels * 4,
         wBitsPerSample: 32,
         cbSize: 0,
-    };
+    }
+}
+
+/// Aparelho em outra frequência, como 44,1 kHz: o Windows converte, com um pouco mais de atraso.
+unsafe fn converted(client: &IAudioClient) -> Result<u32> {
+    let format = common_format();
     let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
         | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
         | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
@@ -436,7 +454,7 @@ fn samples_to_nanos_u64(samples: u64) -> u64 {
     ticks_to_nanos(samples, u64::from(SAMPLE_RATE))
 }
 
-fn capture(device: &Open, mut on_input: OnInput, running: &AtomicBool) -> Result<()> {
+pub(super) fn capture(device: &Open, mut on_input: OnInput, running: &AtomicBool) -> Result<()> {
     // SAFETY: serviços pedidos ao cliente já inicializado e com o evento definido.
     let capture = unsafe {
         let capture: IAudioCaptureClient = device.client.GetService()?;

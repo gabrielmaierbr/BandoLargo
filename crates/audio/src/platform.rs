@@ -1,14 +1,18 @@
 //! Aparelhos de som do sistema.
 
 #[cfg(windows)]
+mod loopback;
+#[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use loopback::listen;
 #[cfg(windows)]
 pub use windows::{Stream, default_device, devices, exists, play, record};
 
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(not(windows))]
-pub use unsupported::{Stream, default_device, devices, exists, play, record};
+pub use unsupported::{Stream, default_device, devices, exists, listen, play, record};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
@@ -22,6 +26,13 @@ pub enum Flow {
 pub struct Device {
     pub id: String,
     pub name: String,
+}
+
+/// Que programas ouvir, com os processos que eles abriram.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    Only(u32),
+    AllBut(u32),
 }
 
 /// Recebe amostras intercaladas, a quantidade de canais e quando a primeira foi captada.

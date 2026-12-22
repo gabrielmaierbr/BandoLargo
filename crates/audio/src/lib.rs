@@ -11,12 +11,15 @@ mod keeper;
 mod level;
 mod platform;
 mod player;
+mod sound;
 mod speaker;
 
 pub use cues::{Cue, Cues};
 pub use engine::{Engine, Speakers, Stats};
 pub use level::Level;
-pub use platform::{Device, Flow, devices};
+pub use platform::{Device, Flow, Heard, devices};
+pub use player::Volume;
+pub use sound::ScreenSound;
 pub use speaker::Speaker;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
