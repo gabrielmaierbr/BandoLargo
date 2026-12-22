@@ -144,3 +144,10 @@ fn voice_goes_through_the_relay_when_nothing_else_works() {
     host.close();
     running.store(false, Ordering::Relaxed);
 }
+
+#[test]
+#[ignore = "pergunta a um servidor público da internet"]
+fn public_stun_answers() {
+    assert!(matches!(check_stun("stun.cloudflare.com:3478"), Outcome::Answered(_)));
+    assert_eq!(check_stun("nao.existe.invalid:3478"), Outcome::Silent);
+}

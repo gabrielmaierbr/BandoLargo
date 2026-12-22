@@ -308,3 +308,18 @@ fn host_reviews_removes_and_hands_over() {
     thread::sleep(Duration::from_millis(300));
     host.meets(1);
 }
+
+#[test]
+fn what_happens_while_entering_is_not_lost() {
+    let host = Friend::host();
+    let guest = Friend::join("Bia", &host.invite());
+    guest.room.set_muted(true, true);
+    until("mudo", || {
+        host.room.snapshot().people.first().is_some_and(|p| p.mic_muted && p.deafened).then_some(())
+    });
+    // Desistir antes de entrar não deixa ninguém na sala.
+    let quitter = Friend::join("Leo", &host.invite());
+    quitter.room.leave();
+    thread::sleep(Duration::from_secs(1));
+    host.meets(1);
+}

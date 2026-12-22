@@ -2,6 +2,8 @@
 //!
 //! Não guarda convites, mensagens nem nada das chamadas.
 
+mod secret;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -53,11 +55,40 @@ impl Default for Sounds {
     }
 }
 
+/// Servidor público que só conta qual é o nosso endereço. Trocável em Preferências.
+const DEFAULT_STUN: &str = "stun.cloudflare.com:3478";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Network {
+    /// Permissão para abrir uma porta no roteador ao criar salas.
+    pub internet: bool,
+    /// Vazio não usa nenhum.
+    pub stun: String,
+    pub turn_server: String,
+    pub turn_user: String,
+    /// Em memória é a senha. No arquivo, o texto cifrado.
+    pub turn_password: String,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self {
+            internet: false,
+            stun: DEFAULT_STUN.to_owned(),
+            turn_server: String::new(),
+            turn_user: String::new(),
+            turn_password: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub interface: Interface,
     pub audio: Audio,
     pub sounds: Sounds,
+    pub network: Network,
 }
 
 /// Arquivo com a versão na frente.
@@ -91,7 +122,10 @@ impl Store {
             interface: self.read("interface"),
             audio: self.read("audio"),
             sounds: self.read("sons"),
+            network: self.read("network"),
         };
+        let password = &mut settings.network.turn_password;
+        *password = secret::unprotect(password);
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
     }
@@ -100,7 +134,16 @@ impl Store {
         fs::create_dir_all(&self.0)?;
         self.write("interface", &settings.interface)?;
         self.write("audio", &settings.audio)?;
-        self.write("sons", &settings.sounds)
+        self.write("sons", &settings.sounds)?;
+        // Cada cifra sai diferente. Regravar só quando a senha mudou evita escrever à toa.
+        let saved: Network = self.read("network");
+        let password = &settings.network.turn_password;
+        let turn_password = if secret::unprotect(&saved.turn_password) == *password {
+            saved.turn_password
+        } else {
+            secret::protect(password)
+        };
+        self.write("network", &Network { turn_password, ..settings.network.clone() })
     }
 
     fn path(&self, name: &str, extension: &str) -> PathBuf {
@@ -156,8 +199,17 @@ mod tests {
             },
             audio: Audio { input: Some("{0.0.1}".into()), output: None, join_muted: true },
             sounds: Sounds { enabled: false, volume: 30 },
+            network: Network {
+                internet: true,
+                stun: String::new(),
+                turn_server: "casa.exemplo:3478".into(),
+                turn_user: "gato".into(),
+                turn_password: if cfg!(windows) { "ninja".into() } else { String::new() },
+            },
         };
         store.save(&settings).unwrap();
+        let file = fs::read_to_string(store.path("network", "toml")).unwrap();
+        assert!(!file.contains("ninja"), "{file}");
         assert_eq!(store.load(), settings);
         fs::remove_dir_all(data).unwrap();
     }

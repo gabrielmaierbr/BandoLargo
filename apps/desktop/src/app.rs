@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_i18n::{Language, Texts};
-use bandolargo_network::{End, Event, Invite, PeerId, Refusal, clean_name};
+use bandolargo_network::{
+    End, Event, Invite, Network, Outcome, PeerId, Refusal, Turn, check_stun, clean_name,
+};
 use bandolargo_session::Change;
 use bandolargo_storage::{Settings, Store, ThemeChoice};
 use iced::keyboard::{self, Key, key};
@@ -22,6 +24,8 @@ use crate::ui::theme;
 const TICK: Duration = Duration::from_millis(50);
 /// Quanto tempo o botão mostra “Copiado”.
 const COPIED: Duration = Duration::from_secs(2);
+/// Quanto tempo uma novidade da chamada fica à vista.
+const NEWS: Duration = Duration::from_secs(8);
 
 /// Aparelho no seletor. Sem `id` é o padrão do sistema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,10 +58,27 @@ pub enum Message {
     ToggleDeafen,
     CopyInvite,
     RenewInvite,
-    /// Sai, ou pergunta antes quando isso fecha a sala dos outros.
+    /// Sai. A sala fica com os outros.
     Leave,
-    KeepRoom,
-    EndRoom,
+    /// Abre ou fecha o menu ao lado de Sair.
+    LeaveMenu,
+    /// Pergunta antes de algo sem volta.
+    Ask(Question),
+    /// Desiste da pergunta.
+    Never,
+    /// Confirma a pergunta.
+    Confirm,
+    TogglePeople,
+    Approval(bool),
+    Decide(PeerId, bool),
+    MakeHost(PeerId),
+    Internet(bool),
+    Stun(String),
+    TurnServer(String),
+    TurnUser(String),
+    TurnPassword(String),
+    TestStun,
+    Tested(Outcome),
     OpenSettings,
     OpenVoice,
     CloseSettings,
@@ -72,6 +93,13 @@ pub enum Message {
     Escape,
     Tick,
     CloseWindow(window::Id),
+}
+
+/// O que precisa de confirmação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Question {
+    EndRoom,
+    Remove(PeerId),
 }
 
 enum Stage {
@@ -96,7 +124,14 @@ pub struct App {
     inputs: Vec<DeviceChoice>,
     outputs: Vec<DeviceChoice>,
     copied: Option<Instant>,
-    asking_to_end: bool,
+    question: Option<Question>,
+    leave_menu: bool,
+    /// Painel de pessoas à vista.
+    people_open: bool,
+    /// Novidade da chamada, como a troca de anfitrião.
+    news: Option<(String, Instant)>,
+    /// Resultado do teste de conexão.
+    test: Option<String>,
     speaking: Vec<PeerId>,
     cues: Option<Cues>,
     /// Ainda sem apelido gravado.
@@ -128,7 +163,11 @@ impl App {
             inputs: Vec::new(),
             outputs: Vec::new(),
             copied: None,
-            asking_to_end: false,
+            question: None,
+            leave_menu: false,
+            people_open: false,
+            news: None,
+            test: None,
             speaking: Vec::new(),
             cues,
         }
@@ -175,7 +214,7 @@ impl App {
                 Ok(invite) => self.prepare(Some(invite)),
                 Err(()) => self.bad_invite = true,
             },
-            Message::DismissNotice => self.notice = None,
+            Message::DismissNotice => (self.notice, self.news) = (None, None),
             Message::Back => self.stage = Stage::Home,
             Message::JoinMuted(muted) => {
                 self.settings.audio.join_muted = muted;
@@ -222,24 +261,60 @@ impl App {
             }
             Message::RenewInvite => {
                 if let Stage::Call(call) = &self.stage {
-                    call.renew_invite();
+                    call.room().renew_invite();
                     self.copied = None;
                 }
             }
             Message::Leave => {
-                if let Stage::Call(call) = &self.stage {
-                    if call.snapshot.is_host && !call.snapshot.people.is_empty() {
-                        self.asking_to_end = true;
-                    } else {
-                        self.leave(Cue::CallLeaveSelf);
-                    }
-                }
+                self.play(Cue::CallLeaveSelf);
+                self.close_call(false);
             }
-            Message::KeepRoom => self.asking_to_end = false,
-            Message::EndRoom => self.leave(Cue::CallEnded),
+            Message::LeaveMenu => self.leave_menu = !self.leave_menu,
+            Message::Ask(question) => {
+                self.leave_menu = false;
+                self.question = Some(question);
+            }
+            Message::Never => self.question = None,
+            Message::Confirm => match self.question.take() {
+                Some(Question::EndRoom) => {
+                    self.play(Cue::CallEnded);
+                    self.close_call(true);
+                }
+                Some(Question::Remove(id)) => self.with_room(|room| room.remove(id)),
+                None => {}
+            },
+            Message::TogglePeople => self.people_open = !self.people_open,
+            Message::Approval(on) => self.with_room(|room| room.set_approval(on)),
+            Message::Decide(id, yes) => self.with_room(|room| room.decide(id, yes)),
+            Message::MakeHost(id) => self.with_room(|room| room.make_host(id)),
+            Message::Internet(on) => {
+                self.settings.network.internet = on;
+                self.persist();
+            }
+            Message::Stun(server) => (self.settings.network.stun, self.test) = (server, None),
+            Message::TurnServer(server) => self.settings.network.turn_server = server,
+            Message::TurnUser(user) => self.settings.network.turn_user = user,
+            Message::TurnPassword(password) => self.settings.network.turn_password = password,
+            Message::TestStun => {
+                self.test = Some(self.t().settings.testing.to_owned());
+                let server = self.settings.network.stun.trim().to_owned();
+                // Pode levar alguns segundos: roda fora da tela.
+                return Task::future(async move {
+                    let (sender, answer) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || sender.send(check_stun(&server)));
+                    Message::Tested(answer.await.unwrap_or(Outcome::Silent))
+                });
+            }
+            Message::Tested(outcome) => {
+                let t = &self.t().settings;
+                self.test = Some(match outcome {
+                    Outcome::Answered(address) => (t.test_ok)(&address.ip().to_string()),
+                    Outcome::Silent => t.test_silent.to_owned(),
+                });
+            }
             Message::OpenSettings => self.open_settings(Tab::Look),
             Message::OpenVoice => self.open_settings(Tab::Voice),
-            Message::CloseSettings => self.tab = None,
+            Message::CloseSettings => self.close_settings(),
             Message::Tab(tab) => self.tab = Some(tab),
             Message::Language(language) => {
                 self.language = language;
@@ -282,12 +357,41 @@ impl App {
     }
 
     fn escape(&mut self) {
-        if self.asking_to_end {
-            self.asking_to_end = false;
-        } else if self.tab.is_some() {
-            self.tab = None;
+        if self.question.take().is_some() || std::mem::take(&mut self.leave_menu) {
+            return;
+        }
+        if self.tab.is_some() {
+            self.close_settings();
         } else if matches!(self.stage, Stage::Lobby(..)) {
             self.stage = Stage::Home;
+        }
+    }
+
+    /// Os campos de texto só são gravados aqui.
+    fn close_settings(&mut self) {
+        self.tab = None;
+        self.test = None;
+        self.persist();
+    }
+
+    fn with_room(&self, run: impl FnOnce(&bandolargo_network::Room)) {
+        if let Stage::Call(call) = &self.stage {
+            run(call.room());
+        }
+    }
+
+    fn network(&self) -> Network {
+        let net = &self.settings.network;
+        let filled = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+        Network {
+            internet: net.internet,
+            stun: filled(&net.stun),
+            turn: filled(&net.turn_server).map(|server| Turn {
+                server,
+                user: net.turn_user.trim().to_owned(),
+                password: net.turn_password.clone(),
+            }),
+            only_turn: false,
         }
     }
 
@@ -361,8 +465,11 @@ impl App {
         };
         let muted = self.settings.audio.join_muted;
         let call = match invite {
-            Some(invite) => Ok(Call::join(engine, invite, &name, muted)),
-            None => Call::host(engine, &name, &(self.t().room.name)(&name), muted),
+            Some(invite) => Ok(Call::join(engine, invite, &name, muted, self.network())),
+            None => {
+                let room = (self.t().room.name)(&name);
+                Call::host(engine, &name, &room, muted, self.network())
+            }
         };
         match call {
             Ok(call) => self.stage = Stage::Call(Box::new(call)),
@@ -370,25 +477,26 @@ impl App {
         }
     }
 
-    fn leave(&mut self, cue: Cue) {
-        self.asking_to_end = false;
-        self.play(cue);
-        self.close_call();
-    }
-
-    fn close_call(&mut self) {
+    /// Volta ao início. `for_all` encerra a sala dos outros também.
+    fn close_call(&mut self, for_all: bool) {
         self.copied = None;
-        self.asking_to_end = false;
+        self.question = None;
+        self.leave_menu = false;
+        self.people_open = false;
+        self.news = None;
         self.speaking.clear();
         if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
             // A despedida leva um instante. A tela não espera.
-            std::thread::spawn(move || call.leave());
+            std::thread::spawn(move || if for_all { call.close() } else { call.leave() });
         }
     }
 
     fn tick(&mut self) {
         if self.copied.is_some_and(|at| at.elapsed() > COPIED) {
             self.copied = None;
+        }
+        if self.news.as_ref().is_some_and(|(_, at)| at.elapsed() > NEWS) {
+            self.news = None;
         }
         let Stage::Call(call) = &mut self.stage else { return };
         let events = call.refresh();
@@ -403,10 +511,24 @@ impl App {
                 Event::Over(end) => {
                     self.play(Cue::CallEnded);
                     self.notice = self.explain(&end);
-                    self.close_call();
+                    self.close_call(false);
                     return;
                 }
+                Event::Arrived => self.play(Cue::MessagePrivate),
+                Event::HostChanged(id) => {
+                    self.play(Cue::MessageGroup);
+                    self.news = self.new_host(id).map(|text| (text, Instant::now()));
+                }
             }
+        }
+    }
+
+    fn new_host(&self, id: PeerId) -> Option<String> {
+        let Stage::Call(call) = &self.stage else { return None };
+        let t = &self.t().room;
+        match call.snapshot.people.iter().find(|person| person.id == id) {
+            Some(person) => Some((t.new_host)(&person.name)),
+            None => Some(t.you_host.to_owned()),
         }
     }
 
@@ -418,6 +540,8 @@ impl App {
             End::Lost => t.lost.to_owned(),
             End::Refused(Refusal::WrongInvite) => t.wrong_invite.to_owned(),
             End::Refused(Refusal::Full) => t.full.to_owned(),
+            End::Refused(Refusal::Denied) => t.denied.to_owned(),
+            End::Removed => t.removed.to_owned(),
             End::Refused(Refusal::Version) => t.version.to_owned(),
             End::Unreachable => t.unreachable.to_owned(),
             End::NoDirectPath => t.no_path.to_owned(),
@@ -461,6 +585,7 @@ impl App {
             level: self.engine().map_or(0.0, |engine| engine.mic_level().fraction()),
             has_microphone: self.engine().is_none_or(Engine::has_microphone),
             muted: self.settings.audio.join_muted,
+            internet: self.settings.network.internet,
         }
     }
 
@@ -475,6 +600,8 @@ impl App {
                 sounds: &self.settings.sounds,
                 not_saved: self.not_saved,
                 devices: self.lobby(),
+                network: &self.settings.network,
+                test: self.test.as_deref(),
                 show_level: self.engine().is_some(),
             }
             .view();
@@ -502,7 +629,10 @@ impl App {
                 has_microphone: call.engine().has_microphone(),
                 has_output: call.engine().has_output(),
                 copied: self.copied.is_some(),
-                asking_to_end: self.asking_to_end,
+                question: self.question,
+                leave_menu: self.leave_menu,
+                people_open: self.people_open,
+                news: self.news.as_ref().map(|(text, _)| text.as_str()),
             }
             .view(),
         }
@@ -585,10 +715,10 @@ mod tests {
         assert!(stats.latency < Duration::from_millis(120), "{stats:?}");
         assert_eq!(call(&ana).snapshot.people[0].voice_received, 0, "mudo não pode enviar");
 
-        // O anfitrião confirma antes de fechar a sala com gente dentro.
-        let _ = ana.update(Message::Leave);
-        assert!(ana.asking_to_end);
-        let _ = ana.update(Message::EndRoom);
+        // Encerrar para todos pede confirmação.
+        let _ = ana.update(Message::Ask(Question::EndRoom));
+        assert!(matches!(ana.stage, Stage::Call(_)));
+        let _ = ana.update(Message::Confirm);
         until([&mut ana, &mut leo], "aviso", |_, leo| leo.notice.is_some());
         assert_eq!(leo.notice.as_deref(), Some(leo.t().end.closed));
         assert!(matches!(leo.stage, Stage::Home));

@@ -15,7 +15,7 @@ use crate::app::{DeviceChoice, Message};
 
 const TWO_COLUMNS: f32 = 700.0;
 /// Lado a lado, os dois cartões têm a mesma altura.
-const HEIGHT: f32 = 380.0;
+const HEIGHT: f32 = 400.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Lobby<'a> {
@@ -30,6 +30,8 @@ pub struct Lobby<'a> {
     pub level: f32,
     pub has_microphone: bool,
     pub muted: bool,
+    /// Permissão para receber gente de fora da rede.
+    pub internet: bool,
 }
 
 /// Voltar, sempre no topo à esquerda.
@@ -104,13 +106,20 @@ impl<'a> Lobby<'a> {
         .padding(16)
         .center_x(Fill)
         .style(theme::inset);
-        let muted = checkbox(self.muted)
-            .label(t.join_muted)
-            .on_toggle(Message::JoinMuted)
-            .style(theme::check)
-            .text_size(14)
-            .spacing(10)
-            .size(18);
+        let check = |label, on, message: fn(bool) -> Message| {
+            checkbox(on)
+                .label(label)
+                .on_toggle(message)
+                .style(theme::check)
+                .text_size(14)
+                .spacing(10)
+                .size(18)
+        };
+        let muted = check(t.join_muted, self.muted, Message::JoinMuted);
+        let internet = self.creating.then(|| {
+            column![check(t.internet, self.internet, Message::Internet), caption(t.internet_hint),]
+                .spacing(4)
+        });
         let nickname = input(self.t.home.nickname_hint, self.nickname, Message::Nickname)
             .on_submit_maybe(enter.clone());
         let buttons = footer(
@@ -121,7 +130,8 @@ impl<'a> Lobby<'a> {
             .push(with_face.then_some(face))
             .push(field(self.t.home.nickname, nickname))
             .push(muted)
-            .spacing(16);
+            .push(internet)
+            .spacing(12);
         let content = if side_by_side {
             content.push(space::vertical()).push(buttons)
         } else {

@@ -1,7 +1,7 @@
 //! Criar uma sala, entrar em uma e conversar com ela a partir da tela.
 
 use std::io::ErrorKind;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
 use bandolargo_protocol::{Invite, Member, PeerId, Refusal, Request, clean_name, random_secret};
@@ -70,6 +70,7 @@ impl Room {
         board.tell(Event::Entered);
         let sender = commands.clone();
         let thread = thread::spawn(move || {
+            node.publish();
             // Sala só da rede local não fala com ninguém de fora.
             if node.network.internet || node.network.turn.is_some() {
                 node.sockets.explore(&node.network);
@@ -96,8 +97,8 @@ impl Room {
         let (name, sender) = (clean_name(name), commands.clone());
         let thread = thread::spawn(move || {
             match enter(&invite, name, muted, network, sinks, &board, &sender) {
-                Ok(node) if !gave_up(&received) => node.run(&received),
-                Ok(_) => board.finish(End::Mine),
+                // O que a pessoa fez enquanto entrava está na fila, inclusive desistir.
+                Ok(node) => node.run(&received),
                 Err(end) => board.finish(end),
             }
         });
@@ -184,11 +185,6 @@ impl Drop for Room {
     fn drop(&mut self) {
         self.command(Command::Leave);
     }
-}
-
-/// A pessoa cancelou enquanto a entrada acontecia.
-fn gave_up(commands: &Receiver<Command>) -> bool {
-    commands.try_iter().any(|command| matches!(command, Command::Leave | Command::Close))
 }
 
 /// Apresenta o convite e prepara a conexão com o anfitrião.

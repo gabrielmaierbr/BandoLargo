@@ -2,15 +2,16 @@
 
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
-use bandolargo_storage::{Sounds, ThemeChoice};
-use iced::widget::{column, container, row, slider, space, text, toggler};
-use iced::{Center, Element, Fill};
+use bandolargo_storage::{Network, Sounds, ThemeChoice};
+use iced::widget::{column, container, row, slider, space, text};
+use iced::{Center, Element, Fill, FillPortion};
 
-use super::fonts;
 use super::icons::Icon;
 use super::lobby::{self, Lobby};
 use super::theme::{self, Kind};
-use super::widgets::{alert, caption, card, field, header, scroll, segmented, select, title};
+use super::widgets::{
+    action, alert, caption, card, field, header, input, option, scroll, segmented, select, title,
+};
 use crate::app::Message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum Tab {
     Voice,
     Sounds,
     Look,
+    Connection,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +31,9 @@ pub struct Preferences<'a> {
     pub sounds: &'a Sounds,
     pub not_saved: bool,
     pub devices: Lobby<'a>,
+    pub network: &'a Network,
+    /// Resultado do último teste.
+    pub test: Option<&'a str>,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
 }
@@ -43,6 +48,7 @@ impl<'a> Preferences<'a> {
             (Tab::Voice, Icon::Mic, t.voice),
             (Tab::Sounds, Icon::Sound, t.sounds),
             (Tab::Look, Icon::Gear, t.look),
+            (Tab::Connection, Icon::Pulse, t.connection),
         ];
         let tabs = tabs.into_iter().map(|(tab, icon, label)| {
             super::widgets::tab(icon, label, tab == self.tab).on_press(Message::Tab(tab)).into()
@@ -55,6 +61,7 @@ impl<'a> Preferences<'a> {
             Tab::Voice => self.voice(),
             Tab::Sounds => self.sounds(),
             Tab::Look => self.look(),
+            Tab::Connection => self.connection(),
         };
         let page = column![]
             .push(self.not_saved.then(|| alert(|c| c.warning, "", t.not_saved, None)))
@@ -71,19 +78,8 @@ impl<'a> Preferences<'a> {
 
     fn sounds(self) -> Element<'a, Message> {
         let t = &self.t.settings;
-        let switch = row![
-            column![
-                text(t.play_sounds).size(14).font(fonts::SEMIBOLD),
-                caption(t.play_sounds_hint)
-            ]
-            .spacing(2)
-            .width(Fill),
-            toggler(self.sounds.enabled)
-                .on_toggle(Message::SoundsEnabled)
-                .size(22)
-                .style(theme::switch),
-        ]
-        .align_y(Center);
+        let switch =
+            option(t.play_sounds, t.play_sounds_hint, self.sounds.enabled, Message::SoundsEnabled);
         let volume = column![
             row![
                 caption(t.volume),
@@ -115,6 +111,39 @@ impl<'a> Preferences<'a> {
         column![title(t.sounds), card(column![switch, volume].spacing(16)), column(cues).spacing(8)]
             .spacing(16)
             .into()
+    }
+
+    fn connection(self) -> Element<'a, Message> {
+        let t = &self.t.settings;
+        let net = self.network;
+        let internet = option(t.internet, t.internet_hint, net.internet, Message::Internet);
+        let stun = row![
+            input("stun.exemplo.org:3478", &net.stun, Message::Stun),
+            action(t.test, Kind::Secondary, theme::MEDIUM)
+                .on_press_maybe((!net.stun.trim().is_empty()).then_some(Message::TestStun)),
+        ]
+        .spacing(8);
+        let turn = row![
+            field(t.turn, input("turn.exemplo.org:3478", &net.turn_server, Message::TurnServer))
+                .width(FillPortion(2)),
+            field(t.turn_user, input("", &net.turn_user, Message::TurnUser)).width(Fill),
+            field(
+                t.turn_password,
+                input("", &net.turn_password, Message::TurnPassword).secure(true)
+            )
+            .width(Fill),
+        ]
+        .spacing(8);
+        column![
+            title(t.connection),
+            card(internet),
+            field(t.stun, stun)
+                .push(caption(t.stun_hint))
+                .push(self.test.map(|result| text(result).size(14))),
+            column![turn, caption(t.turn_hint)].spacing(6),
+        ]
+        .spacing(16)
+        .into()
     }
 
     fn look(self) -> Element<'a, Message> {

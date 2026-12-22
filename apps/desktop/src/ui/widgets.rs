@@ -118,6 +118,19 @@ where
         .into()
 }
 
+/// Liga e desliga, com a explicação embaixo do nome.
+pub fn option<'a, Message: 'a>(
+    label: &'a str,
+    hint: &'a str,
+    on: bool,
+    on_toggle: impl Fn(bool) -> Message + 'a,
+) -> Element<'a, Message> {
+    let words =
+        column![text(label).size(14).font(fonts::SEMIBOLD), caption(hint)].spacing(2).width(Fill);
+    let switch = iced::widget::toggler(on).on_toggle(on_toggle).size(22).style(theme::switch);
+    row![words, switch].spacing(12).align_y(Center).into()
+}
+
 /// Uma escolha entre poucas, todas à vista.
 pub fn segmented<'a, T: PartialEq + 'a, Message: Clone + 'a>(
     options: impl IntoIterator<Item = (T, &'a str)>,

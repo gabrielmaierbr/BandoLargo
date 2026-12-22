@@ -397,7 +397,7 @@ impl Node {
         }
     }
 
-    fn publish(&self) {
+    pub fn publish(&self) {
         let person = |member: &Member| {
             let peer = self.peers.iter().find(|peer| peer.member.id == member.id);
             Person {
@@ -441,14 +441,17 @@ impl Node {
 
     /// Avisa que saiu, espera o aviso chegar e desliga.
     fn say_goodbye(mut self, commands: &Receiver<Command>) {
-        // Fecha a porta de entrada e a do roteador.
-        self.hosting = None;
         self.broadcast(&Control::Bye);
         let until = Instant::now() + FAREWELL;
         while !self.peers.is_empty() && Instant::now() < until {
             let now = Instant::now();
             for peer in &mut self.peers {
-                peer.poll(&mut self.sockets, now, &mut Vec::new());
+                let mut said = Vec::new();
+                peer.poll(&mut self.sockets, now, &mut said);
+                // Desistiu antes de a conexão ficar pronta.
+                if said.iter().any(|notice| matches!(notice, Notice::Connected)) {
+                    peer.send(&Control::Bye);
+                }
             }
             if let Ok(command @ Command::Datagram { .. }) =
                 commands.recv_timeout(Duration::from_millis(10))
@@ -460,5 +463,7 @@ impl Node {
             peer.close(&mut self.sockets);
         }
         self.sockets.close();
+        // Por último, porque o roteador pode demorar a fechar a porta.
+        self.hosting = None;
     }
 }

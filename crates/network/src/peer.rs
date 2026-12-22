@@ -167,10 +167,14 @@ impl Peer {
                 Output::Transmit(packet) => {
                     sockets.send(packet.source, packet.destination, &packet.contents);
                 }
-                Output::Event(
-                    Event::Closed
-                    | Event::IceConnectionStateChange(IceConnectionState::Disconnected),
-                ) => {
+                Output::Event(Event::Closed) => {
+                    // A outra pessoa desligou de propósito, mesmo sem ter dado tchau.
+                    notices.push(Notice::Said(Control::Bye));
+                    return Err("conexão encerrada".into());
+                }
+                Output::Event(Event::IceConnectionStateChange(
+                    IceConnectionState::Disconnected,
+                )) => {
                     return Err("conexão encerrada".into());
                 }
                 Output::Event(event) => self.react(event, notices),

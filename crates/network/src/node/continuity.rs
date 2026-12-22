@@ -197,8 +197,10 @@ impl Node {
 
     /// Fecha a porta e esquece quem ainda estava entrando por ela.
     fn stop_hosting(&mut self) {
-        if self.hosting.take().is_some() {
+        if let Some(hosting) = self.hosting.take() {
             self.peers.retain(|peer| peer.connected);
+            // O roteador pode demorar a fechar a porta. A voz não espera por ele.
+            thread::spawn(move || drop(hosting));
         }
     }
 

@@ -1,7 +1,7 @@
-//! Chamada: quem está na sala, o convite e a barra de controles.
+//! Chamada: quem está na sala, o convite, os avisos e a barra de controles.
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::{PeerId, Person, Phase, Snapshot};
+use bandolargo_network::{Action, Arrival, Blocked, Path, PeerId, Person, Phase, Reach, Snapshot};
 use bandolargo_session::MuteState;
 use iced::widget::{
     column, container, mouse_area, opaque, responsive, row, space, stack, text, tooltip,
@@ -14,13 +14,17 @@ use super::widgets::{
     Button, action, alert, avatar, caption, card, footer, header, scroll, small, title, with_icon,
 };
 use super::{fonts, widgets};
-use crate::app::Message;
+use crate::app::{Message, Question};
 
 /// Abaixo desta largura os botões da barra estreitam, sem perder o texto.
 const NARROW: f32 = 960.0;
 const LOW: f32 = 560.0;
 const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
+/// Botão do menu ao lado de Sair.
+const CHEVRON: f32 = 36.0;
+/// Painel de pessoas.
+const PANEL: f32 = 300.0;
 
 #[derive(Clone, Copy)]
 pub struct CallView<'a> {
@@ -34,27 +38,46 @@ pub struct CallView<'a> {
     pub has_microphone: bool,
     pub has_output: bool,
     pub copied: bool,
-    pub asking_to_end: bool,
+    pub question: Option<Question>,
+    pub leave_menu: bool,
+    pub people_open: bool,
+    pub news: Option<&'a str>,
 }
 
 impl<'a> CallView<'a> {
     pub fn view(self) -> Element<'a, Message> {
-        if self.snapshot.phase == Phase::Entering {
+        if matches!(self.snapshot.phase, Phase::Entering | Phase::Waiting) {
             return self.entering();
         }
         let screen = responsive(move |size| {
             let stage: Element<'_, Message> =
                 if self.snapshot.people.is_empty() { self.empty(size) } else { self.people() };
-            column![self.top(), self.notices(), container(stage).height(Fill), self.dock(size)]
-                .into()
+            let middle = container(stage).height(Fill);
+            // Sem espaço ao lado, o painel passa por cima do palco.
+            let middle: Element<'_, Message> = match (self.people_open, size.width < NARROW) {
+                (false, _) => middle.into(),
+                (true, false) => row![middle, self.panel()].height(Fill).into(),
+                (true, true) => {
+                    stack![middle, container(opaque(self.panel())).align_right(Fill)].into()
+                }
+            };
+            let page = column![self.top(), self.notices(), middle, self.dock(size)];
+            if self.leave_menu { stack![page, self.menu(size)].into() } else { page.into() }
         });
-        if self.asking_to_end { stack![screen, self.confirm()].into() } else { screen.into() }
+        match self.question {
+            Some(question) => stack![screen, self.confirm(question)].into(),
+            None => screen.into(),
+        }
     }
 
     fn entering(self) -> Element<'a, Message> {
         let wait = column![
             icons::symbol(self.dark, 72.0),
-            title(self.t.room.entering),
+            title(if self.snapshot.phase == Phase::Waiting {
+                self.t.room.waiting
+            } else {
+                self.t.room.entering
+            }),
             action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(Message::Leave),
         ]
         .spacing(16)
@@ -74,10 +97,19 @@ impl<'a> CallView<'a> {
             Kind::Secondary,
             (theme::SMALL, theme::CONTROL_SMALL),
         );
+        let kind = if self.people_open { Kind::Selected } else { Kind::Secondary };
+        let people = with_icon(
+            Icon::People,
+            t.people_button,
+            (12.0, 6.0),
+            kind,
+            (theme::SMALL, theme::CONTROL_SMALL),
+        );
         let bar = row![
             icons::symbol(self.dark, 32.0),
             column![text(&self.snapshot.room).size(14).font(fonts::BOLD), caption(status)],
             space::horizontal(),
+            people.on_press(Message::TogglePeople),
             copy.on_press(Message::CopyInvite),
         ]
         .spacing(10)
@@ -90,19 +122,56 @@ impl<'a> CallView<'a> {
         let other = || {
             Some(small(t.choose_other, Kind::Secondary, theme::MEDIUM).on_press(Message::OpenVoice))
         };
-        let mut notices = column![].spacing(8);
+        let mut notices: Vec<Element<'_, Message>> = Vec::new();
+        if self.snapshot.phase == Phase::Reconnecting {
+            notices.push(alert(|c| c.warning, t.reconnecting_title, t.reconnecting_text, None));
+        }
         if !self.has_microphone {
-            notices = notices.push(alert(|c| c.danger, t.missing_title, t.missing_text, other()));
+            notices.push(alert(|c| c.danger, t.missing_title, t.missing_text, other()));
         }
         if !self.has_output {
-            notices = notices.push(alert(|c| c.danger, t.silent_title, t.silent_text, other()));
+            notices.push(alert(|c| c.danger, t.silent_title, t.silent_text, other()));
         }
-        let padding = if self.has_microphone && self.has_output {
-            Padding::ZERO
-        } else {
-            Padding::from([8, 16])
+        if let Some(news) = self.news {
+            let ok = small(self.t.actions.dismiss, Kind::Secondary, theme::SMALL);
+            notices.push(alert(|c| c.info, "", news, Some(ok.on_press(Message::DismissNotice))));
+        }
+        // Um pedido por vez, para os avisos não tomarem o palco.
+        if let Some(arrival) = self.snapshot.arrivals.first() {
+            notices.push(self.arrival(arrival));
+        }
+        let padding = if notices.is_empty() { Padding::ZERO } else { Padding::from([8, 16]) };
+        container(column(notices).spacing(8)).padding(padding).into()
+    }
+
+    fn arrival(self, arrival: &'a Arrival) -> Element<'a, Message> {
+        let t = &self.t.room;
+        let answer = |label, kind, yes| {
+            small(label, kind, theme::SMALL).on_press(Message::Decide(arrival.id, yes))
         };
-        container(notices).padding(padding).into()
+        let words = text((t.wants_in)(&arrival.name)).size(14).font(fonts::BOLD).width(Fill);
+        let content = row![
+            icons::icon(Icon::Enter, 18.0, |c| c.info),
+            words,
+            answer(t.refuse, Kind::Secondary, false),
+            answer(t.accept, Kind::Primary, true),
+        ]
+        .spacing(8)
+        .align_y(Center);
+        container(content).padding([8, 14]).width(Fill).style(theme::alert(|c| c.info)).into()
+    }
+
+    /// Até onde o convite alcança.
+    fn reach(self) -> (&'a str, Pick) {
+        let t = &self.t.room;
+        match self.snapshot.reach {
+            Reach::LocalOnly => (t.local_only, |c| c.secondary),
+            Reach::Checking => (t.reach_checking, |c| c.secondary),
+            Reach::Open(_) => (t.reach_open, |c| c.success),
+            Reach::Blocked(Blocked::NoRouter) => (t.reach_no_router, |c| c.warning),
+            Reach::Blocked(Blocked::Refused) => (t.reach_refused, |c| c.warning),
+            Reach::Blocked(Blocked::SharedAddress) => (t.reach_shared, |c| c.warning),
+        }
     }
 
     /// Logo depois de criar, até alguém entrar.
@@ -110,7 +179,9 @@ impl<'a> CallView<'a> {
         let t = &self.t.room;
         let invite = self.snapshot.invite.as_ref();
         let code = invite.map(ToString::to_string).unwrap_or_default();
-        let local = invite.is_some_and(bandolargo_network::Invite::is_local);
+        // Com vários endereços o convite é longo.
+        let size_of_code = if code.len() > 48 { 13 } else { 16 };
+        let (reach, color) = self.reach();
         let content = move || {
             let mut content = column![].spacing(14).align_x(Center);
             if size.height > LOW {
@@ -123,10 +194,15 @@ impl<'a> CallView<'a> {
                         .align_x(Center),
                 )
                 .push(
-                    container(text(code.clone()).size(16).font(fonts::SEMIBOLD))
-                        .padding(12)
-                        .center_x(Fill)
-                        .style(theme::inset),
+                    container(
+                        text(code.clone())
+                            .size(size_of_code)
+                            .font(fonts::SEMIBOLD)
+                            .wrapping(text::Wrapping::Glyph),
+                    )
+                    .padding(12)
+                    .center_x(Fill)
+                    .style(theme::inset),
                 )
                 .push(footer(
                     action(t.renew, Kind::Secondary, theme::LARGE).on_press(Message::RenewInvite),
@@ -139,7 +215,7 @@ impl<'a> CallView<'a> {
                 ))
                 .push(
                     column![]
-                        .push(local.then(|| caption(t.local_only)))
+                        .push(caption(reach).style(theme::tinted(color)).center())
                         .push(caption(t.firewall))
                         .spacing(2)
                         .align_x(Center),
@@ -192,7 +268,11 @@ impl<'a> CallView<'a> {
             index,
             speaking: person.connected && self.speaking.contains(&person.id),
             badge: person.is_host.then_some(self.t.room.host),
-            waiting: (!person.connected).then_some(self.t.room.connecting),
+            waiting: (!person.connected).then_some(if person.returning {
+                self.t.room.returning
+            } else {
+                self.t.room.connecting
+            }),
             status: (person.mic_muted, person.deafened),
             size,
         }
@@ -228,6 +308,15 @@ impl<'a> CallView<'a> {
             space::horizontal().width(8),
             leave.on_press(Message::Leave),
         ]
+        .push(self.can_end().then(|| {
+            let more = icons::icon(Icon::ChevronUp, 16.0, |c| c.text);
+            iced::widget::button(iced::widget::center(more))
+                .style(theme::press(Kind::Secondary))
+                .padding(0)
+                .width(CHEVRON)
+                .height(theme::CONTROL_LARGE)
+                .on_press(Message::LeaveMenu)
+        }))
         .spacing(8)
         .align_y(Center);
         let controls = container(controls).padding([8, 12]).style(theme::panel);
@@ -235,25 +324,128 @@ impl<'a> CallView<'a> {
         container(controls).padding(padding).center_x(Fill).style(theme::plain(|c| c.subtle)).into()
     }
 
-    /// Só o anfitrião com gente na sala passa por aqui.
-    fn confirm(self) -> Element<'a, Message> {
+    /// Sozinho, sair já encerra.
+    fn can_end(self) -> bool {
+        self.snapshot.role().can(Action::CloseRoom) && !self.snapshot.people.is_empty()
+    }
+
+    /// Fica logo acima de Sair.
+    fn menu(self, size: Size) -> Element<'a, Message> {
+        let end = action(self.t.room.end, Kind::Danger, theme::LARGE)
+            .on_press(Message::Ask(Question::EndRoom));
+        let menu = opaque(container(end).padding(8).style(theme::panel));
+        let below = if size.height < LOW { 74.0 } else { 86.0 };
+        let media = if size.width < NARROW { theme::MEDIA_NARROW } else { theme::MEDIA };
+        // Mesma largura da barra, para alinhar pela direita dela.
+        let width = 3.0 * media + 8.0 + theme::SMALL + CHEVRON + 5.0 * 8.0 + 24.0;
+        let place = container(menu).align_right(width);
+        let place = container(place)
+            .center_x(Fill)
+            .align_bottom(Fill)
+            .padding(Padding::default().bottom(below));
+        mouse_area(place).on_press(Message::LeaveMenu).into()
+    }
+
+    /// Quem está na sala, como está a conexão e o que o anfitrião pode fazer.
+    fn panel(self) -> Element<'a, Message> {
         let t = &self.t.room;
-        let heading =
-            row![icons::icon(Icon::Warning, 24.0, |c| c.danger), title(t.end_title)].spacing(10);
+        let role = self.snapshot.role();
+        let approval = role.can(Action::ReviewArrivals).then(|| {
+            widgets::option(t.approval, t.approval_hint, self.snapshot.approval, Message::Approval)
+        });
+        let renew = role
+            .can(Action::RenewInvite)
+            .then(|| small(t.renew, Kind::Secondary, theme::LARGE).on_press(Message::RenewInvite));
+        let people = self.snapshot.people.iter().enumerate();
+        let people = people.map(|(index, person)| self.entry(index + 1, person));
+        let count = (self.snapshot.people.len() + 1).to_string();
+        let content = column![title(t.people_button), caption((t.people)(&count))]
+            .spacing(4)
+            .push(space::vertical().height(8))
+            .push(column(people).spacing(8))
+            .push(approval.map(|option| container(option).padding(Padding::default().top(12))))
+            .push(renew.map(|button| container(button).padding(Padding::default().top(12))));
+        container(scroll(container(content).padding(16)))
+            .width(PANEL)
+            .height(Fill)
+            .style(theme::plain(|c| c.subtle))
+            .into()
+    }
+
+    fn entry(self, index: usize, person: &'a Person) -> Element<'a, Message> {
+        let t = &self.t.room;
+        let state = match person.path {
+            Some(path) if person.connected => {
+                let path = match path {
+                    Path::Local => t.path_local,
+                    Path::Internet => t.path_internet,
+                    Path::Relayed => t.path_relayed,
+                };
+                (t.quality)(
+                    path,
+                    &person.round_trip.as_millis().to_string(),
+                    &format!("{:.0}", person.loss()),
+                )
+            }
+            _ if person.returning => t.returning.to_owned(),
+            _ => t.connecting.to_owned(),
+        };
+        let name = row![text(&person.name).size(14).font(fonts::BOLD)]
+            .push(person.is_host.then(|| caption(t.host)))
+            .spacing(8)
+            .align_y(Center);
+        let speaking = person.connected && self.speaking.contains(&person.id);
+        let who = row![
+            avatar(&person.name, index, 36.0, speaking),
+            column![name, caption(state)].spacing(2)
+        ]
+        .spacing(10)
+        .align_y(Center);
+        let role = self.snapshot.role();
+        let actions = role.can(Action::RemovePerson).then(|| {
+            let make_host = person.connected.then_some(Message::MakeHost(person.id));
+            row![
+                small(t.remove, Kind::Secondary, 96.0)
+                    .on_press(Message::Ask(Question::Remove(person.id))),
+                small(t.make_host, Kind::Secondary, 132.0).on_press_maybe(make_host),
+            ]
+            .spacing(8)
+        });
+        container(column![who].push(actions).spacing(10))
+            .padding(10)
+            .width(Fill)
+            .style(theme::panel)
+            .into()
+    }
+
+    fn confirm(self, question: Question) -> Element<'a, Message> {
+        let t = &self.t.room;
+        let (heading, detail, yes) = match question {
+            Question::EndRoom => (t.end_title.to_owned(), t.end_text, t.end),
+            Question::Remove(id) => {
+                let person = self.snapshot.people.iter().find(|person| person.id == id);
+                let name = person.map_or("", |person| &person.name);
+                ((t.remove_title)(name), t.remove_text, t.remove)
+            }
+        };
+        let heading = row![
+            icons::icon(Icon::Warning, 24.0, |c| c.danger),
+            text(heading).size(18).font(fonts::BOLD)
+        ];
         let content = column![
-            heading.align_y(Center),
-            widgets::quiet(t.end_text),
+            heading.spacing(10).align_y(Center),
+            widgets::quiet(detail),
             footer(
                 action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
-                    .on_press(Message::KeepRoom),
-                action(t.end, Kind::Danger, theme::LARGE).on_press(Message::EndRoom),
+                    .on_press(Message::Never),
+                action(yes, Kind::Danger, theme::LARGE).on_press(Message::Confirm),
             ),
         ]
         .spacing(16);
         let dialog = opaque(card(content).max_width(480));
         opaque(
             mouse_area(container(dialog).center(Fill).padding(16).style(theme::veil))
-                .on_press(Message::KeepRoom),
+                .on_press(Message::Never),
         )
     }
 }

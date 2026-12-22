@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bandolargo_audio::{Engine, Level, Speaker, Speakers};
-use bandolargo_network::{Event, Invite, PeerId, Room, Sinks, Snapshot, VoiceSink};
+use bandolargo_network::{Event, Invite, Network, PeerId, Room, Sinks, Snapshot, VoiceSink};
 use bandolargo_session::{Change, MuteState};
 
 type Levels = Arc<Mutex<HashMap<PeerId, Level>>>;
@@ -53,17 +53,24 @@ fn sinks(speakers: Speakers, levels: Levels) -> Sinks {
 impl Call {
     /// # Errors
     /// Quando o sistema não libera uma porta de rede.
-    pub fn host(engine: Engine, name: &str, room: &str, muted: bool) -> Result<Self, String> {
+    pub fn host(
+        engine: Engine,
+        name: &str,
+        room: &str,
+        muted: bool,
+        network: Network,
+    ) -> Result<Self, String> {
         let levels = Levels::default();
         let sinks = sinks(engine.speakers(), levels.clone());
-        let room = Room::host(name, room, (muted, false), sinks).map_err(|e| e.to_string())?;
+        let room =
+            Room::host(name, room, (muted, false), network, sinks).map_err(|e| e.to_string())?;
         Ok(Self::new(room, engine, muted, levels))
     }
 
-    pub fn join(engine: Engine, invite: Invite, name: &str, muted: bool) -> Self {
+    pub fn join(engine: Engine, invite: Invite, name: &str, muted: bool, network: Network) -> Self {
         let levels = Levels::default();
         let sinks = sinks(engine.speakers(), levels.clone());
-        let room = Room::join(invite, name, (muted, false), sinks);
+        let room = Room::join(invite, name, (muted, false), network, sinks);
         Self::new(room, engine, muted, levels)
     }
 
@@ -118,12 +125,17 @@ impl Call {
         self.mute.sends_voice() && self.engine.mic_level().is_speaking()
     }
 
-    pub fn renew_invite(&self) {
-        self.room.renew_invite();
+    pub const fn room(&self) -> &Room {
+        &self.room
     }
 
-    /// Sai e espera a despedida, por no máximo uma fração de segundo.
+    /// Sai e espera a despedida, por no máximo alguns segundos. A sala fica com os outros.
     pub fn leave(self) {
         self.room.leave();
+    }
+
+    /// Encerra para todos.
+    pub fn close(self) {
+        self.room.close();
     }
 }
