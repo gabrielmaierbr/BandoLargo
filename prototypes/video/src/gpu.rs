@@ -7,19 +7,22 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use windows::Win32::Foundation::{HMODULE, LUID, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_SDK_VERSION, D3D11_TEX2D_VPIV, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
-    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
-    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_STREAM,
-    D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
-    D3D11_VPOV_DIMENSION_TEXTURE2D, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
-    ID3D11Multithread, ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoDevice,
-    ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_FEATURE_D3D11_OPTIONS2, D3D11_FEATURE_DATA_D3D11_OPTIONS2, D3D11_MAP_READ,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEX2D_VPIV, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, D3D11CreateDevice,
+    ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, ID3D11VideoContext1,
+    ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_TYPE,
-    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM,
+    DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIFactory4,
@@ -64,16 +67,26 @@ impl Pool {
 }
 
 fn create_nv12(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
+    let target = D3D11_BIND_RENDER_TARGET.0.cast_unsigned();
+    create_texture(device, size, DXGI_FORMAT_NV12, (D3D11_USAGE_DEFAULT, target, 0))
+}
+
+fn create_texture(
+    device: &ID3D11Device,
+    size: (u32, u32),
+    format: DXGI_FORMAT,
+    (usage, bind, access): (D3D11_USAGE, u32, u32),
+) -> Result<ID3D11Texture2D> {
     let description = D3D11_TEXTURE2D_DESC {
         Width: size.0,
         Height: size.1,
         MipLevels: 1,
         ArraySize: 1,
-        Format: DXGI_FORMAT_NV12,
+        Format: format,
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        Usage: D3D11_USAGE_DEFAULT,
-        BindFlags: D3D11_BIND_RENDER_TARGET.0.cast_unsigned(),
-        CPUAccessFlags: 0,
+        Usage: usage,
+        BindFlags: bind,
+        CPUAccessFlags: access,
         MiscFlags: 0,
     };
     let mut texture = None;
@@ -92,6 +105,89 @@ pub fn upload(
     assert_eq!(data.len(), nv12_len(size));
     // SAFETY: `data` tem todas as linhas dos dois planos, com `size.0` bytes cada.
     unsafe { context.UpdateSubresource(texture, 0, None, data.as_ptr().cast(), size.0, 0) };
+}
+
+/// Leva a tela de uma placa para outra, passando pela memória, e a converte na segunda.
+///
+/// Em laptops, a placa integrada comanda a tela e a dedicada codifica melhor. A travessia usa
+/// RGB: em NV12, cada fabricante expõe os planos de cor de um jeito na leitura pela memória.
+pub struct Bridge {
+    source: ID3D11DeviceContext,
+    target: ID3D11DeviceContext,
+    readable: ID3D11Texture2D,
+    arrived: ID3D11Texture2D,
+    converter: Converter,
+    size: (u32, u32),
+}
+
+impl Bridge {
+    pub fn new(
+        (source_device, source): (&ID3D11Device, &ID3D11DeviceContext),
+        (target_device, target): (&ID3D11Device, &ID3D11DeviceContext),
+        size: (u32, u32),
+    ) -> Result<Self> {
+        let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
+        let bind = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0).cast_unsigned();
+        let rgb = DXGI_FORMAT_B8G8R8A8_UNORM;
+        Ok(Self {
+            source: source.clone(),
+            target: target.clone(),
+            readable: create_texture(source_device, size, rgb, (D3D11_USAGE_STAGING, 0, read))?,
+            arrived: create_texture(target_device, size, rgb, (D3D11_USAGE_DEFAULT, bind, 0))?,
+            converter: Converter::to_nv12(target_device, target, size)?,
+            size,
+        })
+    }
+
+    /// Entrega `screen`, da placa de origem, em `nv12`, da placa de destino.
+    pub fn carry(&self, screen: &ID3D11Texture2D, nv12: &ID3D11Texture2D) -> Result<()> {
+        // A tela pode ter uma linha ou coluna a mais que o vídeo.
+        let area =
+            D3D11_BOX { right: self.size.0, bottom: self.size.1, back: 1, ..Default::default() };
+        // SAFETY: a área cabe nas duas texturas de origem. A memória mapeada tem `size.1` linhas
+        // de `RowPitch` bytes e só é lida até `Unmap`.
+        unsafe {
+            let area = Some(&raw const area);
+            self.source.CopySubresourceRegion(&self.readable, 0, 0, 0, 0, screen, 0, area);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.source.Map(&self.readable, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
+            self.target.UpdateSubresource(
+                &self.arrived,
+                0,
+                None,
+                mapped.pData.cast_const(),
+                mapped.RowPitch,
+                0,
+            );
+            self.source.Unmap(&self.readable, 0);
+        }
+        self.converter.convert(&self.arrived, 0, nv12)
+    }
+}
+
+/// Se a placa divide a memória com o processador, como as integradas.
+fn is_integrated(device: &ID3D11Device) -> bool {
+    let mut options = D3D11_FEATURE_DATA_D3D11_OPTIONS2::default();
+    // SAFETY: a estrutura vive durante a chamada e o tamanho informado é o dela.
+    unsafe {
+        device.CheckFeatureSupport(
+            D3D11_FEATURE_D3D11_OPTIONS2,
+            (&raw mut options).cast(),
+            size_of_val(&options).try_into().unwrap_or(0),
+        )
+    }
+    .is_ok_and(|()| options.UnifiedMemoryArchitecture.as_bool())
+}
+
+/// Placa dedicada livre para codificar, quando quem comanda a tela é uma integrada.
+pub fn dedicated_beside_integrated() -> Option<i64> {
+    let (main, _) = create_device(None).ok()?;
+    if !is_integrated(&main) {
+        return None;
+    }
+    adapters().ok()?.into_iter().find(|adapter| {
+        create_device(Some(*adapter)).is_ok_and(|(device, _)| !is_integrated(&device))
+    })
 }
 
 pub const fn nv12_len(size: (u32, u32)) -> usize {
@@ -277,4 +373,54 @@ pub fn create_device(adapter: Option<i64>) -> Result<(ID3D11Device, ID3D11Device
     let context = context.ok_or_else(Error::empty)?;
     share_between_threads(&context)?;
     Ok((device.ok_or_else(Error::empty)?, context))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lê o brilho médio de uma textura RGB pintada de uma cor só.
+    fn brightness(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        rgb: &ID3D11Texture2D,
+    ) -> u8 {
+        let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
+        let format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        let copy =
+            create_texture(device, (64, 64), format, (D3D11_USAGE_STAGING, 0, read)).unwrap();
+        // SAFETY: lê o primeiro byte de uma textura mapeada, antes de `Unmap`.
+        unsafe {
+            context.CopyResource(&copy, rgb);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped)).unwrap();
+            let value = mapped.pData.cast::<u8>().read();
+            context.Unmap(&copy, 0);
+            value
+        }
+    }
+
+    #[test]
+    #[ignore = "precisa de placa de vídeo"]
+    fn image_crosses_between_devices_intact() {
+        let size = (64, 64);
+        let (source, target) = (create_device(None).unwrap(), create_device(None).unwrap());
+        let bind = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0).cast_unsigned();
+        let rgb = DXGI_FORMAT_B8G8R8A8_UNORM;
+        let usage = (D3D11_USAGE_DEFAULT, bind, 0);
+        let screen = create_texture(&source.0, size, rgb, usage).unwrap();
+        let pixels = vec![100_u8; 64 * 64 * 4];
+        // SAFETY: `pixels` tem todas as linhas da textura.
+        unsafe {
+            source.1.UpdateSubresource(&screen, 0, None, pixels.as_ptr().cast(), 64 * 4, 0);
+        }
+        let nv12 = create_nv12(&target.0, size).unwrap();
+        let bridge = Bridge::new((&source.0, &source.1), (&target.0, &target.1), size).unwrap();
+        bridge.carry(&screen, &nv12).unwrap();
+        let back = create_texture(&target.0, size, rgb, usage).unwrap();
+        let converter = Converter::to_rgb(&target.0, &target.1, size, size).unwrap();
+        converter.convert(&nv12, 0, &back).unwrap();
+        let value = brightness(&target.0, &target.1, &back);
+        assert!((96..=104).contains(&value), "{value}");
+    }
 }

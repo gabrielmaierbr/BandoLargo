@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use prototipo_video::encoder::{Encoder, Message, Settings, Tuning};
+use prototipo_video::gpu::{create_device, dedicated_beside_integrated};
 use prototipo_video::screen::Screen;
 use prototipo_video::{Codec, Result};
 
@@ -17,19 +18,33 @@ struct Case {
     name: &'static str,
     every_update: bool,
     tuning: Tuning,
+    /// Codifica na placa dedicada, em vez da que comanda a tela.
+    dedicated: bool,
 }
 
-fn cases() -> [Case; 6] {
+fn cases(has_dedicated: bool) -> Vec<Case> {
     let standard = Tuning { low_latency: None, quality: None };
-    let case = |name, tuning| Case { name, every_update: false, tuning };
-    [
+    let case = |name, tuning| Case { name, every_update: false, tuning, dedicated: false };
+    let mut cases = vec![
         case("padrão do programa", standard),
         Case { every_update: true, ..case("todas as atualizações do monitor", standard) },
         case("com baixo atraso", Tuning { low_latency: Some(true), ..standard }),
         case("sem baixo atraso", Tuning { low_latency: Some(false), ..standard }),
         case("mais rápido", Tuning { quality: Some(0), ..standard }),
         case("mais qualidade", Tuning { quality: Some(100), ..standard }),
-    ]
+    ];
+    if has_dedicated {
+        let dedicated = |name, tuning| Case { dedicated: true, ..case(name, tuning) };
+        cases.extend([
+            dedicated("dedicada, padrão", standard),
+            dedicated(
+                "dedicada, sem baixo atraso",
+                Tuning { low_latency: Some(false), ..standard },
+            ),
+            dedicated("dedicada, mais rápido", Tuning { quality: Some(0), ..standard }),
+        ]);
+    }
+    cases
 }
 
 pub enum Progress {
@@ -39,17 +54,24 @@ pub enum Progress {
 }
 
 /// Medição em andamento. Continua até o fim mesmo se descartada.
-pub struct Measurement(Receiver<Progress>);
-
-pub const CASES: usize = 6;
+pub struct Measurement {
+    progress: Receiver<Progress>,
+    pub total: usize,
+}
 
 impl Measurement {
-    pub fn start() -> Self {
+    /// `other_card` finge que há uma placa dedicada, para testar em um PC com uma só.
+    pub fn start(other_card: bool) -> Self {
+        let dedicated =
+            if other_card { Some(None) } else { dedicated_beside_integrated().map(Some) };
+        let cases = cases(dedicated.is_some());
+        let total = cases.len();
         let (sender, progress) = channel();
         thread::spawn(move || {
             let mut text = String::from("medição da placa de vídeo, H.264 a 60 FPS");
-            for (index, case) in cases().iter().enumerate() {
-                let result = measure(case).unwrap_or_else(|error| format!("falhou: {error}"));
+            for (index, case) in cases.iter().enumerate() {
+                let result = measure(case, dedicated.flatten())
+                    .unwrap_or_else(|error| format!("falhou: {error}"));
                 let _ = write!(text, "\n{}: {result}", case.name);
                 if sender.send(Progress::Done(index + 1)).is_err() {
                     return;
@@ -57,17 +79,18 @@ impl Measurement {
             }
             let _ = sender.send(Progress::Finished(text));
         });
-        Self(progress)
+        Self { progress, total }
     }
 
     pub fn poll(&self) -> Option<Progress> {
-        self.0.try_recv().ok()
+        self.progress.try_recv().ok()
     }
 }
 
-fn measure(case: &Case) -> Result<String> {
+fn measure(case: &Case, adapter: Option<i64>) -> Result<String> {
     let (sender, receiver) = channel();
-    let screen = Screen::start(FPS, case.every_update, sender.clone())?;
+    let target = if case.dedicated { Some(create_device(adapter)?) } else { None };
+    let screen = Screen::start(FPS, case.every_update, sender.clone(), target)?;
     let settings = Settings {
         codec: Codec::H264,
         size: screen.size,
@@ -130,8 +153,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn progress_total_matches_cases() {
-        assert_eq!(cases().len(), CASES);
+    fn dedicated_card_adds_cases() {
+        assert!(cases(false).iter().all(|case| !case.dedicated));
+        assert_eq!(cases(true).iter().filter(|case| case.dedicated).count(), 3);
         let mut values: Vec<_> = (1..=100).rev().map(Duration::from_millis).collect();
         assert!((percentile(&mut values, 95) - 95.0).abs() < 1e-9);
         assert!(percentile(&mut [], 50).abs() < 1e-9);

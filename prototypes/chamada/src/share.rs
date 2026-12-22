@@ -6,7 +6,8 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
 use prototipo_video::encoder::{Encoder, Message, Settings, Tuning};
-use prototipo_video::screen::Screen;
+use prototipo_video::gpu::{create_device, dedicated_beside_integrated};
+use prototipo_video::screen::{self, Screen};
 use prototipo_video::{Codec, Result};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
@@ -37,11 +38,18 @@ impl Drop for Share {
 }
 
 /// Começa a compartilhar no primeiro formato de `codecs` que a placa codificar.
-pub fn start(codecs: Vec<Codec>, commands: Sender<Command>, state: Arc<State>) -> Share {
+///
+/// `other_card` força o caminho entre duas placas, para testar em um PC com uma só.
+pub fn start(
+    codecs: Vec<Codec>,
+    commands: Sender<Command>,
+    state: Arc<State>,
+    other_card: bool,
+) -> Share {
     let (messages, received) = channel();
     let ending = messages.clone();
     let thread = thread::spawn(move || {
-        let result = run(&codecs, messages, &received, &commands, &state);
+        let result = run(&codecs, messages, &received, &commands, &state, other_card);
         // Ao desligar, a conexão fecha antes do compartilhamento. Isso não é falha.
         if let Err(error) = result
             && !state.ended.load(Ordering::Relaxed)
@@ -60,32 +68,55 @@ fn run(
     received: &std::sync::mpsc::Receiver<Message>,
     commands: &Sender<Command>,
     state: &Arc<State>,
+    other_card: bool,
 ) -> Result<()> {
-    let screen = Screen::start(FPS, false, messages.clone())?;
+    let (screen, encoder, codec) = open(codecs, &messages, other_card)?;
     state.set_monitor_hertz(screen.hertz);
-    let result = open(&screen.device, codecs, screen.size).and_then(|(encoder, codec)| {
-        state.update(|details| {
-            details.encoder = Some(encoder.name().to_owned());
-            details.screen_error = None;
-        });
-        commands.send(Command::Sharing(Some(messages.clone())))?;
-        encoder.run(received, messages, &screen.returns, &mut |output| {
-            state.sent_frame(output.arrived.elapsed(), output.waited);
-            Ok(commands.send(Command::Video(clock::at(output.arrived), codec, output.data))?)
-        })
+    state.update(|details| {
+        details.encoder = Some(encoder.name().to_owned());
+        details.screen_error = None;
+    });
+    commands.send(Command::Sharing(Some(messages.clone())))?;
+    let result = encoder.run(received, messages, &screen.returns, &mut |output| {
+        state.sent_frame(output.arrived.elapsed(), output.waited);
+        Ok(commands.send(Command::Video(clock::at(output.arrived), codec, output.data))?)
     });
     state.frames_skipped.fetch_add(screen.skipped(), Ordering::Relaxed);
     screen.stop()?;
     result
 }
 
-fn open(device: &ID3D11Device, codecs: &[Codec], size: (u32, u32)) -> Result<(Encoder, Codec)> {
+/// Prefere a placa dedicada quando a integrada comanda a tela. Se ela falhar, usa a da tela.
+fn open(
+    codecs: &[Codec],
+    messages: &Sender<Message>,
+    other_card: bool,
+) -> Result<(Screen, Encoder, Codec)> {
+    let dedicated = if other_card { Some(None) } else { dedicated_beside_integrated().map(Some) };
+    if let Some(adapter) = dedicated
+        && let Ok(target) = create_device(adapter)
+        && let Ok((encoder, codec)) = choose(&target.0, codecs, screen::size()?)
+    {
+        let screen = Screen::start(FPS, false, messages.clone(), Some(target))?;
+        return Ok((screen, encoder, codec));
+    }
+    let screen = Screen::start(FPS, false, messages.clone(), None)?;
+    match choose(&screen.device, codecs, screen.size) {
+        Ok((encoder, codec)) => Ok((screen, encoder, codec)),
+        Err(error) => {
+            screen.stop()?;
+            Err(error)
+        }
+    }
+}
+
+/// Primeiro formato que esta placa codifica.
+fn choose(device: &ID3D11Device, codecs: &[Codec], size: (u32, u32)) -> Result<(Encoder, Codec)> {
     let mut failure = "nenhum formato de vídeo em comum".into();
     for &codec in codecs {
-        match Encoder::new(
-            device,
-            Settings { codec, size, fps: FPS, mbps: START_MBPS, tuning: Tuning::default() },
-        ) {
+        let settings =
+            Settings { codec, size, fps: FPS, mbps: START_MBPS, tuning: Tuning::default() };
+        match Encoder::new(device, settings) {
             Ok(encoder) => return Ok((encoder, codec)),
             Err(error) => failure = error,
         }

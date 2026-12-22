@@ -43,13 +43,20 @@ fn main() -> iced::Result {
         eprintln!("{error}");
         std::process::exit(2);
     });
+    // O botão faz o mesmo ao começar a medição.
+    let on_top = options.measure;
     let mut application =
         iced::application(move || App::new(options.clone()), App::update, App::view)
             .title(App::title)
             .theme(|_: &App| theme::dark())
             .subscription(App::subscription)
             .default_font(fonts::REGULAR)
-            .window_size((1120.0, 720.0));
+            .window_size((1120.0, 720.0))
+            .level(if on_top {
+                iced::window::Level::AlwaysOnTop
+            } else {
+                iced::window::Level::Normal
+            });
     for file in fonts::FILES {
         application = application.font(file);
     }

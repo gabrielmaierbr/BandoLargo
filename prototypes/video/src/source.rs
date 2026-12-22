@@ -114,7 +114,7 @@ fn read_frames(
 
 fn from_screen(options: &Options) -> Result<Report> {
     let (sender, receiver) = channel();
-    let screen = Screen::start(options.fps, false, sender.clone())?;
+    let screen = Screen::start(options.fps, false, sender.clone(), None)?;
     let (size, device, returns) = (screen.size, screen.device.clone(), screen.returns.clone());
     let (frames, run_for) = (sender.clone(), options.run_for);
     let stopper = thread::spawn(move || {

@@ -11,12 +11,13 @@ use iced::{Center, Element, Fill, Subscription, Task, clipboard, window};
 use prototipo_captura::fonts;
 use prototipo_captura::frame::{Rates, Totals};
 use prototipo_captura::screen::Screen;
+use prototipo_captura::theme;
 
 use prototipo_voz::cues::{Cue, CuePlayer};
 
 use crate::call::{Attempt, Call, Config};
 use crate::invite::Invite;
-use crate::measure::{CASES, Measurement, Progress};
+use crate::measure::{Measurement, Progress};
 use crate::options::Options;
 use crate::signaling::Host;
 
@@ -99,6 +100,7 @@ impl App {
         let config = Config {
             volume: f32::from(options.volume.unwrap_or(100)) / 100.0,
             only_h264: options.only_h264,
+            other_card: options.other_card,
         };
         let mut app = Self {
             language: options.language.unwrap_or_else(Language::detect),
@@ -113,7 +115,7 @@ impl App {
                 .ok(),
         };
         if app.options.measure {
-            app.stage = Stage::Measuring(Measurement::start(), 0);
+            app.stage = Stage::Measuring(Measurement::start(config.other_card), 0);
         } else if app.options.host.is_some() {
             app.host();
         } else if app.options.join.is_some() {
@@ -130,7 +132,10 @@ impl App {
         match message {
             Message::LanguageSelected(language) => self.language = language,
             Message::Host => self.host(),
-            Message::Measure => self.stage = Stage::Measuring(Measurement::start(), 0),
+            Message::Measure => {
+                self.stage = Stage::Measuring(Measurement::start(self.config.other_card), 0);
+                return keep_on_top(true);
+            }
             Message::Typed(text) => self.typed = text,
             Message::Join => self.join(),
             Message::CopyInvite => {
@@ -232,6 +237,7 @@ impl App {
                         return iced::exit();
                     }
                     self.finish(Notice::Measured(text));
+                    return keep_on_top(false);
                 }
                 None => {}
             },
@@ -347,7 +353,7 @@ impl App {
             Stage::Home => self.home(),
             Stage::Hosting(_, invite, copied) => self.hosting(invite, *copied),
             Stage::Joining(_) => self.joining(),
-            Stage::Measuring(_, done) => self.measuring(*done),
+            Stage::Measuring(measurement, done) => self.measuring(*done, measurement.total),
             Stage::InCall(call) => self.in_call(call),
         };
         container(content).padding(16).into()
@@ -379,25 +385,31 @@ impl App {
                 .on_input(Message::Typed)
                 .on_submit(Message::Join)
                 .padding(8),
-            action(t.join, Message::Join).style(button::secondary),
+            action(t.join, Message::Join).style(theme::secondary),
         ]
         .spacing(8);
-        let measure = action(t.measure, Message::Measure).style(button::text);
-        let form = column![text(t.intro), action(t.host, Message::Host), join, measure]
-            .push(notice)
-            .spacing(24)
-            .max_width(560);
+        let measure = action(t.measure, Message::Measure).style(theme::quiet);
+        let card = |content| container(content).style(theme::panel).padding(24).width(Fill);
+        let form = column![
+            text(t.intro).size(18).font(fonts::SEMIBOLD),
+            card(column![action(t.host, Message::Host)]),
+            card(column![join]),
+            measure,
+        ]
+        .push(notice)
+        .spacing(16)
+        .max_width(560);
         column![self.languages(), center(form)].into()
     }
 
     fn hosting<'a>(&'a self, invite: &Invite, copied: bool) -> Element<'a, Message> {
         let t = &self.language.texts().call;
         let form = column![
-            text(t.invite_label).size(12).font(fonts::MEDIUM),
+            text(t.invite_label).size(12).font(fonts::MEDIUM).color(theme::SECONDARY_TEXT),
             text(invite.to_string()).size(18).font(fonts::SEMIBOLD),
             row![
                 action(if copied { t.copied } else { t.copy }, Message::CopyInvite),
-                action(t.cancel, Message::Cancel).style(button::secondary),
+                action(t.cancel, Message::Cancel).style(theme::secondary),
             ]
             .spacing(8),
             text(t.waiting),
@@ -411,18 +423,18 @@ impl App {
     fn joining(&self) -> Element<'_, Message> {
         let t = &self.language.texts().call;
         let form =
-            column![text(t.connecting), action(t.cancel, Message::Cancel).style(button::secondary)]
+            column![text(t.connecting), action(t.cancel, Message::Cancel).style(theme::secondary)]
                 .spacing(16);
         column![self.languages(), center(form)].into()
     }
 
-    fn measuring(&self, done: usize) -> Element<'_, Message> {
+    fn measuring(&self, done: usize, total: usize) -> Element<'_, Message> {
         let t = &self.language.texts().call;
         // A barra anda sem parar para a tela sempre ter quadros novos.
         let phase = self.numbers.refreshed.elapsed().as_secs_f32() / 2.0;
         let form = column![
             text(t.measuring),
-            text(format!("{done} / {CASES}")).size(18).font(fonts::BOLD),
+            text(format!("{done} / {total}")).size(18).font(fonts::BOLD),
             progress_bar(0.0..=1.0, phase.fract()),
         ]
         .spacing(16)
@@ -436,16 +448,22 @@ impl App {
         let sharing = call.is_sharing();
         let status = [muted.then_some(t.muted), sharing.then_some(t.sharing)];
         let status = status.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let mute = if muted {
+            media(t.unmute, Message::ToggleMute).style(theme::muted)
+        } else {
+            media(t.mute, Message::ToggleMute).style(theme::secondary)
+        };
+        let share = if sharing { t.stop_sharing } else { t.share };
         let controls = row![
-            action(if muted { t.unmute } else { t.mute }, Message::ToggleMute)
-                .style(button::secondary),
-            action(if sharing { t.stop_sharing } else { t.share }, Message::ToggleShare),
-            text(status).size(14),
+            mute,
+            media(share, Message::ToggleShare),
+            text(status).size(14).color(theme::SECONDARY_TEXT),
             space::horizontal(),
-            action(t.leave, Message::Leave).style(button::danger),
+            media(t.leave, Message::Leave).style(theme::danger).width(108),
         ]
         .spacing(8)
         .align_y(Center);
+        let controls = container(controls).style(theme::panel).padding([8, 12]);
         column![self.stage_view(call), self.numbers.view(self.language, call), controls]
             .spacing(16)
             .into()
@@ -467,7 +485,7 @@ impl App {
         } else {
             None
         };
-        let cover = message.map(|message| center(text(message)).style(container::rounded_box));
+        let cover = message.map(|message| center(text(message)).style(theme::panel));
         stack![screen].push(cover).width(Fill).height(Fill).into()
     }
 }
@@ -518,6 +536,12 @@ impl Numbers {
     }
 }
 
+/// Coberta por outra janela, a barra da medição para de mudar a tela e estraga os números.
+fn keep_on_top(on: bool) -> Task<Message> {
+    let level = if on { window::Level::AlwaysOnTop } else { window::Level::Normal };
+    window::latest().and_then(move |id| window::set_level(id, level))
+}
+
 /// Mostra o texto e o acrescenta ao arquivo de medidas, ao lado do programa.
 fn save(text: &str) {
     println!("{text}");
@@ -532,13 +556,31 @@ fn save(text: &str) {
 }
 
 fn action(label: &str, message: Message) -> button::Button<'_, Message> {
-    button(text(label).font(fonts::SEMIBOLD)).padding([8, 16]).on_press(message)
+    button(text(label).size(14).font(fonts::BOLD).center().height(Fill))
+        .style(theme::primary)
+        .padding([0, 16])
+        .height(theme::CONTROL)
+        .on_press(message)
+}
+
+/// Botão da barra da chamada, com tamanho fixo.
+fn media(label: &str, message: Message) -> button::Button<'_, Message> {
+    let (height, width) = theme::MEDIA;
+    button(text(label).size(13).font(fonts::SEMIBOLD).center().width(Fill).height(Fill))
+        .style(theme::primary)
+        .padding([0, 8])
+        .height(height)
+        .width(width)
+        .on_press(message)
 }
 
 /// Largura igual para todos, para os números não empurrarem os vizinhos.
 fn statistic(label: &str, value: String) -> Element<'_, Message> {
-    column![text(label).size(12).font(fonts::MEDIUM), text(value).size(14).font(fonts::BOLD)]
-        .spacing(4)
-        .width(Fill)
-        .into()
+    column![
+        text(label).size(12).font(fonts::MEDIUM).color(theme::SECONDARY_TEXT),
+        text(value).size(14).font(fonts::BOLD)
+    ]
+    .spacing(4)
+    .width(Fill)
+    .into()
 }

@@ -20,6 +20,8 @@ pub struct Options {
     pub run_for: Option<Duration>,
     /// `--formato h264`: finge que só este formato existe aqui.
     pub only_h264: bool,
+    /// `--ponte sim`: codifica como se fosse em outra placa.
+    pub other_card: bool,
     /// `--medir sim`: compara ajustes do codificador, grava o resultado e fecha.
     pub measure: bool,
 }
@@ -45,6 +47,7 @@ impl Options {
                     let seconds = value.parse().map_err(|_| invalid())?;
                     options.run_for = Some(Duration::from_secs(seconds));
                 }
+                "--ponte" => options.other_card = value == "sim",
                 "--medir" => options.measure = value == "sim",
                 "--formato" if value == "h264" => options.only_h264 = true,
                 _ => return Err(format!("opção desconhecida: {name} {value}")),

@@ -26,6 +26,7 @@ pub struct Config {
     /// De 0 a 1.
     pub volume: f32,
     pub only_h264: bool,
+    pub other_card: bool,
 }
 
 pub struct Call {
@@ -34,6 +35,7 @@ pub struct Call {
     voice: Voice,
     commands: Sender<Command>,
     share: Option<Share>,
+    other_card: bool,
 }
 
 /// Tentativa em andamento. Descartar cancela.
@@ -109,7 +111,7 @@ impl Call {
         let (voice, speaker) = voice::open(config.volume, commands.clone(), state.clone())?;
         let packets = watch::start(screen.clone(), commands.clone(), state.clone());
         pending.start((commands.clone(), received), speaker, packets, state.clone())?;
-        Ok(Self { state, screen, voice, commands, share: None })
+        Ok(Self { state, screen, voice, commands, share: None, other_card: config.other_card })
     }
 
     /// Devolve se o microfone ficou mudo.
@@ -124,7 +126,8 @@ impl Call {
             return false;
         }
         let codecs = self.state.details().codecs;
-        self.share = Some(share::start(codecs, self.commands.clone(), self.state.clone()));
+        self.share =
+            Some(share::start(codecs, self.commands.clone(), self.state.clone(), self.other_card));
         true
     }
 
