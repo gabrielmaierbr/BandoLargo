@@ -2,6 +2,7 @@
 //!
 //! Das chamadas, guarda só o que é preciso para voltar às salas, com as senhas cifradas.
 
+mod place;
 mod secret;
 
 use std::collections::BTreeMap;
@@ -394,11 +395,9 @@ struct Versioned<T> {
 pub struct Store(PathBuf);
 
 impl Store {
-    /// `Data/Settings` na pasta do programa.
+    /// `Data/Settings` na pasta do programa. No Linux, na da pessoa se aquela não aceitar escrita.
     pub fn beside_program() -> io::Result<Self> {
-        let program = std::env::current_exe()?;
-        let folder = program.parent().ok_or(io::ErrorKind::NotFound)?;
-        Ok(Self::at(&folder.join("Data")))
+        Ok(Self::at(&place::data().ok_or(io::ErrorKind::NotFound)?))
     }
 
     pub fn at(data: &Path) -> Self {

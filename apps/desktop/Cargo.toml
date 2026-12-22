@@ -1,7 +1,7 @@
 [package]
 name = "bandolargo"
 description = "Voz, tela e webcam entre amigos, direto entre os computadores"
-version = "0.4.0"
+version = "0.4.1"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -20,14 +20,12 @@ bandolargo-session = { path = "../../crates/session" }
 bandolargo-storage = { path = "../../crates/storage" }
 bandolargo-updater = { path = "../../crates/updater" }
 bandolargo-video = { path = "../../crates/video" }
+bandolargo-window = { path = "../../crates/window" }
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "svg", "tokio", "wgpu"] }
 png = "0.18"
 num-traits = "0.2"
 rfd = "0.18"
 tokio = { version = "1", default-features = false, features = ["sync"] }
-
-[target.'cfg(windows)'.dependencies]
-bandolargo-window = { path = "../../crates/window" }
 
 [build-dependencies]
 winresource = "0.1.31"

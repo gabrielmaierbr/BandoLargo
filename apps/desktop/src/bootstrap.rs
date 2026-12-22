@@ -8,10 +8,7 @@ use crate::ui::{float, fonts, motion};
 const ICON: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
 
 pub fn run() -> iced::Result {
-    #[cfg(windows)]
     motion::enable(bandolargo_window::wants_animations());
-    #[cfg(not(windows))]
-    motion::enable(true);
     let mut application = iced::daemon(App::open, App::handle, App::window)
         .title(App::title)
         .theme(App::theme)
@@ -26,6 +23,7 @@ pub fn run() -> iced::Result {
 /// A janela flutuante, no canto da tela ou onde a pessoa a deixou da última vez.
 pub fn float_settings(place: Option<(Point, Size)>) -> window::Settings {
     let size = place.map_or(float::USUAL, |(_, size)| size);
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut settings = window::Settings {
         icon: icon(),
         size,

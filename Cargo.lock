@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "bandolargo"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bandolargo-audio",
  "bandolargo-hotkeys",
@@ -520,6 +520,7 @@ dependencies = [
 name = "bandolargo-window"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "windows 0.62.2",
 ]
 

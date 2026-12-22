@@ -1,0 +1,52 @@
+//! O que o programa pergunta ao ambiente gráfico do Linux.
+#![allow(unsafe_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::folders;
+
+/// Hora e minuto no relógio da pessoa.
+pub fn local_time() -> Option<(u16, u16)> {
+    // SAFETY: `localtime_r` só escreve em `parts`, que começa zerado e vive durante a chamada.
+    let parts = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut parts = std::mem::zeroed();
+        if libc::localtime_r(&raw const now, &raw mut parts).is_null() {
+            return None;
+        }
+        parts
+    };
+    Some((parts.tm_hour.try_into().ok()?, parts.tm_min.try_into().ok()?))
+}
+
+/// Pasta de downloads da pessoa, no idioma dela.
+pub fn downloads() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let config =
+        std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), Into::into);
+    let list = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+    Some(folders::downloads(&list, &home))
+}
+
+/// Abre a pasta do arquivo. Não há um jeito comum a todos os ambientes de já selecioná-lo.
+pub fn reveal(path: &Path) {
+    let Some(folder) = path.parent() else { return };
+    let opened = Command::new("xdg-open").arg(folder).stdout(Stdio::null()).spawn();
+    if let Ok(mut opened) = opened {
+        // Sem esperar, o processo terminado ficaria na lista do sistema.
+        std::thread::spawn(move || opened.wait());
+    }
+}
+
+/// O Iced já segue o tema do sistema. Animação e contraste ainda não têm uma resposta comum.
+pub const fn wants_animations() -> bool {
+    true
+}
+
+pub const fn wants_contrast() -> bool {
+    false
+}
+
+/// No Linux é a pessoa que escolhe o que mostrar, em uma janela do sistema.
+pub const fn hide_from_capture(_: u64) {}

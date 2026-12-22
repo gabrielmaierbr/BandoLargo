@@ -10,21 +10,15 @@ pub use desktop::{
     downloads, hide_from_capture, local_time, primary, reveal, wants_animations, wants_contrast,
 };
 
-/// Hora e minuto no relógio da pessoa.
 #[cfg(not(windows))]
-pub const fn local_time() -> Option<(u16, u16)> {
-    None
-}
-
-/// Pasta de downloads da pessoa.
+mod linux;
 #[cfg(not(windows))]
-pub const fn downloads() -> Option<std::path::PathBuf> {
-    None
-}
-
-/// Abre a pasta com o arquivo selecionado, sem abrir o arquivo.
-#[cfg(not(windows))]
-pub const fn reveal(_: &std::path::Path) {}
+pub use linux::{
+    downloads, hide_from_capture, local_time, reveal, wants_animations, wants_contrast,
+};
+/// Nos testes, em qualquer sistema.
+#[cfg(any(not(windows), test))]
+mod folders;
 
 /// Tamanho da janela quando a tela permite.
 pub const IDEAL: Size = Size { width: 1280.0, height: 800.0 };
