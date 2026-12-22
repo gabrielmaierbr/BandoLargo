@@ -61,6 +61,10 @@ pub enum Control {
     Sharing(Option<Stream>),
     /// Quem envia quer, ou não quer mais, receber a sua tela.
     Watching(bool),
+    /// A câmera de quem envia está ligada. Nunca tem som.
+    Camera(Option<Stream>),
+    /// Quem envia quer, ou não quer mais, receber a sua câmera.
+    WatchingCamera(bool),
     /// Mensagem escrita. O número cresce a cada uma, para quem recebe reconhecer as repetidas.
     Say {
         number: u32,
@@ -141,6 +145,8 @@ mod tests {
             Control::Closed,
             Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true },
             Control::Heard(1),
+            Control::Camera(None),
+            Control::WatchingCamera(true),
             Control::Plays(vec![Codec::Av1, Codec::H264]),
             Control::Sharing(Some(Stream { size: (2560, 1440), fps: 60, has_sound: true })),
             Control::NewHost { epoch: 3, addresses: vec!["[::1]:5".parse().unwrap()] },

@@ -15,6 +15,7 @@ use str0m::media::{
 use str0m::net::{Protocol, Receive};
 use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 
+use crate::feed::{Each, Feed};
 use crate::offset::{self, Offset};
 use crate::snapshot::Path;
 use crate::sockets::Sockets;
@@ -48,9 +49,9 @@ pub struct Peer {
     pub voice_lost: u32,
     pub path: Option<Path>,
     /// O que esta pessoa compartilha.
-    pub stream: Option<Stream>,
-    /// Ela quer receber a minha tela.
-    pub watches_me: bool,
+    pub stream: Each<Option<Stream>>,
+    /// Ela quer receber o que eu envio.
+    pub watches_me: Each<bool>,
     pub plays: Vec<Codec>,
     rtc: Rtc,
     offer: Option<SdpPendingOffer>,
@@ -58,10 +59,10 @@ pub struct Peer {
     pub attempt: u32,
     audio: Option<Mid>,
     sound: Option<Mid>,
-    video: Option<Mid>,
+    video: Each<Option<Mid>>,
     /// Banda medida até esta pessoa, em bits por segundo.
     bandwidth: Option<u32>,
-    /// Banda que a minha tela precisa. Zero quando ela não está assistindo.
+    /// Banda que as minhas imagens precisam. Zero quando ela não está assistindo.
     needed: u32,
     probed: Instant,
     /// O pedido foi reduzido e sobe na próxima volta.
@@ -78,8 +79,8 @@ pub struct Peer {
 pub enum Notice {
     Connected,
     Said(Control),
-    /// Precisa de uma imagem completa da minha tela.
-    KeyframeWanted,
+    /// Precisa de uma imagem completa da minha tela ou câmera.
+    KeyframeWanted(Feed),
     /// Caiu, ou não chegou a se formar.
     Gone,
 }
@@ -107,15 +108,15 @@ impl Peer {
             voice_received: 0,
             voice_lost: 0,
             path: None,
-            stream: None,
-            watches_me: false,
+            stream: Each::default(),
+            watches_me: Each::default(),
             plays: Vec::new(),
             rtc,
             offer: None,
             attempt: 0,
             audio: None,
             sound: None,
-            video: None,
+            video: Each::default(),
             bandwidth: None,
             needed: 0,
             probed: now,
@@ -134,10 +135,12 @@ impl Peer {
         let mut peer = Self::new(member, sink, sockets)?;
         let mut changes = peer.rtc.sdp_api();
         let both = Direction::SendRecv;
-        // A ordem importa: a outra pessoa reconhece a voz e o som da tela por ela.
+        // A ordem importa: a outra pessoa reconhece cada uma por ela. A tela é a última porque
+        // as versões sem câmera ficam com o último vídeo.
         peer.audio = Some(changes.add_media(MediaKind::Audio, both, None, None, None));
         peer.sound = Some(changes.add_media(MediaKind::Audio, both, None, None, None));
-        peer.video = Some(changes.add_media(MediaKind::Video, both, None, None, None));
+        peer.video.camera = Some(changes.add_media(MediaKind::Video, both, None, None, None));
+        peer.video.screen = Some(changes.add_media(MediaKind::Video, both, None, None, None));
         changes.add_channel("controle".into());
         let (offer, waiting) = changes.apply().ok_or("oferta vazia")?;
         peer.offer = Some(waiting);
@@ -226,7 +229,11 @@ impl Peer {
         match event {
             // Quem recebeu a proposta só conhece a mídia aqui.
             Event::MediaAdded(media) if self.offer.is_none() => self.found(media.mid, media.kind),
-            Event::KeyframeRequest(_) => notices.push(Notice::KeyframeWanted),
+            Event::KeyframeRequest(request) => {
+                if let Some(feed) = self.feed(request.mid) {
+                    notices.push(Notice::KeyframeWanted(feed));
+                }
+            }
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
                 self.bandwidth = Some(bits(estimate.as_f64()));
             }
@@ -250,33 +257,45 @@ impl Peer {
                 let at = self.captured_at(&media, VOICE_RATE);
                 self.sink.sound(**media.seq_range.start(), &media.data, at);
             }
-            Event::MediaData(media) if Some(media.mid) == self.video => self.see(&media),
+            Event::MediaData(media) => {
+                if let Some(feed) = self.feed(media.mid) {
+                    self.see(feed, &media);
+                }
+            }
             _ => {}
         }
     }
 
     /// Quem recebeu a proposta descobre as mídias uma a uma, na ordem dela.
     fn found(&mut self, mid: Mid, kind: MediaKind) {
-        let known = [self.audio, self.sound, self.video];
+        let known = [self.audio, self.sound, self.video.camera, self.video.screen];
         if known.contains(&Some(mid)) {
             return;
         }
         match kind {
             MediaKind::Audio if self.audio.is_none() => self.audio = Some(mid),
             MediaKind::Audio => self.sound = Some(mid),
-            MediaKind::Video => self.video = Some(mid),
+            // Um só é a tela. Com dois, o primeiro era a câmera.
+            MediaKind::Video => {
+                self.video.camera = self.video.screen.replace(mid);
+            }
         }
     }
 
-    fn see(&mut self, media: &MediaData) {
+    fn feed(&self, mid: Mid) -> Option<Feed> {
+        Feed::ALL.into_iter().find(|feed| self.video[*feed] == Some(mid))
+    }
+
+    fn see(&mut self, feed: Feed, media: &MediaData) {
         let Some(codec) = ours(media.params.spec().codec) else { return };
-        self.sink.picture(Picture {
+        let picture = Picture {
             codec,
             data: media.data.clone(),
             is_keyframe: media.is_keyframe(),
             contiguous: media.contiguous,
             captured_at: self.captured_at(media, VIDEO_RATE),
-        });
+        };
+        self.sink.picture(feed, picture);
     }
 
     fn hear(&mut self, media: &MediaData) {
@@ -345,9 +364,9 @@ impl Peer {
         self.write(self.sound, None, time, packet);
     }
 
-    pub fn show(&mut self, at: u64, codec: Codec, data: &[u8]) {
+    pub fn show(&mut self, feed: Feed, at: u64, codec: Codec, data: &[u8]) {
         let time = MediaTime::new(offset::mark(at, VIDEO_RATE), Frequency::NINETY_KHZ);
-        self.write(self.video, Some(codec), time, data);
+        self.write(self.video[feed], Some(codec), time, data);
     }
 
     fn write(&mut self, mid: Option<Mid>, codec: Option<Codec>, time: MediaTime, data: &[u8]) {
@@ -364,14 +383,14 @@ impl Peer {
         }
     }
 
-    pub fn ask_keyframe(&mut self) {
-        if let Some(mut writer) = self.video.and_then(|mid| self.rtc.writer(mid)) {
+    pub fn ask_keyframe(&mut self, feed: Feed) {
+        if let Some(mut writer) = self.video[feed].and_then(|mid| self.rtc.writer(mid)) {
             // Antes do primeiro quadro não há a quem pedir.
             let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
         }
     }
 
-    /// Diz quanto a minha tela precisa, em bits por segundo. Com zero, nada é sondado.
+    /// Diz quanto as minhas imagens precisam, em bits por segundo. Com zero, nada é sondado.
     pub fn need_video(&mut self, bitrate: u32, now: Instant) {
         let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
         let is_short = self.bandwidth.is_some_and(|bandwidth| bandwidth < needed);
@@ -387,7 +406,7 @@ impl Peer {
         }
     }
 
-    /// Quanto do que a tela pede cabe nesta conexão.
+    /// Quanto do que elas pedem cabe nesta conexão.
     pub fn video_limit(&self, bitrate: u32) -> u32 {
         let bandwidth = u64::from(self.bandwidth.unwrap_or(START_BPS));
         let share = u32::try_from(bandwidth * VIDEO_SHARE / 100).unwrap_or(u32::MAX);

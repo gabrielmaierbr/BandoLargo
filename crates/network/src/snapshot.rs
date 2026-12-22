@@ -10,6 +10,8 @@ use std::time::Duration;
 use bandolargo_domain::Role;
 use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream};
 
+use crate::feed::{Each, Feed};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Phase {
     #[default]
@@ -47,12 +49,12 @@ pub struct Person {
     pub path: Option<Path>,
     pub voice_received: u32,
     pub voice_lost: u32,
-    /// A tela que ela compartilha.
-    pub stream: Option<Stream>,
-    /// Estou recebendo a tela dela.
-    pub watched: bool,
-    /// Ela está recebendo a minha.
-    pub watches_me: bool,
+    /// A tela e a câmera que ela envia.
+    pub stream: Each<Option<Stream>>,
+    /// Estou recebendo dela.
+    pub watched: Each<bool>,
+    /// Ela está recebendo de mim.
+    pub watches_me: Each<bool>,
     /// Formatos que o computador dela mostra.
     pub plays: Vec<Codec>,
 }
@@ -142,8 +144,8 @@ pub struct Snapshot {
     pub approval: bool,
     pub arrivals: Vec<Arrival>,
     pub people: Vec<Person>,
-    /// Quanto o vídeo pode usar, em bits por segundo, para todos que assistem acompanharem.
-    pub video_limit: Option<u32>,
+    /// Quanto cada imagem pode usar, em bits por segundo, para todos que assistem acompanharem.
+    pub video_limit: Each<Option<u32>>,
     /// Mensagens minhas que ainda não chegaram, e a quem.
     pub undelivered: Vec<(u32, PeerId)>,
 }
@@ -160,11 +162,11 @@ pub enum Event {
     Entered,
     Joined(PeerId),
     Left(PeerId),
-    /// Esta pessoa começou a compartilhar a tela.
-    ShareStarted(PeerId),
-    ShareEnded(PeerId),
-    /// Alguém precisa de uma imagem completa da minha tela.
-    KeyframeWanted,
+    /// Esta pessoa começou a compartilhar a tela, ou ligou a câmera.
+    ShareStarted(Feed, PeerId),
+    ShareEnded(Feed, PeerId),
+    /// Alguém precisa de uma imagem completa minha.
+    KeyframeWanted(Feed),
     /// Mensagem escrita. `private` foi só para mim.
     Said {
         from: PeerId,

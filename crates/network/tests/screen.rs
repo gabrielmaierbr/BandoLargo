@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
 use bandolargo_network::{
-    Codec, Event, Network, PeerId, Person, Picture, Room, Sink, Sinks, Stream,
+    Codec, Each, Event, Feed, Network, PeerId, Person, Picture, Room, Sink, Sinks, Stream,
 };
 
 #[derive(Default)]
 struct Received {
     pictures: Vec<Picture>,
+    faces: Vec<Picture>,
     sounds: usize,
     voices: usize,
 }
@@ -31,8 +32,12 @@ impl Sink for Eye {
         self.0.lock().unwrap().sounds += 1;
     }
 
-    fn picture(&mut self, picture: Picture) {
-        self.0.lock().unwrap().pictures.push(picture);
+    fn picture(&mut self, feed: Feed, picture: Picture) {
+        let mut received = self.0.lock().unwrap();
+        match feed {
+            Feed::Screen => received.pictures.push(picture),
+            Feed::Camera => received.faces.push(picture),
+        }
     }
 }
 
@@ -98,20 +103,22 @@ fn screen_goes_only_to_who_is_watching() {
 
     // Bia, uma convidada, compartilha. Todos ficam sabendo, mas ninguém recebe sem pedir.
     host.set_plays(vec![Codec::H264]);
-    bia.share(Some(STREAM), BITRATE);
-    until("aviso", || person(&leo, bia_id)?.stream.filter(|stream| *stream == STREAM));
+    bia.share(Feed::Screen, Some(STREAM), BITRATE);
+    until("aviso", || person(&leo, bia_id)?.stream.screen.filter(|stream| *stream == STREAM));
     until("formatos", || (person(&bia, ana_id)?.plays == [Codec::H264]).then_some(()));
-    assert_eq!(bia.snapshot().video_limit, None);
-    host.watch(bia_id, true);
-    until("espectadora", || person(&bia, ana_id)?.watches_me.then_some(()));
+    assert_eq!(bia.snapshot().video_limit, Each::default());
+    host.watch(Feed::Screen, bia_id, true);
+    until("espectadora", || person(&bia, ana_id)?.watches_me.screen.then_some(()));
     until("pedido de imagem", || {
-        std::iter::from_fn(|| bia.poll()).any(|e| e == Event::KeyframeWanted).then_some(())
+        std::iter::from_fn(|| bia.poll())
+            .any(|e| e == Event::KeyframeWanted(Feed::Screen))
+            .then_some(())
     });
 
     let media = bia.media();
     let started = clock::now();
     for index in 0..120 {
-        media.picture(clock::now(), Codec::H264, picture(index == 0, 9_000));
+        media.picture(Feed::Screen, clock::now(), Codec::H264, picture(index == 0, 9_000));
         media.sound(clock::now(), &[9; 80]);
         media.voice(clock::now(), &[7; 40]);
         thread::sleep(Duration::from_millis(16));
@@ -126,23 +133,79 @@ fn screen_goes_only_to_who_is_watching() {
         let leo = boxes[2].lock().unwrap();
         assert!(leo.pictures.is_empty() && leo.sounds == 0 && leo.voices >= 118);
     }
-    let limit = until("banda", || bia.snapshot().video_limit);
+    let limit = until("banda", || bia.snapshot().video_limit.screen);
     assert!((300_000..=BITRATE).contains(&limit), "{limit}");
 
     // Quem perdeu um quadro pede uma imagem completa.
-    host.media().ask_keyframe(bia_id);
+    host.media().ask_keyframe(Feed::Screen, bia_id);
     until("novo pedido", || {
-        std::iter::from_fn(|| bia.poll()).any(|e| e == Event::KeyframeWanted).then_some(())
+        std::iter::from_fn(|| bia.poll())
+            .any(|e| e == Event::KeyframeWanted(Feed::Screen))
+            .then_some(())
     });
 
     // Sem espectadores, nada mais é enviado. No fim, todos são avisados.
-    host.watch(bia_id, false);
+    host.watch(Feed::Screen, bia_id, false);
     until("sem espectadores", || {
-        (bia.snapshot().video_limit.is_none() && !person(&bia, ana_id)?.watches_me).then_some(())
+        (bia.snapshot().video_limit.screen.is_none() && !person(&bia, ana_id)?.watches_me.screen)
+            .then_some(())
     });
-    bia.share(None, 0);
-    until("fim", || person(&leo, bia_id)?.stream.is_none().then_some(()));
+    bia.share(Feed::Screen, None, 0);
+    until("fim", || person(&leo, bia_id)?.stream.screen.is_none().then_some(()));
     until("aviso do fim", || {
-        std::iter::from_fn(|| host.poll()).any(|e| e == Event::ShareEnded(bia_id)).then_some(())
+        std::iter::from_fn(|| host.poll())
+            .any(|e| e == Event::ShareEnded(Feed::Screen, bia_id))
+            .then_some(())
     });
+}
+
+#[test]
+fn camera_and_screen_travel_side_by_side() {
+    let boxes: [Shared; 2] = Default::default();
+    let network = Network::default;
+    let host = Room::host("Ana", "Sala", (false, false), network(), sinks(&boxes[0])).unwrap();
+    let invite = until("convite", || host.snapshot().invite);
+    let bia = Room::join(invite, "Bia", (false, false), network(), sinks(&boxes[1]));
+    let met = |room: &Room| room.snapshot().people.first().filter(|p| p.connected).map(|p| p.id);
+    let (bia_id, ana_id) = (until("Bia", || met(&host)), until("Ana", || met(&bia)));
+    // Nos dois sentidos: quem propôs a conexão e quem respondeu reconhecem cada imagem.
+    const FACE: Stream = Stream { size: (1280, 720), fps: 30, has_sound: false };
+    for (from, to, id, me, seen) in
+        [(&host, &bia, ana_id, bia_id, &boxes[1]), (&bia, &host, bia_id, ana_id, &boxes[0])]
+    {
+        for (feed, stream) in [(Feed::Screen, STREAM), (Feed::Camera, FACE)] {
+            from.share(feed, Some(stream), 1_000_000);
+            until("aviso", || person(to, id)?.stream[feed].filter(|seen| *seen == stream));
+            to.watch(feed, id, true);
+        }
+        until("assistindo", || {
+            let watches = person(from, me)?.watches_me;
+            (watches.screen && watches.camera).then_some(())
+        });
+        let media = from.media();
+        for index in 0..30 {
+            media.picture(Feed::Screen, clock::now(), Codec::H264, picture(index == 0, 5_000));
+            media.picture(Feed::Camera, clock::now(), Codec::H264, picture(index == 0, 900));
+            thread::sleep(Duration::from_millis(16));
+        }
+        until("quadros", || {
+            let seen = seen.lock().unwrap();
+            (seen.pictures.len() == 30 && seen.faces.len() == 30).then_some(())
+        });
+        let seen = seen.lock().unwrap();
+        assert!(seen.pictures[1].data.len() >= 5_000 && seen.faces[1].data.len() < 2_000);
+        // O pedido de imagem completa chega para a imagem certa.
+        while from.poll().is_some() {}
+        to.media().ask_keyframe(Feed::Camera, id);
+        until("pedido", || {
+            let asked = std::iter::from_fn(|| from.poll())
+                .find(|event| matches!(event, Event::KeyframeWanted(_)));
+            asked.map(|event| assert_eq!(event, Event::KeyframeWanted(Feed::Camera)))
+        });
+        to.watch(Feed::Camera, id, false);
+        until("só a tela", || {
+            let watches = person(from, me)?.watches_me;
+            (watches.screen && !watches.camera).then_some(())
+        });
+    }
 }

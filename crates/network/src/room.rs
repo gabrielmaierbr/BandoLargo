@@ -12,8 +12,9 @@ use bandolargo_protocol::{
     Codec, Invite, Member, PeerId, Refusal, Reply, Request, Stream, clean_name, random_secret,
 };
 
+use crate::feed::Feed;
 use crate::meeting::{self, clean_server};
-use crate::node::{Chat, Command, Continuity, Hosting, MyScreen, Node};
+use crate::node::{Chat, Command, Continuity, Hosting, MyVideo, Node};
 use crate::peer::Peer;
 use crate::snapshot::{self, Board, End, Event, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
@@ -47,13 +48,13 @@ impl MediaSender {
     }
 
     /// Só vai para quem está assistindo.
-    pub fn picture(&self, captured_at: u64, codec: Codec, data: Arc<[u8]>) {
-        let _ = self.0.send(Command::Picture(captured_at, codec, data));
+    pub fn picture(&self, feed: Feed, captured_at: u64, codec: Codec, data: Arc<[u8]>) {
+        let _ = self.0.send(Command::Picture(feed, captured_at, codec, data));
     }
 
-    /// Pede a esta pessoa uma imagem completa da tela dela.
-    pub fn ask_keyframe(&self, from: PeerId) {
-        let _ = self.0.send(Command::AskKeyframe(from));
+    /// Pede a esta pessoa uma imagem completa.
+    pub fn ask_keyframe(&self, feed: Feed, from: PeerId) {
+        let _ = self.0.send(Command::AskKeyframe(feed, from));
     }
 }
 
@@ -142,14 +143,14 @@ impl Room {
         self.command(Command::Plays(codecs));
     }
 
-    /// Começa, muda ou para de compartilhar. `bitrate` é a taxa desejada, em bits por segundo.
-    pub fn share(&self, stream: Option<Stream>, bitrate: u32) {
-        self.command(Command::Share(stream, bitrate));
+    /// Começa, muda ou para de enviar a tela ou a câmera. `bitrate` é a taxa desejada, em bits por segundo.
+    pub fn share(&self, feed: Feed, stream: Option<Stream>, bitrate: u32) {
+        self.command(Command::Share(feed, stream, bitrate));
     }
 
-    /// Passa a receber, ou deixa de receber, a tela desta pessoa.
-    pub fn watch(&self, person: PeerId, on: bool) {
-        self.command(Command::Watch(person, on));
+    /// Passa a receber, ou deixa de receber, a tela ou a câmera desta pessoa.
+    pub fn watch(&self, feed: Feed, person: PeerId, on: bool) {
+        self.command(Command::Watch(feed, person, on));
     }
 
     /// Manda uma mensagem escrita a uma pessoa, ou a todos. Devolve o número dela, para saber
@@ -261,7 +262,7 @@ pub struct Visitor {
     pub sinks: Sinks,
     pub board: Board,
     pub commands: Sender<Command>,
-    pub screen: MyScreen,
+    pub video: MyVideo,
     /// Quantas vezes seguidas o ponto de encontro disse que a sala já tem outro anfitrião.
     pub conflicts: u8,
 }
@@ -311,8 +312,8 @@ impl Visitor {
         board: Board,
         commands: Sender<Command>,
     ) -> Self {
-        let (name, screen) = (clean_name(name), MyScreen::default());
-        Self { name, muted, network, sinks, board, commands, screen, conflicts: 0 }
+        let (name, video) = (clean_name(name), MyVideo::default());
+        Self { name, muted, network, sinks, board, commands, video, conflicts: 0 }
     }
 
     /// Entra na sala se houver alguém nela, ou a abre de novo.
@@ -362,7 +363,7 @@ impl Visitor {
             muted: self.muted,
             attempts: 0,
             entered: true,
-            screen: self.screen,
+            video: self.video,
             chat: Chat::default(),
             conflicts: self.conflicts,
         })
@@ -436,7 +437,7 @@ impl Visitor {
             muted: self.muted,
             attempts: 0,
             entered: false,
-            screen: self.screen,
+            video: self.video,
             chat: Chat::default(),
             conflicts: 0,
         }

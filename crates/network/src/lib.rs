@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 mod entrance;
+mod feed;
 mod mapper;
 mod meeting;
 mod node;
@@ -22,6 +23,7 @@ pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
     Codec, Invite, MAX_TEXT_LETTERS, PeerId, Refusal, Stream, clean_name, clean_text,
 };
+pub use feed::{Each, Feed};
 pub use meeting::{check as check_meeting, clean_server};
 pub use room::{MediaSender, Room};
 pub use snapshot::{Arrival, Blocked, End, Event, Key, Path, Person, Phase, Reach, Snapshot};
@@ -37,10 +39,11 @@ pub trait Sink: Send {
     /// Som que acompanha a tela.
     fn sound(&mut self, _sequence: u64, _packet: &[u8], _captured_at: u64) {}
 
-    fn picture(&mut self, _picture: Picture) {}
+    /// Quadro da tela ou da câmera.
+    fn picture(&mut self, _feed: Feed, _picture: Picture) {}
 }
 
-/// Quadro de uma tela, ainda codificado.
+/// Quadro de uma tela ou câmera, ainda codificado.
 #[derive(Debug, Clone)]
 pub struct Picture {
     pub codec: Codec,
