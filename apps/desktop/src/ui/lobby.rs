@@ -1,0 +1,132 @@
+//! Antes de entrar: conferir microfone, saída e apelido.
+
+use bandolargo_i18n::Texts;
+use iced::widget::{checkbox, column, container, progress_bar, responsive, row, space, text};
+use iced::{Center, Element, Fill, Shrink};
+
+use super::fonts;
+use super::icons::Icon;
+use super::theme::{self, Kind};
+use super::widgets::{
+    Button, action, alert, avatar, caption, card, field, footer, header, input, scroll, select,
+    title, with_icon,
+};
+use crate::app::{DeviceChoice, Message};
+
+const TWO_COLUMNS: f32 = 700.0;
+/// Lado a lado, os dois cartões têm a mesma altura.
+const HEIGHT: f32 = 380.0;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Lobby<'a> {
+    pub t: &'a Texts,
+    pub nickname: &'a str,
+    pub creating: bool,
+    pub inputs: &'a [DeviceChoice],
+    pub outputs: &'a [DeviceChoice],
+    pub input: Option<&'a str>,
+    pub output: Option<&'a str>,
+    /// De 0 a 1.
+    pub level: f32,
+    pub has_microphone: bool,
+    pub muted: bool,
+}
+
+/// Voltar, sempre no topo à esquerda.
+pub fn back(label: &str) -> Button<'_, Message> {
+    with_icon(Icon::Back, label, (12.0, 6.0), Kind::Quiet, (theme::SMALL, theme::CONTROL_SMALL))
+}
+
+/// Microfone, medidor e saída. Também aparece em Preferências.
+pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool) -> Element<'a, Message> {
+    let t = &lobby.t.lobby;
+    let chosen = |list: &[DeviceChoice], id: Option<&str>| {
+        list.iter().find(|choice| choice.id.as_deref() == id).or(list.first()).cloned()
+    };
+    let level = show_level.then(|| {
+        let bar = progress_bar(0.0..=1.0, lobby.level).girth(10).style(theme::meter);
+        field(t.level, bar).push(caption(t.level_hint))
+    });
+    let missing = (show_level && !lobby.has_microphone)
+        .then(|| alert(|c| c.warning, "", t.no_microphone, None));
+    column![field(
+        t.microphone,
+        select(lobby.inputs.to_vec(), chosen(lobby.inputs, lobby.input), Message::Input),
+    )]
+    .push(level)
+    .push(missing)
+    .push(field(
+        t.output,
+        select(lobby.outputs.to_vec(), chosen(lobby.outputs, lobby.output), Message::Output),
+    ))
+    .spacing(16)
+    .into()
+}
+
+impl<'a> Lobby<'a> {
+    pub fn view(self) -> Element<'a, Message> {
+        let t = &self.t.lobby;
+        let subtitle = if self.creating { t.new_room } else { t.their_room };
+        let top = row![
+            back(self.t.settings.back).on_press(Message::Back),
+            column![title(t.title), caption(subtitle)].spacing(2),
+        ]
+        .spacing(12)
+        .align_y(Center);
+        let body = responsive(move |size| {
+            let audio = |height: iced::Length| card(devices(self, true)).width(Fill).height(height);
+            // Em janela baixa sai a foto, para o botão de entrar ficar sempre à vista.
+            let tall = size.height >= HEIGHT + 48.0;
+            let content: Element<'_, Message> = if size.width < TWO_COLUMNS {
+                column![audio(Shrink), self.person(tall, false)].spacing(16).into()
+            } else if tall {
+                row![audio(HEIGHT.into()), self.person(true, true)].spacing(16).into()
+            } else {
+                row![audio(Shrink), self.person(false, false)].spacing(16).into()
+            };
+            scroll(container(container(content).max_width(880)).padding(24).center_x(Fill))
+        });
+        column![header(top), body].into()
+    }
+
+    fn person(self, with_face: bool, side_by_side: bool) -> Element<'a, Message> {
+        let t = &self.t.lobby;
+        let ready = !self.nickname.trim().is_empty();
+        let enter = ready.then_some(Message::Enter);
+        let face = container(
+            column![
+                avatar(self.nickname, 0, 64.0, false),
+                text(self.nickname).size(14).font(fonts::BOLD),
+            ]
+            .spacing(8)
+            .align_x(Center),
+        )
+        .padding(16)
+        .center_x(Fill)
+        .style(theme::inset);
+        let muted = checkbox(self.muted)
+            .label(t.join_muted)
+            .on_toggle(Message::JoinMuted)
+            .style(theme::check)
+            .text_size(14)
+            .spacing(10)
+            .size(18);
+        let nickname = input(self.t.home.nickname_hint, self.nickname, Message::Nickname)
+            .on_submit_maybe(enter.clone());
+        let buttons = footer(
+            action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(Message::Back),
+            action(t.enter, Kind::Primary, theme::LARGE).on_press_maybe(enter),
+        );
+        let content = column![]
+            .push(with_face.then_some(face))
+            .push(field(self.t.home.nickname, nickname))
+            .push(muted)
+            .spacing(16);
+        let content = if side_by_side {
+            content.push(space::vertical()).push(buttons)
+        } else {
+            content.push(buttons)
+        };
+        card(content).width(Fill).height(if side_by_side { HEIGHT.into() } else { Shrink }).into()
+    }
+}

@@ -1,0 +1,209 @@
+//! Peças que se repetem nas telas, já no padrão da interface.
+
+use iced::widget::text::Wrapping;
+use iced::widget::{Column, Text, center, column, container, pick_list, row, space, text};
+use iced::{Center, Element, Fill, Theme};
+
+use super::fonts;
+use super::icons::{self, Icon};
+use super::theme::{self, Kind, Pick};
+
+pub type Button<'a, Message> = iced::widget::Button<'a, Message, Theme>;
+
+/// Botão de texto. Sem `on_press` ele aparece apagado.
+pub fn action<'a, Message: 'a>(label: &'a str, kind: Kind, width: f32) -> Button<'a, Message> {
+    face(text(label).size(14).font(fonts::BOLD), kind, width, theme::CONTROL)
+}
+
+/// O mesmo, na altura menor.
+pub fn small<'a, Message: 'a>(label: &'a str, kind: Kind, width: f32) -> Button<'a, Message> {
+    face(text(label).size(12).font(fonts::BOLD), kind, width, theme::CONTROL_SMALL)
+}
+
+fn face<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    kind: Kind,
+    width: f32,
+    height: f32,
+) -> Button<'a, Message> {
+    iced::widget::button(center(content))
+        .style(theme::press(kind))
+        .padding([0, theme::BUTTON_PADDING])
+        .width(width)
+        .height(height)
+}
+
+/// Botão com ícone. A cor do ícone acompanha a do texto.
+pub fn with_icon<'a, Message: 'a>(
+    icon: Icon,
+    label: &'a str,
+    (size, gap): (f32, f32),
+    kind: Kind,
+    (width, height): (f32, f32),
+) -> Button<'a, Message> {
+    let ink: Pick = match kind {
+        Kind::Primary => |c| c.on_accent,
+        Kind::Danger => |c| c.on_danger,
+        Kind::Secondary => |c| c.text,
+        Kind::Quiet => |c| c.secondary,
+        Kind::Muted => |c| c.danger_hover,
+        Kind::Selected => |c| c.accent,
+        Kind::Locked => |c| c.muted,
+    };
+    let label = text(label).size(size).font(fonts::SEMIBOLD).wrapping(Wrapping::None);
+    let content = row![icons::icon(icon, size + 4.0, ink), label].spacing(gap).align_y(Center);
+    face(content, kind, width, height)
+}
+
+/// Item de uma lista lateral, alinhado à esquerda.
+pub fn tab<'a, Message: 'a>(icon: Icon, label: &'a str, selected: bool) -> Button<'a, Message> {
+    let (kind, ink): (Kind, Pick) =
+        if selected { (Kind::Selected, |c| c.accent) } else { (Kind::Quiet, |c| c.secondary) };
+    let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(Wrapping::None);
+    let content = row![icons::icon(icon, 17.0, ink), label].spacing(10).align_y(Center);
+    iced::widget::button(container(content).center_y(Fill))
+        .style(theme::press(kind))
+        .padding([0, 12])
+        .width(206)
+        .height(theme::CONTROL)
+}
+
+pub fn title(label: &str) -> Text<'_, Theme> {
+    text(label).size(18).font(fonts::BOLD)
+}
+
+pub fn caption<'a>(label: impl text::IntoFragment<'a>) -> Text<'a, Theme> {
+    text(label).size(12).font(fonts::MEDIUM).style(theme::tinted(|c| c.secondary))
+}
+
+pub fn quiet(label: &str) -> Text<'_, Theme> {
+    text(label).size(14).style(theme::tinted(|c| c.secondary))
+}
+
+/// Nome em cima, controle embaixo.
+pub fn field<'a, Message: 'a>(
+    label: &'a str,
+    control: impl Into<Element<'a, Message>>,
+) -> Column<'a, Message, Theme> {
+    column![caption(label), control.into()].spacing(6)
+}
+
+pub fn input<'a, Message: Clone + 'a>(
+    hint: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+) -> iced::widget::TextInput<'a, Message, Theme> {
+    iced::widget::text_input(hint, value)
+        .on_input(on_input)
+        .style(theme::input)
+        .size(14)
+        .padding([9, 12])
+}
+
+pub fn select<'a, T, Message>(
+    options: Vec<T>,
+    selected: Option<T>,
+    on_select: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    Message: Clone + 'a,
+{
+    pick_list(options, selected, on_select)
+        .style(theme::select)
+        .menu_style(theme::menu)
+        .text_size(14)
+        .padding([9, 12])
+        .width(Fill)
+        .into()
+}
+
+/// Uma escolha entre poucas, todas à vista.
+pub fn segmented<'a, T: PartialEq + 'a, Message: Clone + 'a>(
+    options: impl IntoIterator<Item = (T, &'a str)>,
+    selected: &T,
+    on_select: impl Fn(T) -> Message,
+) -> Element<'a, Message> {
+    let buttons = options.into_iter().map(|(value, label)| {
+        let kind = if value == *selected { Kind::Selected } else { Kind::Quiet };
+        small(label, kind, 0.0).width(Fill).on_press(on_select(value)).into()
+    });
+    container(row(buttons).spacing(4)).padding(4).style(theme::inset).into()
+}
+
+pub fn card<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+) -> iced::widget::Container<'a, Message, Theme> {
+    container(content).padding(20).style(theme::panel)
+}
+
+/// Diz o que houve, o que continua funcionando e o que fazer.
+pub fn alert<'a, Message: Clone + 'a>(
+    color: Pick,
+    title: &'a str,
+    detail: impl text::IntoFragment<'a>,
+    action: Option<Button<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut words = row![].spacing(6);
+    if !title.is_empty() {
+        words = words.push(text(title).size(14).font(fonts::BOLD));
+    }
+    let words = words.push(text(detail).size(14)).wrap();
+    let content = row![icons::icon(Icon::Warning, 18.0, color), container(words).width(Fill)]
+        .push(action)
+        .spacing(12)
+        .align_y(Center);
+    container(content).padding([8, 14]).width(Fill).style(theme::alert(color)).into()
+}
+
+/// Rodapé: ação principal embaixo à direita, as outras embaixo à esquerda.
+pub fn footer<'a, Message: 'a>(
+    others: impl Into<Element<'a, Message>>,
+    main: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    row![others.into(), space::horizontal(), main.into()].align_y(Center).into()
+}
+
+/// Faixa do topo de cada tela.
+pub fn header<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content).padding([14, 24]).width(Fill).style(theme::plain(|c| c.subtle)).into()
+}
+
+pub fn scroll<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    iced::widget::scrollable(content).style(theme::scroll).width(Fill).height(Fill).into()
+}
+
+/// Até duas iniciais do nome.
+pub fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().unwrap_or("?");
+    let letters: String = match words.next_back() {
+        Some(last) => first.chars().take(1).chain(last.chars().take(1)).collect(),
+        None => first.chars().take(2).collect(),
+    };
+    letters.to_uppercase()
+}
+
+pub fn avatar<'a, Message: 'a>(
+    name: &str,
+    index: usize,
+    size: f32,
+    speaking: bool,
+) -> Element<'a, Message> {
+    let letters = text(initials(name)).size(size * 0.33).font(fonts::BOLD);
+    container(letters).center(size).style(theme::avatar(index, speaking)).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_handle_any_name() {
+        for (name, expected) in
+            [("Gabriel", "GA"), ("zé da bia", "ZB"), ("É", "É"), ("", "?"), ("🐱 gato", "🐱G")]
+        {
+            assert_eq!(initials(name), expected);
+        }
+    }
+}

@@ -1,0 +1,447 @@
+//! Visual “Cabine Tática”, escuro e claro. Medidas e cores vêm de `Identidade visual`.
+//!
+//! Passar o mouse só muda cor e borda. Nenhum estado muda o tamanho de um controle.
+
+use iced::widget::{button, checkbox, container, pick_list, progress_bar, scrollable, slider, svg};
+use iced::widget::{overlay::menu, text, text_input, toggler};
+use iced::{Background, Border, Color, Shadow, Theme, border, theme};
+
+/// Cantos de quase tudo.
+pub const RADIUS: f32 = 10.0;
+/// Peças internas ou menores que 32 px.
+pub const SMALL_RADIUS: f32 = 6.0;
+const CHECK_RADIUS: f32 = 4.0;
+const EDGE: f32 = 1.5;
+const FADED: f32 = 0.42;
+
+/// Alturas dos controles.
+pub const CONTROL: f32 = 38.0;
+pub const CONTROL_SMALL: f32 = 32.0;
+pub const CONTROL_LARGE: f32 = 44.0;
+/// Larguras fixas dos botões. O texto muda com o idioma e o estado, o botão não.
+pub const SMALL: f32 = 108.0;
+pub const MEDIUM: f32 = 142.0;
+pub const LARGE: f32 = 198.0;
+/// Botões da barra da chamada, e em janela estreita.
+pub const MEDIA: f32 = 152.0;
+pub const MEDIA_NARROW: f32 = 130.0;
+/// Espaço de cada lado do texto de um botão.
+pub const BUTTON_PADDING: u16 = 8;
+
+#[derive(Debug)]
+pub struct Colors {
+    pub background: Color,
+    pub subtle: Color,
+    pub surface: Color,
+    pub elevated: Color,
+    pub hover: Color,
+    pub pressed: Color,
+    pub inset: Color,
+    pub text: Color,
+    pub secondary: Color,
+    pub muted: Color,
+    pub edge: Color,
+    pub strong_edge: Color,
+    pub accent: Color,
+    pub accent_hover: Color,
+    pub accent_pressed: Color,
+    pub on_accent: Color,
+    pub success: Color,
+    pub warning: Color,
+    pub danger: Color,
+    pub danger_hover: Color,
+    pub on_danger: Color,
+    pub info: Color,
+    /// Fundo e letra das iniciais.
+    pub avatars: [(Color, Color); 5],
+}
+
+const fn hex(rgb: u32) -> Color {
+    Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+static DARK: Colors = Colors {
+    background: hex(0x0D_0D12),
+    subtle: hex(0x13_1119),
+    surface: hex(0x1B_1922),
+    elevated: hex(0x23_202D),
+    hover: hex(0x2A_2736),
+    pressed: hex(0x32_2E40),
+    inset: hex(0x11_0F17),
+    text: hex(0xFF_FFFF),
+    secondary: hex(0xC9_C3CF),
+    muted: hex(0x8E_8699),
+    edge: hex(0x2C_2937),
+    strong_edge: hex(0x3E_3A4D),
+    accent: hex(0xFF_389D),
+    accent_hover: hex(0xFF_57AD),
+    accent_pressed: hex(0xE6_2587),
+    on_accent: hex(0x0D_0D12),
+    success: hex(0x24_C98D),
+    warning: hex(0xF5_A524),
+    danger: hex(0xF0_483E),
+    danger_hover: hex(0xF5_645B),
+    on_danger: hex(0x0D_0D12),
+    info: hex(0x4D_A3FF),
+    avatars: [
+        (hex(0x2E_223A), hex(0xE9_B8FF)),
+        (hex(0x1B_2F38), hex(0x8E_E5FF)),
+        (hex(0x2E_2B1C), hex(0xFF_E08A)),
+        (hex(0x1B_3328), hex(0x8F_F0C4)),
+        (hex(0x36_2226), hex(0xFF_B3B0)),
+    ],
+};
+
+static LIGHT: Colors = Colors {
+    background: hex(0xF9_F6FA),
+    subtle: hex(0xF1_ECF4),
+    surface: hex(0xFF_FFFF),
+    elevated: hex(0xFF_FFFF),
+    hover: hex(0xF4_EEF7),
+    pressed: hex(0xEA_E1EF),
+    inset: hex(0xEF_E9F3),
+    text: hex(0x0D_0D12),
+    secondary: hex(0x55_4B5F),
+    muted: hex(0x76_6B82),
+    edge: hex(0xDE_D6E5),
+    strong_edge: hex(0xC3_B6CF),
+    accent: hex(0xCC_0066),
+    accent_hover: hex(0xAD_0057),
+    accent_pressed: hex(0x8F_0048),
+    on_accent: hex(0xFF_FFFF),
+    success: hex(0x0C_8A5C),
+    warning: hex(0xB8_6E00),
+    danger: hex(0xC9_2A2A),
+    danger_hover: hex(0xAB_2020),
+    on_danger: hex(0xFF_FFFF),
+    info: hex(0x15_65C0),
+    avatars: [
+        (hex(0xF3_E5FA), hex(0x66_248A)),
+        (hex(0xE1_F2FA), hex(0x0D_5E82)),
+        (hex(0xFB_F1D9), hex(0x7D_5300)),
+        (hex(0xE0_F5EC), hex(0x0C_6B47)),
+        (hex(0xFC_E5E5), hex(0x99_1F1F)),
+    ],
+};
+
+pub fn colors(theme: &Theme) -> &'static Colors {
+    if theme.extended_palette().is_dark { &DARK } else { &LIGHT }
+}
+
+/// Cor escolhida depois de saber o tema.
+pub type Pick = fn(&Colors) -> Color;
+
+pub fn new(dark: bool) -> Theme {
+    let (name, c) = if dark { ("Gato Ninja", &DARK) } else { ("Gato Ninja claro", &LIGHT) };
+    let palette = theme::Palette {
+        background: c.background,
+        text: c.text,
+        primary: c.accent,
+        success: c.success,
+        warning: c.warning,
+        danger: c.danger,
+    };
+    Theme::custom(name, palette)
+}
+
+fn frame(color: Color) -> Border {
+    border::rounded(RADIUS).width(EDGE).color(color)
+}
+
+// ---------- textos e ícones
+
+pub fn tinted(pick: Pick) -> impl Fn(&Theme) -> text::Style {
+    move |theme| text::Style { color: Some(pick(colors(theme))) }
+}
+
+pub fn icon(pick: Pick) -> impl Fn(&Theme, svg::Status) -> svg::Style {
+    move |theme, _| svg::Style { color: Some(pick(colors(theme))) }
+}
+
+// ---------- botões
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A ação principal da tela. Uma só, embaixo à direita.
+    Primary,
+    Secondary,
+    /// Ação discreta, sem moldura.
+    Quiet,
+    /// Encerra algo de vez.
+    Danger,
+    /// Controle desligado de propósito, como o microfone mudo.
+    Muted,
+    /// Opção escolhida entre várias.
+    Selected,
+    /// Bloqueado por outro controle.
+    Locked,
+}
+
+pub fn press(kind: Kind) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let c = colors(theme);
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let pressed = status == button::Status::Pressed;
+        let neutral = if pressed {
+            c.pressed
+        } else if hovered {
+            c.hover
+        } else {
+            c.elevated
+        };
+        let (fill, edge, ink) = match kind {
+            Kind::Primary => {
+                let fill = if pressed {
+                    c.accent_pressed
+                } else if hovered {
+                    c.accent_hover
+                } else {
+                    c.accent
+                };
+                (fill, fill, c.on_accent)
+            }
+            Kind::Danger => {
+                let fill = if hovered { c.danger_hover } else { c.danger };
+                (fill, fill, c.on_danger)
+            }
+            Kind::Secondary => (neutral, if hovered { c.accent } else { c.strong_edge }, c.text),
+            Kind::Quiet => {
+                let fill = if hovered { neutral } else { Color::TRANSPARENT };
+                (fill, Color::TRANSPARENT, if hovered { c.text } else { c.secondary })
+            }
+            Kind::Muted => {
+                (c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 }), c.danger, c.danger_hover)
+            }
+            Kind::Locked => (c.inset, c.edge, c.muted),
+            Kind::Selected => (c.accent.scale_alpha(0.14), c.accent.scale_alpha(0.45), c.accent),
+        };
+        let alpha =
+            if status == button::Status::Disabled && kind != Kind::Locked { FADED } else { 1.0 };
+        button::Style {
+            background: Some(Background::Color(fill.scale_alpha(alpha))),
+            text_color: ink.scale_alpha(alpha),
+            border: frame(edge.scale_alpha(alpha)),
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+// ---------- caixas
+
+pub fn plain(pick: Pick) -> impl Fn(&Theme) -> container::Style {
+    move |theme| container::background(pick(colors(theme)))
+}
+
+/// Cartões, barra da chamada e diálogos.
+pub fn panel(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style { border: frame(c.edge), ..container::background(c.surface) }
+}
+
+/// Texto para copiar e área funda.
+pub fn inset(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style { border: frame(c.strong_edge), ..container::background(c.inset) }
+}
+
+/// Aviso com a cor do que aconteceu.
+pub fn alert(pick: Pick) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let color = pick(colors(theme));
+        container::Style {
+            border: frame(color.scale_alpha(0.45)),
+            ..container::background(color.scale_alpha(0.15))
+        }
+    }
+}
+
+/// Selo pequeno.
+pub fn badge(pick: Pick) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let color = pick(colors(theme));
+        container::Style {
+            text_color: Some(color),
+            border: border::rounded(SMALL_RADIUS),
+            ..container::background(color.scale_alpha(0.16))
+        }
+    }
+}
+
+/// Cartão de uma pessoa. Quem fala ganha contorno verde.
+pub fn tile(speaking: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let edge = if speaking { c.success } else { c.edge };
+        container::Style { border: frame(edge).width(2), ..container::background(c.surface) }
+    }
+}
+
+pub fn avatar(index: usize, speaking: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let (fill, ink) = c.avatars[index % c.avatars.len()];
+        let edge = if speaking { c.success } else { fill };
+        container::Style {
+            text_color: Some(ink),
+            border: frame(edge).width(2),
+            ..container::background(fill)
+        }
+    }
+}
+
+/// Escurece a tela atrás de um diálogo.
+pub fn veil(_: &Theme) -> container::Style {
+    container::background(Color::BLACK.scale_alpha(0.6))
+}
+
+// ---------- campos
+
+pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let c = colors(theme);
+    let edge = match status {
+        text_input::Status::Focused { .. } => c.accent,
+        text_input::Status::Hovered => c.muted,
+        text_input::Status::Active | text_input::Status::Disabled => c.strong_edge,
+    };
+    text_input::Style {
+        background: c.inset.into(),
+        border: frame(edge),
+        icon: c.secondary,
+        placeholder: c.muted,
+        value: c.text,
+        selection: c.accent.scale_alpha(0.35),
+    }
+}
+
+pub fn select(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let c = colors(theme);
+    let edge = match status {
+        pick_list::Status::Opened { .. } => c.accent,
+        pick_list::Status::Hovered => c.muted,
+        pick_list::Status::Active => c.strong_edge,
+    };
+    pick_list::Style {
+        text_color: c.text,
+        placeholder_color: c.muted,
+        handle_color: c.secondary,
+        background: c.inset.into(),
+        border: frame(edge),
+    }
+}
+
+pub fn menu(theme: &Theme) -> menu::Style {
+    let c = colors(theme);
+    menu::Style {
+        background: c.elevated.into(),
+        border: frame(c.strong_edge),
+        text_color: c.text,
+        selected_text_color: c.accent,
+        selected_background: c.accent.scale_alpha(0.14).into(),
+        shadow: Shadow::default(),
+    }
+}
+
+pub fn check(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let c = colors(theme);
+    let (checkbox::Status::Active { is_checked }
+    | checkbox::Status::Hovered { is_checked }
+    | checkbox::Status::Disabled { is_checked }) = status;
+    let hovered = matches!(status, checkbox::Status::Hovered { .. });
+    let edge = if is_checked || hovered { c.accent } else { c.strong_edge };
+    checkbox::Style {
+        background: if is_checked { c.accent } else { c.inset }.into(),
+        icon_color: c.on_accent,
+        border: border::rounded(CHECK_RADIUS).width(EDGE).color(edge),
+        text_color: Some(c.text),
+    }
+}
+
+pub fn switch(theme: &Theme, status: toggler::Status) -> toggler::Style {
+    let c = colors(theme);
+    let (toggler::Status::Active { is_toggled }
+    | toggler::Status::Hovered { is_toggled }
+    | toggler::Status::Disabled { is_toggled }) = status;
+    let hovered = matches!(status, toggler::Status::Hovered { .. });
+    toggler::Style {
+        background: if is_toggled { c.accent } else { c.pressed }.into(),
+        background_border_width: EDGE,
+        background_border_color: if is_toggled || hovered { c.accent } else { c.strong_edge },
+        foreground: if is_toggled { c.on_accent } else { c.secondary }.into(),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: Some(c.text),
+        border_radius: Some(SMALL_RADIUS.into()),
+        padding_ratio: 0.15,
+    }
+}
+
+pub fn slide(theme: &Theme, status: slider::Status) -> slider::Style {
+    let c = colors(theme);
+    let handle = if status == slider::Status::Active { c.accent } else { c.accent_hover };
+    slider::Style {
+        rail: slider::Rail {
+            backgrounds: (c.accent.into(), c.pressed.into()),
+            width: 6.0,
+            border: border::rounded(3),
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Rectangle { width: 16, border_radius: SMALL_RADIUS.into() },
+            background: handle.into(),
+            border_width: 2.0,
+            border_color: c.surface,
+        },
+    }
+}
+
+pub fn meter(theme: &Theme) -> progress_bar::Style {
+    let c = colors(theme);
+    progress_bar::Style {
+        background: c.pressed.into(),
+        bar: c.success.into(),
+        border: border::rounded(SMALL_RADIUS),
+    }
+}
+
+pub fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let c = colors(theme);
+    let mut style = scrollable::default(theme, status);
+    let active = !matches!(status, scrollable::Status::Active { .. });
+    for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
+        rail.background = None;
+        rail.scroller.background = if active { c.muted } else { c.strong_edge }.into();
+        rail.scroller.border = border::rounded(4);
+    }
+    style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (a, b) = (a.relative_luminance(), b.relative_luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_is_readable_in_both_themes() {
+        for c in [&DARK, &LIGHT] {
+            let mut pairs = vec![
+                (c.on_accent, c.accent),
+                (c.on_accent, c.accent_hover),
+                (c.on_accent, c.accent_pressed),
+                (c.on_danger, c.danger),
+                (c.on_danger, c.danger_hover),
+            ];
+            for surface in [c.background, c.subtle, c.surface, c.elevated, c.inset] {
+                pairs.extend([(c.text, surface), (c.secondary, surface)]);
+            }
+            pairs.extend(c.avatars.iter().map(|(fill, ink)| (*ink, *fill)));
+            for (ink, fill) in pairs {
+                assert!(contrast(ink, fill) >= 4.5, "{ink:?} sobre {fill:?}");
+            }
+        }
+        assert!(new(true).extended_palette().is_dark && !new(false).extended_palette().is_dark);
+    }
+}

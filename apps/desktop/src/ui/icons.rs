@@ -1,0 +1,65 @@
+//! Ícones de traço, todos na mesma grade de 24.
+
+use iced::Theme;
+use iced::widget::{Svg, svg};
+
+use super::theme::{self, Pick};
+
+macro_rules! icons {
+    ($($name:ident => $shape:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Icon { $($name),+ }
+
+        impl Icon {
+            const fn source(self) -> &'static [u8] {
+                match self {
+                    $(Self::$name => concat!(
+                        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+                        $shape,
+                        "</svg>"
+                    ).as_bytes()),+
+                }
+            }
+        }
+    };
+}
+
+icons! {
+    Back => r#"<path d="M19 12H5M12 19l-7-7 7-7"/>"#,
+    Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
+    Enter => r#"<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>"#,
+    Gear => r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#,
+    Headphones => r#"<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>"#,
+    HeadphonesOff => r#"<path d="M1 1l22 22M3 18v-6a9 9 0 0 1 15.2-6.5M21 12v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>"#,
+    Link => r#"<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>"#,
+    Mic => r#"<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>"#,
+    MicOff => r#"<path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8"/>"#,
+    Plus => r#"<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>"#,
+    Pulse => r#"<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>"#,
+    Sound => r#"<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>"#,
+    Warning => r#"<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01"/>"#,
+}
+
+pub fn icon<'a>(icon: Icon, size: f32, color: Pick) -> Svg<'a, Theme> {
+    svg(svg::Handle::from_memory(icon.source())).width(size).height(size).style(theme::icon(color))
+}
+
+/// Marca completa, na versão certa para o tema.
+pub fn logo<'a>(dark: bool, height: f32) -> Svg<'a, Theme> {
+    let (on_dark, on_light) = (
+        include_bytes!("../../../../assets/brand/logo-fundo-escuro.svg"),
+        include_bytes!("../../../../assets/brand/logo-fundo-claro.svg"),
+    );
+    let file: &[u8] = if dark { on_dark } else { on_light };
+    svg(svg::Handle::from_memory(file)).height(height).width(height * 654.0 / 112.0)
+}
+
+/// Só o gato.
+pub fn symbol<'a>(dark: bool, size: f32) -> Svg<'a, Theme> {
+    let (on_dark, on_light) = (
+        include_bytes!("../../../../assets/brand/simbolo-fundo-escuro.svg"),
+        include_bytes!("../../../../assets/brand/simbolo-fundo-claro.svg"),
+    );
+    let file: &[u8] = if dark { on_dark } else { on_light };
+    svg(svg::Handle::from_memory(file)).height(size).width(size)
+}

@@ -1,0 +1,34 @@
+[package]
+name = "bandolargo"
+description = "Voz, tela e webcam entre amigos, direto entre os computadores"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "BandoLargo"
+path = "src/main.rs"
+
+[dependencies]
+bandolargo-audio = { path = "../../crates/audio" }
+bandolargo-i18n = { path = "../../crates/i18n" }
+bandolargo-network = { path = "../../crates/network" }
+bandolargo-session = { path = "../../crates/session" }
+bandolargo-storage = { path = "../../crates/storage" }
+iced = { version = "0.14", features = ["advanced", "image-without-codecs", "svg", "tokio", "wgpu"] }
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+bandolargo-window = { path = "../../crates/window" }
+
+[build-dependencies]
+winresource = "0.1.31"
+
+[dev-dependencies]
+iced_test = "0.14"
+ttf-parser = "0.25.1"
+
+[lints]
+workspace = true

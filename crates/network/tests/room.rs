@@ -137,3 +137,11 @@ fn nobody_at_the_address() {
     let mut lost = Friend::join("Bia", &invite);
     lost.event(|event| *event == Event::Over(End::Unreachable));
 }
+
+#[test]
+fn leaving_frees_the_port() {
+    let host = Friend::host();
+    let port = host.invite().address.port();
+    host.room.leave();
+    until("porta livre", || std::net::TcpListener::bind(("0.0.0.0", port)).ok());
+}
