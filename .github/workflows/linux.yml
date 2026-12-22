@@ -99,7 +99,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Dependências
         run: |
-          sudo apt-get update -q && sudo apt-get install -qy $PACKAGES squashfs-tools librsvg2-bin
+          sudo apt-get update -q && sudo apt-get install -qy $PACKAGES squashfs-tools librsvg2-bin xclip
           tools/pipewire-headers.sh "$RUNNER_TEMP/pipewire"
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pipewire/pkgconfig" >> "$GITHUB_ENV"
       - name: Rust

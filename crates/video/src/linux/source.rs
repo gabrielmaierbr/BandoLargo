@@ -1,6 +1,5 @@
 //! Para os testes: um programa que mostra um vídeo pelo PipeWire, como faz o ambiente gráfico.
 
-use std::rc::Rc;
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
@@ -107,7 +106,7 @@ pub fn show() -> u32 {
                 &mut [Pod::from_bytes(&format).unwrap()],
             )
             .unwrap();
-        let pulse = Rc::new(stream.clone());
+        let pulse = stream.clone();
         let timer = mainloop.loop_().add_timer(move |_| {
             // Sem ninguém assistindo, não há o que fazer.
             let _ = pulse.trigger_process();

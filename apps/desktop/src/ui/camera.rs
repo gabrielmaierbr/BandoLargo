@@ -61,7 +61,8 @@ pub const fn quality(video: &Video) -> Quality {
 pub fn explain(t: &Texts, trouble: &CameraTrouble) -> String {
     let t = &t.camera;
     match trouble {
-        CameraTrouble::Blocked => t.blocked.to_owned(),
+        CameraTrouble::Blocked if cfg!(windows) => t.blocked.to_owned(),
+        CameraTrouble::Blocked => t.not_allowed.to_owned(),
         CameraTrouble::Busy => t.busy.to_owned(),
         CameraTrouble::Gone => t.gone.to_owned(),
         CameraTrouble::Failed(reason) => (t.failed)(reason),

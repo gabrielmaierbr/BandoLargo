@@ -12,6 +12,8 @@ home=$(mktemp -d); export HOME="$home" LANG=pt_BR.UTF-8
 unset WAYLAND_DISPLAY XDG_CONFIG_HOME XDG_DATA_HOME
 fail() { echo "FALHOU: $1"; import -window root "$photos/falha.png" || true; exit 1; }
 photo() { import -window root "$photos/$1.png"; }
+# Os lugares são os de uma janela de 1280 por 800 no canto da tela.
+press() { xdotool mousemove "$1" "$2"; sleep 0.3; xdotool click 1; sleep 0.5; }
 window() { xdotool search --sync --onlyvisible --name BandoLargo | head -1; }
 
 echo "== abre e guarda os dados ao lado"
@@ -30,6 +32,20 @@ for _ in $(seq 13); do xdotool key Tab; sleep 0.15; done; xdotool key Return; sl
 ls -la "$place/Data/Settings"
 [ -s "$place/Data/Settings/identity.toml" ] || fail "não guardou a identidade"
 [ "$(stat -c %a "$home/.config/BandoLargo/key")" = 600 ] || fail "a chave não está protegida"
+
+echo "== outra pessoa entra na mesma sala"
+press 1210 26; invite=$(xclip -selection clipboard -o)
+[[ "$invite" == BANDO-* ]] || fail "não copiou o convite"
+other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"
+printf 'version = 2\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
+    > "$other/Data/Settings/interface.toml"
+"$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
+sleep 6; press 562 250; press 517 341; sleep 2; photo amiga-antes; press 960 592
+for _ in $(seq 30); do [ -s "$place/Data/Settings/people.toml" ] && break; sleep 1; done
+sleep 8; photo amiga-na-sala
+grep -q Amiga "$place/Data/Settings/people.toml" || fail "a primeira não viu a segunda"
+grep -q Teste "$other/Data/Settings/people.toml" || fail "a segunda não viu a primeira"
+kill $friend; wait $friend 2>/dev/null || true; sleep 4; photo sala-depois
 kill $pid; wait $pid 2>/dev/null || true
 
 echo "== pasta que não aceita escrita"
@@ -44,6 +60,7 @@ fi
 echo "== troca a si mesmo"
 swap="$home/troca"; mkdir -p "$swap/Data/Settings"; cp "$old" "$swap/Outro nome.AppImage"
 printf 'version = 2\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"
+cmp -s "$old" "$real" && fail "as duas versões são iguais"
 python3 "$root/tools/release-server.py" "$release" "$version" & server=$!
 trap 'kill $server' EXIT; sleep 1
 "$swap/Outro nome.AppImage" & pid=$!

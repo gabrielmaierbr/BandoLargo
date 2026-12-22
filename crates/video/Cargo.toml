@@ -16,7 +16,7 @@ bandolargo-clock = { path = "../clock" }
 fast_image_resize = "6"
 openh264 = "0.9"
 openh264-sys2 = "0.9"
-pipewire = "0.10"
+pipewire = { version = "0.10", features = ["v0_3_34"] }
 v4l = "0.14"
 yuv = "0.8"
 zbus = "6"

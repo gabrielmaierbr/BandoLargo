@@ -394,6 +394,7 @@ pub struct CameraTexts {
     pub none: &'static str,
     pub search: &'static str,
     pub blocked: &'static str,
+    pub not_allowed: &'static str,
     pub busy: &'static str,
     pub gone: &'static str,
     pub failed: fn(&str) -> String,

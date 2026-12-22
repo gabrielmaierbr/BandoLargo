@@ -23,9 +23,23 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 
 ## Usar
 
-Baixe o `.zip` nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest), extraia a pasta `BandoLargo` onde quiser e abra o `BandoLargo.exe`. Não precisa instalar. As preferências ficam na pasta `Data`, ao lado do programa.
+Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `BandoLargo` onde quiser. Não precisa instalar. As preferências ficam na pasta `Data`, ao lado do programa, e ele se atualiza sozinho. Quem está no Windows e quem está no Linux conversam na mesma sala.
 
-Precisa de Windows 10 ou 11 de 64 bits. O Windows pode avisar que não conhece o programa, porque ele ainda não tem certificado da Microsoft.
+### Windows
+
+Abra o `BandoLargo.exe`. Precisa de Windows 10 ou 11 de 64 bits. O Windows pode avisar que não conhece o programa, porque ele ainda não tem certificado da Microsoft.
+
+### Linux
+
+Abra o `BandoLargo.AppImage`. Se nada acontecer, ele perdeu a permissão ao ser extraído: nas propriedades do arquivo, marque que ele pode ser executado, ou use `chmod +x BandoLargo.AppImage`.
+
+Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, Debian 12 ou equivalente), placa de vídeo com Vulkan e PipeWire. É a primeira versão para Linux, e nela:
+
+- quem mostra a lista de janelas e monitores é o próprio sistema;
+- o vídeo é comprimido pelo processador, e não pela placa de vídeo;
+- o áudio compartilhado é o de um programa ou o do computador, sem a opção de só uma janela;
+- no Wayland, os atalhos podem não funcionar enquanto a janela da frente for de um programa próprio do Wayland;
+- a janela flutuante aparece para quem assiste à sua tela.
 
 ## Como as pessoas se encontram
 
@@ -33,7 +47,7 @@ Um [ponto de encontro](meeting-point) apresenta quem tem o convite a quem criou 
 
 ## Compilar
 
-Com [Rust](https://rustup.rs) e as ferramentas de C++ do Visual Studio, com CMake:
+No Windows, com [Rust](https://rustup.rs) e as ferramentas de C++ do Visual Studio, com CMake. No Linux, os pacotes necessários estão em [linux.yml](.github/workflows/linux.yml), e `tools/appimage.sh` monta o AppImage.
 
 ```powershell
 cargo run --release -p bandolargo
@@ -54,4 +68,4 @@ cargo test --workspace
 
 ---
 
-**English:** peer-to-peer voice and screen sharing for friends, with no account. Work in progress for Windows; the interface is available in Portuguese, English and Spanish.
+**English:** peer-to-peer voice and screen sharing for friends, with no account. Work in progress for Windows and Linux; the interface is available in Portuguese, English and Spanish.

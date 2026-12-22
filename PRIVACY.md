@@ -8,7 +8,7 @@ Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifr
 
 ## Como um amigo é reconhecido
 
-Na primeira vez, o programa cria uma chave só deste computador, com a parte secreta cifrada pelo Windows. Quem está na sua chamada recebe a parte pública, e com ela sabe, da próxima vez, que é você, mesmo com outro apelido. Ela não vai para nenhum servidor. Para deixar de ser reconhecido, apague `Data/Settings/identity.toml`: o programa cria outra.
+Na primeira vez, o programa cria uma chave só deste computador, com a parte secreta cifrada. Quem está na sua chamada recebe a parte pública, e com ela sabe, da próxima vez, que é você, mesmo com outro apelido. Ela não vai para nenhum servidor. Para deixar de ser reconhecido, apague `Data/Settings/identity.toml`: o programa cria outra.
 
 ## Ponto de encontro
 
@@ -30,4 +30,6 @@ O programa procura versões novas no GitHub ao abrir e a cada seis horas. O GitH
 
 ## No seu computador
 
-As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada pelo Windows. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados pelo Windows, e “Esquecer” apaga tudo. As pessoas com quem você falou ficam em `people.toml`, com o último apelido, a data, o volume que você escolheu e o código de cada uma. Apagar esse arquivo esquece todas. Voz, tela, câmera e mensagens não são gravadas. Um arquivo só é recebido se você aceitar, e fica na pasta que você escolher. A última pasta usada fica nas preferências. A câmera só liga quando você clica, e a prévia só você vê.
+As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados, e “Esquecer” apaga tudo. As pessoas com quem você falou ficam em `people.toml`, com o último apelido, a data, o volume que você escolheu e o código de cada uma. Apagar esse arquivo esquece todas. Voz, tela, câmera e mensagens não são gravadas. Um arquivo só é recebido se você aceitar, e fica na pasta que você escolher. A última pasta usada fica nas preferências. A câmera só liga quando você clica, e a prévia só você vê.
+
+No Windows, quem cifra é o próprio sistema, e só a sua conta consegue abrir. No Linux, é uma chave guardada em `~/.config/BandoLargo/key`, que só a sua conta lê: copiar a pasta `Data` para outro computador não leva as senhas junto. Se a pasta do programa não aceitar escrita, os dados ficam em `~/.local/share/BandoLargo`.
