@@ -165,6 +165,7 @@ pub(crate) static TEXTS: Texts = Texts {
         theme: "Color theme",
         dark: "Dark",
         light: "Light",
+        contrast: "High contrast",
         system: "System",
         language: "Language",
         not_saved: "Settings could not be saved in this folder. They last until you close the program.",

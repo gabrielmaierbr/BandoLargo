@@ -22,6 +22,7 @@ bandolargo-updater = { path = "../../crates/updater" }
 bandolargo-video = { path = "../../crates/video" }
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "svg", "tokio", "wgpu"] }
 png = "0.18"
+num-traits = "0.2"
 rfd = "0.18"
 tokio = { version = "1", default-features = false, features = ["sync"] }
 

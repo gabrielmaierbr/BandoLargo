@@ -12,6 +12,7 @@ pub mod icons;
 pub mod lobby;
 pub mod motion;
 pub mod preferences;
+pub mod reach;
 mod region;
 pub mod screen;
 pub mod share;

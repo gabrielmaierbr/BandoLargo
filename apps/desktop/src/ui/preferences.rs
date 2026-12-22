@@ -3,7 +3,7 @@
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_storage::{Network, Shortcuts, Sounds, ThemeChoice, Video};
-use iced::widget::{column, container, row, slider, space, text};
+use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
 use super::frame::bar;
@@ -13,7 +13,8 @@ use super::motion::enter;
 use super::share::{self, ShareMessage};
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, input, option, scroll, segmented, select, shorten, title,
+    action, alert, caption, card, field, input, option, scroll, segmented, select, shorten, slide,
+    title,
 };
 use crate::app::Message;
 use crate::shortcuts::{Action, name};
@@ -117,9 +118,7 @@ impl<'a> Preferences<'a> {
                 space::horizontal(),
                 caption(format!("{}%", self.sounds.volume))
             ],
-            slider(0..=100, self.sounds.volume, Message::SoundsVolume)
-                .on_release(Message::Persist)
-                .style(theme::slide),
+            slide(0..=100, self.sounds.volume, 5, Message::SoundsVolume),
         ]
         .spacing(8);
         let c = &self.t.cues;
@@ -219,10 +218,7 @@ impl<'a> Preferences<'a> {
                 space::horizontal(),
                 caption(format!("{} Mbps", self.video.upload))
             ],
-            slider(Video::UPLOAD, self.video.upload, send)
-                .step(5_u32)
-                .on_release(Message::Persist)
-                .style(theme::slide),
+            slide(Video::UPLOAD, self.video.upload, 5, send),
             caption(t.upload_hint),
         ]
         .spacing(8);
@@ -317,6 +313,7 @@ impl<'a> Preferences<'a> {
             [
                 (ThemeChoice::Dark, t.dark),
                 (ThemeChoice::Light, t.light),
+                (ThemeChoice::Contrast, t.contrast),
                 (ThemeChoice::System, t.system),
             ],
             &self.theme,

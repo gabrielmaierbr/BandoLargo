@@ -14,6 +14,7 @@ use iced::{
 
 use super::icons::Icon;
 use super::motion::{self, HOVER, mix};
+use super::reach::{Focus, Press};
 use super::theme::{self, EDGE, Kind, Look, Touch};
 
 pub fn button<'a, Message>(content: impl Into<Element<'a, Message>>) -> Button<'a, Message> {
@@ -93,6 +94,7 @@ impl Change {
 
 #[derive(Default)]
 struct State {
+    focus: Focus,
     pressed: bool,
     /// O que valia no último desenho.
     shown: Option<(Kind, Touch)>,
@@ -145,6 +147,11 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         operation: &mut dyn Operation,
     ) {
         operation.container(None, layout.bounds());
+        // Os botões da janela ficam de fora, como em qualquer programa do Windows.
+        if self.on_press.is_some() && !matches!(self.kind, Kind::Frame | Kind::Close) {
+            let state = tree.state.downcast_mut::<State>();
+            operation.focusable(None, layout.bounds(), &mut state.focus);
+        }
         operation.traverse(&mut |operation| {
             if let Some(inner) = layout.children().next() {
                 let child = &mut tree.children[0];
@@ -172,6 +179,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         }
         let state = tree.state.downcast_mut::<State>();
         let is_over = cursor.is_over(layout.bounds());
+        if let Some(message) = &self.on_press
+            && !shell.is_event_captured()
+            && state.focus.read(event, shell) == Some(Press::Use)
+        {
+            shell.publish(message.clone());
+            shell.capture_event();
+        }
         if !shell.is_event_captured() {
             match (event, &self.on_press) {
                 (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), Some(_))
@@ -268,6 +282,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
             let content = self.content.as_widget();
             content.draw(&tree.children[0], renderer, theme, &style, inner, cursor, viewport);
             ICON.set(before);
+        }
+        if self.on_press.is_some() {
+            state.focus.draw(renderer, theme, layout.bounds(), self.kind.radius());
         }
     }
 

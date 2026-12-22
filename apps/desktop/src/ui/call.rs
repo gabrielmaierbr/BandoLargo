@@ -17,6 +17,7 @@ use super::chat::ChatView;
 use super::frame;
 use super::icons::{self, Icon};
 use super::motion::enter;
+use super::reach::{behind, toggle};
 use super::share::ShareMessage;
 use super::stage::{self, Face, Owner, Stage, StageMessage, face_of};
 use super::theme::{self, Kind, Pick};
@@ -127,16 +128,19 @@ impl<'a> CallView<'a> {
             let page = column![self.top(), self.notices(), middle, self.dock(size)];
             if self.leave_menu { stack![page, self.menu(size)].into() } else { page.into() }
         });
+        // A mesma árvore com e sem pergunta: ao fechar, o foco e a rolagem estão onde estavam.
+        let is_asking = self.question.is_some() || self.camera.is_some();
+        let screen = stack![behind(is_asking, screen)];
         if self.dropping {
             let words = row![
                 icons::icon(Icon::Clip, 24.0, |c| c.text),
                 text(self.t.files.drop).size(18).font(fonts::BOLD)
             ];
             let note = card(words.spacing(12).align_y(Center));
-            return stack![screen, container(note).center(Fill).style(theme::veil)].into();
+            return screen.push(container(note).center(Fill).style(theme::veil)).into();
         }
         if let Some(question) = self.question {
-            return stack![screen, self.confirm(question)].into();
+            return screen.push(self.confirm(question)).into();
         }
         let Some(page) = self.camera else { return screen.into() };
         let choosing = CameraView {
@@ -146,7 +150,7 @@ impl<'a> CallView<'a> {
             preview: self.camera_preview.map(|camera| camera.screen.clone()),
             trouble: self.camera_preview.and_then(MyCamera::trouble),
         };
-        stack![screen, choosing.view()].into()
+        screen.push(choosing.view()).into()
     }
 
     const fn stage(self) -> Stage<'a> {
@@ -792,10 +796,13 @@ impl<'a> Tile<'a> {
             Some(face) => {
                 let all = stack![face.view(), content];
                 match face.id {
-                    Some(id) => mouse_area(all)
-                        .on_press(Message::Stage(StageMessage::Focus(Some(Owner::Camera(id)))))
-                        .interaction(iced::mouse::Interaction::Pointer)
-                        .into(),
+                    Some(id) => {
+                        let message = Message::Stage(StageMessage::Focus(Some(Owner::Camera(id))));
+                        let area = mouse_area(all)
+                            .on_press(message.clone())
+                            .interaction(iced::mouse::Interaction::Pointer);
+                        toggle(area, message)
+                    }
                     None => all.into(),
                 }
             }

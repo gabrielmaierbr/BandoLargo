@@ -389,6 +389,7 @@ dependencies = [
  "bandolargo-window",
  "iced",
  "iced_test",
+ "num-traits",
  "png 0.18.1",
  "rfd",
  "tokio",

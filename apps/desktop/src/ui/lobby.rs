@@ -10,6 +10,7 @@ use super::fonts;
 use super::frame::bar;
 use super::icons::Icon;
 use super::motion::enter;
+use super::reach::toggle;
 use super::theme::{self, Kind};
 use super::widgets::{
     action, alert, avatar, caption, card, field, footer, input, option, scroll, select, title,
@@ -132,13 +133,14 @@ impl<'a> Lobby<'a> {
         .center_x(Fill)
         .style(theme::inset);
         let check = |label, on, message: fn(bool) -> Message| {
-            checkbox(on)
+            let check = checkbox(on)
                 .label(label)
                 .on_toggle(message)
                 .style(theme::check)
                 .text_size(14)
                 .spacing(10)
-                .size(18)
+                .size(18);
+            toggle(check, message(!on))
         };
         let muted = check(t.join_muted, self.muted, Message::JoinMuted);
         let internet = self.creating.then(|| {

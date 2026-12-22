@@ -263,6 +263,7 @@ pub struct SettingsTexts {
     pub theme: &'static str,
     pub dark: &'static str,
     pub light: &'static str,
+    pub contrast: &'static str,
     pub system: &'static str,
     pub language: &'static str,
     pub not_saved: &'static str,

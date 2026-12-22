@@ -8,13 +8,15 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SystemParametersInfoW,
 };
 use windows::core::BOOL;
 
@@ -86,4 +88,20 @@ pub fn wants_animations() -> bool {
         )
     };
     read.is_err() || on.as_bool()
+}
+
+/// Verdadeiro quando a pessoa ligou um tema de contraste no Windows.
+pub fn wants_contrast() -> bool {
+    let size = u32::try_from(size_of::<HIGHCONTRASTW>()).unwrap_or_default();
+    let mut state = HIGHCONTRASTW { cbSize: size, ..HIGHCONTRASTW::default() };
+    // SAFETY: este parâmetro escreve a estrutura, do tamanho informado, que vive durante a chamada.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            size,
+            Some((&raw mut state).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )
+    };
+    read.is_ok() && state.dwFlags.contains(HCF_HIGHCONTRASTON)
 }

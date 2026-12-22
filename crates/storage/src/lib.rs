@@ -21,6 +21,7 @@ pub enum ThemeChoice {
     #[default]
     Dark,
     Light,
+    Contrast,
     System,
 }
 

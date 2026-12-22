@@ -7,6 +7,7 @@ use iced::{Center, Element, Fill, Theme};
 use super::button::{Button, button, mark};
 use super::fonts;
 use super::icons::{self, Icon};
+use super::reach::{Press, reach, step, toggle};
 use super::theme::{self, Kind, Pick};
 
 /// Deixa os campos com a mesma altura dos botões.
@@ -107,13 +108,52 @@ where
     T: ToString + PartialEq + Clone + 'a,
     Message: Clone + 'a,
 {
-    pick_list(options, selected, on_select)
+    let now = options.iter().position(|option| Some(option) == selected.as_ref());
+    let all = options.clone();
+    let on_select = std::rc::Rc::new(on_select);
+    let pick = on_select.clone();
+    let list = pick_list(options, selected, move |option| pick(option))
         .style(theme::select)
         .menu_style(theme::menu)
         .text_size(14)
         .padding(FIELD)
-        .width(Fill)
-        .into()
+        .width(Fill);
+    // As setas trocam a opção sem abrir a lista.
+    let choose = move |press| {
+        let next = match (press, now) {
+            (Press::Use, _) => return None,
+            (_, None) => 0,
+            // Na lista, a seguinte fica embaixo.
+            (Press::Less, Some(now)) => now + 1,
+            (Press::More, Some(now)) => now.checked_sub(1)?,
+        };
+        all.get(next).cloned().map(|option| on_select(option))
+    };
+    reach(list, choose).into()
+}
+
+/// Barra de arrastar. Só grava ao soltar.
+pub fn slide<'a, T>(
+    limits: std::ops::RangeInclusive<T>,
+    value: T,
+    by: u8,
+    on_change: impl Fn(T) -> crate::app::Message + 'a,
+) -> Element<'a, crate::app::Message>
+where
+    T: Copy + From<u8> + PartialOrd + Into<f64> + num_traits::FromPrimitive + 'a,
+{
+    let ends = (*limits.start(), *limits.end());
+    let on_change = std::rc::Rc::new(on_change);
+    let drag = on_change.clone();
+    let bar = iced::widget::slider(limits, value, move |value| drag(value))
+        .step(T::from(by))
+        .on_release(crate::app::Message::Persist)
+        .style(theme::slide);
+    let change = move |press| {
+        let next = step(value, press, f64::from(by), ends)?;
+        T::from_f64(next).map(|next| on_change(next))
+    };
+    reach(bar, change).after(crate::app::Message::Persist).into()
 }
 
 /// Volume de 0 a `limit` por cento. Só grava ao soltar.
@@ -123,16 +163,13 @@ pub fn volume<'a>(
     limit: u16,
     on_change: impl Fn(u16) -> crate::app::Message + 'a,
 ) -> Element<'a, crate::app::Message> {
-    let bar = iced::widget::slider(0..=limit, percent, on_change)
-        .step(5_u16)
-        .on_release(crate::app::Message::Persist)
-        .style(theme::slide);
+    let bar = slide(0..=limit, percent, 5, on_change);
     let words = row![caption(label), space::horizontal(), caption(format!("{percent}%"))];
     column![words, bar].spacing(6).into()
 }
 
 /// Liga e desliga, com a explicação embaixo do nome.
-pub fn option<'a, Message: 'a>(
+pub fn option<'a, Message: Clone + 'a>(
     label: &'a str,
     hint: &'a str,
     on: bool,
@@ -140,8 +177,9 @@ pub fn option<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     let words =
         column![text(label).size(14).font(fonts::SEMIBOLD), caption(hint)].spacing(2).width(Fill);
+    let other = on_toggle(!on);
     let switch = iced::widget::toggler(on).on_toggle(on_toggle).size(22).style(theme::switch);
-    row![words, switch].spacing(12).align_y(Center).into()
+    toggle(row![words, switch].spacing(12).align_y(Center), other)
 }
 
 /// Uma escolha entre poucas, todas à vista.

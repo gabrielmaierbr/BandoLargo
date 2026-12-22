@@ -11,6 +11,7 @@ use iced::{Center, ContentFit, Element, Fill, Padding, Size};
 
 use super::button::button;
 use super::icons::{self, Icon};
+use super::reach::{reach, step, toggle};
 use super::theme::{self, Kind};
 use super::widgets::{action, avatar, caption, small};
 use super::{fonts, screen};
@@ -176,14 +177,14 @@ impl<'a> Stage<'a> {
     }
 
     fn volume(self, id: PeerId, volume: f32) -> Element<'a, Message> {
+        let send = move |volume| Message::Stage(StageMessage::Volume(id, volume));
         row![
             icons::icon(Icon::Sound, 18.0, |c| c.secondary),
-            slider(0.0..=1.0, volume, move |volume| {
-                Message::Stage(StageMessage::Volume(id, volume))
-            })
-            .step(0.01_f32)
-            .width(110)
-            .style(theme::slide),
+            reach(
+                slider(0.0..=1.0, volume, send).step(0.01_f32).width(110).style(theme::slide),
+                move |press| step(volume, press, 0.05, (0.0, 1.0))
+                    .map(|volume| send(volume as f32)),
+            ),
             container(caption(format!("{:.0}%", volume * 100.0))).width(38),
         ]
         .spacing(8)
@@ -300,10 +301,13 @@ impl<'a> Stage<'a> {
                 .width(each)
                 .style(theme::tile(speaking));
             match id.filter(|_| face.is_some()) {
-                Some(id) => mouse_area(card)
-                    .on_press(Message::Stage(StageMessage::Focus(Some(Owner::Camera(id)))))
-                    .interaction(iced::mouse::Interaction::Pointer)
-                    .into(),
+                Some(id) => {
+                    let message = Message::Stage(StageMessage::Focus(Some(Owner::Camera(id))));
+                    let area = mouse_area(card)
+                        .on_press(message.clone())
+                        .interaction(iced::mouse::Interaction::Pointer);
+                    toggle(area, message)
+                }
                 None => card.into(),
             }
         });

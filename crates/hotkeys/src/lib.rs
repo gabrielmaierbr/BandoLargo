@@ -105,6 +105,14 @@ pub fn record(cancelled: &AtomicBool) -> Option<Combo> {
     let mut recorder = Recorder::new(keys::is_down);
     while Instant::now() < limit && !cancelled.load(Ordering::Relaxed) {
         if let Some(done) = recorder.poll(keys::is_down) {
+            // Só responde depois de soltar. Antes disso, quem chamou acharia que a mesma tecla
+            // foi apertada de novo, agora para outra coisa.
+            let is_held = |done: &Option<Combo>| {
+                done.map_or_else(|| keys::is_down(combo::ESCAPE), |it| keys::is_down(it.key))
+            };
+            while is_held(&done) && Instant::now() < limit {
+                thread::sleep(POLL);
+            }
             return done;
         }
         thread::sleep(POLL);

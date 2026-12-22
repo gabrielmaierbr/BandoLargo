@@ -14,6 +14,7 @@ use super::button::button;
 use super::frame::bar;
 use super::icons::{self, Icon};
 use super::motion::enter;
+use super::reach::toggle;
 use super::theme::{self, Kind};
 use super::widgets::{
     action, alert, caption, card, field, footer, good, quiet, scroll, segmented, select, shorten,
@@ -448,11 +449,11 @@ impl<'a> Share<'a> {
             };
             if possible {
                 let on_pick = |value| Message::Share(ShareMessage::Sound(value));
-                radio(label, value, Some(selected), on_pick)
+                let choice = radio(label, value, Some(selected), on_pick)
                     .size(18)
                     .text_size(14)
-                    .style(theme::choice)
-                    .into()
+                    .style(theme::choice);
+                toggle(choice, on_pick(value))
             } else {
                 // Impossível aqui: aparece apagado, no mesmo lugar.
                 row![
@@ -483,14 +484,16 @@ impl<'a> Share<'a> {
         let sources = self.page.found.iter().flat_map(|found| &found.sources);
         let programs = sources.filter_map(|it| Some((it.source.process?, &it.source.name)));
         let boxes = programs.filter(|(id, _)| seen.insert(*id)).map(|(id, name)| {
-            let toggle = checkbox(self.page.programs.contains(&id))
+            let on = self.page.programs.contains(&id);
+            let message = move |on| Message::Share(ShareMessage::Program(id, on));
+            let check = checkbox(on)
                 .label(shorten(name, 48))
-                .on_toggle(move |on| Message::Share(ShareMessage::Program(id, on)))
+                .on_toggle(message)
                 .size(18)
                 .text_size(13)
                 .text_wrapping(text::Wrapping::None)
                 .style(theme::check);
-            container(toggle).width(Fill).clip(true).into()
+            toggle(container(check).width(Fill).clip(true), message(!on))
         });
         let boxes: Vec<Element<'_, Message>> = boxes.collect();
         container(column(boxes).spacing(8)).padding(12).width(Fill).style(theme::inset).into()

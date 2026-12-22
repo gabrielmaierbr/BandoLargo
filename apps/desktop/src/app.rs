@@ -15,6 +15,7 @@ use bandolargo_network::{
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
+use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::operation;
 use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme::Mode, window};
@@ -30,9 +31,10 @@ use crate::ui::frame::{self, FrameMessage};
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::preferences::{Preferences, Tab};
+use crate::ui::reach::show_focused;
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
-use crate::ui::theme;
+use crate::ui::theme::{self, Tone};
 
 use crate::update::{self, Status};
 use crate::watching::next_picture;
@@ -135,6 +137,10 @@ pub enum Message {
     Shortcut(Action, bool),
     /// A nossa janela ganhou ou perdeu a vez.
     Focused(bool),
+    /// Tab: vai ao próximo controle, ou ao anterior.
+    Walk {
+        back: bool,
+    },
     Language(Language),
     Theme(ThemeChoice),
     SystemTheme(Mode),
@@ -184,6 +190,8 @@ pub struct App {
     not_saved: bool,
     language: Language,
     system_dark: bool,
+    /// O Windows está com um tema de contraste.
+    system_contrast: bool,
     stage: Stage,
     tab: Option<Tab>,
     invite: String,
@@ -266,6 +274,7 @@ impl App {
             store,
             not_saved: false,
             system_dark: true,
+            system_contrast: bandolargo_window::wants_contrast(),
             stage: Stage::Home,
             tab: None,
             invite: String::new(),
@@ -317,16 +326,32 @@ impl App {
         }
     }
 
-    const fn is_dark(&self) -> bool {
+    const fn tone(&self) -> Tone {
         match self.settings.interface.theme {
-            ThemeChoice::Dark => true,
-            ThemeChoice::Light => false,
-            ThemeChoice::System => self.system_dark,
+            ThemeChoice::Dark => Tone::Dark,
+            ThemeChoice::Light => Tone::Light,
+            ThemeChoice::Contrast => Tone::Contrast,
+            ThemeChoice::System if self.system_contrast => Tone::Contrast,
+            ThemeChoice::System if self.system_dark => Tone::Dark,
+            ThemeChoice::System => Tone::Light,
         }
     }
 
     pub fn theme(&self) -> Theme {
-        theme::new(self.is_dark())
+        theme::new(self.tone())
+    }
+
+    /// Como [`Self::update`], e ao trocar de tela o teclado recomeça do início.
+    pub fn handle(&mut self, message: Message) -> Task<Message> {
+        let screen = |app: &Self| {
+            (std::mem::discriminant(&app.stage), app.tab.is_some(), app.page.is_some())
+        };
+        let before = screen(self);
+        let task = self.update(message);
+        if before == screen(self) {
+            return task;
+        }
+        iced::advanced::widget::operate(unfocus()).chain(task)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -565,7 +590,21 @@ impl App {
                 self.persist();
             }
             Message::Shortcut(action, on) => return self.shortcut(action, on),
-            Message::Focused(on) => self.focused = on,
+            Message::Focused(on) => {
+                self.focused = on;
+                self.system_contrast = bandolargo_window::wants_contrast();
+            }
+            Message::Walk { back } => {
+                if self.recording.is_some() {
+                    return Task::none();
+                }
+                // Em tela cheia, os controles aparecem para serem alcançados.
+                if self.full_screen.is_some() {
+                    self.full_screen = Some(Instant::now());
+                }
+                let walk = if back { operation::focus_previous() } else { operation::focus_next() };
+                return walk.chain(iced::advanced::widget::operate(show_focused()));
+            }
             Message::Language(language) => {
                 self.language = language;
                 self.settings.interface.language = Some(language.code().to_owned());
@@ -1378,18 +1417,18 @@ impl App {
         let is_taken = (taken('M'), taken('D'));
         let keys =
             keyboard::listen().with(is_taken).filter_map(|((mic, all), event)| match event {
-                keyboard::Event::KeyPressed { key, modifiers, repeat: false, .. } => {
-                    match key.as_ref() {
-                        Key::Named(key::Named::Escape) => Some(Message::Escape),
-                        Key::Character("m") if modifiers.command() && !mic => {
-                            Some(Message::ToggleMic)
-                        }
-                        Key::Character("d") if modifiers.command() && !all => {
-                            Some(Message::ToggleDeafen)
-                        }
-                        _ => None,
+                keyboard::Event::KeyPressed { key, modifiers, repeat, .. } => match key.as_ref() {
+                    Key::Named(key::Named::Tab) if !modifiers.command() && !modifiers.alt() => {
+                        Some(Message::Walk { back: modifiers.shift() })
                     }
-                }
+                    _ if repeat => None,
+                    Key::Named(key::Named::Escape) => Some(Message::Escape),
+                    Key::Character("m") if modifiers.command() && !mic => Some(Message::ToggleMic),
+                    Key::Character("d") if modifiers.command() && !all => {
+                        Some(Message::ToggleDeafen)
+                    }
+                    _ => None,
+                },
                 _ => None,
             });
         let mut all = vec![
@@ -1515,7 +1554,7 @@ impl App {
         match &self.stage {
             Stage::Home => Home {
                 t,
-                dark: self.is_dark(),
+                dark: self.tone().is_dark(),
                 nickname: &self.settings.interface.nickname,
                 invite: &self.invite,
                 bad_invite: self.bad_invite,
@@ -1530,7 +1569,7 @@ impl App {
             Stage::Lobby(..) => self.lobby().view(),
             Stage::Call(call) => CallView {
                 t,
-                dark: self.is_dark(),
+                dark: self.tone().is_dark(),
                 nickname: &self.settings.interface.nickname,
                 snapshot: &call.snapshot,
                 mute: call.mute(),

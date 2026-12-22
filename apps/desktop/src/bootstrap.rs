@@ -12,7 +12,7 @@ pub fn run() -> iced::Result {
     motion::enable(bandolargo_window::wants_animations());
     #[cfg(not(windows))]
     motion::enable(true);
-    let mut application = iced::application(App::open, App::update, App::view)
+    let mut application = iced::application(App::open, App::handle, App::view)
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)

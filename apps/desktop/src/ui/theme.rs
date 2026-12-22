@@ -127,15 +127,74 @@ static LIGHT: Colors = Colors {
     ],
 };
 
+/// Bordas claras, fundo preto e nenhum texto acinzentado.
+static CONTRAST: Colors = Colors {
+    background: hex(0x00_0000),
+    subtle: hex(0x00_0000),
+    surface: hex(0x00_0000),
+    elevated: hex(0x0A_0A0A),
+    hover: hex(0x2B_2B2B),
+    pressed: hex(0x40_4040),
+    inset: hex(0x00_0000),
+    text: hex(0xFF_FFFF),
+    secondary: hex(0xF0_F0F0),
+    muted: hex(0xC8_C8C8),
+    edge: hex(0xA0_A0A0),
+    strong_edge: hex(0xFF_FFFF),
+    accent: hex(0xFF_7AC0),
+    accent_hover: hex(0xFF_A3D4),
+    accent_pressed: hex(0xFF_C2E2),
+    on_accent: hex(0x00_0000),
+    success: hex(0x4D_F0B0),
+    warning: hex(0xFF_CC4D),
+    danger: hex(0xFF_8A82),
+    danger_hover: hex(0xFF_ABA5),
+    on_danger: hex(0x00_0000),
+    info: hex(0x8C_C5FF),
+    avatars: [
+        (hex(0x1C_0F26), hex(0xE9_B8FF)),
+        (hex(0x06_1C24), hex(0x8E_E5FF)),
+        (hex(0x1F_1B06), hex(0xFF_E08A)),
+        (hex(0x06_2016), hex(0x8F_F0C4)),
+        (hex(0x26_0D11), hex(0xFF_B3B0)),
+    ],
+};
+
+/// Qual conjunto de cores está em uso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Dark,
+    Light,
+    Contrast,
+}
+
+impl Tone {
+    pub const fn is_dark(self) -> bool {
+        !matches!(self, Self::Light)
+    }
+}
+
 pub fn colors(theme: &Theme) -> &'static Colors {
-    if theme.extended_palette().is_dark { &DARK } else { &LIGHT }
+    // Só o alto contraste tem fundo todo preto.
+    let background = theme.palette().background;
+    if background == CONTRAST.background {
+        &CONTRAST
+    } else if background == LIGHT.background {
+        &LIGHT
+    } else {
+        &DARK
+    }
 }
 
 /// Cor escolhida depois de saber o tema.
 pub type Pick = fn(&Colors) -> Color;
 
-pub fn new(dark: bool) -> Theme {
-    let (name, c) = if dark { ("Gato Ninja", &DARK) } else { ("Gato Ninja claro", &LIGHT) };
+pub fn new(tone: Tone) -> Theme {
+    let (name, c) = match tone {
+        Tone::Dark => ("Gato Ninja", &DARK),
+        Tone::Light => ("Gato Ninja claro", &LIGHT),
+        Tone::Contrast => ("Gato Ninja alto contraste", &CONTRAST),
+    };
     let palette = theme::Palette {
         background: c.background,
         text: c.text,
@@ -497,8 +556,10 @@ mod tests {
     }
 
     #[test]
-    fn text_is_readable_in_both_themes() {
-        for c in [&DARK, &LIGHT] {
+    fn text_is_readable_in_every_theme() {
+        for (tone, c, least) in
+            [(Tone::Dark, &DARK, 4.5), (Tone::Light, &LIGHT, 4.5), (Tone::Contrast, &CONTRAST, 7.0)]
+        {
             let mut pairs = vec![
                 (c.on_accent, c.accent),
                 (c.on_accent, c.accent_hover),
@@ -511,9 +572,15 @@ mod tests {
             }
             pairs.extend(c.avatars.iter().map(|(fill, ink)| (*ink, *fill)));
             for (ink, fill) in pairs {
-                assert!(contrast(ink, fill) >= 4.5, "{ink:?} sobre {fill:?}");
+                assert!(contrast(ink, fill) >= least, "{ink:?} sobre {fill:?}");
             }
+            let theme = new(tone);
+            assert!(std::ptr::eq(colors(&theme), c));
+            assert_eq!(theme.extended_palette().is_dark, tone.is_dark());
         }
-        assert!(new(true).extended_palette().is_dark && !new(false).extended_palette().is_dark);
+        // No alto contraste, as bordas também precisam aparecer bem.
+        for edge in [CONTRAST.edge, CONTRAST.strong_edge, CONTRAST.muted] {
+            assert!(contrast(edge, CONTRAST.background) >= 4.5);
+        }
     }
 }

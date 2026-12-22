@@ -23,11 +23,14 @@ use super::lobby::Lobby;
 use super::preferences::{Preferences, Tab};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
 use super::stage::{Owner, StageMessage, Tile};
+use super::theme::Tone;
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::shortcuts::Action;
 use crate::update::Status;
+
+mod keyboard;
 
 /// A menor janela.
 const SMALLEST: Size = Size::new(840.0, 440.0);
@@ -649,7 +652,9 @@ fn photos() {
     let (pt, en, es) =
         (Language::PortugueseBrazil.texts(), Language::English.texts(), Language::Spanish.texts());
     let photo = |name: &str, dark: bool, size: Size, element: Element<'_, Message>| {
-        let shot = simulate(element, size).snapshot(&theme::new(dark)).unwrap();
+        let shot = simulate(element, size)
+            .snapshot(&theme::new(if dark { Tone::Dark } else { Tone::Light }))
+            .unwrap();
         assert!(shot.matches_image(folder.join(name)).unwrap());
     };
     photo("inicio-sem-convite", true, USUAL, Home { invite: "", ..home(pt) }.view());
