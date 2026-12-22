@@ -68,6 +68,12 @@ fn create_nv12(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2
     create_texture(device, size, DXGI_FORMAT_NV12, (D3D11_USAGE_DEFAULT, target, 0))
 }
 
+/// Imagem em BGRA, para receber da memória e converter.
+pub fn create_picture(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
+    let bind = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0).cast_unsigned();
+    create_texture(device, size, DXGI_FORMAT_B8G8R8A8_UNORM, (D3D11_USAGE_DEFAULT, bind, 0))
+}
+
 fn create_texture(
     device: &ID3D11Device,
     size: (u32, u32),

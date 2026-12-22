@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
-    Broadcast, Codec, Encoded, Packet, Preview, Screen, SharedTexture, Source, SourceId, Stats,
+    Broadcast, CameraInfo, CameraTrouble, Codec, Device, Encoded, Packet, Preview, Quality, Screen,
+    SharedTexture, Source, SourceId, Stats,
 };
 
 pub fn list() -> Vec<Source> {
@@ -38,9 +39,38 @@ pub fn import(_: &wgpu::Device, _: &SharedTexture, _: wgpu::Extent3d) -> Option<
     None
 }
 
+pub fn cameras() -> Vec<CameraInfo> {
+    Vec::new()
+}
+
+pub struct Camera;
+
+impl Camera {
+    pub fn open(_: String, _: Quality, _: Arc<Screen>) -> Self {
+        Self
+    }
+
+    pub fn output(&self) -> Option<(u32, u32)> {
+        None
+    }
+
+    pub fn trouble(&self) -> Option<CameraTrouble> {
+        Some(CameraTrouble::Failed("webcam ainda não disponível neste sistema".into()))
+    }
+}
+
 pub struct Publisher;
 
 impl Publisher {
+    pub fn camera(
+        _: &Camera,
+        _: Vec<Codec>,
+        _: u32,
+        _: Device,
+        _: impl FnMut(Encoded) + Send + 'static,
+    ) -> Option<Self> {
+        None
+    }
     pub fn start(_: Broadcast, _: impl FnMut(Encoded) + Send + 'static) -> Self {
         Self
     }

@@ -4,6 +4,8 @@ mod codec;
 mod frame;
 
 #[cfg(windows)]
+mod camera;
+#[cfg(windows)]
 mod capture;
 #[cfg(windows)]
 mod decoder;
@@ -29,6 +31,8 @@ mod timer;
 mod viewer;
 
 #[cfg(windows)]
+pub use camera::{Camera, cameras};
+#[cfg(windows)]
 pub use publisher::{Publisher, cards, playable, preferred_adapter};
 #[cfg(windows)]
 pub use sources::{list, measure, preview};
@@ -41,12 +45,13 @@ pub use viewer::Viewer;
 mod unsupported;
 #[cfg(not(windows))]
 pub use unsupported::{
-    Publisher, Viewer, adapter, cards, import, list, measure, playable, preferred_adapter, preview,
+    Camera, Publisher, Viewer, adapter, cameras, cards, import, list, measure, playable,
+    preferred_adapter, preview,
 };
 
 pub use codec::{
-    Broadcast, Codec, Device, Encoded, Packet, Preview, Quality, Region, Source, SourceId, Stats,
-    region_size,
+    Broadcast, CameraInfo, CameraTrouble, Codec, Device, Encoded, Packet, Preview, Quality, Region,
+    Source, SourceId, Stats, region_size,
 };
 pub use frame::{Frame, Screen, SharedTexture};
 

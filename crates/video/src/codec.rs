@@ -53,6 +53,25 @@ pub enum Device {
     Processor,
 }
 
+/// Webcam, pelo identificador do sistema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraInfo {
+    pub id: String,
+    pub name: String,
+}
+
+/// Por que a webcam parou ou não abriu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CameraTrouble {
+    /// O Windows não deixa programas usarem a câmera.
+    Blocked,
+    /// Outro programa está usando.
+    Busy,
+    /// Foi desconectada.
+    Gone,
+    Failed(String),
+}
+
 /// Tudo que define uma transmissão.
 #[derive(Debug, Clone)]
 pub struct Broadcast {
