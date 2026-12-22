@@ -6,6 +6,10 @@ O BandoLargo não tem conta, propaganda nem coleta de uso. Este texto diz o que 
 
 Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifradas. Para isso, as pessoas da sala recebem o endereço de rede (IP) umas das outras. Entre apenas em salas de gente em quem você confia, ou use um retransmissor (TURN).
 
+## Como um amigo é reconhecido
+
+Na primeira vez, o programa cria uma chave só deste computador, com a parte secreta cifrada pelo Windows. Quem está na sua chamada recebe a parte pública, e com ela sabe, da próxima vez, que é você, mesmo com outro apelido. Ela não vai para nenhum servidor. Para deixar de ser reconhecido, apague `Data/Settings/identity.toml`: o programa cria outra.
+
 ## Ponto de encontro
 
 Apresenta quem tem o convite a quem criou a sala. O que vem configurado roda na Cloudflare, por conta do autor do projeto.
@@ -26,4 +30,4 @@ O programa procura versões novas no GitHub ao abrir e a cada seis horas. O GitH
 
 ## No seu computador
 
-As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada pelo Windows. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados pelo Windows, e “Esquecer” apaga tudo. O volume escolhido para cada pessoa é gravado pelo apelido. Voz, tela, câmera e mensagens não são gravadas. Um arquivo só é recebido se você aceitar, e fica na pasta que você escolher. A última pasta usada fica nas preferências. A câmera só liga quando você clica, e a prévia só você vê.
+As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada pelo Windows. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados pelo Windows, e “Esquecer” apaga tudo. As pessoas com quem você falou ficam em `people.toml`, com o último apelido, a data, o volume que você escolheu e o código de cada uma. Apagar esse arquivo esquece todas. Voz, tela, câmera e mensagens não são gravadas. Um arquivo só é recebido se você aceitar, e fica na pasta que você escolher. A última pasta usada fica nas preferências. A câmera só liga quando você clica, e a prévia só você vê.
