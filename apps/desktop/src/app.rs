@@ -851,7 +851,8 @@ impl App {
             system::theme_changes().map(Message::SystemTheme),
         ];
         if self.settings.interface.auto_update {
-            all.push(iced::time::every(update::EVERY).map(|_| Message::LookForUpdate));
+            let wait = if self.update == Status::Failed { update::RETRY } else { update::EVERY };
+            all.push(iced::time::every(wait).map(|_| Message::LookForUpdate));
         }
         if !matches!(self.stage, Stage::Home) {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));

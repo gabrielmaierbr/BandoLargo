@@ -7,8 +7,8 @@
 //! O programa novo é baixado para `Data/Update` e entra no lugar do atual ao abrir de novo.
 
 use std::cmp::Ordering;
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -27,14 +27,19 @@ pub const MANIFEST: &str = "update.json";
 pub const SIGNATURE: &str = "update.json.sig";
 /// O programa que estava em uso, até o novo abrir.
 const PREVIOUS: &str = "previous.exe";
+/// Começo do nome do que ainda está sendo baixado.
+const PARTIAL: &str = "partial-";
 /// Chave pública, em hexadecimal.
 const KEY: &str = include_str!("../release.pub");
 
 const MAX_MANIFEST: u64 = 4 * 1024;
 const MAX_PROGRAM: u64 = 200 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// Conexões lentas também precisam conseguir.
-const DOWNLOAD_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// O GitHub às vezes entrega uma conexão muito mais lenta que as outras. Passado este tempo, abre
+/// outra e continua de onde parou, então quem tem internet lenta também chega ao fim.
+const TURN: Duration = Duration::from_secs(12);
+/// Conexões seguidas sem receber nada antes de deixar para depois.
+const MAX_EMPTY: u32 = 4;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -145,7 +150,7 @@ impl Updater {
             .tls_config(tls)
             .timeout_connect(Some(TIMEOUT))
             .timeout_recv_response(Some(TIMEOUT))
-            .timeout_global(Some(DOWNLOAD_LIMIT))
+            .timeout_recv_body(Some(TURN))
             .user_agent("BandoLargo")
             .build()
             .into()
@@ -171,17 +176,13 @@ impl Updater {
         if ready.as_ref() == Some(&manifest.version) {
             return Ok(ready);
         }
-        self.clear();
+        // O nome diz de qual programa é o pedaço que já veio.
+        let partial = self.folder.join(format!("{PARTIAL}{}", &manifest.sha256[..16]));
+        if !partial.exists() {
+            self.clear();
+        }
         fs::create_dir_all(&self.folder)?;
-        let address = format!("{}/download/v{}/{PROGRAM}", self.releases, manifest.version);
-        let mut answer = agent.get(address).call()?;
-        let partial = self.folder.join("partial");
-        let mut file = File::create(&partial)?;
-        let body = answer.body_mut().with_config().limit(manifest.size + 1).reader();
-        io::copy(&mut body.take(manifest.size + 1), &mut file)?;
-        file.flush()?;
-        file.sync_all()?;
-        drop(file);
+        self.download(&agent, &manifest, &partial)?;
         if !manifest.matches(&partial) {
             let _ = fs::remove_file(&partial);
             return Err("o arquivo baixado não confere".into());
@@ -193,12 +194,46 @@ impl Updater {
         Ok(Some(manifest.version))
     }
 
+    /// Completa `partial`, em quantas conexões for preciso. Fechar o programa não perde nada.
+    fn download(&self, agent: &Agent, manifest: &Manifest, partial: &Path) -> Result<()> {
+        let address = format!("{}/download/v{}/{PROGRAM}", self.releases, manifest.version);
+        let mut file = OpenOptions::new().create(true).append(true).open(partial)?;
+        let (mut empty, mut failure) = (0, None);
+        loop {
+            let have = file.metadata()?.len();
+            if have >= manifest.size {
+                return Ok(file.sync_all()?);
+            }
+            if empty == MAX_EMPTY {
+                return Err(failure.unwrap_or_else(|| "o arquivo veio incompleto".into()));
+            }
+            match agent.get(&address).header("Range", format!("bytes={have}-")).call() {
+                Ok(mut answer) => {
+                    if have > 0 && answer.status() != 206 {
+                        // Mandou desde o começo.
+                        file.set_len(0)?;
+                    }
+                    let left = manifest.size + 1 - file.metadata()?.len();
+                    let mut body = answer.body_mut().as_reader().take(left);
+                    // O que chegou antes de um erro já está no arquivo.
+                    if let Err(error) = io::copy(&mut body, &mut file) {
+                        failure = Some(error.into());
+                    }
+                }
+                Err(error) => failure = Some(error.into()),
+            }
+            empty = if file.metadata()?.len() > have { 0 } else { empty + 1 };
+        }
+    }
+
     fn verify(&self, text: &[u8], signature: &[u8]) -> Result<Manifest> {
         UnparsedPublicKey::new(&ED25519, &self.key)
             .verify(text, signature)
             .map_err(|_| "a assinatura da atualização não confere")?;
         let manifest: Manifest = serde_json::from_slice(text)?;
-        if Version::parse(&manifest.version).is_none() || manifest.size > MAX_PROGRAM {
+        let is_digest = unhex(&manifest.sha256).is_some_and(|sum| sum.len() == 32);
+        if Version::parse(&manifest.version).is_none() || manifest.size > MAX_PROGRAM || !is_digest
+        {
             return Err("a descrição da atualização não faz sentido".into());
         }
         Ok(manifest)
@@ -258,8 +293,9 @@ impl Updater {
 
     /// Descarta o que foi baixado.
     pub fn clear(&self) {
-        for name in [MANIFEST, SIGNATURE, PROGRAM, "partial"] {
-            let _ = fs::remove_file(self.folder.join(name));
+        let Ok(files) = fs::read_dir(&self.folder) else { return };
+        for file in files.flatten().filter(|file| file.file_name() != PREVIOUS) {
+            let _ = fs::remove_file(file.path());
         }
     }
 }
@@ -267,15 +303,16 @@ impl Updater {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
     use super::*;
 
-    /// Um “GitHub” neste computador, com os arquivos dados.
-    fn serve(files: HashMap<String, Vec<u8>>) -> String {
+    /// Um “GitHub” neste computador, com os arquivos dados. Cada conexão cai depois de `most`
+    /// bytes.
+    fn serve(files: HashMap<String, Vec<u8>>, most: usize) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         thread::spawn(move || {
@@ -283,15 +320,30 @@ mod tests {
                 let mut stream = stream.unwrap();
                 let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
                 let first = lines.next().unwrap().unwrap();
-                while lines.next().is_some_and(|line| line.is_ok_and(|line| !line.is_empty())) {}
+                let head: Vec<_> =
+                    lines.map_while(|line| line.ok().filter(|l| !l.is_empty())).collect();
+                let start = head.iter().find_map(|line| {
+                    line.to_lowercase()
+                        .strip_prefix("range: bytes=")?
+                        .trim_end_matches('-')
+                        .parse()
+                        .ok()
+                });
                 let path = first.split(' ').nth(1).unwrap();
-                let (status, body) =
-                    files.get(path).map_or(("404 Not Found", &[][..]), |body| ("200 OK", body));
+                let (status, body) = match (files.get(path), start) {
+                    (None, _) => ("404 Not Found", &[][..]),
+                    (Some(body), None) => ("200 OK", &body[..]),
+                    (Some(body), Some(start)) => {
+                        ("206 Partial Content", &body[body.len().min(start)..])
+                    }
+                };
                 let head = format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
-                let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body));
+                let _ = stream
+                    .write_all(head.as_bytes())
+                    .and_then(|()| stream.write_all(&body[..body.len().min(most)]));
             }
         });
         address
@@ -311,6 +363,11 @@ mod tests {
     /// Programa 0.2.0 instalado. O lançamento diz ser `version`, assinado com a chave certa ou
     /// não, e entrega `delivered` no lugar de `promised`.
     fn scene(name: &str, version: &str, honest: bool, delivered: &[u8]) -> Scene {
+        dropping(name, version, honest, delivered, usize::MAX)
+    }
+
+    /// O mesmo, com conexões que caem depois de `most` bytes.
+    fn dropping(name: &str, version: &str, honest: bool, delivered: &[u8], most: usize) -> Scene {
         let promised = b"programa novo";
         let folder =
             std::env::temp_dir().join(format!("bandolargo-atualiza-{name}-{}", std::process::id()));
@@ -324,11 +381,14 @@ mod tests {
         let (owner, thief) =
             (Ed25519KeyPair::generate().unwrap(), Ed25519KeyPair::generate().unwrap());
         let signature = if honest { owner.sign(&text) } else { thief.sign(&text) };
-        let releases = serve(HashMap::from([
-            (format!("/latest/download/{MANIFEST}"), text),
-            (format!("/latest/download/{SIGNATURE}"), signature.as_ref().to_vec()),
-            (format!("/download/v{version}/{PROGRAM}"), delivered.to_vec()),
-        ]));
+        let releases = serve(
+            HashMap::from([
+                (format!("/latest/download/{MANIFEST}"), text),
+                (format!("/latest/download/{SIGNATURE}"), signature.as_ref().to_vec()),
+                (format!("/download/v{version}/{PROGRAM}"), delivered.to_vec()),
+            ]),
+            most,
+        );
         let key = owner.public_key().as_ref().to_vec();
         Scene { updater: Updater::at(&releases, key, "0.2.0", program).unwrap(), folder }
     }
@@ -342,6 +402,27 @@ mod tests {
         assert_eq!(fs::read(&updater.program).unwrap(), b"programa novo");
         assert_eq!(fs::read(updater.folder.join(PREVIOUS)).unwrap(), b"programa velho");
         assert!(updater.ready().is_none() && updater.swap().is_err());
+    }
+
+    #[test]
+    fn download_goes_on_from_where_it_stopped() {
+        // Cabem a descrição e a assinatura, mas o programa só vem aos pedaços.
+        let program: Vec<u8> = (0..=255).cycle().take(5_000).collect();
+        let Scene { updater, .. } = &dropping("pedacos", "0.3.0", true, &program, 700);
+        let promised = updater.program.with_file_name("novo");
+        fs::write(&promised, &program).unwrap();
+        let manifest = Manifest::describe("0.3.0", &promised).unwrap();
+        fs::create_dir_all(&updater.folder).unwrap();
+        let partial = updater.folder.join("partial-teste");
+        // Parte já tinha vindo antes de o programa fechar.
+        fs::write(&partial, &program[..1_000]).unwrap();
+        updater.download(&Updater::agent(), &manifest, &partial).unwrap();
+        assert!(manifest.matches(&partial));
+        // Um servidor sem nada desiste, sem apagar o que já veio.
+        let gone = Updater { releases: "http://127.0.0.1:9".into(), ..updater.clone() };
+        fs::write(&partial, &program[..1_000]).unwrap();
+        assert!(gone.download(&Updater::agent(), &manifest, &partial).is_err());
+        assert_eq!(fs::metadata(&partial).unwrap().len(), 1_000);
     }
 
     #[test]

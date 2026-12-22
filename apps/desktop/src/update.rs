@@ -6,6 +6,8 @@ use bandolargo_updater::Updater;
 
 /// Intervalo entre as procuras com o programa aberto.
 pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Espera depois de uma falha, que costuma ser passageira.
+pub const RETRY: Duration = Duration::from_secs(10 * 60);
 
 /// Versão deste programa.
 pub fn version() -> &'static str {
