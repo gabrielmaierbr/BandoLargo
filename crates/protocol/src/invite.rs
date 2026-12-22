@@ -18,18 +18,20 @@ pub struct Invite {
     /// Caminhos até o anfitrião. Quem entra tenta todos.
     pub addresses: Vec<SocketAddr>,
     pub secret: String,
+    /// Ponto de encontro. Com ele, o convite não leva endereço nenhum.
+    pub server: Option<String>,
 }
 
 impl Invite {
     /// # Errors
     /// Quando o sistema não consegue sortear.
     pub fn new(addresses: Vec<SocketAddr>) -> Result<Self, getrandom::Error> {
-        Ok(Self { addresses, secret: random_secret()? })
+        Ok(Self { addresses, secret: random_secret()?, server: None })
     }
 
     /// Só alcança quem está na mesma rede.
     pub fn is_local(&self) -> bool {
-        self.addresses.iter().all(|address| is_local(address.ip()))
+        self.server.is_none() && self.addresses.iter().all(|address| is_local(address.ip()))
     }
 
     pub fn accepts(&self, secret: &str) -> bool {
@@ -107,6 +109,10 @@ fn checksum(bytes: &[u8]) -> [u8; 2] {
 impl fmt::Display for Invite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut content = Vec::new();
+        if let Some(server) = &self.server {
+            content.extend([1, u8::try_from(server.len()).map_err(|_| fmt::Error)?]);
+            content.extend(server.bytes());
+        }
         for address in &self.addresses {
             match address.ip() {
                 IpAddr::V4(ip) => {
@@ -125,11 +131,23 @@ impl fmt::Display for Invite {
     }
 }
 
-/// Endereços guardados no código, um atrás do outro.
-fn addresses(mut content: &[u8]) -> Option<Vec<SocketAddr>> {
-    let mut found = Vec::new();
+/// O que o código guarda, uma coisa atrás da outra.
+fn places(mut content: &[u8]) -> Option<(Vec<SocketAddr>, Option<String>)> {
+    let (mut found, mut server) = (Vec::new(), None);
     while let Some((kind, rest)) = content.split_first() {
         let (ip, rest): (IpAddr, _) = match kind {
+            1 => {
+                let (len, rest) = rest.split_first()?;
+                let (name, rest) = rest.split_at_checked(usize::from(*len))?;
+                let is_valid =
+                    |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':');
+                if name.is_empty() || !name.iter().all(is_valid) || server.is_some() {
+                    return None;
+                }
+                server = Some(String::from_utf8(name.to_vec()).ok()?);
+                content = rest;
+                continue;
+            }
             4 => rest.split_first_chunk::<4>().map(|(ip, rest)| ((*ip).into(), rest))?,
             6 => rest.split_first_chunk::<16>().map(|(ip, rest)| ((*ip).into(), rest))?,
             _ => return None,
@@ -138,7 +156,8 @@ fn addresses(mut content: &[u8]) -> Option<Vec<SocketAddr>> {
         found.push(SocketAddr::new(ip, u16::from_be_bytes(*port)));
         content = rest;
     }
-    (!found.is_empty() && found.len() <= MAX_ADDRESSES).then_some(found)
+    let is_enough = server.is_some() || !found.is_empty();
+    (is_enough && found.len() <= MAX_ADDRESSES).then_some((found, server))
 }
 
 impl FromStr for Invite {
@@ -154,7 +173,8 @@ impl FromStr for Invite {
         if checksum(&[content, secret.as_bytes()].concat()) != *sum {
             return Err(());
         }
-        Ok(Self { addresses: addresses(content).ok_or(())?, secret: secret.to_owned() })
+        let (addresses, server) = places(content).ok_or(())?;
+        Ok(Self { addresses, secret: secret.to_owned(), server })
     }
 }
 
@@ -190,6 +210,7 @@ mod tests {
         let invite = Invite {
             addresses: vec!["200.1.2.3:47801".parse().unwrap()],
             secret: "K7QWMRT4XH2PZN8C".into(),
+            server: None,
         };
         let code = invite.to_string();
         assert!(!code.contains("200") && !code.contains('.') && code.len() < 45, "{code}");
@@ -202,6 +223,16 @@ mod tests {
             assert!(String::from_utf8(wrong).unwrap().parse::<Invite>().is_err(), "{index}");
             assert!(code[..index].parse::<Invite>().is_err(), "{index}");
         }
+    }
+
+    #[test]
+    fn meeting_point_replaces_the_address() {
+        let server = Some("bando.exemplo.workers.dev".to_owned());
+        let invite = Invite { server, ..Invite::new(Vec::new()).unwrap() };
+        assert!(!invite.is_local());
+        assert_eq!(invite.to_string().parse(), Ok(invite.clone()));
+        let strange = Invite { server: Some("a/b?c".into()), ..invite };
+        assert!(strange.to_string().parse::<Invite>().is_err());
     }
 
     #[test]

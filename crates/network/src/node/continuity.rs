@@ -14,6 +14,7 @@ use bandolargo_protocol::{Control, Member, PeerId, Reply, Request};
 
 use super::{Command, Hosting, Node};
 use crate::entrance;
+use crate::meeting;
 use crate::peer::Peer;
 use crate::snapshot::{End, Event};
 
@@ -177,13 +178,16 @@ impl Node {
     /// Passo a ser o anfitrião.
     fn take_over(&mut self) {
         // Sem porta de entrada não dá para receber ninguém: outra pessoa tentará.
-        let Ok(hosting) = Hosting::open(&self.sockets, &self.network, &self.commands) else {
+        let server = self.server.clone();
+        let Ok(hosting) = Hosting::open(&self.sockets, &self.network, server, &self.commands)
+        else {
             return;
         };
         let addresses = hosting.invite.addresses.clone();
         self.hosting = Some(hosting);
         self.epoch += 1;
         self.settle(self.me.id);
+        self.meet();
         let now = Instant::now();
         for member in &self.members {
             if member.id != self.me.id && !self.is_connected(member.id) {
@@ -299,12 +303,16 @@ impl Node {
             addresses: self.me.addresses.clone(),
             offer,
         };
-        let commands = self.commands.clone();
+        let (commands, server) = (self.commands.clone(), self.server.clone());
         thread::spawn(move || {
+            // O ponto de encontro responde na hora se há alguém. As portas podem nem existir.
+            let met = server.and_then(|server| {
+                meeting::knock(&server, &request.secret, &request, || {}).ok()?.ok()
+            });
             // Quem atender pode ser de outra sala. Só serve quem reconhecer a senha.
-            let reply = doors
-                .iter()
-                .find_map(|door| entrance::knock(door, &request, || {}).ok().and_then(Result::ok));
+            let reply = met.or_else(|| {
+                doors.iter().find_map(|door| entrance::knock(door, &request, || {}).ok()?.ok())
+            });
             let _ = commands.send(Command::Returned(Box::new(Returned(reply))));
         });
     }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use bandolargo_protocol::{Refusal, Reply, Request, Response};
 
+use crate::meeting::Line;
 use crate::node::Command;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -22,30 +23,50 @@ const MAX_GREETINGS: usize = 8;
 /// Alguém na porta, à espera de resposta.
 pub struct Knock {
     pub request: Request,
-    pub from: IpAddr,
-    stream: TcpStream,
+    /// `None` pelo ponto de encontro, onde só chega quem tem a senha.
+    pub from: Option<IpAddr>,
+    way: Way,
+}
+
+/// Por onde a resposta volta.
+enum Way {
+    Direct(TcpStream),
+    Meeting(Line),
 }
 
 impl Knock {
+    pub const fn from_meeting(request: Request, line: Line) -> Self {
+        Self { request, from: None, way: Way::Meeting(line) }
+    }
+
+    fn write(&mut self, response: &Response) -> io::Result<()> {
+        match &mut self.way {
+            Way::Direct(stream) => response.write(stream),
+            Way::Meeting(line) => line.write(response),
+        }
+    }
     /// Avisa que o anfitrião está decidindo.
     pub fn ask_to_wait(&mut self) -> io::Result<()> {
-        Response::Wait.write(&mut self.stream)
+        self.write(&Response::Wait)
     }
 
     pub fn answer(mut self, answer: Result<Reply, Refusal>) -> io::Result<()> {
-        match answer {
+        self.write(&match answer {
             Ok(reply) => Response::Accepted(Box::new(reply)),
             Err(refusal) => Response::Refused(refusal),
-        }
-        .write(&mut self.stream)
+        })
     }
 
     /// A pessoa desistiu e fechou o programa.
     pub fn is_gone(&self) -> bool {
+        let stream = match &self.way {
+            Way::Direct(stream) => stream,
+            Way::Meeting(line) => return line.is_gone(),
+        };
         let mut byte = [0];
-        let _ = self.stream.set_nonblocking(true);
-        let closed = matches!(self.stream.peek(&mut byte), Ok(0));
-        let _ = self.stream.set_nonblocking(false);
+        let _ = stream.set_nonblocking(true);
+        let closed = matches!(stream.peek(&mut byte), Ok(0));
+        let _ = stream.set_nonblocking(false);
         closed
     }
 }
@@ -108,7 +129,11 @@ fn greet(mut stream: TcpStream, from: IpAddr, commands: &Sender<Command>) -> io:
     limit(&stream, TIMEOUT)?;
     match Request::read(&mut stream)? {
         Some(request) => {
-            let _ = commands.send(Command::Knock(Knock { request, from, stream }));
+            let _ = commands.send(Command::Knock(Knock {
+                request,
+                from: Some(from),
+                way: Way::Direct(stream),
+            }));
             Ok(())
         }
         None => Response::Refused(Refusal::Version).write(&mut stream),

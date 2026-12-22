@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "bandolargo",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // Para usar um domínio seu, que precisa estar ativo na Cloudflare, tire as barras:
+  // "routes": [{ "pattern": "bando.exemplo.com.br", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "4780", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // Nada das visitas fica registrado.
+  "observability": { "enabled": false }
+}

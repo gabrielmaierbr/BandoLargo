@@ -33,15 +33,11 @@ impl Friend {
     }
 
     fn host() -> Self {
-        Self::new(|sinks| {
-            Room::host("Ana", "Sala", (false, false), Network::default(), sinks).unwrap()
-        })
+        Self::new(|sinks| Room::host("Ana", "Sala", (false, false), network(), sinks).unwrap())
     }
 
     fn join(name: &str, invite: &Invite) -> Self {
-        Self::new(|sinks| {
-            Room::join(invite.clone(), name, (false, false), Network::default(), sinks)
-        })
+        Self::new(|sinks| Room::join(invite.clone(), name, (false, false), network(), sinks))
     }
 
     fn invite(&self) -> Invite {
@@ -78,6 +74,12 @@ impl Friend {
             (people.len() == count && people.iter().all(|person| person.connected)).then_some(())
         });
     }
+}
+
+/// Com `BANDO_MEETING`, ninguém sabe onde bater direto: tudo passa pelo ponto de encontro.
+fn network() -> Network {
+    let meeting = std::env::var("BANDO_MEETING").ok();
+    Network { only_meeting: meeting.is_some(), meeting, ..Network::default() }
 }
 
 fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
@@ -152,6 +154,9 @@ fn room_survives_empty_and_changes_invite() {
 
 #[test]
 fn nobody_at_the_address() {
+    if network().only_meeting {
+        return;
+    }
     let mut invite = Friend::host().invite();
     invite.addresses[0].set_port(9);
     let mut lost = Friend::join("Bia", &invite);
@@ -160,6 +165,9 @@ fn nobody_at_the_address() {
 
 #[test]
 fn leaving_frees_the_port() {
+    if network().only_meeting {
+        return;
+    }
     let host = Friend::host();
     let port = host.invite().addresses[0].port();
     host.room.leave();

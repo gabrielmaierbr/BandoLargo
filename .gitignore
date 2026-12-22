@@ -1,3 +1,5 @@
 plano.md
 /target/
 /dist/
+node_modules/
+.wrangler/

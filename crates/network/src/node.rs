@@ -12,13 +12,14 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
-use bandolargo_protocol::{Codec, Control, Member, PeerId, Stream, clean_name};
+use bandolargo_protocol::{Codec, Control, Invite, Member, PeerId, Stream, clean_name};
 
 pub use continuity::{Continuity, Returned};
 pub use hosting::Hosting;
 pub use screen::MyScreen;
 
 use crate::entrance::Knock;
+use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
 use crate::snapshot::{Arrival, Blocked, Board, End, Event, Path, Person, Phase};
 use crate::sockets::Sockets;
@@ -59,6 +60,8 @@ pub enum Command {
     MakeHost(PeerId),
     /// O roteador abriu a entrada e a voz nestes endereços, ou não abriu.
     Mapped(Result<[SocketAddr; 2], Blocked>),
+    /// O ponto de encontro atendeu ou caiu.
+    Meeting(Status),
     /// Resultado de uma tentativa de voltar à sala.
     Returned(Box<Returned>),
     /// Sai. Com gente na sala, o anfitrião a passa adiante.
@@ -81,6 +84,8 @@ pub struct Node {
     pub room: String,
     /// Senha para voltar depois de uma queda.
     pub pass: String,
+    /// Ponto de encontro da sala, para mim ou para quem assumir.
+    pub server: Option<String>,
     pub sockets: Sockets,
     pub board: Board,
     pub sinks: Sinks,
@@ -308,7 +313,10 @@ impl Node {
             Control::Members(members) => self.update_members(members),
             Control::Pass(pass) => self.pass = pass,
             Control::Invite(invite) => {
-                if let Ok(invite) = invite.parse() {
+                if let Ok(invite) = invite.parse::<Invite>() {
+                    if invite.server.is_some() {
+                        self.server.clone_from(&invite.server);
+                    }
                     self.board.update(|snapshot| snapshot.invite = Some(invite));
                 }
             }
@@ -475,8 +483,8 @@ impl Node {
             snapshot.video_limit = video_limit;
             snapshot.arrivals.clear();
             if let Some(hosting) = &self.hosting {
-                snapshot.invite = Some(hosting.invite.clone());
-                snapshot.reach = hosting.reach;
+                snapshot.invite = hosting.ready_invite();
+                snapshot.reach = hosting.reach();
                 snapshot.approval = hosting.approval;
                 let arrival = |(id, knock): (PeerId, &Knock)| Arrival {
                     id,

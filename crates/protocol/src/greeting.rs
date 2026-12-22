@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::control::{Member, PeerId};
 
 /// Muda quando dois programas deixam de se entender.
-const VERSION: &str = "BandoLargo/3";
+const VERSION: &str = "BandoLargo/4";
 /// Nenhum texto legítimo chega perto disto.
 const MAX_TEXT: u32 = 64 * 1024;
 /// Letras de um apelido ou nome de sala.

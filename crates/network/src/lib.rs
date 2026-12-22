@@ -8,16 +8,19 @@ use std::sync::Arc;
 
 mod entrance;
 mod mapper;
+mod meeting;
 mod node;
 mod offset;
 mod peer;
 mod room;
+mod seal;
 mod snapshot;
 mod sockets;
 mod traversal;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream, clean_name};
+pub use meeting::{check as check_meeting, clean_server};
 pub use room::{MediaSender, Room};
 pub use snapshot::{Arrival, Blocked, End, Event, Path, Person, Phase, Reach, Snapshot};
 pub use traversal::{Outcome, check_stun};
@@ -68,6 +71,10 @@ pub struct Network {
     /// passam pela internet.
     pub stun: Option<String>,
     pub turn: Option<Turn>,
+    /// Servidor que apresenta quem chega, para salas que ninguém alcança direto.
+    pub meeting: Option<String>,
+    /// Não conta a ninguém onde bater direto, para testar o ponto de encontro.
+    pub only_meeting: bool,
     /// Usa só o retransmissor, para testá-lo.
     pub only_turn: bool,
 }

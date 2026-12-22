@@ -9,6 +9,7 @@ use bandolargo_protocol::{
     Codec, Invite, Member, PeerId, Refusal, Request, Stream, clean_name, random_secret,
 };
 
+use crate::meeting::{self, clean_server};
 use crate::node::{Command, Continuity, Hosting, MyScreen, Node};
 use crate::peer::Peer;
 use crate::snapshot::{self, Board, End, Event, Phase, Snapshot, View};
@@ -62,7 +63,8 @@ impl Room {
     ) -> Result<Self> {
         let sockets = Sockets::open()?;
         let (commands, received) = channel();
-        let hosting = Hosting::open(&sockets, &network, &commands)?;
+        let server = network.meeting.as_deref().and_then(clean_server);
+        let hosting = Hosting::open(&sockets, &network, server.clone(), &commands)?;
         let addresses = hosting.invite.addresses.clone();
         let me = Member { id: PeerId::random()?, name: clean_name(name), addresses };
         let (board, view) = snapshot::board();
@@ -73,6 +75,7 @@ impl Room {
             me,
             room: clean_name(room),
             pass: random_secret()?,
+            server,
             sockets,
             board: board.clone(),
             sinks,
@@ -89,9 +92,10 @@ impl Room {
         board.tell(Event::Entered);
         let sender = commands.clone();
         let thread = thread::spawn(move || {
+            node.meet();
             node.publish();
             // Sala só da rede local não fala com ninguém de fora.
-            if node.network.internet || node.network.turn.is_some() {
+            if node.network.internet || node.network.turn.is_some() || node.server.is_some() {
                 node.sockets.explore(&node.network);
             }
             match node.sockets.listen(&sender) {
@@ -245,13 +249,21 @@ fn enter(
         secret: invite.secret.clone(),
         returning: None,
         name: name.clone(),
-        addresses: sockets.doors(),
+        addresses: if network.only_meeting { Vec::new() } else { sockets.doors() },
         offer,
     };
     let waiting = || board.update(|snapshot| snapshot.phase = Phase::Waiting);
-    let reply = match entrance::knock(&invite.addresses, &request, waiting) {
+    let answer = match &invite.server {
+        Some(server) => meeting::knock(server, &invite.secret, &request, waiting),
+        None => entrance::knock(&invite.addresses, &request, waiting),
+    };
+    let reply = match answer {
         Ok(Ok(reply)) => reply,
         Ok(Err(refusal)) => return Err(End::Refused(refusal)),
+        // O ponto de encontro não conhece esta sala: fechou, ou o convite mudou.
+        Err(error) if invite.server.is_some() && error.kind() == ErrorKind::NotFound => {
+            return Err(End::Refused(Refusal::WrongInvite));
+        }
         // Atendeu, mas não fala a nossa língua.
         Err(error) if error.kind() == ErrorKind::InvalidData => {
             return Err(End::Refused(Refusal::Version));
@@ -270,6 +282,7 @@ fn enter(
         me,
         room: reply.room,
         pass: reply.pass,
+        server: invite.server.clone().or_else(|| clean_server(network.meeting.as_deref()?)),
         sockets,
         board: board.clone(),
         sinks,

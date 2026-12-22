@@ -90,6 +90,12 @@ pub enum Reach {
     /// O roteador abriu a porta neste endereço.
     Open(SocketAddr),
     Blocked(Blocked),
+    /// Pelo ponto de encontro, de qualquer rede.
+    Meeting,
+    /// O ponto de encontro não responde. Só entra quem alcança este computador.
+    MeetingDown,
+    /// Respondia e parou. O convite volta a valer quando ele voltar.
+    MeetingLost,
 }
 
 /// As outras pessoas ficam em `people`, na ordem de chegada.

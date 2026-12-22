@@ -1,0 +1,407 @@
+//! Ponto de encontro: um servidor que apresenta quem quer entrar a quem criou a sala.
+//!
+//! Serve para quando ninguém consegue bater direto à porta do anfitrião. Os dois lados ligam
+//! para fora, que toda rede permite. Voz e tela nunca passam por ele.
+
+use std::collections::HashMap;
+use std::io::{self, ErrorKind};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use bandolargo_protocol::{Refusal, Reply, Request, Response};
+use rustls::ClientConfig;
+use rustls_platform_verifier::BuilderVerifierExt;
+use tungstenite::client::IntoClientRequest;
+use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
+
+use crate::entrance::{DECISION, Knock};
+use crate::node::Command;
+use crate::seal::{Mark, Seal, random_owner};
+
+type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+/// Intervalo entre olhar o que chegou e o que há para mandar.
+const TURN: Duration = Duration::from_millis(50);
+const PING_EVERY: Duration = Duration::from_secs(25);
+/// Sem resposta aos sinais, a conexão morreu sem avisar.
+const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+/// Espera entre as tentativas de religar, da primeira à última.
+const RETRY: [u64; 4] = [1, 3, 10, 30];
+/// Outro anfitrião assumiu esta sala.
+const REPLACED: u16 = 4001;
+/// Não há mais anfitrião.
+const HOST_GONE: u16 = 4004;
+
+/// Situação da conexão com o servidor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    Connecting,
+    Online,
+    Down,
+}
+
+/// Endereço como a pessoa digita ou cola. `None` se não parece um servidor.
+pub fn clean_server(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_lowercase();
+    let host = text.split_once("://").map_or(text.as_str(), |(_, rest)| rest);
+    let host = host.split('/').next().unwrap_or_default();
+    let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':');
+    let is_server = (3..=100).contains(&host.len()) && host.bytes().all(is_valid);
+    is_server.then(|| host.to_owned())
+}
+
+/// Só um servidor de testes, neste mesmo computador, dispensa a conexão cifrada.
+fn is_here(server: &str) -> bool {
+    server.starts_with("localhost:") || server.starts_with("127.0.0.1:")
+}
+
+fn failed(error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(error.to_string())
+}
+
+fn dial(server: &str) -> io::Result<TcpStream> {
+    let target = if server.contains(':') { server.to_owned() } else { format!("{server}:443") };
+    let mut failure = ErrorKind::AddrNotAvailable.into();
+    for address in target.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
+}
+
+/// Os certificados são conferidos pelo próprio sistema, como em um navegador.
+fn connector() -> io::Result<Connector> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .and_then(BuilderVerifierExt::with_platform_verifier)
+        .map_err(failed)?
+        .with_no_client_auth();
+    Ok(Connector::Rustls(Arc::new(config)))
+}
+
+/// `owner` e geração, para o anfitrião.
+fn connect(server: &str, room: &str, host: Option<(&str, u64)>) -> io::Result<Socket> {
+    let here = is_here(server);
+    let scheme = if here { "ws" } else { "wss" };
+    let address = format!("{scheme}://{server}/v1/room/{room}");
+    let mut request = address.into_client_request().map_err(failed)?;
+    if let Some((owner, epoch)) = host {
+        let headers = request.headers_mut();
+        headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
+        headers.insert("X-Bando-Epoch", epoch.into());
+    }
+    let stream = dial(server)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    let connector = if here { Connector::Plain } else { connector()? };
+    match client_tls_with_config(request, stream, None, Some(connector)) {
+        Ok((socket, _)) => {
+            tcp(&socket).set_read_timeout(Some(TURN))?;
+            Ok(socket)
+        }
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
+            Err(match answer.status().as_u16() {
+                404 => ErrorKind::NotFound,
+                409 => ErrorKind::AlreadyExists,
+                _ => ErrorKind::ConnectionRefused,
+            }
+            .into())
+        }
+        Err(error) => Err(failed(error)),
+    }
+}
+
+fn tcp(socket: &Socket) -> &TcpStream {
+    match socket.get_ref() {
+        MaybeTlsStream::Rustls(stream) => &stream.sock,
+        MaybeTlsStream::Plain(stream) => stream,
+        // As outras variantes não são compiladas neste programa.
+        _ => unreachable!("conexão de um tipo que nunca é aberto"),
+    }
+}
+
+/// `Ok(None)` quando ainda não chegou nada.
+fn read(socket: &mut Socket) -> tungstenite::Result<Option<Message>> {
+    match socket.read() {
+        Ok(message) => Ok(Some(message)),
+        Err(tungstenite::Error::Io(error))
+            if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Caminho de volta até quem bateu pelo ponto de encontro.
+pub struct Line {
+    guest: u32,
+    mark: Mark,
+    outgoing: Sender<Outgoing>,
+    gone: Arc<AtomicBool>,
+}
+
+struct Outgoing {
+    guest: u32,
+    mark: Mark,
+    content: Vec<u8>,
+}
+
+impl Line {
+    pub fn write(&self, response: &Response) -> io::Result<()> {
+        let mut content = Vec::new();
+        response.write(&mut content)?;
+        let outgoing = Outgoing { guest: self.guest, mark: self.mark, content };
+        self.outgoing.send(outgoing).map_err(|_| ErrorKind::BrokenPipe.into())
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
+    }
+}
+
+/// Sala aberta no ponto de encontro, para uma senha. Descartar a fecha.
+pub struct Meeting {
+    pub secret: String,
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for Meeting {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Meeting {
+    /// Recebe com esta senha. Com `shared`, qualquer um que a tenha pode assumir a sala, desde
+    /// que em uma geração mais nova.
+    pub fn open(
+        server: String,
+        secret: String,
+        shared: bool,
+        epoch: u64,
+        commands: Sender<Command>,
+    ) -> Option<Self> {
+        let seal = Seal::new(&secret)?;
+        let owner = if shared { seal.shared_owner() } else { random_owner() }?;
+        let closed = Arc::new(AtomicBool::new(false));
+        let attendant =
+            Attendant { server, room: seal.room()?, owner, epoch, seal, commands, shared };
+        let is_closed = closed.clone();
+        thread::spawn(move || attendant.run(&is_closed));
+        Some(Self { secret, closed })
+    }
+}
+
+struct Attendant {
+    server: String,
+    room: String,
+    owner: String,
+    epoch: u64,
+    seal: Seal,
+    commands: Sender<Command>,
+    shared: bool,
+}
+
+impl Attendant {
+    fn run(&self, closed: &AtomicBool) {
+        let mut failures = 0;
+        while !closed.load(Ordering::Relaxed) {
+            if let Ok(mut socket) =
+                connect(&self.server, &self.room, Some((&self.owner, self.epoch)))
+            {
+                failures = 0;
+                self.report(Status::Online);
+                let replaced = self.attend(&mut socket, closed);
+                let _ = socket.close(None);
+                let _ = socket.flush();
+                if replaced {
+                    return;
+                }
+            }
+            if closed.load(Ordering::Relaxed) {
+                return;
+            }
+            self.report(Status::Down);
+            let wait = Duration::from_secs(RETRY[failures.min(RETRY.len() - 1)]);
+            failures += 1;
+            let until = Instant::now() + wait;
+            while Instant::now() < until && !closed.load(Ordering::Relaxed) {
+                thread::sleep(TURN);
+            }
+        }
+    }
+
+    /// Só a porta do convite interessa à tela.
+    fn report(&self, status: Status) {
+        if !self.shared {
+            let _ = self.commands.send(Command::Meeting(status));
+        }
+    }
+
+    /// Atende até a conexão cair. Devolve se outro anfitrião assumiu.
+    fn attend(&self, socket: &mut Socket, closed: &AtomicBool) -> bool {
+        let (outgoing, to_send) = channel::<Outgoing>();
+        let mut guests: HashMap<u32, Arc<AtomicBool>> = HashMap::new();
+        let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+        while !closed.load(Ordering::Relaxed) {
+            if self.deliver(socket, &to_send).is_err() {
+                break;
+            }
+            if pinged.elapsed() > PING_EVERY {
+                pinged = Instant::now();
+                if socket.send(Message::text("ping")).is_err() {
+                    break;
+                }
+            }
+            match read(socket) {
+                Ok(Some(Message::Binary(data))) => {
+                    heard = Instant::now();
+                    self.receive(&data, &mut guests, &outgoing);
+                }
+                Ok(Some(Message::Close(frame))) => {
+                    return frame.is_some_and(|frame| frame.code == CloseCode::from(REPLACED));
+                }
+                Ok(Some(_)) => heard = Instant::now(),
+                Ok(None) if heard.elapsed() < SILENCE_LIMIT => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        for gone in guests.values() {
+            gone.store(true, Ordering::Relaxed);
+        }
+        false
+    }
+
+    fn deliver(
+        &self,
+        socket: &mut Socket,
+        to_send: &Receiver<Outgoing>,
+    ) -> tungstenite::Result<()> {
+        for Outgoing { guest, mark, content } in to_send.try_iter() {
+            if let Some((sealed, _)) = self.seal.close(&content, Some(mark)) {
+                let labelled = [&guest.to_be_bytes()[..], &sealed].concat();
+                socket.send(Message::binary(labelled))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn receive(
+        &self,
+        data: &[u8],
+        guests: &mut HashMap<u32, Arc<AtomicBool>>,
+        outgoing: &Sender<Outgoing>,
+    ) {
+        let Some((guest, sealed)) = data.split_first_chunk::<4>() else { return };
+        let guest = u32::from_be_bytes(*guest);
+        if sealed.is_empty() {
+            if let Some(gone) = guests.remove(&guest) {
+                gone.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        // O que não foi lacrado com a senha some sem resposta.
+        let Some((content, mark)) = self.seal.open(sealed, None) else { return };
+        let gone = Arc::new(AtomicBool::new(false));
+        let line = Line { guest, mark, outgoing: outgoing.clone(), gone: gone.clone() };
+        match Request::read(&mut content.as_slice()) {
+            Ok(Some(request)) => {
+                guests.insert(guest, gone);
+                let _ = self.commands.send(Command::Knock(Knock::from_meeting(request, line)));
+            }
+            Ok(None) => {
+                let _ = line.write(&Response::Refused(Refusal::Version));
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Apresenta o pedido pelo ponto de encontro. `waiting` avisa que o anfitrião está decidindo.
+pub fn knock(
+    server: &str,
+    secret: &str,
+    request: &Request,
+    waiting: impl Fn(),
+) -> io::Result<Result<Reply, Refusal>> {
+    let seal = Seal::new(secret).ok_or(ErrorKind::InvalidInput)?;
+    let room = seal.room().ok_or(ErrorKind::InvalidInput)?;
+    let mut content = Vec::new();
+    request.write(&mut content)?;
+    let (sealed, mark) = seal.close(&content, None).ok_or(ErrorKind::InvalidInput)?;
+    let mut socket = connect(server, &room, None)?;
+    socket.send(Message::binary(sealed)).map_err(failed)?;
+    let mut limit = Instant::now() + 2 * TIMEOUT;
+    while Instant::now() < limit {
+        let sealed = match read(&mut socket).map_err(failed)? {
+            Some(Message::Binary(sealed)) => sealed,
+            // O anfitrião fechou a sala bem agora.
+            Some(Message::Close(Some(frame))) if u16::from(frame.code) == HOST_GONE => {
+                return Err(ErrorKind::NotFound.into());
+            }
+            Some(Message::Close(_)) => return Err(ErrorKind::ConnectionReset.into()),
+            _ => continue,
+        };
+        let (content, _) = seal.open(&sealed, Some(mark)).ok_or(ErrorKind::InvalidData)?;
+        let answer = match Response::read(&mut content.as_slice())? {
+            Response::Wait => {
+                waiting();
+                limit = Instant::now() + DECISION + TIMEOUT;
+                continue;
+            }
+            Response::Refused(refusal) => Err(refusal),
+            Response::Accepted(reply) => Ok(*reply),
+        };
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        return Ok(answer);
+    }
+    Err(ErrorKind::TimedOut.into())
+}
+
+/// Confere se o servidor existe e é um ponto de encontro. Demora até alguns segundos.
+pub fn check(server: &str) -> bool {
+    let Some(server) = clean_server(server) else { return false };
+    let (sender, answer) = channel();
+    thread::spawn(move || {
+        // Uma sala que ninguém criou: o servidor certo responde que ela não existe.
+        let empty = Seal::new(&random_owner().unwrap_or_default()).and_then(|seal| seal.room());
+        let answer = empty.map(|room| connect(&server, &room, None));
+        let is_right = answer
+            .is_some_and(|answer| answer.is_err_and(|error| error.kind() == ErrorKind::NotFound));
+        let _ = sender.send(is_right);
+    });
+    answer.recv_timeout(3 * TIMEOUT).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_address_accepts_what_people_paste() {
+        for (text, expected) in [
+            (" https://Bando.exemplo.workers.dev/ ", Some("bando.exemplo.workers.dev")),
+            ("bando.exemplo.com.br", Some("bando.exemplo.com.br")),
+            ("localhost:8787", Some("localhost:8787")),
+            ("", None),
+            ("um endereço", None),
+            ("https://a@b.com", None),
+        ] {
+            assert_eq!(clean_server(text).as_deref(), expected, "{text}");
+        }
+    }
+}
