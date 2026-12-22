@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::file::FileNote;
+use crate::who::PublicKey;
 
 /// Nenhuma mensagem legítima chega perto disto.
 const MAX_MESSAGE: usize = 64 * 1024;
@@ -104,6 +105,18 @@ pub enum Control {
     Pass(String),
     /// Convite atual, para qualquer um poder chamar mais gente. Só vale vindo do anfitrião.
     Invite(String),
+    /// Nome e dono da sala. Só vale vindo do anfitrião.
+    Room {
+        name: String,
+        owner: Option<PublicKey>,
+    },
+    /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
+    Identity {
+        key: PublicKey,
+        proof: Vec<u8>,
+    },
+    /// Sou o dono da sala e quero ser o anfitrião.
+    Claim,
     /// O anfitrião vai passar a sala para `to`.
     Handover {
         to: PeerId,
@@ -149,6 +162,9 @@ mod tests {
             Control::Closed,
             Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true },
             Control::Heard(1),
+            Control::Room { name: "Sala".into(), owner: Some(PublicKey([9; 32])) },
+            Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
+            Control::Claim,
             Control::File(FileNote::Digest { number: 1, digest: [255; 32] }),
             Control::Camera(None),
             Control::WatchingCamera(true),

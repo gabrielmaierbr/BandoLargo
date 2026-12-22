@@ -19,7 +19,7 @@ use crate::feed::Feed;
 use crate::meeting::{self, clean_server};
 use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outgoing};
 use crate::peer::Peer;
-use crate::snapshot::{self, Board, End, Event, FileId, Key, Phase, Snapshot, View};
+use crate::snapshot::{self, About, Board, End, Event, FileId, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
 use crate::{Network, Result, Sink, Sinks, entrance};
 
@@ -76,12 +76,14 @@ impl Room {
         let (commands, received) = channel();
         let (board, view) = snapshot::board();
         let sender = commands.clone();
+        let owner = network.identity.as_ref().map(|identity| identity.key());
+        let about = About { owner, ..room.into() };
         let visitor = Visitor::new(name, muted, network, sinks, board, commands.clone());
         let server = visitor.network.meeting.as_deref().and_then(clean_server);
         let secret = random_secret()?;
         let invite = Invite { addresses: Vec::new(), secret, server };
         let key = Key { invite, pass: random_secret()? };
-        let node = visitor.open(clean_name(room), key, 0)?;
+        let node = visitor.open(about, key, 0)?;
         let thread = thread::spawn(move || stay(node, &sender, &received));
         Ok(Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) })
     }
@@ -111,7 +113,7 @@ impl Room {
     /// abre de novo, com o mesmo convite.
     pub fn reopen(
         key: Key,
-        room: &str,
+        about: About,
         name: &str,
         muted: (bool, bool),
         network: Network,
@@ -120,9 +122,9 @@ impl Room {
         let (commands, received) = channel();
         let (board, view) = snapshot::board();
         board.update(|snapshot| snapshot.invite = Some(key.invite.clone()));
-        let (room, sender) = (clean_name(room), commands.clone());
+        let sender = commands.clone();
         let visitor = Visitor::new(name, muted, network, sinks, board.clone(), commands.clone());
-        let thread = thread::spawn(move || match visitor.find(room, key) {
+        let thread = thread::spawn(move || match visitor.find(about, key) {
             Ok(node) => stay(node, &sender, &received),
             Err(end) => board.finish(end),
         });
@@ -214,6 +216,16 @@ impl Room {
         self.command(Command::Remove(person));
     }
 
+    /// Troca o nome da sala para todos. Só o anfitrião.
+    pub fn rename(&self, name: &str) {
+        self.command(Command::Rename(name.to_owned()));
+    }
+
+    /// O dono da sala pede para ser o anfitrião.
+    pub fn claim(&self) {
+        self.command(Command::Claim);
+    }
+
     pub fn make_host(&self, person: PeerId) {
         self.command(Command::MakeHost(person));
     }
@@ -273,8 +285,8 @@ fn stay(mut node: Node, commands: &Sender<Command>, received: &Receiver<Command>
                 return board.finish(End::Failed(error.to_string()));
             }
         }
-        let Some((visitor, room, key)) = node.run(received) else { return };
-        match visitor.find(room, key) {
+        let Some((visitor, about, key)) = node.run(received) else { return };
+        match visitor.find(about, key) {
             Ok(next) => node = next,
             Err(end) => return board.finish(end),
         }
@@ -344,7 +356,7 @@ impl Visitor {
     }
 
     /// Entra na sala se houver alguém nela, ou a abre de novo.
-    fn find(self, room: String, mut key: Key) -> std::result::Result<Node, End> {
+    fn find(self, about: About, mut key: Key) -> std::result::Result<Node, End> {
         let epoch = match self.ask(&key.invite) {
             Ok(entry) => return Ok(self.enter(entry, &key.invite)),
             // Se duas pessoas abrirem juntas, a segunda fica e a primeira entra nela.
@@ -357,11 +369,11 @@ impl Visitor {
             // O convite antigo está preso a outra pessoa. Melhor uma sala com um novo que nenhuma.
             key.invite.secret = random_secret().map_err(failed)?;
         }
-        self.open(room, key, epoch).map_err(failed)
+        self.open(about, key, epoch).map_err(failed)
     }
 
     /// Abre a sala neste computador.
-    fn open(self, room: String, key: Key, epoch: u64) -> Result<Node> {
+    fn open(self, about: About, key: Key, epoch: u64) -> Result<Node> {
         let sockets = Sockets::open()?;
         let Key { invite, pass } = key;
         let (server, secret) = (invite.server, invite.secret);
@@ -375,7 +387,7 @@ impl Visitor {
             epoch,
             members: vec![me.clone()],
             me,
-            room,
+            about,
             pass,
             secret,
             server,
@@ -450,7 +462,7 @@ impl Visitor {
             epoch: reply.epoch,
             members: vec![reply.host, me.clone()],
             me,
-            room: reply.room,
+            about: About { name: reply.room, owner: reply.owner },
             pass: reply.pass,
             secret: invite.secret.clone(),
             server: server.or_else(|| clean_server(self.network.meeting.as_deref()?)),

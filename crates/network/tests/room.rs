@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bandolargo_network::{
-    End, Event, Invite, Key, Network, PeerId, Phase, Refusal, Room, Sink, Sinks,
+    End, Event, Identity, Invite, Key, Network, PeerId, Phase, Refusal, Room, Sink, Sinks,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -43,7 +43,9 @@ impl Friend {
     }
 
     fn reopen(name: &str, key: &Key) -> Self {
-        Self::new(|sinks| Room::reopen(key.clone(), "Sala", name, (false, false), network(), sinks))
+        Self::new(|sinks| {
+            Room::reopen(key.clone(), "Sala".into(), name, (false, false), network(), sinks)
+        })
     }
 
     fn key(&self) -> Key {
@@ -449,4 +451,59 @@ fn messages_reach_the_right_people_once_even_after_a_drop() {
             friend.events.iter().filter(|event| matches!(event, Event::Said { .. })).collect();
         assert!(extra.is_empty(), "{extra:?}");
     }
+}
+
+/// Quem criou a sala é reconhecido ao voltar, e só ele pode pedir a sala de volta.
+#[test]
+fn owner_is_recognized_and_takes_the_room_back() {
+    let person = |name: &'static str, how: &dyn Fn(Network, Sinks) -> Room| {
+        let seed = Identity::new_seed().unwrap();
+        let identity = Identity::from_seed(&seed).map(Arc::new);
+        let key = identity.as_ref().unwrap().key();
+        let network = Network { identity, ..network() };
+        (Friend::new(|sinks| how(network, sinks)), key, name)
+    };
+    let (ana, ana_key, _) = person("Ana", &|network, sinks| {
+        Room::host("Ana", "Sala", (false, false), network, sinks).unwrap()
+    });
+    let invite = ana.invite();
+    let (leo, leo_key, _) = person("Leo", &|network, sinks| {
+        Room::join(invite.clone(), "Leo", (false, false), network, sinks)
+    });
+    // Sem chave, como nas versões antigas: entra, mas ninguém sabe quem é.
+    let bia = Friend::join("Bia", &invite);
+    for friend in [&ana, &leo, &bia] {
+        friend.meets(2);
+    }
+    let identity_of = |seen_by: &Friend, name: &str| {
+        let people = seen_by.room.snapshot().people;
+        people.iter().find(|person| person.name == name).and_then(|person| person.identity)
+    };
+    until("provas", || {
+        (identity_of(&ana, "Leo") == Some(leo_key)
+            && identity_of(&leo, "Ana") == Some(ana_key)
+            && identity_of(&bia, "Leo") == Some(leo_key))
+        .then_some(())
+    });
+    assert_eq!(identity_of(&ana, "Bia"), None);
+    assert_eq!(leo.room.snapshot().owner, Some(ana_key));
+
+    ana.room.rename("  Toca do  bando ");
+    ana.room.rename("   ");
+    for friend in [&ana, &leo, &bia] {
+        until("nome", || (friend.room.snapshot().room == "Toca do bando").then_some(()));
+    }
+    // Um convidado não manda no nome.
+    bia.room.rename("Outro");
+
+    ana.room.make_host(ana.id_of("Leo"));
+    until("troca", || leo.is_host().then_some(()));
+    // Quem não é o dono pede e nada acontece. O dono pede e recebe.
+    bia.room.claim();
+    thread::sleep(Duration::from_millis(500));
+    assert!(leo.is_host());
+    ana.room.claim();
+    until("volta", || (ana.is_host() && !leo.is_host()).then_some(()));
+    until("dono", || (bia.room.snapshot().owner == Some(ana_key)).then_some(()));
+    assert_eq!(bia.room.snapshot().room, "Toca do bando");
 }

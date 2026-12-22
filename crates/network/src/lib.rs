@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod entrance;
 mod feed;
+mod identity;
 mod mapper;
 mod meeting;
 mod node;
@@ -22,15 +23,16 @@ mod traversal;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
-    Codec, Invite, MAX_TEXT_LETTERS, PeerId, Refusal, Stream, clean_name, clean_text,
+    Codec, Invite, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, clean_name, clean_text,
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
+pub use identity::{Identity, code};
 pub use meeting::{check as check_meeting, clean_server};
 pub use room::{MediaSender, Room};
 pub use snapshot::{
-    Arrival, Blocked, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,
-    TransferState,
+    About, Arrival, Blocked, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot,
+    Transfer, TransferState,
 };
 pub use traversal::{Outcome, check_stun};
 
@@ -77,6 +79,8 @@ pub struct Turn {
 pub struct Network {
     /// Permissão para abrir uma porta no roteador e receber gente de fora da rede local.
     pub internet: bool,
+    /// Quem eu sou, para os outros me reconhecerem da próxima vez. Sem ela, entro sem provar nada.
+    pub identity: Option<Arc<Identity>>,
     /// `servidor:porta` que conta qual é o nosso endereço público. Só é usado em chamadas que
     /// passam pela internet.
     pub stun: Option<String>,

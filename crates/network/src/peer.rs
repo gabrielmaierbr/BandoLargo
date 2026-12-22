@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
-use bandolargo_protocol::{Block, Codec, Control, Member, Stream};
+use bandolargo_protocol::{Block, Codec, Control, Member, PublicKey, Stream};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::ChannelId;
@@ -16,6 +16,7 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::feed::{Each, Feed};
+use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
 use crate::pace::Pace;
 use crate::snapshot::Path;
@@ -59,6 +60,9 @@ pub struct Peer {
     /// Ela quer receber o que eu envio.
     pub watches_me: Each<bool>,
     pub plays: Vec<Codec>,
+    /// Quem ela provou ser.
+    pub identity: Option<PublicKey>,
+    pub prints: Prints,
     rtc: Rtc,
     offer: Option<SdpPendingOffer>,
     /// Número da proposta que fiz.
@@ -124,6 +128,8 @@ impl Peer {
             stream: Each::default(),
             watches_me: Each::default(),
             plays: Vec::new(),
+            identity: None,
+            prints: Prints::default(),
             rtc,
             offer: None,
             attempt: 0,
@@ -160,7 +166,9 @@ impl Peer {
         changes.add_channel(CONTROL.into());
         let (offer, waiting) = changes.apply().ok_or("oferta vazia")?;
         peer.offer = Some(waiting);
-        Ok((offer.to_sdp_string(), peer))
+        let offer = offer.to_sdp_string();
+        peer.prints.mine = print_of(&offer);
+        Ok((offer, peer))
     }
 
     /// Aceita uma proposta e devolve a resposta.
@@ -172,7 +180,9 @@ impl Peer {
     ) -> Result<(String, Self)> {
         let mut peer = Self::new(member, sink, sockets)?;
         let answer = peer.rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer)?)?;
-        Ok((answer.to_sdp_string(), peer))
+        let answer = answer.to_sdp_string();
+        peer.prints = Prints { mine: print_of(&answer), theirs: print_of(offer) };
+        Ok((answer, peer))
     }
 
     /// Fiz uma proposta e ninguém respondeu a tempo.
@@ -184,6 +194,7 @@ impl Peer {
         // O anfitrião pode ter demorado a decidir. O prazo da conexão conta daqui.
         self.created = Instant::now();
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
+        self.prints.theirs = print_of(answer);
         Ok(self.rtc.sdp_api().accept_answer(offer, SdpAnswer::from_sdp_string(answer)?)?)
     }
 

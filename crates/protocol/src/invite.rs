@@ -81,6 +81,13 @@ fn letters(bytes: &[u8]) -> String {
     text
 }
 
+/// Os primeiros grupos de quatro letras, separados por traços, para ler em voz alta.
+pub fn group_letters(bytes: &[u8], groups: usize) -> String {
+    let text = letters(bytes);
+    let groups = text.as_bytes().chunks(4).take(groups).map(String::from_utf8_lossy);
+    groups.collect::<Vec<_>>().join("-")
+}
+
 fn bytes(text: &str) -> Option<Vec<u8>> {
     let (mut bytes, mut buffer, mut bits) = (Vec::new(), 0_u32, 0);
     for letter in text.bytes() {

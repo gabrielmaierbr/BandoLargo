@@ -16,7 +16,7 @@ use super::{Command, Hosting, Node};
 use crate::entrance;
 use crate::meeting;
 use crate::peer::Peer;
-use crate::snapshot::{End, Event};
+use crate::snapshot::{About, End, Event};
 
 /// Quanto tempo o lugar de quem caiu fica guardado.
 const KEEP_PLACE: Duration = Duration::from_secs(60);
@@ -351,6 +351,7 @@ impl Node {
             self.members.push(reply.host);
         }
         self.pass = reply.pass;
+        self.about = About { name: reply.room, owner: reply.owner };
         self.epoch = reply.epoch;
         if self.host != host {
             self.settle(host);

@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::control::{Member, PeerId};
+use crate::who::PublicKey;
 
 /// Muda quando dois programas deixam de se entender.
 const VERSION: &str = "BandoLargo/4";
@@ -43,6 +44,9 @@ pub enum Refusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
     pub room: String,
+    /// Quem criou a sala. As versões antigas não mandam.
+    #[serde(default)]
+    pub owner: Option<PublicKey>,
     pub host: Member,
     /// Quem o convidado passa a ser na sala.
     pub you: PeerId,
@@ -167,6 +171,7 @@ mod tests {
         let host = Member { id: PeerId(1), name: "Ana".into(), addresses: Vec::new() };
         let reply = Reply {
             room: "Sala".into(),
+            owner: None,
             host,
             you: PeerId(9),
             epoch: 2,

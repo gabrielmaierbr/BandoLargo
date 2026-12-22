@@ -6,8 +6,10 @@ mod control;
 mod file;
 mod greeting;
 mod invite;
+mod who;
 
 pub use control::{Codec, Control, Member, PeerId, Stream};
 pub use file::{Block, FileNote};
 pub use greeting::{MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, clean_name, clean_text};
-pub use invite::{Invite, is_local, random_secret, same_secret};
+pub use invite::{Invite, group_letters, is_local, random_secret, same_secret};
+pub use who::PublicKey;

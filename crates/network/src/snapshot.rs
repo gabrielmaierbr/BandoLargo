@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bandolargo_domain::Role;
-use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream};
+use bandolargo_protocol::{Codec, Invite, PeerId, PublicKey, Refusal, Stream, clean_name};
 
 use crate::feed::{Each, Feed};
 use bandolargo_transfer::FileTrouble;
@@ -59,6 +59,8 @@ pub struct Person {
     pub watches_me: Each<bool>,
     /// Formatos que o computador dela mostra.
     pub plays: Vec<Codec>,
+    /// A chave que ela provou ter. `None` até provar, ou em versões que não têm.
+    pub identity: Option<PublicKey>,
 }
 
 impl Person {
@@ -139,6 +141,20 @@ pub enum Reach {
     MeetingLost,
 }
 
+/// O que a sala tem de seu, seja quem for o anfitrião.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    pub name: String,
+    /// Quem a criou. Pode pedir para ser o anfitrião quando quiser.
+    pub owner: Option<PublicKey>,
+}
+
+impl From<&str> for About {
+    fn from(name: &str) -> Self {
+        Self { name: clean_name(name), owner: None }
+    }
+}
+
 /// O que é preciso para voltar a uma sala, ou abri-la de novo com o mesmo convite.
 ///
 /// Só quem já esteve nela tem a senha. Ela prova ao ponto de encontro que o convite pode voltar
@@ -172,6 +188,8 @@ impl FromStr for Key {
 pub struct Snapshot {
     pub phase: Phase,
     pub room: String,
+    /// Quem criou a sala, se ela tiver dono conhecido.
+    pub owner: Option<PublicKey>,
     pub is_host: bool,
     pub invite: Option<Invite>,
     /// Para voltar outro dia. Só em salas com ponto de encontro.

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use bandolargo_domain::{MAX_PEOPLE, has_majority};
 use bandolargo_protocol::{
-    Control, Invite, Member, PeerId, Refusal, Reply, random_secret, same_secret,
+    Control, Invite, Member, PeerId, Refusal, Reply, clean_name, random_secret, same_secret,
 };
 
 use super::{Command, Node};
@@ -14,7 +14,7 @@ use crate::entrance::{Attempts, DECISION, Entrance, Knock};
 use crate::mapper::Mapper;
 use crate::meeting::{Meeting, Status};
 use crate::peer::Peer;
-use crate::snapshot::{Event, Reach};
+use crate::snapshot::{About, Event, Reach};
 use crate::sockets::Sockets;
 use crate::{Network, Result};
 
@@ -157,6 +157,7 @@ impl Node {
             Command::Decide(id, yes) => self.decide(id, yes),
             Command::Remove(id) => self.expel(id),
             Command::MakeHost(id) => self.hand_over(id),
+            Command::Rename(name) => self.rename(&name),
             Command::Mapped(result) => self.mapped(result),
             Command::Meeting(status) => self.met(status),
             _ => {}
@@ -312,7 +313,8 @@ impl Node {
         self.peers.retain(|peer| peer.member.id != id);
         self.peers.push(peer);
         let _ = knock.answer(Ok(Reply {
-            room: self.room.clone(),
+            room: self.about.name.clone(),
+            owner: self.about.owner,
             host: self.me.clone(),
             you: id,
             epoch: self.epoch,
@@ -338,7 +340,30 @@ impl Node {
     pub(super) fn announce(&mut self) {
         self.broadcast(&Control::Members(self.members.clone()));
         self.broadcast(&Control::Pass(self.pass.clone()));
+        self.share_about();
         self.share_invite();
+    }
+
+    fn share_about(&mut self) {
+        let About { name, owner } = self.about.clone();
+        self.broadcast(&Control::Room { name, owner });
+    }
+
+    fn rename(&mut self, name: &str) {
+        let name = clean_name(name);
+        if !name.is_empty() {
+            self.about.name = name;
+            self.share_about();
+            self.publish();
+        }
+    }
+
+    /// O dono quer a sala de volta. Só vale para quem provou ter a chave de quem a criou.
+    pub(super) fn claimed(&mut self, from: PeerId) {
+        let proven = self.peer(from).and_then(|peer| peer.identity);
+        if self.is_host() && proven.is_some() && proven == self.about.owner {
+            self.hand_over(from);
+        }
     }
 
     /// Tira a pessoa e troca as senhas, para ela não voltar com as que conhece.

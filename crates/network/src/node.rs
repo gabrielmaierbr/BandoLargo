@@ -27,10 +27,13 @@ use bandolargo_transfer::{Digest, FileTrouble, Progress};
 
 use crate::entrance::Knock;
 use crate::feed::{Each, Feed};
+use crate::identity::is_proven;
 use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
-use crate::snapshot::{Arrival, Blocked, Board, End, Event, FileId, Key, Path, Person, Phase};
+use crate::snapshot::{
+    About, Arrival, Blocked, Board, End, Event, FileId, Key, Path, Person, Phase,
+};
 use crate::sockets::Sockets;
 use crate::{Network, Sinks};
 
@@ -83,6 +86,9 @@ pub enum Command {
     Decide(PeerId, bool),
     Remove(PeerId),
     MakeHost(PeerId),
+    Rename(String),
+    /// Sou o dono e quero ser o anfitrião.
+    Claim,
     /// O roteador abriu a entrada e a voz nestes endereços, ou não abriu.
     Mapped(Result<[SocketAddr; 2], Blocked>),
     /// O ponto de encontro atendeu ou caiu.
@@ -106,7 +112,7 @@ pub struct Node {
     pub host: PeerId,
     /// Quantas vezes a sala trocou de anfitrião.
     pub epoch: u64,
-    pub room: String,
+    pub about: About,
     /// Senha para voltar depois de uma queda.
     pub pass: String,
     /// Senha do convite. A mesma enquanto ninguém a trocar, seja quem for o anfitrião.
@@ -146,7 +152,7 @@ enum Stop {
 
 impl Node {
     /// Quando a sala está em outro computador, devolve o que é preciso para ir até ela.
-    pub fn run(mut self, commands: &Receiver<Command>) -> Option<(Visitor, String, Key)> {
+    pub fn run(mut self, commands: &Receiver<Command>) -> Option<(Visitor, About, Key)> {
         self.publish();
         match self.serve(commands) {
             Stop::Over(end) => {
@@ -159,7 +165,7 @@ impl Node {
         }
     }
 
-    fn pack_up(mut self) -> (Visitor, String, Key) {
+    fn pack_up(mut self) -> (Visitor, About, Key) {
         self.stop_hosting();
         self.sockets.close();
         self.board.update(|snapshot| {
@@ -178,7 +184,7 @@ impl Node {
             video: self.video,
             conflicts: self.conflicts.saturating_add(1),
         };
-        (visitor, self.room, Key { invite, pass: self.pass })
+        (visitor, self.about, Key { invite, pass: self.pass })
     }
 
     fn serve(&mut self, commands: &Receiver<Command>) -> Stop {
@@ -311,6 +317,7 @@ impl Node {
     fn connected(&mut self, id: PeerId) {
         let (mic, all) = self.muted;
         self.send(id, &Control::Muted { mic, all });
+        self.prove_myself(id);
         self.introduce_video(id);
         self.repeat_messages(id);
         self.resume_files(id);
@@ -377,6 +384,14 @@ impl Node {
             Control::Say { number, text, private } => self.they_said(from, number, &text, private),
             Control::Heard(number) => self.they_heard(from, number),
             Control::File(said) => self.they_noted(from, said),
+            Control::Identity { key, proof } => {
+                if let Some(peer) = self.peer(from).filter(|peer| peer.identity.is_none())
+                    && is_proven(key, &proof, &peer.prints)
+                {
+                    peer.identity = Some(key);
+                }
+            }
+            Control::Claim => self.claimed(from),
             Control::Bye => self.said_goodbye(from),
             Control::HostLost { epoch } => self.heard_host_lost(from, epoch),
             Control::NewHost { epoch, addresses } => self.new_host(from, epoch, addresses),
@@ -402,6 +417,7 @@ impl Node {
         match message {
             Control::Members(members) => self.update_members(members),
             Control::Pass(pass) => self.pass = pass,
+            Control::Room { name, owner } => self.about = About { owner, ..name.as_str().into() },
             Control::Invite(invite) => {
                 if let Ok(invite) = invite.parse::<Invite>() {
                     if invite.server.is_some() {
@@ -426,6 +442,13 @@ impl Node {
             _ => {}
         }
         None
+    }
+
+    fn prove_myself(&mut self, to: PeerId) {
+        let Some(identity) = self.network.identity.clone() else { return };
+        if let Some(proof) = self.peer(to).and_then(|peer| identity.prove(&peer.prints)) {
+            self.send(to, &Control::Identity { key: identity.key(), proof });
+        }
     }
 
     fn relay(&mut self, to: PeerId, message: &Control) {
@@ -516,6 +539,7 @@ impl Node {
             Command::Returned(returned) => self.returned(*returned),
             Command::Unplug(out) => self.sockets.unplugged = out,
             Command::Knock(_) if self.sockets.unplugged => {}
+            Command::Claim if !self.is_host() => self.send(self.host, &Control::Claim),
             command if self.is_host() => self.manage(command),
             _ => {}
         }
@@ -569,6 +593,7 @@ impl Node {
                 },
                 watches_me: peer.map_or_else(Each::default, |peer| peer.watches_me),
                 plays: peer.map_or_else(Vec::new, |peer| peer.plays.clone()),
+                identity: peer.and_then(|peer| peer.identity),
             }
         };
         let others = self.members.iter().filter(|member| member.id != self.me.id);
@@ -581,7 +606,8 @@ impl Node {
                 (true, false) => Phase::InRoom,
                 (true, true) => Phase::Reconnecting,
             };
-            snapshot.room.clone_from(&self.room);
+            snapshot.room.clone_from(&self.about.name);
+            snapshot.owner = self.about.owner;
             snapshot.is_host = self.is_host();
             snapshot.people = people;
             snapshot.video_limit = video_limit;
