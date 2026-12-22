@@ -15,7 +15,7 @@ if (-not (Test-Path $Key)) { throw "Chave de assinatura não encontrada em $Key"
 if (git status --porcelain) { throw 'Há mudanças sem commit. O lançamento precisa corresponder a um commit.' }
 $version = [regex]::Match((Get-Content apps\desktop\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
 if (git tag --list "v$version") { throw "A versão $version já foi lançada. Aumente em apps\desktop\Cargo.toml." }
-Remove-Item Env:BANDO_TEST_RELEASES, Env:BANDO_TEST_VERSION -ErrorAction SilentlyContinue
+Remove-Item Env:BANDO_TEST_RELEASES, Env:BANDO_TEST_VERSION, Env:BANDO_TEST_KEY -ErrorAction SilentlyContinue
 function Invoke-Step { & $args[0] @($args[1..($args.Count - 1)]); if ($LASTEXITCODE -ne 0) { throw "Falhou: $args" } }
 $env:PYTHONUTF8 = '1'
 Invoke-Step python tools\licenses.py --check
