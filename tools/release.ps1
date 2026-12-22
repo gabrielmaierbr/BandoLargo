@@ -1,4 +1,4 @@
-# Prepara os arquivos de um lançamento, assinados, em dist\release.
+﻿# Prepara os arquivos de um lançamento, assinados, em dist\release.
 # Uso: powershell -ExecutionPolicy Bypass -File tools\release.ps1
 #
 # A versão vem de apps\desktop\Cargo.toml. A chave fica fora do projeto: quem a tiver pode
@@ -13,6 +13,8 @@ $version = [regex]::Match((Get-Content apps\desktop\Cargo.toml -Raw), '(?m)^vers
 if (git tag --list "v$version") { throw "A versão $version já foi lançada. Aumente em apps\desktop\Cargo.toml." }
 Remove-Item Env:BANDO_TEST_RELEASES, Env:BANDO_TEST_VERSION -ErrorAction SilentlyContinue
 function Invoke-Step { & $args[0] @($args[1..($args.Count - 1)]); if ($LASTEXITCODE -ne 0) { throw "Falhou: $args" } }
+$env:PYTHONUTF8 = '1'
+Invoke-Step python tools\licenses.py --check
 Invoke-Step cargo test --workspace --quiet
 Invoke-Step cargo build --release --locked -p bandolargo
 $out = Join-Path $root 'dist\release'

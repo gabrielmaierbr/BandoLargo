@@ -1,4 +1,4 @@
-# Testa as salas passando só pelo ponto de encontro, com ele rodando neste computador.
+﻿# Testa as salas passando só pelo ponto de encontro, com ele rodando neste computador.
 # Uso: powershell -File tools/meeting-test.ps1 [-Rounds 3]
 param([int]$Rounds = 1)
 $root = Split-Path $PSScriptRoot
