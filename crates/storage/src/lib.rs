@@ -63,6 +63,8 @@ const DEFAULT_STUN: &str = "stun.cloudflare.com:3478";
 pub struct Network {
     /// Permissão para abrir uma porta no roteador ao criar salas.
     pub internet: bool,
+    /// Servidor que apresenta quem chega a quem criou a sala. Vazio não usa nenhum.
+    pub meeting: String,
     /// Vazio não usa nenhum.
     pub stun: String,
     pub turn_server: String,
@@ -75,6 +77,7 @@ impl Default for Network {
     fn default() -> Self {
         Self {
             internet: false,
+            meeting: String::new(),
             stun: DEFAULT_STUN.to_owned(),
             turn_server: String::new(),
             turn_user: String::new(),
@@ -295,6 +298,7 @@ mod tests {
             sounds: Sounds { enabled: false, volume: 30 },
             network: Network {
                 internet: true,
+                meeting: "bando.exemplo.com.br".into(),
                 stun: String::new(),
                 turn_server: "casa.exemplo:3478".into(),
                 turn_user: "gato".into(),

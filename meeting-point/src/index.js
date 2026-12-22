@@ -85,7 +85,7 @@ export class Room extends DurableObject {
   }
 
   async receiveGuest() {
-    if (!this.host()) return new Response(null, { status: 404 });
+    if (!this.host()) return new Response(null, { status: 404, headers: { "X-Bando": "1" } });
     const isOpen = (socket) => socket.readyState === WebSocket.OPEN;
     if (this.ctx.getWebSockets("guest").filter(isOpen).length >= MAX_GUESTS) {
       return new Response(null, { status: 503 });

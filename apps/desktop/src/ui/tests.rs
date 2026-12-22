@@ -103,6 +103,7 @@ fn room(people: usize) -> Snapshot {
         invite: Some(Invite {
             addresses: vec!["192.168.0.10:47800".parse().unwrap()],
             secret: "K7QWMRT4XH2PZN8C".to_owned(),
+            server: None,
         }),
         reach: Reach::LocalOnly,
         approval: true,
@@ -159,6 +160,7 @@ fn preferences<'a>(
         video: video(),
         cards: &[],
         test: None,
+        meeting_test: None,
         show_level: true,
     }
 }
@@ -380,6 +382,7 @@ fn every_label_fits_its_fixed_button() {
         labels.extend(small.map(|label| (label, theme::SMALL, 14.0, BOLD, 0.0)));
         labels.push((a.cancel, theme::MEDIUM, 14.0, BOLD, 0.0));
         labels.push((r.choose_other, theme::MEDIUM, 12.0, BOLD, 0.0));
+        labels.push((s.meeting_test, theme::MEDIUM, 14.0, BOLD, 0.0));
         labels.push((s.test, theme::MEDIUM, 14.0, BOLD, 0.0));
         labels.push((r.renew, theme::LARGE, 12.0, BOLD, 0.0));
         labels.push((r.remove, 96.0, 12.0, BOLD, 0.0));
@@ -527,4 +530,12 @@ fn photos() {
     photo("vazia-internet", true, USUAL, call(pt, &wide, &[]).view());
     wide.reach = Reach::Blocked(Blocked::SharedAddress);
     photo("vazia-bloqueada-min", true, SMALLEST, call(pt, &wide, &[]).view());
+    wide.reach = Reach::Meeting;
+    let met = wide.invite.as_mut().unwrap();
+    met.addresses.clear();
+    met.server = Some("bando.exemplo.workers.dev".into());
+    photo("vazia-encontro", true, USUAL, call(pt, &wide, &[]).view());
+    wide.invite = None;
+    wide.reach = Reach::Checking;
+    photo("vazia-preparando", true, USUAL, call(pt, &wide, &[]).view());
 }

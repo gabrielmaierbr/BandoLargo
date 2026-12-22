@@ -41,6 +41,7 @@ pub struct Preferences<'a> {
     pub cards: &'a [String],
     /// Resultado do último teste.
     pub test: Option<&'a str>,
+    pub meeting_test: Option<&'a str>,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
 }
@@ -163,6 +164,12 @@ impl<'a> Preferences<'a> {
         let t = &self.t.settings;
         let net = self.network;
         let internet = option(t.internet, t.internet_hint, net.internet, Message::Internet);
+        let meeting = row![
+            input("bando.exemplo.workers.dev", &net.meeting, Message::Meeting),
+            action(t.meeting_test, Kind::Secondary, theme::MEDIUM)
+                .on_press_maybe((!net.meeting.trim().is_empty()).then_some(Message::TestMeeting)),
+        ]
+        .spacing(8);
         let stun = row![
             input("stun.exemplo.org:3478", &net.stun, Message::Stun),
             action(t.test, Kind::Secondary, theme::MEDIUM)
@@ -182,6 +189,9 @@ impl<'a> Preferences<'a> {
         .spacing(8);
         column![
             title(t.connection),
+            field(t.meeting, meeting)
+                .push(caption(t.meeting_hint))
+                .push(self.meeting_test.map(|result| text(result).size(14))),
             card(internet),
             field(t.stun, stun)
                 .push(caption(t.stun_hint))

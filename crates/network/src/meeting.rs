@@ -113,7 +113,8 @@ fn connect(server: &str, room: &str, host: Option<(&str, u64)>) -> io::Result<So
         }
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
             Err(match answer.status().as_u16() {
-                404 => ErrorKind::NotFound,
+                // Outros sites também respondem 404. O nosso se identifica.
+                404 if answer.headers().contains_key("X-Bando") => ErrorKind::NotFound,
                 409 => ErrorKind::AlreadyExists,
                 _ => ErrorKind::ConnectionRefused,
             }
@@ -390,6 +391,16 @@ pub fn check(server: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "liga para um site da internet"]
+    fn encrypted_connection_reaches_the_internet() {
+        // Não é um ponto de encontro, mas responder já prova a conexão cifrada.
+        let error = connect("developers.cloudflare.com", &"a".repeat(64), None).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConnectionRefused, "{error}");
+        let wrong = connect("wrong.host.badssl.com", &"a".repeat(64), None).unwrap_err();
+        assert_eq!(wrong.kind(), ErrorKind::Other, "certificado errado aceito");
+    }
 
     #[test]
     fn server_address_accepts_what_people_paste() {

@@ -238,7 +238,13 @@ impl<'a> CallView<'a> {
         let t = &self.t.room;
         match self.snapshot.reach {
             Reach::LocalOnly => (t.local_only, |c| c.secondary),
+            Reach::Checking if self.snapshot.invite.is_none() => {
+                (t.reach_connecting, |c| c.secondary)
+            }
             Reach::Checking => (t.reach_checking, |c| c.secondary),
+            Reach::Meeting => (t.reach_meeting, |c| c.success),
+            Reach::MeetingDown => (t.reach_meeting_down, |c| c.warning),
+            Reach::MeetingLost => (t.reach_meeting_lost, |c| c.warning),
             Reach::Open(_) => (t.reach_open, |c| c.success),
             Reach::Blocked(Blocked::NoRouter) => (t.reach_no_router, |c| c.warning),
             Reach::Blocked(Blocked::Refused) => (t.reach_refused, |c| c.warning),
@@ -250,7 +256,7 @@ impl<'a> CallView<'a> {
     fn empty(self, size: Size) -> Element<'a, Message> {
         let t = &self.t.room;
         let invite = self.snapshot.invite.as_ref();
-        let code = invite.map(ToString::to_string).unwrap_or_default();
+        let code = invite.map_or_else(|| "…".to_owned(), ToString::to_string);
         // Com vários endereços o convite é longo.
         let size_of_code = if code.len() > 48 { 13 } else { 16 };
         let (reach, color) = self.reach();
@@ -283,7 +289,7 @@ impl<'a> CallView<'a> {
                         Kind::Primary,
                         theme::LARGE,
                     )
-                    .on_press(Message::CopyInvite),
+                    .on_press_maybe(invite.is_some().then_some(Message::CopyInvite)),
                 ))
                 .push(
                     column![]

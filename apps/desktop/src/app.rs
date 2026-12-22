@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    End, Event, Invite, Network, Outcome, PeerId, Refusal, Turn, check_stun, clean_name,
+    End, Event, Invite, Network, Outcome, PeerId, Refusal, Turn, check_meeting, check_stun,
+    clean_name,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{Settings, SharedSound, Store, ThemeChoice};
@@ -80,6 +81,9 @@ pub enum Message {
     Decide(PeerId, bool),
     MakeHost(PeerId),
     Internet(bool),
+    Meeting(String),
+    TestMeeting,
+    MeetingTested(bool),
     Stun(String),
     TurnServer(String),
     TurnUser(String),
@@ -144,6 +148,8 @@ pub struct App {
     news: Option<(String, Instant)>,
     /// Resultado do teste de conexão.
     test: Option<String>,
+    /// O mesmo, do ponto de encontro.
+    meeting_test: Option<String>,
     speaking: Vec<PeerId>,
     cues: Option<Cues>,
     /// Escolhendo o que compartilhar.
@@ -193,6 +199,7 @@ impl App {
             people_open: false,
             news: None,
             test: None,
+            meeting_test: None,
             speaking: Vec::new(),
             cues,
             page: None,
@@ -322,6 +329,20 @@ impl App {
                 self.settings.network.internet = on;
                 self.persist();
             }
+            Message::Meeting(server) => {
+                (self.settings.network.meeting, self.meeting_test) = (server, None);
+            }
+            Message::TestMeeting => {
+                self.meeting_test = Some(self.t().settings.testing.to_owned());
+                let server = self.settings.network.meeting.clone();
+                return in_background(move || check_meeting(&server))
+                    .and_then(|works| Task::done(Message::MeetingTested(works)));
+            }
+            Message::MeetingTested(works) => {
+                let t = &self.t().settings;
+                self.meeting_test =
+                    Some(if works { t.meeting_ok } else { t.meeting_bad }.to_owned());
+            }
             Message::Stun(server) => (self.settings.network.stun, self.test) = (server, None),
             Message::TurnServer(server) => self.settings.network.turn_server = server,
             Message::TurnUser(user) => self.settings.network.turn_user = user,
@@ -330,11 +351,8 @@ impl App {
                 self.test = Some(self.t().settings.testing.to_owned());
                 let server = self.settings.network.stun.trim().to_owned();
                 // Pode levar alguns segundos: roda fora da tela.
-                return Task::future(async move {
-                    let (sender, answer) = iced::futures::channel::oneshot::channel();
-                    std::thread::spawn(move || sender.send(check_stun(&server)));
-                    Message::Tested(answer.await.unwrap_or(Outcome::Silent))
-                });
+                return in_background(move || check_stun(&server))
+                    .and_then(|outcome| Task::done(Message::Tested(outcome)));
             }
             Message::Tested(outcome) => {
                 let t = &self.t().settings;
@@ -402,12 +420,8 @@ impl App {
                     self.cards = bandolargo_video::cards();
                 }
                 // As miniaturas demoram um pouco: roda fora da tela.
-                return Task::future(async {
-                    let (sender, answer) = futures::channel::oneshot::channel();
-                    std::thread::spawn(move || sender.send(share::find()));
-                    answer.await.ok()
-                })
-                .and_then(|found| Task::done(Message::Share(ShareMessage::Found(found))));
+                return in_background(share::find)
+                    .and_then(|found| Task::done(Message::Share(ShareMessage::Found(found))));
             }
             ShareMessage::Close => self.page = None,
             ShareMessage::Height(height) => video.height = height,
@@ -562,6 +576,7 @@ impl App {
     fn close_settings(&mut self) {
         self.tab = None;
         self.test = None;
+        self.meeting_test = None;
         self.persist();
     }
 
@@ -583,6 +598,8 @@ impl App {
                 password: net.turn_password.clone(),
             }),
             only_turn: false,
+            meeting: filled(&net.meeting),
+            only_meeting: false,
         }
     }
 
@@ -843,6 +860,7 @@ impl App {
                 video: &self.settings.video,
                 cards: &self.cards,
                 test: self.test.as_deref(),
+                meeting_test: self.meeting_test.as_deref(),
                 show_level: self.engine().is_some(),
             }
             .view();
@@ -893,6 +911,15 @@ impl App {
             .view(),
         }
     }
+}
+
+/// Faz algo demorado sem travar a tela.
+fn in_background<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Task<Option<T>> {
+    Task::future(async {
+        let (sender, answer) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || sender.send(run()));
+        answer.await.ok()
+    })
 }
 
 const fn cue_of(change: Change) -> Cue {
