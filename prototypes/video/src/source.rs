@@ -24,8 +24,8 @@ use prototipo_video::Result;
 use prototipo_video::encoder::{Encoder, Frame, Message, Settings};
 use prototipo_video::gpu::{Converter, Pool, nv12_len, share_between_threads, upload};
 
-/// Um sendo codificado, um na fila e dois de folga.
-const TEXTURES: usize = 4;
+/// Um sendo codificado, um na fila, o último guardado e dois de folga.
+const TEXTURES: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn run(options: &Options) -> Result<Report> {

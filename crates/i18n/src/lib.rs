@@ -10,4 +10,4 @@ mod ptbr;
 mod texts;
 
 pub use language::Language;
-pub use texts::{CaptureTexts, CommonTexts, Texts};
+pub use texts::{CallTexts, CaptureTexts, CommonTexts, Texts};

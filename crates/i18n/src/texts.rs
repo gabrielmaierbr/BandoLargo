@@ -5,6 +5,7 @@
 pub struct Texts {
     pub common: CommonTexts,
     pub capture: CaptureTexts,
+    pub call: CallTexts,
 }
 
 #[derive(Debug)]
@@ -30,4 +31,40 @@ pub struct CaptureTexts {
     pub total_time: &'static str,
     pub unsupported: &'static str,
     pub failed: fn(&str) -> String,
+}
+
+#[derive(Debug)]
+pub struct CallTexts {
+    pub window_title: &'static str,
+    pub intro: &'static str,
+    pub host: &'static str,
+    pub join: &'static str,
+    pub invite_hint: &'static str,
+    pub invite_label: &'static str,
+    pub copy: &'static str,
+    pub copied: &'static str,
+    pub waiting: &'static str,
+    pub firewall: &'static str,
+    pub connecting: &'static str,
+    pub cancel: &'static str,
+    pub invalid_invite: &'static str,
+    pub leave: &'static str,
+    pub mute: &'static str,
+    pub unmute: &'static str,
+    pub muted: &'static str,
+    pub share: &'static str,
+    pub stop_sharing: &'static str,
+    pub sharing: &'static str,
+    pub no_screen: &'static str,
+    pub waiting_screen: &'static str,
+    pub ended: &'static str,
+    pub screen_delay: &'static str,
+    pub voice_delay: &'static str,
+    pub round_trip: &'static str,
+    pub bandwidth: &'static str,
+    pub codec: &'static str,
+    pub voice_lost: &'static str,
+    pub repairs: &'static str,
+    pub call_failed: fn(&str) -> String,
+    pub screen_failed: fn(&str) -> String,
 }

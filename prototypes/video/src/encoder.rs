@@ -131,6 +131,7 @@ impl Encoder {
 
         let mut waiting: VecDeque<Frame> = VecDeque::new();
         let mut encoding: VecDeque<Frame> = VecDeque::new();
+        let mut last: Option<ID3D11Texture2D> = None;
         let (mut requests, mut sent, mut ending) = (0, 0_i64, false);
         loop {
             match messages.recv()? {
@@ -139,14 +140,25 @@ impl Encoder {
                     self.set(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
                     self.set(&CODECAPI_AVEncCommonMaxBitRate, bitrate);
                 }
-                Message::Keyframe => self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1),
+                Message::Keyframe => {
+                    self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1);
+                    // Tela parada não gera quadro novo: repete o último.
+                    if waiting.is_empty()
+                        && encoding.is_empty()
+                        && let Some(texture) = last.take()
+                    {
+                        waiting.push_back(Frame { texture, arrived: Instant::now() });
+                    }
+                }
                 Message::End => ending = true,
                 Message::Failed(error) => return Err(error.into()),
                 Message::Event(kind) if kind == METransformNeedInput => requests += 1,
                 Message::Event(kind) if kind == METransformHaveOutput => {
                     let Some((data, is_keyframe)) = self.take_output()? else { continue };
                     let frame = encoding.pop_front().ok_or("saída sem quadro correspondente")?;
-                    let _ = returns.send(frame.texture);
+                    if let Some(previous) = last.replace(frame.texture) {
+                        let _ = returns.send(previous);
+                    }
                     on_output(Output { data, is_keyframe, arrived: frame.arrived })?;
                 }
                 Message::Event(kind) if kind == METransformDrainComplete => break,

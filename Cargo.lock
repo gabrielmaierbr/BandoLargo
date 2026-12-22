@@ -3170,6 +3170,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "prototipo-chamada"
+version = "0.0.0"
+dependencies = [
+ "bandolargo-i18n",
+ "getrandom 0.4.4",
+ "iced",
+ "prototipo-captura",
+ "prototipo-video",
+ "prototipo-voz",
+ "rtrb",
+ "str0m",
+ "windows 0.62.2",
+ "windows-capture",
+]
+
+[[package]]
 name = "prototipo-rede"
 version = "0.0.0"
 dependencies = [

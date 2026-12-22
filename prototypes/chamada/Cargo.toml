@@ -1,0 +1,21 @@
+[package]
+name = "prototipo-chamada"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+bandolargo-i18n = { path = "../../crates/i18n" }
+getrandom = "0.4.4"
+iced = { version = "0.14", features = ["wgpu", "advanced", "tokio"] }
+prototipo-captura = { path = "../captura" }
+prototipo-video = { path = "../video" }
+prototipo-voz = { path = "../voz" }
+rtrb = "0.4.1"
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D11", "Win32_System_Performance"] }
+windows-capture = "2.0.1"
+
+[lints]
+workspace = true

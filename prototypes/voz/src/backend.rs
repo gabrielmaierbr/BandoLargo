@@ -49,4 +49,4 @@ impl Health {
 }
 
 /// Mantém o áudio ligado enquanto existir.
-pub trait Streams {}
+pub trait Streams: Send {}

@@ -1,0 +1,455 @@
+use std::io::Write;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use bandolargo_i18n::Language;
+use iced::widget::{
+    button, center, column, container, pick_list, row, shader, space, stack, text, text_input,
+};
+use iced::{Center, Element, Fill, Subscription, Task, clipboard, window};
+use prototipo_captura::fonts;
+use prototipo_captura::frame::{Rates, Totals};
+use prototipo_captura::screen::Screen;
+
+use crate::call::{Attempt, Call, Config};
+use crate::invite::Invite;
+use crate::options::Options;
+use crate::signaling::Host;
+
+const REFRESH: Duration = Duration::from_millis(500);
+
+pub struct App {
+    language: Language,
+    config: Config,
+    stage: Stage,
+    typed: String,
+    notice: Option<Notice>,
+    numbers: Numbers,
+    options: Options,
+}
+
+enum Stage {
+    Home,
+    Hosting(Attempt, Invite, bool),
+    Joining(Attempt),
+    InCall(Box<Call>),
+}
+
+/// O que explicar na tela inicial.
+enum Notice {
+    InvalidInvite,
+    Ended,
+    Failed(String),
+}
+
+/// Medidas mostradas embaixo e no resumo.
+struct Numbers {
+    rates: Rates,
+    totals: Totals,
+    refreshed: Instant,
+    connected: Option<Instant>,
+    voice: Vec<u64>,
+    voice_ms: f64,
+}
+
+impl Numbers {
+    fn new() -> Self {
+        Self {
+            rates: Rates::default(),
+            totals: Totals::default(),
+            refreshed: Instant::now(),
+            connected: None,
+            voice: Vec::new(),
+            voice_ms: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    LanguageSelected(Language),
+    Host,
+    Typed(String),
+    Join,
+    CopyInvite,
+    Cancel,
+    ToggleMute,
+    ToggleShare,
+    Leave,
+    Tick(Instant),
+}
+
+impl App {
+    pub fn new(options: Options) -> Self {
+        let config = Config {
+            volume: f32::from(options.volume.unwrap_or(100)) / 100.0,
+            only_h264: options.only_h264,
+        };
+        let mut app = Self {
+            language: options.language.unwrap_or_else(Language::detect),
+            config,
+            stage: Stage::Home,
+            typed: options.join.clone().unwrap_or_default(),
+            notice: None,
+            numbers: Numbers::new(),
+            options,
+        };
+        if app.options.host.is_some() {
+            app.host();
+        } else if app.options.join.is_some() {
+            app.join();
+        }
+        app
+    }
+
+    pub fn title(&self) -> String {
+        self.language.texts().call.window_title.to_owned()
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::LanguageSelected(language) => self.language = language,
+            Message::Host => self.host(),
+            Message::Typed(text) => self.typed = text,
+            Message::Join => self.join(),
+            Message::CopyInvite => {
+                if let Stage::Hosting(_, invite, copied) = &mut self.stage {
+                    *copied = true;
+                    return clipboard::write(invite.to_string());
+                }
+            }
+            Message::Cancel => self.stage = Stage::Home,
+            Message::ToggleMute => {
+                if let Stage::InCall(call) = &self.stage {
+                    call.toggle_mute();
+                }
+            }
+            Message::ToggleShare => {
+                if let Stage::InCall(call) = &mut self.stage {
+                    call.toggle_share();
+                }
+            }
+            Message::Leave => {
+                self.report();
+                self.finish(Notice::Ended);
+            }
+            Message::Tick(now) => return self.tick(now),
+        }
+        Task::none()
+    }
+
+    fn host(&mut self) {
+        self.notice = None;
+        match Host::open() {
+            Ok(host) => {
+                let invite = host.invite.clone();
+                if let Some(path) = &self.options.host
+                    && let Err(error) = std::fs::write(path, invite.to_string())
+                {
+                    eprintln!("convite não gravado: {error}");
+                }
+                self.stage = Stage::Hosting(Attempt::host(host, self.config), invite, false);
+            }
+            Err(error) => self.finish(Notice::Failed(error.to_string())),
+        }
+    }
+
+    fn join(&mut self) {
+        match self.typed.parse() {
+            Ok(invite) => {
+                self.notice = None;
+                self.stage = Stage::Joining(Attempt::join(invite, self.config));
+            }
+            Err(()) => self.notice = Some(Notice::InvalidInvite),
+        }
+    }
+
+    fn finish(&mut self, notice: Notice) {
+        self.stage = Stage::Home;
+        self.notice = Some(notice);
+        self.typed.clear();
+    }
+
+    fn tick(&mut self, now: Instant) -> Task<Message> {
+        match &mut self.stage {
+            Stage::Home if self.options.run_for.is_some() => {
+                // No teste automático, voltar ao início significa que a chamada falhou.
+                match &self.notice {
+                    Some(Notice::Failed(reason)) => println!("FALHOU: {reason}"),
+                    _ => println!("chamada encerrada pelo outro lado"),
+                }
+                return iced::exit();
+            }
+            Stage::Home => {}
+            Stage::Hosting(attempt, ..) | Stage::Joining(attempt) => match attempt.poll() {
+                Some(Ok(Some(call))) => {
+                    self.numbers = Numbers::new();
+                    self.stage = Stage::InCall(Box::new(call));
+                }
+                Some(Ok(None)) => self.stage = Stage::Home,
+                Some(Err(error)) => self.finish(Notice::Failed(error.to_string())),
+                None => {}
+            },
+            Stage::InCall(call) => {
+                if call.has_ended() {
+                    let notice = call.state.details().error.map_or(Notice::Ended, Notice::Failed);
+                    self.report();
+                    self.finish(notice);
+                    return Task::none();
+                }
+                if self.numbers.connected.is_none() && call.is_ready() {
+                    self.numbers.connected = Some(now);
+                    if self.options.share {
+                        call.toggle_share();
+                    }
+                }
+                self.numbers.refresh(call, now);
+                let elapsed = self.numbers.connected.map(|at| now.saturating_duration_since(at));
+                if let (Some(limit), Some(elapsed)) = (self.options.run_for, elapsed)
+                    && elapsed >= limit
+                {
+                    self.report();
+                    self.stage = Stage::Home;
+                    return iced::exit();
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Mostra o resumo e o acrescenta a um arquivo ao lado do programa.
+    ///
+    /// Só tem medidas: nada do que foi dito ou mostrado, nem o convite.
+    fn report(&self) {
+        let Some(summary) = self.summary() else { return };
+        println!("{summary}");
+        let saved = std::env::current_exe().and_then(|program| {
+            let path = program.with_file_name("resumo-chamadas.txt");
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+            writeln!(file, "{summary}\n")
+        });
+        if let Err(error) = saved {
+            eprintln!("resumo não gravado: {error}");
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn summary(&self) -> Option<String> {
+        let (Stage::InCall(call), Some(connected)) = (&self.stage, self.numbers.connected) else {
+            return None;
+        };
+        let seconds = connected.elapsed().as_secs_f64();
+        let details = call.state.details();
+        let mut voice = self.numbers.voice.clone();
+        voice.sort_unstable();
+        let at = |percent: usize| {
+            let index = (voice.len() * percent).div_ceil(100).saturating_sub(1);
+            voice.get(index).map_or(0.0, |nanos| *nanos as f64 / 1e6)
+        };
+        let totals = call.screen.totals();
+        let rates = Rates::between(Totals::default(), totals, connected.elapsed());
+        let read = |value: &std::sync::atomic::AtomicU32| value.load(Ordering::Relaxed);
+        Some(format!(
+            "chamada de {seconds:.0} s\n\
+             voz: recebida {} perdida {}, atraso P50 {:.1} P95 {:.1} máx {:.1} ms\n\
+             tela: {} quadros recebidos, {} mostrados ({:.1} FPS), atraso médio {:.1} ms, \
+             {:.1} Mbps, {} reparos\n\
+             rede: ida e volta {:.2} ms, banda {:.1} Mbps, combinados {:?}, recebendo {:?}, \
+             enviando {:?}, erro {:?}",
+            read(&call.state.voice_received),
+            read(&call.state.voice_lost),
+            at(50),
+            at(95),
+            at(100),
+            read(&call.state.video_frames),
+            totals.displayed,
+            rates.displayed_fps,
+            rates.total_ms,
+            call.state.video_bytes.load(Ordering::Relaxed) as f64 * 8.0 / 1e6 / seconds,
+            read(&call.state.video_repairs),
+            call.state.round_trip().as_secs_f64() * 1000.0,
+            call.state.bandwidth() / 1e6,
+            details.codecs,
+            details.received,
+            details.encoder,
+            details.screen_error,
+        ))
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        match self.stage {
+            Stage::Home if self.options.run_for.is_none() => Subscription::none(),
+            _ => window::frames().map(Message::Tick),
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let content = match &self.stage {
+            Stage::Home => self.home(),
+            Stage::Hosting(_, invite, copied) => self.hosting(invite, *copied),
+            Stage::Joining(_) => self.joining(),
+            Stage::InCall(call) => self.in_call(call),
+        };
+        container(content).padding(16).into()
+    }
+
+    fn languages(&self) -> Element<'_, Message> {
+        row![
+            space::horizontal(),
+            text(self.language.texts().common.language).size(14),
+            pick_list(Language::ALL, Some(self.language), Message::LanguageSelected),
+        ]
+        .spacing(16)
+        .align_y(Center)
+        .into()
+    }
+
+    fn home(&self) -> Element<'_, Message> {
+        let t = &self.language.texts().call;
+        let notice = self.notice.as_ref().map(|notice| {
+            text(match notice {
+                Notice::InvalidInvite => t.invalid_invite.to_owned(),
+                Notice::Ended => t.ended.to_owned(),
+                Notice::Failed(reason) => (t.call_failed)(reason),
+            })
+        });
+        let join = row![
+            text_input(t.invite_hint, &self.typed)
+                .on_input(Message::Typed)
+                .on_submit(Message::Join)
+                .padding(8),
+            action(t.join, Message::Join).style(button::secondary),
+        ]
+        .spacing(8);
+        let form = column![text(t.intro), action(t.host, Message::Host), join]
+            .push(notice)
+            .spacing(24)
+            .max_width(560);
+        column![self.languages(), center(form)].into()
+    }
+
+    fn hosting<'a>(&'a self, invite: &Invite, copied: bool) -> Element<'a, Message> {
+        let t = &self.language.texts().call;
+        let form = column![
+            text(t.invite_label).size(12).font(fonts::MEDIUM),
+            text(invite.to_string()).size(18).font(fonts::SEMIBOLD),
+            row![
+                action(if copied { t.copied } else { t.copy }, Message::CopyInvite),
+                action(t.cancel, Message::Cancel).style(button::secondary),
+            ]
+            .spacing(8),
+            text(t.waiting),
+            text(t.firewall).size(14),
+        ]
+        .spacing(16)
+        .max_width(560);
+        column![self.languages(), center(form)].into()
+    }
+
+    fn joining(&self) -> Element<'_, Message> {
+        let t = &self.language.texts().call;
+        let form =
+            column![text(t.connecting), action(t.cancel, Message::Cancel).style(button::secondary)]
+                .spacing(16);
+        column![self.languages(), center(form)].into()
+    }
+
+    fn in_call<'a>(&'a self, call: &'a Call) -> Element<'a, Message> {
+        let t = &self.language.texts().call;
+        let muted = call.state.muted.load(Ordering::Relaxed);
+        let sharing = call.is_sharing();
+        let status = [muted.then_some(t.muted), sharing.then_some(t.sharing)];
+        let status = status.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let controls = row![
+            action(if muted { t.unmute } else { t.mute }, Message::ToggleMute)
+                .style(button::secondary),
+            action(if sharing { t.stop_sharing } else { t.share }, Message::ToggleShare),
+            text(status).size(14),
+            space::horizontal(),
+            action(t.leave, Message::Leave).style(button::danger),
+        ]
+        .spacing(8)
+        .align_y(Center);
+        column![self.stage_view(call), self.numbers.view(self.language, call), controls]
+            .spacing(16)
+            .into()
+    }
+
+    fn stage_view<'a>(&'a self, call: &'a Call) -> Element<'a, Message> {
+        let t = &self.language.texts().call;
+        // Fica sempre na janela: é por ele que a decodificação descobre a placa usada.
+        let screen = shader(Screen { shared: call.screen.clone() }).width(Fill).height(Fill);
+        let details = call.state.details();
+        let message = if let Some(reason) = &details.screen_error {
+            Some((t.screen_failed)(reason))
+        } else if !call.state.connected.load(Ordering::Relaxed) {
+            Some(t.connecting.to_owned())
+        } else if !call.state.remote_sharing.load(Ordering::Relaxed) {
+            Some(t.no_screen.to_owned())
+        } else if call.screen.latest().is_none() {
+            Some(t.waiting_screen.to_owned())
+        } else {
+            None
+        };
+        let cover = message.map(|message| center(text(message)).style(container::rounded_box));
+        stack![screen].push(cover).width(Fill).height(Fill).into()
+    }
+}
+
+impl Numbers {
+    #[allow(clippy::cast_precision_loss)]
+    fn refresh(&mut self, call: &mut Call, now: Instant) {
+        let delays = call.voice_delays();
+        if let Some(last) = delays.last() {
+            self.voice_ms = *last as f64 / 1e6;
+        }
+        if self.connected.is_some() {
+            self.voice.extend(delays);
+        }
+        let elapsed = now.saturating_duration_since(self.refreshed);
+        if elapsed >= REFRESH {
+            let totals = call.screen.totals();
+            self.rates = Rates::between(self.totals, totals, elapsed);
+            self.totals = totals;
+            self.refreshed = now;
+        }
+    }
+
+    fn view<'a>(&'a self, language: Language, call: &'a Call) -> Element<'a, Message> {
+        let texts = language.texts();
+        let t = &texts.call;
+        let number = |value, unit| format!("{} {unit}", language.decimal(value, 1));
+        let details = call.state.details();
+        let size = call
+            .screen
+            .latest()
+            .map_or_else(|| "–".to_owned(), |f| format!("{} × {}", f.width, f.height));
+        let codec = details.received.map_or_else(|| "–".to_owned(), |c| format!("{c:?}"));
+        let count = |value: &std::sync::atomic::AtomicU32| value.load(Ordering::Relaxed);
+        row![
+            statistic(texts.capture.resolution, size),
+            statistic(t.codec, codec),
+            statistic(texts.capture.displayed, number(self.rates.displayed_fps, "FPS")),
+            statistic(t.screen_delay, number(self.rates.total_ms, "ms")),
+            statistic(t.voice_delay, number(self.voice_ms, "ms")),
+            statistic(t.round_trip, number(call.state.round_trip().as_secs_f64() * 1e3, "ms")),
+            statistic(t.bandwidth, number(call.state.bandwidth() / 1e6, "Mbps")),
+            statistic(t.voice_lost, count(&call.state.voice_lost).to_string()),
+            statistic(t.repairs, count(&call.state.video_repairs).to_string()),
+        ]
+        .spacing(8)
+        .into()
+    }
+}
+
+fn action(label: &str, message: Message) -> button::Button<'_, Message> {
+    button(text(label).font(fonts::SEMIBOLD)).padding([8, 16]).on_press(message)
+}
+
+/// Largura igual para todos, para os números não empurrarem os vizinhos.
+fn statistic(label: &str, value: String) -> Element<'_, Message> {
+    column![text(label).size(12).font(fonts::MEDIUM), text(value).size(14).font(fonts::BOLD)]
+        .spacing(4)
+        .width(Fill)
+        .into()
+}

@@ -4,6 +4,8 @@ use opus::{Application, Bitrate, Channels, Decoder, Encoder};
 
 use crate::block::{Block, SAMPLE_RATE};
 
+pub use opus::Result as OpusResult;
+
 /// Maior pacote que cabe em um datagrama comum.
 const MAX_PACKET: usize = 1_200;
 

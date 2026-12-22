@@ -21,7 +21,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_TYPE,
     DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIFactory4,
+};
 use windows::core::{Error, Interface, Result};
 
 /// Permite usar o mesmo dispositivo na captura e no codificador.
@@ -224,6 +226,23 @@ impl Converter {
             ManuallyDrop::drop(&mut stream.pInputSurface);
             result
         }
+    }
+}
+
+/// Placas de vídeo do computador, sem as simuladas por programa.
+pub fn adapters() -> Result<Vec<i64>> {
+    // SAFETY: percorre a lista até o Windows avisar que acabou.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
+        Ok((0..)
+            .map_while(|index| factory.EnumAdapters1(index).ok())
+            .filter_map(|adapter| adapter.GetDesc1().ok())
+            .filter(|adapter| adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0.cast_unsigned() == 0)
+            .map(|adapter| {
+                let luid = adapter.AdapterLuid;
+                (i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart)
+            })
+            .collect())
     }
 }
 
