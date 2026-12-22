@@ -30,21 +30,26 @@ pub fn samples_to_nanos(samples: usize) -> u64 {
 /// Junta o áudio do microfone, em mono, até completar um quadro.
 pub struct Framer {
     frame_len: usize,
-    channels: usize,
     block: Block,
 }
 
 impl Framer {
-    pub fn new(frame_len: usize, channels: usize) -> Self {
-        assert!(frame_len <= MAX_SAMPLES && channels > 0);
-        Self { frame_len, channels, block: Block::empty() }
+    pub fn new(frame_len: usize) -> Self {
+        assert!(frame_len <= MAX_SAMPLES);
+        Self { frame_len, block: Block::empty() }
     }
 
     /// `captured_at` é o instante da primeira amostra de `data`.
-    pub fn push(&mut self, data: &[f32], captured_at: u64, mut on_block: impl FnMut(Block)) {
+    pub fn push(
+        &mut self,
+        data: &[f32],
+        channels: usize,
+        captured_at: u64,
+        mut on_block: impl FnMut(Block),
+    ) {
         #[allow(clippy::cast_precision_loss)]
-        let scale = 1.0 / self.channels as f32;
-        for (index, frame) in data.chunks_exact(self.channels).enumerate() {
+        let scale = 1.0 / channels as f32;
+        for (index, frame) in data.chunks_exact(channels).enumerate() {
             if self.block.len == 0 {
                 self.block.captured_at = captured_at + samples_to_nanos(index);
             }
@@ -64,16 +69,16 @@ mod tests {
 
     #[test]
     fn frames_keep_capture_time_across_callbacks() {
-        let mut framer = Framer::new(480, 2);
+        let mut framer = Framer::new(480);
         let mut blocks = Vec::new();
         // Duas entregas de 360 amostras estéreo formam um quadro e meio.
-        framer.push(&[0.5; 720], 1_000_000, |block| blocks.push(block));
+        framer.push(&[0.5; 720], 2, 1_000_000, |block| blocks.push(block));
         assert!(blocks.is_empty());
-        framer.push(&[0.5; 720], 8_500_000, |block| blocks.push(block));
+        framer.push(&[0.5; 720], 2, 8_500_000, |block| blocks.push(block));
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].captured_at, 1_000_000);
         assert!(blocks[0].samples().iter().all(|sample| (sample - 0.5).abs() < 1e-6));
-        framer.push(&[0.5; 480], 16_000_000, |block| blocks.push(block));
+        framer.push(&[0.5; 480], 2, 16_000_000, |block| blocks.push(block));
         // O segundo quadro começou 120 amostras (2,5 ms) depois da segunda entrega.
         assert_eq!(blocks[1].captured_at, 11_000_000);
     }

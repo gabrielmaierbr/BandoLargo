@@ -2,118 +2,74 @@
 //!
 //! Nada é gravado em arquivo nem enviado pela rede.
 
+mod backend;
 mod block;
 mod codec;
 mod options;
 mod player;
 mod report;
 
-use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use backend::{Health, OnInput, OnOutput, Result, Streams};
 use block::{Block, Framer, SAMPLE_RATE, samples_to_nanos};
 use codec::Codec;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{
-    BufferSize, ErrorKind, SampleFormat, StreamConfig, StreamInstant, SupportedStreamConfig,
-};
-use options::Options;
+use options::{Backend, Options};
 use player::{Event, Player};
 use report::{Report, percentile};
 use rtrb::{Consumer, Producer, RingBuffer};
-
-type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const BITRATE: i32 = 64_000;
 
 fn main() -> Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
-    let host = cpal::default_host();
-    let input = host.default_input_device().ok_or("nenhum microfone encontrado")?;
-    let output = host.default_output_device().ok_or("nenhuma saída de áudio encontrada")?;
-    let input_config = input.default_input_config()?;
-    let output_config = output.default_output_config()?;
-    println!("microfone: {input} ({})", describe(&input_config));
-    println!("saída: {output} ({})", describe(&output_config));
+    println!("{}", backend::cpal::describe_devices()?);
+    #[cfg(windows)]
+    print_periods()?;
     if options.list_only {
         return Ok(());
     }
-    if input_config.sample_rate() != SAMPLE_RATE
-        || input_config.sample_format() != SampleFormat::F32
-    {
-        return Err("o protótipo só aceita microfone em 48 kHz e ponto flutuante".into());
-    }
 
-    let (captured_tx, captured_rx) = RingBuffer::new(32);
+    let (mut captured_tx, captured_rx) = RingBuffer::new(32);
     let (ready_tx, ready_rx) = RingBuffer::new(32);
     let (events_tx, events_rx) = RingBuffer::new(1 << 16);
-    let failed = Arc::new(AtomicBool::new(false));
+    let health = Arc::new(Health::default());
     let peak = Arc::new(AtomicU32::new(0));
     // Última espera imposta por cada lado do Windows, em microssegundos.
     let input_wait = Arc::new(AtomicU32::new(0));
     let output_wait = Arc::new(AtomicU32::new(0));
-    let gaps = Arc::new(AtomicU32::new(0));
-    let on_error = |failed: Arc<AtomicBool>| {
-        let gaps = gaps.clone();
-        move |error: cpal::Error| {
-            if is_transient(error.kind()) {
-                gaps.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
-            eprintln!("falha no áudio: {error}");
-            failed.store(true, Ordering::Relaxed);
-        }
-    };
 
-    let channels = usize::from(input_config.channels());
-    let mut framer = Framer::new(options.frame_ms * SAMPLE_RATE as usize / 1000, channels);
-    let mut captured_tx: Producer<Block> = captured_tx;
-    let input_peak = peak.clone();
-    let wait = input_wait.clone();
-    let microphone = input.build_input_stream(
-        stream_config(&input_config),
-        move |data: &[f32], info| {
-            let level = data.iter().fold(0.0_f32, |level, sample| level.max(sample.abs()));
-            // Números positivos em ponto flutuante mantêm a ordem quando vistos como inteiros.
-            input_peak.fetch_max(level.to_bits(), Ordering::Relaxed);
-            let timestamp = info.timestamp();
-            wait.store(micros_between(timestamp.capture, timestamp.callback), Ordering::Relaxed);
-            framer.push(data, nanos(timestamp.capture), |block| {
-                let _ = captured_tx.push(block);
-            });
-        },
-        on_error(failed.clone()),
-        None,
-    )?;
-
-    let channels = usize::from(output_config.channels());
+    let mut framer = Framer::new(options.frame_ms * SAMPLE_RATE as usize / 1000);
+    let (input_peak, wait) = (peak.clone(), input_wait.clone());
+    let on_input: OnInput = Box::new(move |data, channels, timing| {
+        let level = data.iter().fold(0.0_f32, |level, sample| level.max(sample.abs()));
+        // Números positivos em ponto flutuante mantêm a ordem quando vistos como inteiros.
+        input_peak.fetch_max(level.to_bits(), Ordering::Relaxed);
+        wait.store(micros_between(timing.at, timing.now), Ordering::Relaxed);
+        framer.push(data, channels, timing.at, |block| {
+            let _ = captured_tx.push(block);
+        });
+    });
     let gain = f32::from(options.volume) / 100.0;
     let mut player = Player::new(ready_rx, events_tx, options.margin, gain);
     let wait = output_wait.clone();
-    let headphones = output.build_output_stream(
-        stream_config(&output_config),
-        move |data: &mut [f32], info| {
-            let timestamp = info.timestamp();
-            wait.store(micros_between(timestamp.callback, timestamp.playback), Ordering::Relaxed);
-            player.fill(data, channels, nanos(timestamp.playback));
-        },
-        on_error(failed.clone()),
-        None,
-    )?;
+    let on_output: OnOutput = Box::new(move |data, channels, timing| {
+        wait.store(micros_between(timing.now, timing.at), Ordering::Relaxed);
+        player.fill(data, channels, timing.at);
+    });
 
     let running = Arc::new(AtomicBool::new(true));
     let worker_running = running.clone();
     let worker = thread::spawn(move || process(captured_rx, ready_tx, &worker_running));
-    headphones.play()?;
-    microphone.play()?;
+    let streams = open(options, on_input, on_output, &health)?;
     let started = Instant::now();
-    while started.elapsed() < options.run_for && !failed.load(Ordering::Relaxed) {
+    while started.elapsed() < options.run_for && !health.has_failed() {
         thread::sleep(Duration::from_millis(50));
     }
-    drop((microphone, headphones));
+    drop(streams);
     running.store(false, Ordering::Relaxed);
     let codec = worker.join().map_err(|_| "a thread do Opus parou")??;
 
@@ -124,33 +80,42 @@ fn main() -> Result<()> {
         ms(&input_wait),
         ms(&output_wait)
     );
-    println!("avisos passageiros do Windows: {}", gaps.load(Ordering::Relaxed));
-    if failed.load(Ordering::Relaxed) { Err("o áudio parou antes do fim".into()) } else { Ok(()) }
+    println!("interrupções do dispositivo: {}", health.glitches());
+    if health.has_failed() { Err("o áudio parou antes do fim".into()) } else { Ok(()) }
 }
 
-/// O áudio continua depois destes avisos. Encerrar a chamada seria pior que o estalo.
-const fn is_transient(kind: ErrorKind) -> bool {
-    matches!(kind, ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied)
-}
-
-fn describe(config: &SupportedStreamConfig) -> String {
-    format!("{} Hz, {} canais, {}", config.sample_rate(), config.channels(), config.sample_format())
-}
-
-fn stream_config(supported: &SupportedStreamConfig) -> StreamConfig {
-    StreamConfig {
-        channels: supported.channels(),
-        sample_rate: SAMPLE_RATE,
-        buffer_size: BufferSize::Default,
+fn open(
+    options: Options,
+    on_input: OnInput,
+    on_output: OnOutput,
+    health: &Arc<Health>,
+) -> Result<Box<dyn Streams>> {
+    match options.backend {
+        Backend::Cpal => backend::cpal::start(on_input, on_output, health),
+        #[cfg(windows)]
+        Backend::LowLatency => {
+            backend::wasapi::start(on_input, on_output, options.output_periods, health)
+        }
+        #[cfg(not(windows))]
+        Backend::LowLatency => Err("períodos curtos só existem no Windows".into()),
     }
 }
 
-fn nanos(instant: StreamInstant) -> u64 {
-    u64::try_from(instant.as_nanos()).unwrap_or(u64::MAX)
+#[cfg(windows)]
+fn print_periods() -> Result<()> {
+    use backend::wasapi::{period_ms, periods};
+    for (name, periods) in ["do microfone", "da saída"].iter().zip(periods()?) {
+        println!(
+            "período {name}: padrão {:.2} ms, mínimo {:.2} ms",
+            period_ms(periods.default),
+            period_ms(periods.min)
+        );
+    }
+    Ok(())
 }
 
-fn micros_between(start: StreamInstant, end: StreamInstant) -> u32 {
-    u32::try_from(end.saturating_duration_since(start).as_micros()).unwrap_or(u32::MAX)
+fn micros_between(start: u64, end: u64) -> u32 {
+    u32::try_from(end.saturating_sub(start) / 1000).unwrap_or(u32::MAX)
 }
 
 #[derive(Debug, Default)]
@@ -224,16 +189,4 @@ fn print_report(report: &Report, codec: &CodecReport, peak: f32) {
         "quadros: {}, falhas: {}, descartados: {}",
         codec.frames, report.underruns, report.dropped
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_glitch_does_not_end_the_call() {
-        assert!(is_transient(ErrorKind::Xrun));
-        assert!(!is_transient(ErrorKind::DeviceNotAvailable));
-        assert!(!is_transient(ErrorKind::StreamInvalidated));
-    }
 }

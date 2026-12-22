@@ -13,6 +13,16 @@ pub struct Options {
     pub margin: usize,
     /// `--volume 50`: de 0 a 100. Zero mede sem tocar nada.
     pub volume: u8,
+    /// `--audio curto`: períodos curtos do WASAPI. `--audio cpal`: fila padrão.
+    pub backend: Backend,
+    /// `--periodos 1`: períodos na fila de saída ao começar, só em `curto`.
+    pub output_periods: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    LowLatency,
+    Cpal,
 }
 
 impl Default for Options {
@@ -23,6 +33,8 @@ impl Default for Options {
             frame_ms: 10,
             margin: 1,
             volume: 50,
+            backend: if cfg!(windows) { Backend::LowLatency } else { Backend::Cpal },
+            output_periods: 1,
         }
     }
 }
@@ -50,6 +62,17 @@ impl Options {
                 "--volume" => {
                     options.volume = Some(number()?).filter(|v| *v <= 100).ok_or_else(invalid)?
                 }
+                "--audio" => {
+                    options.backend = match value.as_str() {
+                        "curto" => Backend::LowLatency,
+                        "cpal" => Backend::Cpal,
+                        _ => return Err(invalid()),
+                    }
+                }
+                "--periodos" => {
+                    options.output_periods =
+                        Some(number()?).filter(|p| (1..=8).contains(p)).ok_or_else(invalid)?.into();
+                }
                 _ => return Err(format!("opção desconhecida: {name}")),
             }
         }
@@ -69,7 +92,13 @@ mod tests {
     fn reads_options_and_rejects_mistakes() {
         let options = parse(&["--quadro", "20", "--volume", "0", "--folga", "2"]).unwrap();
         assert_eq!((options.frame_ms, options.volume, options.margin), (20, 0, 2));
-        for wrong in [["--quadro", "15"], ["--volume", "101"], ["--folga", "11"], ["--x", "1"]] {
+        for wrong in [
+            ["--quadro", "15"],
+            ["--volume", "101"],
+            ["--folga", "11"],
+            ["--periodos", "0"],
+            ["--x", "1"],
+        ] {
             assert!(parse(&wrong).is_err(), "{wrong:?}");
         }
     }

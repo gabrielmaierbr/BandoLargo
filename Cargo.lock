@@ -2444,6 +2444,7 @@ dependencies = [
  "cpal",
  "opus",
  "rtrb",
+ "windows 0.62.2",
 ]
 
 [[package]]
