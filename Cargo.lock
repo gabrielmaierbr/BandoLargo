@@ -2438,6 +2438,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "prototipo-video"
+version = "0.0.0"
+dependencies = [
+ "windows 0.62.2",
+ "windows-capture",
+]
+
+[[package]]
 name = "prototipo-voz"
 version = "0.0.0"
 dependencies = [
