@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};
 use windows_capture::frame::Frame as RawFrame;
-use windows_capture::graphics_capture_api::InternalCaptureControl;
+use windows_capture::graphics_capture_api::{GraphicsCaptureApi, InternalCaptureControl};
 use windows_capture::monitor::Monitor;
 use windows_capture::settings::{
     ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
@@ -91,7 +91,7 @@ impl Capture {
         let settings = Settings::new(
             monitor,
             CursorCaptureSettings::Default,
-            DrawBorderSettings::Default,
+            border_settings(),
             SecondaryWindowSettings::Default,
             MinimumUpdateIntervalSettings::Default,
             DirtyRegionSettings::Default,
@@ -108,6 +108,16 @@ impl Capture {
 
     pub fn stop(self) -> Result<(), CaptureError> {
         self.0.stop().map_err(failed)
+    }
+}
+
+/// Sem a borda amarela que o Windows desenha em volta da tela capturada.
+///
+/// O Windows 10 não permite retirá-la. Lá será preciso capturar por Desktop Duplication.
+fn border_settings() -> DrawBorderSettings {
+    match GraphicsCaptureApi::is_border_settings_supported() {
+        Ok(true) => DrawBorderSettings::WithoutBorder,
+        _ => DrawBorderSettings::Default,
     }
 }
 
