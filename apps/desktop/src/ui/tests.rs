@@ -1,11 +1,12 @@
 //! Telas desenhadas sem janela: cliques, textos cabendo e fotos para conferir.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Arrival, Blocked, Each, Feed, FileId, Invite, Path, PeerId, Person, Phase, Reach, Snapshot,
-    Stream, Transfer, TransferState,
+    Arrival, Blocked, Each, Feed, FileId, Invite, Path, PeerId, Person, Phase, PublicKey, Reach,
+    Snapshot, Stream, Transfer, TransferState,
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{
@@ -74,6 +75,8 @@ fn saved_rooms() -> Vec<SavedRoom> {
         people: people.iter().map(|name| (*name).to_owned()).collect(),
         last: 1_800_000_000 - hours * 3600,
         key: String::new(),
+        favorite: hours == 0,
+        owner: None,
     };
     vec![
         room("Sala de Gabriel", &["Leo", "Bia"], 0),
@@ -94,6 +97,7 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         t,
         nickname: "Gabriel",
         creating: true,
+        room_name: "",
         back_to: None,
         inputs: devices,
         outputs: devices,
@@ -112,17 +116,17 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
     }
 }
 
-fn room(people: usize) -> Snapshot {
-    let names = ["Leo", "Bia", "Ana Clara", "Mateus", "Zé", "Rafa", "Duda", "Nina", "Caio"];
-    let person = |(index, name): (usize, &&str)| Person {
-        id: PeerId(u32::try_from(index).unwrap()),
-        name: (*name).to_owned(),
+/// Alguém conectado, sem nada de especial.
+pub fn person(id: PeerId, name: &str) -> Person {
+    Person {
+        id,
+        name: name.to_owned(),
         is_host: false,
-        connected: index != 1,
-        returning: index == 1,
-        path: Some(if index == 2 { Path::Internet } else { Path::Local }),
-        mic_muted: index >= 2,
-        deafened: index == 3,
+        connected: true,
+        returning: false,
+        path: Some(Path::Local),
+        mic_muted: false,
+        deafened: false,
         round_trip: std::time::Duration::from_millis(14),
         voice_received: 100,
         voice_lost: 0,
@@ -130,10 +134,25 @@ fn room(people: usize) -> Snapshot {
         watched: Each::default(),
         watches_me: Each::default(),
         plays: Vec::new(),
+        identity: None,
+    }
+}
+
+fn room(people: usize) -> Snapshot {
+    let names = ["Leo", "Bia", "Ana Clara", "Mateus", "Zé", "Rafa", "Duda", "Nina", "Caio"];
+    let person = |(index, name): (usize, &&str)| Person {
+        connected: index != 1,
+        returning: index == 1,
+        path: Some(if index == 2 { Path::Internet } else { Path::Local }),
+        mic_muted: index >= 2,
+        deafened: index == 3,
+        identity: (index != 2).then_some(PublicKey([index as u8; 32])),
+        ..person(PeerId(u32::try_from(index).unwrap()), name)
     };
     Snapshot {
         phase: Phase::InRoom,
         room: "Sala de Gabriel".to_owned(),
+        owner: Some(PublicKey([0; 32])),
         is_host: true,
         invite: Some(Invite {
             addresses: vec!["192.168.0.10:47800".parse().unwrap()],
@@ -159,6 +178,11 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         snapshot,
         mute: MuteState::default(),
         shortcuts: shortcuts(),
+        known: &[],
+        doubted: doubted(),
+        code: Some("K7QW-MRT4-XH2P"),
+        is_owner: true,
+        room_name: "Toca do bando",
         speaking,
         am_speaking: true,
         has_microphone: true,
@@ -242,6 +266,11 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
     ];
     add(None, 4, "gravação da partida de ontem à noite.mp4", 3_000_000, &mine);
     (chat, transfers)
+}
+
+fn doubted() -> &'static HashSet<PeerId> {
+    static DOUBTED: std::sync::OnceLock<HashSet<PeerId>> = std::sync::OnceLock::new();
+    DOUBTED.get_or_init(|| HashSet::from([PeerId(1)]))
 }
 
 fn shortcuts() -> &'static Shortcuts {
@@ -814,7 +843,10 @@ fn photos() {
         news: Some(&news),
         ..call(pt, &busy, &speaking)
     };
-    photo("painel", true, USUAL, panel.view());
+    photo("painel", true, Size::new(1280.0, 1300.0), panel.view());
+    let owner = Snapshot { is_host: false, ..room(2) };
+    let tall = CallView { side: Some(Side::People), ..call(pt, &owner, &speaking) };
+    photo("painel-dono", true, Size::new(1000.0, 1000.0), tall.view());
     busy.phase = Phase::Reconnecting;
     busy.is_host = false;
     let small = CallView { dark: false, side: Some(Side::People), ..call(es, &busy, &speaking) };

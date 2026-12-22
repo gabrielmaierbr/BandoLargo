@@ -21,4 +21,4 @@ pub mod theme;
 pub mod widgets;
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

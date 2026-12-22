@@ -5,7 +5,7 @@ use bandolargo_storage::SavedRoom;
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Bottom, Center, Element, Fill};
 
-use super::button::Button;
+use super::button::{Button, button, mark};
 use super::frame::bar;
 use super::icons::{self, Icon};
 use super::motion::enter;
@@ -146,7 +146,16 @@ impl<'a> Home<'a> {
         };
         let name = text(widgets::shorten(&room.name, 40)).size(14).font(fonts::BOLD);
         let words = column![name, widgets::caption(detail)].spacing(2).width(Fill);
-        row![words, other, main].spacing(8).align_y(Center).into()
+        let (kind, hint) =
+            if room.favorite { (Kind::Selected, t.unfavorite) } else { (Kind::Quiet, t.favorite) };
+        let star = button(iced::widget::center(mark(Icon::Star, 15.0)))
+            .kind(kind)
+            .padding(0)
+            .width(theme::CONTROL_SMALL)
+            .height(theme::CONTROL_SMALL)
+            .on_press(Message::Favorite(index));
+        let star = super::call::hinted(star, hint);
+        row![star, words, other, main].spacing(10).align_y(Center).into()
     }
 
     /// Os últimos que estiveram nela.

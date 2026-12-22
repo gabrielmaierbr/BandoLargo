@@ -1,5 +1,6 @@
 //! Estado do aplicativo e o que cada comando faz.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,8 +11,9 @@ use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    End, Event, Feed, FileId, Invite, Key as RoomKey, Network, Outcome, PeerId, Refusal, Turn,
-    check_meeting, check_stun, clean_file_name, clean_name, size_of,
+    About, End, Event, Feed, FileId, Identity, Invite, Key as RoomKey, Network, Outcome, PeerId,
+    PublicKey, Refusal, Turn, check_meeting, check_stun, clean_file_name, clean_name, code,
+    size_of,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
@@ -22,6 +24,7 @@ use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme
 
 use crate::call::Call;
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line};
+use crate::people::{Meeting, meet, set_volume_of, volume_of};
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
 use crate::ui::call::{CallView, Side};
@@ -75,6 +78,13 @@ pub enum Message {
     /// Pergunta antes de esquecer uma sala, ou desiste.
     AskForget(Option<usize>),
     Forget(usize),
+    /// Põe a sala no topo, ou tira.
+    Favorite(usize),
+    /// Nome da sala: antes de criar, e o que o anfitrião está escrevendo.
+    RoomName(String),
+    RenameRoom,
+    /// O dono quer ser o anfitrião de novo.
+    ClaimRoom,
     DismissNotice,
     Back,
     JoinMuted(bool),
@@ -174,12 +184,12 @@ pub enum Question {
 enum Goal {
     Create,
     Join(Invite),
-    Reopen(RoomKey, String),
+    Reopen(RoomKey, About),
 }
 
 enum Stage {
     Home,
-    Lobby(Goal, Option<Engine>),
+    Lobby(Box<Goal>, Option<Engine>),
     Call(Box<Call>),
 }
 
@@ -239,6 +249,15 @@ pub struct App {
     forgetting: Option<usize>,
     /// A sala desta chamada em `settings.rooms`, pela chave.
     saved_as: Option<String>,
+    /// Quem esta pessoa é para as outras.
+    identity: Option<Arc<Identity>>,
+    /// O código dela, para comparar em voz alta.
+    code: Option<String>,
+    room_name: String,
+    /// Quem já provou quem é nesta chamada.
+    met: HashSet<PeerId>,
+    /// Destes, os que usam o nome de outra pessoa conhecida.
+    doubted: HashSet<PeerId>,
     /// O convite foi copiado: a sala vale ser guardada mesmo vazia.
     invited: bool,
     update: Status,
@@ -266,6 +285,7 @@ impl App {
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
+        let identity = identity(store.as_ref()).map(Arc::new);
         let chosen = settings.interface.language.as_deref().and_then(Language::from_locale);
         Self {
             language: chosen.unwrap_or_else(Language::detect),
@@ -307,6 +327,11 @@ impl App {
             robbed: None,
             forgetting: None,
             saved_as: None,
+            code: identity.as_ref().map(|identity| code(identity.key())),
+            identity,
+            room_name: String::new(),
+            met: HashSet::new(),
+            doubted: HashSet::new(),
             invited: false,
             update: Status::default(),
             outdated: false,
@@ -387,6 +412,23 @@ impl App {
                     self.persist();
                 }
             }
+            Message::Favorite(index) => {
+                if let Some(room) = self.settings.rooms.get_mut(index) {
+                    room.favorite = !room.favorite;
+                    self.settings.sort_rooms();
+                    self.forgetting = None;
+                    self.persist();
+                }
+            }
+            Message::RoomName(name) => self.room_name = name,
+            Message::RenameRoom => {
+                let name = clean_name(&self.room_name);
+                if !name.is_empty() {
+                    self.with_room(|room| room.rename(&name));
+                    self.room_name = name;
+                }
+            }
+            Message::ClaimRoom => self.with_room(bandolargo_network::Room::claim),
             Message::DismissNotice => (self.notice, self.news) = (None, None),
             Message::Back => self.stage = Stage::Home,
             Message::JoinMuted(muted) => {
@@ -443,7 +485,8 @@ impl App {
                 if let Stage::Call(call) = &self.stage
                     && let Some(person) = call.snapshot.people.iter().find(|p| p.id == id)
                 {
-                    self.settings.audio.set_volume_of(&person.name, volume);
+                    let Settings { people, audio, .. } = &mut self.settings;
+                    set_volume_of(people, audio, person, volume);
                     call.set_voice_volume(id, volume);
                 }
             }
@@ -498,6 +541,11 @@ impl App {
             },
             Message::ToggleSide(side) => {
                 self.side = Some(side).filter(|side| self.side != Some(*side));
+                if self.side == Some(Side::People)
+                    && let Stage::Call(call) = &self.stage
+                {
+                    self.room_name.clone_from(&call.snapshot.room);
+                }
                 if self.side == Some(Side::Chat) {
                     self.chat.read();
                     return operation::focus(FIELD);
@@ -1085,6 +1133,7 @@ impl App {
         let filled = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         Network {
             internet: net.internet,
+            identity: self.identity.clone(),
             stun: filled(&net.stun),
             turn: filled(&net.turn_server).map(|server| Turn {
                 server,
@@ -1107,7 +1156,7 @@ impl App {
 
     fn shortcut(&mut self, action: Action, on: bool) -> Task<Message> {
         // Escrevendo aqui, uma letra é uma letra.
-        let is_writing = self.focused && (self.side == Some(Side::Chat) || self.tab.is_some());
+        let is_writing = self.focused && (self.side.is_some() || self.tab.is_some());
         let is_letter =
             action.combo(&self.settings.shortcuts).is_some_and(|combo| combo.is_typing());
         if on && is_writing && is_letter {
@@ -1203,17 +1252,25 @@ impl App {
         people.truncate(SavedRoom::MOST_PEOPLE);
         let is_first = self.saved_as.is_none();
         let last = if is_first || leaving { now() } else { old.last };
-        let room = SavedRoom { name: snapshot.room.clone(), people, last, key };
+        let room = SavedRoom {
+            name: snapshot.room.clone(),
+            people,
+            last,
+            key,
+            favorite: old.favorite,
+            // Quem já se sabe que é o dono não muda porque outro anfitrião disse.
+            owner: old.owner.clone().or_else(|| snapshot.owner.map(|key| key.to_string())),
+        };
         self.saved_as = Some(room.key.clone());
-        if room == old && position == Some(0) {
-            return;
-        }
+        let before = rooms.clone();
         if let Some(index) = position {
             rooms.remove(index);
         }
         rooms.insert(0, room);
-        rooms.truncate(SavedRoom::MOST);
-        self.persist();
+        self.settings.sort_rooms();
+        if self.settings.rooms != before {
+            self.persist();
+        }
     }
 
     fn prepare(&mut self, goal: Goal) {
@@ -1227,7 +1284,7 @@ impl App {
         self.list_devices();
         let audio = &self.settings.audio;
         match Engine::start(audio.input.clone(), audio.output.clone()) {
-            Ok(engine) => self.stage = Stage::Lobby(goal, Some(engine)),
+            Ok(engine) => self.stage = Stage::Lobby(Box::new(goal), Some(engine)),
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
         }
         self.apply_audio();
@@ -1247,13 +1304,17 @@ impl App {
         };
         let muted = self.settings.audio.join_muted;
         (self.saved_as, self.invited) = (None, false);
-        let call = match goal {
+        self.met.clear();
+        self.doubted.clear();
+        let room_name = clean_name(&std::mem::take(&mut self.room_name));
+        let call = match *goal {
             Goal::Join(invite) => Ok(Call::join(engine, invite, &name, muted, self.network())),
-            Goal::Reopen(key, room) => {
-                Ok(Call::reopen(engine, (key, &room), &name, muted, self.network()))
+            Goal::Reopen(key, about) => {
+                Ok(Call::reopen(engine, (key, about), &name, muted, self.network()))
             }
             Goal::Create => {
-                let room = (self.t().room.name)(&name);
+                let usual = || (self.t().room.name)(&name);
+                let room = if room_name.is_empty() { usual() } else { room_name };
                 Call::host(engine, &name, &room, muted, self.network())
             }
         };
@@ -1318,8 +1379,22 @@ impl App {
         self.speaking.clear();
         let people = &call.snapshot.people;
         for person in people {
+            if person.identity.is_none() || !self.met.insert(person.id) {
+                continue;
+            }
+            let Settings { people, audio, .. } = &mut self.settings;
+            if meet(people, person, audio, now()) == Some(Meeting::SameName) {
+                self.doubted.insert(person.id);
+                let text = (self.language.texts().room.doubt)(&person.name);
+                self.news = Some((text, Instant::now()));
+            }
+        }
+        for person in people {
             // Quem entra já chega no volume de sempre.
-            call.set_voice_volume(person.id, self.settings.audio.volume_of(&person.name));
+            call.set_voice_volume(
+                person.id,
+                volume_of(&self.settings.people, &self.settings.audio, person),
+            );
         }
         self.speaking.extend(people.iter().map(|p| p.id).filter(|id| call.is_speaking(*id)));
         if let Some(trouble) = trouble {
@@ -1476,15 +1551,16 @@ impl App {
 
     fn lobby(&self) -> Lobby<'_> {
         let goal = match &self.stage {
-            Stage::Lobby(goal, _) => Some(goal),
+            Stage::Lobby(goal, _) => Some(goal.as_ref()),
             _ => None,
         };
         Lobby {
             t: self.t(),
             nickname: &self.settings.interface.nickname,
             creating: matches!(goal, Some(Goal::Create)),
+            room_name: &self.room_name,
             back_to: match goal {
-                Some(Goal::Reopen(_, room)) => Some(room),
+                Some(Goal::Reopen(_, about)) => Some(&about.name),
                 _ => None,
             },
             inputs: &self.inputs,
@@ -1571,6 +1647,12 @@ impl App {
                 dark: self.tone().is_dark(),
                 nickname: &self.settings.interface.nickname,
                 snapshot: &call.snapshot,
+                known: &self.settings.people,
+                doubted: &self.doubted,
+                code: self.code.as_deref(),
+                is_owner: call.snapshot.owner.is_some()
+                    && call.snapshot.owner == self.identity.as_ref().map(|it| it.key()),
+                room_name: &self.room_name,
                 mute: call.mute(),
                 shortcuts: &self.settings.shortcuts,
                 speaking: &self.speaking,
@@ -1630,8 +1712,18 @@ fn now() -> u64 {
 }
 
 /// `None` quando o que foi guardado não dá para entender.
+/// A identidade guardada, ou uma nova. Sem onde guardar, vale só até fechar.
+fn identity(store: Option<&Store>) -> Option<Identity> {
+    let hex: String = Identity::new_seed().ok()?.iter().map(|byte| format!("{byte:02x}")).collect();
+    let hex = store.and_then(|store| store.identity(&hex)).unwrap_or(hex);
+    // O mesmo formato da chave pública: 32 bytes em hexadecimal.
+    Identity::from_seed(&hex.parse::<PublicKey>().ok()?.0)
+}
+
 fn reopening(room: &SavedRoom) -> Option<Goal> {
-    room.key.parse().ok().map(|key| Goal::Reopen(key, room.name.clone()))
+    let key = room.key.parse().ok()?;
+    let owner = room.owner.as_ref().and_then(|owner| owner.parse().ok());
+    Some(Goal::Reopen(key, About { name: room.name.clone(), owner }))
 }
 
 /// Faz algo demorado sem travar a tela.
@@ -1736,6 +1828,24 @@ mod tests {
         join(&mut ana);
         until([&mut ana, &mut leo], "conexão", |ana, leo| met(ana) && met(leo));
         assert_eq!((ana.settings.rooms.len(), leo.settings.rooms.len()), (1, 1));
+
+        // Cada um reconhece o outro da primeira vez, e Ana, que criou a sala, a recebe de volta.
+        until([&mut ana, &mut leo], "provas", |ana, leo| {
+            !ana.met.is_empty() && !leo.met.is_empty()
+        });
+        assert_eq!((ana.settings.people.len(), leo.settings.people.len()), (1, 1));
+        assert!(ana.doubted.is_empty() && leo.doubted.is_empty());
+        let _ = ana.update(Message::ClaimRoom);
+        until([&mut ana, &mut leo], "devolvida", |ana, leo| {
+            call(ana).snapshot.is_host && !call(leo).snapshot.is_host
+        });
+        let _ = ana.update(Message::RoomName("Toca".into()));
+        let _ = ana.update(Message::RenameRoom);
+        until([&mut ana, &mut leo], "nome", |_, leo| leo.settings.rooms[0].name == "Toca");
+        let _ = leo.update(Message::Favorite(0));
+        assert!(leo.settings.rooms[0].favorite);
+        let _ = ana.update(Message::MakeHost(call(&ana).snapshot.people[0].id));
+        until([&mut ana, &mut leo], "troca", |_, leo| call(leo).snapshot.is_host);
 
         // Quem é tirado esquece a sala.
         let id = call(&leo).snapshot.people[0].id;

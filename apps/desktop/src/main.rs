@@ -7,6 +7,7 @@ mod call;
 mod camera;
 mod chat;
 mod graphics;
+mod people;
 mod sharing;
 mod shortcuts;
 mod ui;

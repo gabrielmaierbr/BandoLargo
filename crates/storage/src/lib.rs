@@ -280,12 +280,54 @@ pub struct SavedRoom {
     pub last: u64,
     /// Convite e senha. Em memória, o texto. No arquivo, cifrado.
     pub key: String,
+    /// Fica no topo e nunca dá lugar a outra.
+    pub favorite: bool,
+    /// Chave de quem a criou.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 impl SavedRoom {
     /// Quantas salas, e quantas pessoas de cada uma.
     pub const MOST: usize = 12;
     pub const MOST_PEOPLE: usize = 10;
+}
+
+/// Alguém com quem esta pessoa já falou, em `people.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownPerson {
+    /// Chave pública, em hexadecimal.
+    pub key: String,
+    /// O último apelido.
+    pub name: String,
+    /// Última vez, em segundos desde 1970.
+    pub last: u64,
+    pub volume: u16,
+}
+
+impl KnownPerson {
+    pub const MOST: usize = 200;
+}
+
+impl Default for KnownPerson {
+    fn default() -> Self {
+        Self { key: String::new(), name: String::new(), last: 0, volume: 100 }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct PeopleFile {
+    people: Vec<KnownPerson>,
+}
+
+/// `identity.toml`. Uma pasta levada a outro computador não abre lá: ele ganha outra, e a
+/// primeira continua aqui para quando voltar.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct IdentityFile {
+    secrets: Vec<String>,
 }
 
 /// Atalhos que valem com qualquer programa na frente, em `hotkeys.toml`.
@@ -315,6 +357,16 @@ pub struct Settings {
     pub video: Video,
     pub shortcuts: Shortcuts,
     pub rooms: Vec<SavedRoom>,
+    /// As últimas primeiro.
+    pub people: Vec<KnownPerson>,
+}
+
+impl Settings {
+    /// Favoritas no topo, cada grupo na ordem em que estava, sem passar do limite.
+    pub fn sort_rooms(&mut self) {
+        self.rooms.sort_by_key(|room| !room.favorite);
+        self.rooms.truncate(SavedRoom::MOST);
+    }
 }
 
 /// `audio.toml`: aparelhos e avisos sonoros juntos.
@@ -365,6 +417,7 @@ impl Store {
             video: self.read::<Video>("video").checked(),
             shortcuts: self.read("hotkeys"),
             rooms: self.read_rooms(),
+            people: self.read::<PeopleFile>("people").people,
         };
         let password = &mut settings.network.turn_password;
         *password = secret::unprotect(password);
@@ -390,7 +443,28 @@ impl Store {
             secret::protect(password)
         };
         self.write("network", &Network { turn_password, ..settings.network.clone() })?;
+        if !settings.people.is_empty() || self.path("people", "toml").exists() {
+            self.write("people", &PeopleFile { people: settings.people.clone() })?;
+        }
         self.write_rooms(&settings.rooms)
+    }
+
+    /// O segredo da identidade deste computador, ou o de `new`, que passa a ser o dele. `None`
+    /// quando não há como guardar.
+    pub fn identity(&self, new: &str) -> Option<String> {
+        let mut file: IdentityFile = self.read("identity");
+        let mut known = file.secrets.iter().map(|hidden| secret::unprotect(hidden));
+        if let Some(known) = known.find(|secret| !secret.is_empty()) {
+            return Some(known);
+        }
+        let hidden = secret::protect(new);
+        if hidden.is_empty() {
+            return None;
+        }
+        file.secrets.push(hidden);
+        fs::create_dir_all(&self.0).ok()?;
+        self.write("identity", &file).ok()?;
+        Some(new.to_owned())
     }
 
     /// Sem as que vieram de outro computador, que aqui não abrem.
@@ -531,10 +605,18 @@ mod tests {
                     people: vec!["Bia".into()],
                     last: 1_790_000_000,
                     key: "BANDO-SEGREDO SENHA".into(),
+                    favorite: true,
+                    owner: Some("aa".into()),
                 }]
             } else {
                 Vec::new()
             },
+            people: vec![KnownPerson {
+                key: "aa".into(),
+                name: "Bia".into(),
+                last: 3,
+                volume: 140,
+            }],
         };
         store.save(&settings).unwrap();
         let file = fs::read_to_string(store.path("network", "toml")).unwrap();
@@ -547,6 +629,22 @@ mod tests {
             assert_eq!(rooms(), first, "regravou sem mudar");
         }
         assert_eq!(store.load(), settings);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn identity_is_kept_and_hidden() {
+        let data = folder("identidade");
+        let store = Store::at(&data);
+        assert_eq!(store.identity("primeiro").unwrap(), "primeiro");
+        assert_eq!(store.identity("segundo").unwrap(), "primeiro");
+        let path = store.path("identity", "toml");
+        assert!(!fs::read_to_string(&path).unwrap().contains("primeiro"));
+        // Veio de outro computador: não abre aqui, mas não se perde.
+        fs::write(&path, "version = 2\nsecrets = [\"abcd\"]").unwrap();
+        assert_eq!(store.identity("segundo").unwrap(), "segundo");
+        assert!(fs::read_to_string(&path).unwrap().contains("abcd"));
         fs::remove_dir_all(data).unwrap();
     }
 

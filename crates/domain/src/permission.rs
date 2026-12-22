@@ -15,6 +15,7 @@ pub enum Action {
     /// Pedir aprovação de quem chega, aceitar e recusar.
     ReviewArrivals,
     RemovePerson,
+    RenameRoom,
     /// Passar a sala para outra pessoa.
     HandOver,
     CloseRoom,
@@ -36,8 +37,15 @@ mod tests {
     #[test]
     fn guests_only_invite() {
         use Action::*;
-        for action in [ShareInvite, RenewInvite, ReviewArrivals, RemovePerson, HandOver, CloseRoom]
-        {
+        for action in [
+            ShareInvite,
+            RenewInvite,
+            ReviewArrivals,
+            RemovePerson,
+            RenameRoom,
+            HandOver,
+            CloseRoom,
+        ] {
             assert!(Role::Host.can(action));
             assert_eq!(Role::Guest.can(action), action == ShareInvite);
         }

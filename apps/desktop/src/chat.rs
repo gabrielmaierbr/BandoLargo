@@ -188,23 +188,7 @@ mod tests {
 
     #[test]
     fn private_text_never_goes_to_everyone_by_mistake() {
-        let person = |id, name: &str| bandolargo_network::Person {
-            id: PeerId(id),
-            name: name.into(),
-            is_host: false,
-            connected: true,
-            returning: false,
-            mic_muted: false,
-            deafened: false,
-            round_trip: Duration::ZERO,
-            path: None,
-            voice_received: 0,
-            voice_lost: 0,
-            stream: bandolargo_network::Each::default(),
-            watched: bandolargo_network::Each::default(),
-            watches_me: bandolargo_network::Each::default(),
-            plays: Vec::new(),
-        };
+        let person = |id, name| crate::ui::tests::person(PeerId(id), name);
         let mut room =
             Snapshot { people: vec![person(1, "Leo"), person(2, "Bia")], ..Snapshot::default() };
         let mut chat = Chat::default();

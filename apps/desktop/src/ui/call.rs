@@ -1,11 +1,13 @@
 //! Chamada: quem está na sala, o convite, os avisos e a barra de controles.
 
+use std::collections::HashSet;
+
 use bandolargo_i18n::Texts;
 use bandolargo_network::{
-    Action, Arrival, Blocked, Feed, Path, PeerId, Person, Phase, Reach, Snapshot,
+    Action, Arrival, Blocked, Feed, Path, PeerId, Person, Phase, Reach, Snapshot, clean_name, code,
 };
 use bandolargo_session::MuteState;
-use bandolargo_storage::{Audio, Shortcuts, Video};
+use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
 use iced::widget::{
     column, container, mouse_area, opaque, responsive, row, space, stack, text, tooltip,
 };
@@ -28,6 +30,7 @@ use super::{fonts, widgets};
 use crate::app::{Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
+use crate::people::volume_of;
 use crate::shortcuts::{Action as Shortcut, name};
 
 /// Abaixo desta largura o painel do lado passa por cima do palco.
@@ -55,6 +58,16 @@ pub struct CallView<'a> {
     pub dark: bool,
     pub nickname: &'a str,
     pub snapshot: &'a Snapshot,
+    /// Pessoas de outras chamadas.
+    pub known: &'a [KnownPerson],
+    /// Quem usa o nome de outra pessoa conhecida.
+    pub doubted: &'a HashSet<PeerId>,
+    /// O meu código.
+    pub code: Option<&'a str>,
+    /// Criei esta sala.
+    pub is_owner: bool,
+    /// O nome que o anfitrião está escrevendo.
+    pub room_name: &'a str,
     pub mute: MuteState,
     pub shortcuts: &'a Shortcuts,
     pub speaking: &'a [PeerId],
@@ -415,7 +428,7 @@ impl<'a> CallView<'a> {
             volume: Some(TileVolume {
                 id: person.id,
                 label: (self.t.room.person_volume)(&person.name),
-                percent: self.audio.volume_of(&person.name),
+                percent: volume_of(self.known, self.audio, person),
                 limit: self.audio.limit(),
                 open: self.volume_of == Some(person.id),
             }),
@@ -550,6 +563,24 @@ impl<'a> CallView<'a> {
         let renew = role
             .can(Action::RenewInvite)
             .then(|| small(t.renew, Kind::Secondary, theme::LARGE).on_press(Message::RenewInvite));
+        let name = role.can(Action::RenameRoom).then(|| {
+            let changed = clean_name(self.room_name);
+            let changed = !changed.is_empty() && changed != self.snapshot.room;
+            let save = changed.then_some(Message::RenameRoom);
+            let name = widgets::input(&self.snapshot.room, self.room_name, Message::RoomName)
+                .on_submit_maybe(save.clone());
+            let save = action(t.save_name, Kind::Secondary, 84.0).on_press_maybe(save);
+            widgets::field(t.room_name, row![name, save].spacing(8))
+        });
+        let claim = (self.is_owner && !self.snapshot.is_host).then(|| {
+            let claim = small(t.claim, Kind::Secondary, theme::LARGE).on_press(Message::ClaimRoom);
+            column![claim, caption(t.claim_hint)].spacing(6)
+        });
+        let code = self
+            .code
+            .map(|code| column![caption((t.my_code)(code)), caption(t.code_hint)].spacing(2));
+        let below =
+            |content: Element<'a, Message>| container(content).padding(Padding::default().top(12));
         let people = self.snapshot.people.iter().enumerate();
         let people = people.map(|(index, person)| self.entry(index + 1, person));
         let count = (self.snapshot.people.len() + 1).to_string();
@@ -557,8 +588,11 @@ impl<'a> CallView<'a> {
             .spacing(4)
             .push(space::vertical().height(8))
             .push(column(people).spacing(8))
-            .push(approval.map(|option| container(option).padding(Padding::default().top(12))))
-            .push(renew.map(|button| container(button).padding(Padding::default().top(12))));
+            .push(name.map(|field| below(field.into())))
+            .push(claim.map(|claim| below(claim.into())))
+            .push(approval.map(below))
+            .push(renew.map(|button| below(button.into())))
+            .push(code.map(|code| below(code.into())));
         scroll(container(content).padding(16))
     }
 
@@ -580,14 +614,21 @@ impl<'a> CallView<'a> {
             _ if person.returning => t.returning.to_owned(),
             _ => t.connecting.to_owned(),
         };
+        let is_owner = person.identity.is_some() && person.identity == self.snapshot.owner;
+        let doubt = self
+            .doubted
+            .contains(&person.id)
+            .then(|| caption(t.doubt_short).style(theme::tinted(|c| c.warning)));
+        let code = person.identity.map(|key| caption((t.their_code)(&code(key))));
         let name = row![text(&person.name).size(14).font(fonts::BOLD)]
             .push(person.is_host.then(|| caption(t.host)))
+            .push(is_owner.then(|| caption(t.owner)))
             .spacing(8)
             .align_y(Center);
         let speaking = person.connected && self.speaking.contains(&person.id);
         let who = row![
             avatar(&person.name, index, 36.0, speaking),
-            column![name, caption(state)].spacing(2)
+            column![name, caption(state)].push(code).push(doubt).spacing(2)
         ]
         .spacing(10)
         .align_y(Center);
@@ -615,7 +656,7 @@ impl<'a> CallView<'a> {
         });
         let volume = widgets::volume(
             (t.person_volume)(&person.name),
-            self.audio.volume_of(&person.name),
+            volume_of(self.known, self.audio, person),
             self.audio.limit(),
             |percent| Message::PersonVolume(person.id, percent),
         );

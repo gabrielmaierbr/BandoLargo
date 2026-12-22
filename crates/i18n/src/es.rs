@@ -18,6 +18,8 @@ pub(crate) static TEXTS: Texts = Texts {
         paste: "Pegar",
         join: "Entrar",
         rooms: "Mis salas",
+        favorite: "Dejar esta sala arriba",
+        unfavorite: "Quitar de favoritos",
         rooms_text: "Ábrelas de nuevo con la misma invitación. Quien ya participó vuelve sin pegar nada.",
         reopen: "Reabrir",
         forget: "Olvidar",
@@ -97,6 +99,20 @@ pub(crate) static TEXTS: Texts = Texts {
         connecting: "Conectando…",
         you: "Tú",
         host: "Anfitrión",
+        owner: "Dueño",
+        room_name: "Nombre de la sala",
+        save_name: "Guardar",
+        claim: "Asumir la sala",
+        claim_hint: "Creaste esta sala y puedes volver a ser el anfitrión.",
+        my_code: |a0| format!("Tu código: {a0}"),
+        their_code: |a0| format!("Código: {a0}"),
+        code_hint: "El código de cada persona es siempre el mismo. Compárenlo en voz alta si hay dudas.",
+        doubt: |a0| {
+            format!(
+                "{a0} tiene el nombre de alguien que conoces, pero está en otra computadora. Comprueba si es la misma persona."
+            )
+        },
+        doubt_short: "Otra computadora",
         invite: "Invitar",
         copy: "Copiar invitación",
         copied: "Copiado",

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume};
 use bandolargo_network::{
-    Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
+    About, Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
 };
 use bandolargo_session::{Change, MuteState};
 use bandolargo_video::{CameraTrouble, Device, Quality, Screen, playable};
@@ -117,14 +117,14 @@ impl Call {
     /// Volta a uma sala guardada, aberta ou não.
     pub fn reopen(
         engine: Engine,
-        (key, room): (Key, &str),
+        (key, about): (Key, About),
         name: &str,
         muted: bool,
         network: Network,
     ) -> Self {
         let (voices, screens) = (Voices::default(), Screens::default());
         let sinks = sinks(engine.speakers(), voices.clone(), screens.clone());
-        let room = Room::reopen(key, room, name, (muted, false), network, sinks);
+        let room = Room::reopen(key, about, name, (muted, false), network, sinks);
         Self::new(room, engine, muted, voices, screens)
     }
 

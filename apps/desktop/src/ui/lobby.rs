@@ -27,6 +27,8 @@ pub struct Lobby<'a> {
     pub t: &'a Texts,
     pub nickname: &'a str,
     pub creating: bool,
+    /// Nome escolhido para a sala nova. Vazio usa o de sempre.
+    pub room_name: &'a str,
     /// Nome da sala guardada para a qual a pessoa volta.
     pub back_to: Option<&'a str>,
     pub inputs: &'a [DeviceChoice],
@@ -149,6 +151,12 @@ impl<'a> Lobby<'a> {
         });
         let nickname = input(self.t.home.nickname_hint, self.nickname, Message::Nickname)
             .on_submit_maybe(enter.clone());
+        let room = self.creating.then(|| {
+            let usual = (self.t.room.name)(self.nickname);
+            let name =
+                input(&usual, self.room_name, Message::RoomName).on_submit_maybe(enter.clone());
+            field(self.t.room.room_name, name)
+        });
         let buttons = footer(
             action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(Message::Back),
             action(t.enter, Kind::Primary, theme::LARGE).on_press_maybe(enter),
@@ -156,6 +164,7 @@ impl<'a> Lobby<'a> {
         let content = column![]
             .push(with_face.then_some(face))
             .push(field(self.t.home.nickname, nickname))
+            .push(room)
             .push(muted)
             .push(internet)
             .spacing(12);
