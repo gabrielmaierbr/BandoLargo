@@ -385,6 +385,23 @@ mod tests {
         assert_eq!(unhex(KEY).unwrap().len(), 32);
     }
 
+    /// Rodar depois de cada lançamento: é o que os programas já distribuídos vão fazer.
+    #[test]
+    #[ignore = "baixa o último lançamento do GitHub"]
+    fn published_release_is_accepted_by_older_programs() {
+        let folder = std::env::temp_dir().join(format!("bandolargo-real-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join(PROGRAM);
+        fs::write(&program, b"programa velho").unwrap();
+        let updater = Updater::at(RELEASES, unhex(KEY).unwrap(), "0.0.1", program.clone()).unwrap();
+        let version = updater.fetch().unwrap().expect("nenhuma versão publicada");
+        updater.swap().unwrap();
+        println!("versão {version}, {} bytes", fs::metadata(&program).unwrap().len());
+        let same = Updater { current: version, ..updater };
+        assert_eq!(same.fetch().unwrap(), None);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     #[ignore = "liga para o GitHub"]
     fn github_answers_through_the_encrypted_connection() {
