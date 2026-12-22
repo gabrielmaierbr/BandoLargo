@@ -310,6 +310,12 @@ pub fn alert(pick: Pick) -> impl Fn(&Theme) -> container::Style {
 }
 
 /// Selo pequeno.
+/// Fundo cheio para um selo que fica sobre uma imagem, com os mesmos cantos dele.
+pub fn behind_badge(theme: &Theme) -> container::Style {
+    let border = border::rounded(SMALL_RADIUS);
+    container::Style { border, ..container::background(colors(theme).surface) }
+}
+
 pub fn badge(pick: Pick) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let color = pick(colors(theme));

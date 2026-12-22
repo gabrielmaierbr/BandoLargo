@@ -686,7 +686,8 @@ impl<'a> Tile<'a> {
         // Os selos são quase transparentes. Sobre a imagem, precisam de um fundo.
         let has_face = self.face.is_some();
         let over = move |badge: iced::widget::Container<'a, Message, iced::Theme>| {
-            let back = if has_face { theme::panel } else { |_: &iced::Theme| Default::default() };
+            let back =
+                if has_face { theme::behind_badge } else { |_: &iced::Theme| Default::default() };
             container(badge).style(back)
         };
         let label = |text: &'a str, color: Pick| {
