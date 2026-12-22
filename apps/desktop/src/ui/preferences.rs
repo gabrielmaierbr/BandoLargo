@@ -2,12 +2,13 @@
 
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
-use bandolargo_storage::{Network, Sounds, ThemeChoice};
+use bandolargo_storage::{Network, Sounds, ThemeChoice, Video};
 use iced::widget::{column, container, row, slider, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
 use super::icons::Icon;
 use super::lobby::{self, Lobby};
+use super::share::{self, ShareMessage};
 use super::theme::{self, Kind};
 use super::widgets::{
     action, alert, caption, card, field, header, input, option, scroll, segmented, select, title,
@@ -18,6 +19,7 @@ use crate::app::Message;
 pub enum Tab {
     Voice,
     Sounds,
+    Stream,
     Look,
     Connection,
 }
@@ -32,6 +34,9 @@ pub struct Preferences<'a> {
     pub not_saved: bool,
     pub devices: Lobby<'a>,
     pub network: &'a Network,
+    pub video: &'a Video,
+    /// Nomes das placas de vídeo.
+    pub cards: &'a [String],
     /// Resultado do último teste.
     pub test: Option<&'a str>,
     /// O medidor só existe com o microfone aberto.
@@ -47,6 +52,7 @@ impl<'a> Preferences<'a> {
         let tabs = [
             (Tab::Voice, Icon::Mic, t.voice),
             (Tab::Sounds, Icon::Sound, t.sounds),
+            (Tab::Stream, Icon::Screen, self.t.share.settings),
             (Tab::Look, Icon::Gear, t.look),
             (Tab::Connection, Icon::Pulse, t.connection),
         ];
@@ -60,6 +66,7 @@ impl<'a> Preferences<'a> {
         let page = match self.tab {
             Tab::Voice => self.voice(),
             Tab::Sounds => self.sounds(),
+            Tab::Stream => self.stream(),
             Tab::Look => self.look(),
             Tab::Connection => self.connection(),
         };
@@ -102,6 +109,11 @@ impl<'a> Preferences<'a> {
             (Cue::CallJoinPeer, c.join_peer),
             (Cue::CallLeavePeer, c.leave_peer),
             (Cue::CallEnded, c.ended),
+            (Cue::ScreenStartPeer, c.share_peer),
+            (Cue::ScreenStopPeer, c.unshare_peer),
+            (Cue::ScreenStopSelf, c.unshare_self),
+            (Cue::ScreenAudioOffSelf, c.sound_off),
+            (Cue::ScreenAudioOnSelf, c.sound_on),
         ];
         let cues = cues.into_iter().map(|(cue, name)| {
             let listen = super::widgets::small(t.listen, Kind::Secondary, theme::SMALL)
@@ -111,6 +123,34 @@ impl<'a> Preferences<'a> {
         column![title(t.sounds), card(column![switch, volume].spacing(16)), column(cues).spacing(8)]
             .spacing(16)
             .into()
+    }
+
+    fn stream(self) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let send = |limit| Message::Share(ShareMessage::Upload(limit));
+        let upload = column![
+            row![
+                caption(t.upload),
+                space::horizontal(),
+                caption(format!("{} Mbps", self.video.upload))
+            ],
+            slider(Video::UPLOAD, self.video.upload, send)
+                .step(5_u32)
+                .on_release(Message::Persist)
+                .style(theme::slide),
+            caption(t.upload_hint),
+        ]
+        .spacing(8);
+        let format = column![share::format(self.t, self.video), caption(t.format_hint)];
+        column![
+            column![title(t.settings), caption(t.settings_hint)].spacing(2),
+            share::quality(self.t, self.video),
+            format.spacing(6),
+            share::encoder(self.t, self.video, self.cards),
+            card(upload),
+        ]
+        .spacing(16)
+        .into()
     }
 
     fn connection(self) -> Element<'a, Message> {

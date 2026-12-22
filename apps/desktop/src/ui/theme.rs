@@ -2,7 +2,9 @@
 //!
 //! Passar o mouse só muda cor e borda. Nenhum estado muda o tamanho de um controle.
 
-use iced::widget::{button, checkbox, container, pick_list, progress_bar, scrollable, slider, svg};
+use iced::widget::{
+    button, checkbox, container, pick_list, progress_bar, radio, scrollable, slider, svg,
+};
 use iced::widget::{overlay::menu, text, text_input, toggler};
 use iced::{Background, Border, Color, Shadow, Theme, border, theme};
 
@@ -25,6 +27,8 @@ pub const LARGE: f32 = 198.0;
 /// Botões da barra da chamada, e em janela estreita.
 pub const MEDIA: f32 = 152.0;
 pub const MEDIA_NARROW: f32 = 130.0;
+/// “Compartilhando” não cabe no botão estreito.
+pub const SHARE_NARROW: f32 = 138.0;
 /// Espaço de cada lado do texto de um botão.
 pub const BUTTON_PADDING: u16 = 8;
 
@@ -353,6 +357,19 @@ pub fn check(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
         background: if is_checked { c.accent } else { c.inset }.into(),
         icon_color: c.on_accent,
         border: border::rounded(CHECK_RADIUS).width(EDGE).color(edge),
+        text_color: Some(c.text),
+    }
+}
+
+pub fn choice(theme: &Theme, status: radio::Status) -> radio::Style {
+    let c = colors(theme);
+    let (radio::Status::Active { is_selected } | radio::Status::Hovered { is_selected }) = status;
+    let hovered = matches!(status, radio::Status::Hovered { .. });
+    radio::Style {
+        background: c.inset.into(),
+        dot_color: c.accent,
+        border_width: EDGE,
+        border_color: if is_selected || hovered { c.accent } else { c.strong_edge },
         text_color: Some(c.text),
     }
 }

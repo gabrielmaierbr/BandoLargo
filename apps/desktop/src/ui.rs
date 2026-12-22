@@ -6,6 +6,10 @@ pub mod home;
 pub mod icons;
 pub mod lobby;
 pub mod preferences;
+mod region;
+pub mod screen;
+pub mod share;
+pub mod stage;
 pub mod theme;
 pub mod widgets;
 

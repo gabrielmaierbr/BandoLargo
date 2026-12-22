@@ -125,7 +125,8 @@ impl Job {
             if meter.0.elapsed() >= Duration::from_secs(1) {
                 #[allow(clippy::cast_precision_loss)]
                 let fps = meter.1 as f32 / meter.0.elapsed().as_secs_f32();
-                let stats = Stats { size: output, fps, delay: meter.2 / meter.1 };
+                let stats =
+                    Stats { size: output, codec: Some(codec), fps, delay: meter.2 / meter.1 };
                 *self.stats.lock().unwrap_or_else(PoisonError::into_inner) = stats;
                 meter = (Instant::now(), 0, Duration::ZERO);
             }

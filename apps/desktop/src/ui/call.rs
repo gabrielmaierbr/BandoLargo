@@ -9,6 +9,8 @@ use iced::widget::{
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 
 use super::icons::{self, Icon};
+use super::share::ShareMessage;
+use super::stage::{self, Owner, Stage, StageMessage};
 use super::theme::{self, Kind, Pick};
 use super::widgets::{
     Button, action, alert, avatar, caption, card, footer, header, scroll, small, title, with_icon,
@@ -42,6 +44,13 @@ pub struct CallView<'a> {
     pub leave_menu: bool,
     pub people_open: bool,
     pub news: Option<&'a str>,
+    /// Telas à vista. Com alguma, o palco muda sozinho.
+    pub tiles: &'a [stage::Tile],
+    pub focus: Option<Owner>,
+    /// Minha tela está sendo compartilhada. Dentro, se o som dela está mudo, quando há som.
+    pub sharing: Option<Option<bool>>,
+    /// Só a tela em destaque. Dentro, se os controles aparecem.
+    pub full_screen: Option<bool>,
 }
 
 impl<'a> CallView<'a> {
@@ -49,9 +58,20 @@ impl<'a> CallView<'a> {
         if matches!(self.snapshot.phase, Phase::Entering | Phase::Waiting) {
             return self.entering();
         }
+        let screens = self.stage();
+        if let Some(controls) = self.full_screen
+            && let Some(view) = screens.full_screen(controls)
+        {
+            return view;
+        }
         let screen = responsive(move |size| {
-            let stage: Element<'_, Message> =
-                if self.snapshot.people.is_empty() { self.empty(size) } else { self.people() };
+            let stage: Element<'_, Message> = if self.snapshot.people.is_empty() {
+                self.empty(size)
+            } else if self.tiles.is_empty() {
+                self.people()
+            } else {
+                screens.view()
+            };
             let middle = container(stage).height(Fill);
             // Sem espaço ao lado, o painel passa por cima do palco.
             let middle: Element<'_, Message> = match (self.people_open, size.width < NARROW) {
@@ -68,6 +88,48 @@ impl<'a> CallView<'a> {
             Some(question) => stack![screen, self.confirm(question)].into(),
             None => screen.into(),
         }
+    }
+
+    const fn stage(self) -> Stage<'a> {
+        Stage {
+            t: self.t,
+            nickname: self.nickname,
+            snapshot: self.snapshot,
+            speaking: self.speaking,
+            am_speaking: self.am_speaking,
+            tiles: self.tiles,
+            focus: self.focus,
+        }
+    }
+
+    /// Compartilhar, e o som da tela ao lado enquanto ele estiver sendo enviado.
+    fn share(self, width: f32) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let width = width.max(theme::SHARE_NARROW);
+        let (label, kind) = if self.sharing.is_some() {
+            (t.sharing, Kind::Selected)
+        } else {
+            (t.button, Kind::Secondary)
+        };
+        let share =
+            with_icon(Icon::Screen, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
+                .on_press(Message::Share(ShareMessage::Open));
+        let sound = self.sharing.flatten().map(|muted| {
+            let (icon, kind, why, ink): (_, _, _, Pick) = if muted {
+                (Icon::SoundOff, Kind::Muted, t.unmute_sound, |c| c.danger_hover)
+            } else {
+                (Icon::Sound, Kind::Selected, t.mute_sound, |c| c.accent)
+            };
+            let face = iced::widget::center(icons::icon(icon, 17.0, ink));
+            let button = iced::widget::button(face)
+                .style(theme::press(kind))
+                .padding(0)
+                .width(theme::CONTROL_LARGE)
+                .height(theme::CONTROL_LARGE)
+                .on_press(Message::Share(ShareMessage::ToggleSound));
+            locked(button, why)
+        });
+        row![share].push(sound).spacing(4).into()
     }
 
     fn entering(self) -> Element<'a, Message> {
@@ -304,6 +366,7 @@ impl<'a> CallView<'a> {
         let controls = row![
             mic,
             all.on_press(Message::ToggleDeafen),
+            self.share(width),
             media(Icon::Gear, t.settings, Kind::Secondary).on_press(Message::OpenSettings),
             space::horizontal().width(8),
             leave.on_press(Message::Leave),
@@ -337,7 +400,15 @@ impl<'a> CallView<'a> {
         let below = if size.height < LOW { 74.0 } else { 86.0 };
         let media = if size.width < NARROW { theme::MEDIA_NARROW } else { theme::MEDIA };
         // Mesma largura da barra, para alinhar pela direita dela.
-        let width = 3.0 * media + 8.0 + theme::SMALL + CHEVRON + 5.0 * 8.0 + 24.0;
+        let sound = if self.sharing.flatten().is_some() { theme::CONTROL_LARGE + 4.0 } else { 0.0 };
+        let width = 3.0 * media
+            + media.max(theme::SHARE_NARROW)
+            + sound
+            + 8.0
+            + theme::SMALL
+            + CHEVRON
+            + 6.0 * 8.0
+            + 24.0;
         let place = container(menu).align_right(width);
         let place = container(place)
             .center_x(Fill)
@@ -402,6 +473,11 @@ impl<'a> CallView<'a> {
         .spacing(10)
         .align_y(Center);
         let role = self.snapshot.role();
+        let screen = person.stream.map(|_| {
+            let label = if person.watched { self.t.share.unwatch } else { self.t.share.watch };
+            let watch = StageMessage::Watch(person.id, !person.watched);
+            small(label, Kind::Secondary, theme::MEDIUM).on_press(Message::Stage(watch))
+        });
         let actions = role.can(Action::RemovePerson).then(|| {
             let make_host = person.connected.then_some(Message::MakeHost(person.id));
             row![
@@ -411,7 +487,7 @@ impl<'a> CallView<'a> {
             ]
             .spacing(8)
         });
-        container(column![who].push(actions).spacing(10))
+        container(column![who].push(screen).push(actions).spacing(10))
             .padding(10)
             .width(Fill)
             .style(theme::panel)
@@ -450,7 +526,7 @@ impl<'a> CallView<'a> {
     }
 }
 
-/// Botão apagado que explica por quê.
+/// Botão com explicação ao passar o mouse.
 fn locked<'a>(button: Button<'a, Message>, why: &'a str) -> Element<'a, Message> {
     let hint = container(text(why).size(12)).padding(8).max_width(260).style(theme::panel);
     tooltip(button, hint, tooltip::Position::Top).gap(8).into()

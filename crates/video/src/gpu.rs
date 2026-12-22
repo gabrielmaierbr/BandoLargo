@@ -482,22 +482,22 @@ pub fn create_device(adapter: Option<i64>) -> Result<(ID3D11Device, ID3D11Device
 mod tests {
     use super::*;
 
-    /// Lê o brilho médio de uma textura RGB pintada de uma cor só.
-    fn brightness(
+    /// Lê azul, verde e vermelho de uma textura pintada de uma cor só.
+    fn color(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         rgb: &ID3D11Texture2D,
-    ) -> u8 {
+    ) -> [u8; 3] {
         let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
         let format = DXGI_FORMAT_B8G8R8A8_UNORM;
         let copy =
             create_texture(device, (64, 64), format, (D3D11_USAGE_STAGING, 0, read)).unwrap();
-        // SAFETY: lê o primeiro byte de uma textura mapeada, antes de `Unmap`.
+        // SAFETY: lê o primeiro ponto de uma textura mapeada, antes de `Unmap`.
         unsafe {
             context.CopyResource(&copy, rgb);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped)).unwrap();
-            let value = mapped.pData.cast::<u8>().read();
+            let value = mapped.pData.cast::<[u8; 3]>().read();
             context.Unmap(&copy, 0);
             value
         }
@@ -531,7 +531,8 @@ mod tests {
         let rgb = DXGI_FORMAT_B8G8R8A8_UNORM;
         let usage = (D3D11_USAGE_DEFAULT, bind, 0);
         let screen = create_texture(&source.0, size, rgb, usage).unwrap();
-        let pixels = vec![100_u8; 64 * 64 * 4];
+        let bright = [200_u8, 60, 20, 255];
+        let pixels = bright.repeat(64 * 64);
         // SAFETY: `pixels` tem todas as linhas da textura.
         unsafe {
             source.1.UpdateSubresource(&screen, 0, None, pixels.as_ptr().cast(), 64 * 4, 0);
@@ -543,7 +544,7 @@ mod tests {
         let back = create_texture(&target.0, size, rgb, usage).unwrap();
         let converter = Converter::to_rgb(&target.0, &target.1, size, size).unwrap();
         converter.convert(&nv12, 0, &back).unwrap();
-        let value = brightness(&target.0, &target.1, &back);
-        assert!((96..=104).contains(&value), "{value}");
+        let seen = color(&target.0, &target.1, &back);
+        assert!(seen.iter().zip(bright).all(|(a, b)| a.abs_diff(b) <= 4), "{seen:?}");
     }
 }

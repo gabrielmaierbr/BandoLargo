@@ -1,9 +1,15 @@
 //! Telas desenhadas sem janela: cliques, textos cabendo e fotos para conferir.
 
+use std::sync::Arc;
+
 use bandolargo_i18n::{Language, Texts};
-use bandolargo_network::{Arrival, Blocked, Invite, Path, PeerId, Person, Phase, Reach, Snapshot};
+use bandolargo_network::{
+    Arrival, Blocked, Invite, Path, PeerId, Person, Phase, Reach, Snapshot, Stream,
+};
 use bandolargo_session::MuteState;
-use bandolargo_storage::{Network, Sounds, ThemeChoice};
+use bandolargo_storage::{Network, SharedSound, Sounds, ThemeChoice, Video};
+use bandolargo_video::{Region, Source, SourceId};
+use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
 use iced_test::Simulator;
 
@@ -11,6 +17,8 @@ use super::call::CallView;
 use super::home::Home;
 use super::lobby::Lobby;
 use super::preferences::{Preferences, Tab};
+use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
+use super::stage::{Owner, StageMessage, Tile};
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 
@@ -83,6 +91,10 @@ fn room(people: usize) -> Snapshot {
         round_trip: std::time::Duration::from_millis(14),
         voice_received: 100,
         voice_lost: 0,
+        stream: None,
+        watched: false,
+        watches_me: false,
+        plays: Vec::new(),
     };
     Snapshot {
         phase: Phase::InRoom,
@@ -96,6 +108,7 @@ fn room(people: usize) -> Snapshot {
         approval: true,
         arrivals: Vec::new(),
         people: names.iter().enumerate().take(people).map(person).collect(),
+        video_limit: None,
     }
 }
 
@@ -115,7 +128,16 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         leave_menu: false,
         people_open: false,
         news: None,
+        tiles: &[],
+        focus: None,
+        sharing: None,
+        full_screen: None,
     }
+}
+
+fn video() -> &'static Video {
+    static VIDEO: std::sync::OnceLock<Video> = std::sync::OnceLock::new();
+    VIDEO.get_or_init(Video::default)
 }
 
 fn preferences<'a>(
@@ -134,8 +156,126 @@ fn preferences<'a>(
         not_saved: false,
         devices: lobby(t, devices),
         network,
+        video: video(),
+        cards: &[],
         test: None,
         show_level: true,
+    }
+}
+
+/// Listras, para ver se a imagem cabe inteira.
+fn picture((width, height): (u32, u32)) -> Handle {
+    let pixels = (0..width * height).flat_map(|index| {
+        let (x, y) = (index % width, index / width);
+        let edge = x < 6 || y < 6 || x + 6 > width || y + 6 > height;
+        if edge { [255, 56, 157, 255] } else { [30, (y * 200 / height) as u8 + 30, 140, 255] }
+    });
+    Handle::from_rgba(width, height, pixels.collect::<Vec<u8>>())
+}
+
+fn share_page(kinds: Kinds, selected: Option<SourceId>) -> Page {
+    let source = |id, name: &str, size, process| Choosable {
+        source: Source {
+            id,
+            name: name.to_owned(),
+            size,
+            hertz: 179,
+            process,
+            is_primary: id == SourceId::Monitor(1),
+        },
+        picture: (name != "Bloco de notas").then(|| picture((480, 480 * size.1 / size.0))),
+    };
+    let window = |id: isize, name: &str, size| {
+        source(SourceId::Window(id), name, size, u32::try_from(id).ok())
+    };
+    let mut page = Page::new(SharedSound::Window, None);
+    page.update(ShareMessage::Found(Found {
+        sources: vec![
+            source(SourceId::Monitor(1), "", (2560, 1440), None),
+            source(SourceId::Monitor(2), "", (1920, 1080), None),
+            window(3, "main.rs · BandoLargo · Editor de código com nome comprido", (1920, 1040)),
+            window(4, "Jogo de plataforma", (2560, 1440)),
+            window(5, "Bloco de notas", (600, 900)),
+            window(6, "Navegador", (900, 1200)),
+        ],
+        sound: true,
+    }));
+    page.update(ShareMessage::Kinds(kinds));
+    if let Some(id) = selected {
+        page.update(ShareMessage::Pick(id));
+    }
+    page
+}
+
+fn share<'a>(t: &'static Texts, page: &'a Page) -> Share<'a> {
+    Share { t, page, video: video(), cards: &[], live: true, others: 4 }
+}
+
+const STREAM: Stream = Stream { size: (2560, 1440), fps: 60, has_sound: true };
+
+/// As duas primeiras pessoas compartilham, e eu também.
+fn tiles() -> Vec<Tile> {
+    let tile = |owner, name: &str, screen| Tile {
+        owner,
+        name: name.to_owned(),
+        stream: STREAM,
+        screen,
+        picture: (owner == Owner::Me).then(|| picture((480, 270))),
+        viewers: 0,
+        volume: 0.8,
+    };
+    vec![
+        tile(Owner::Peer(PeerId(0)), "Leo", Some(Arc::default())),
+        tile(Owner::Peer(PeerId(1)), "Bia", None),
+        tile(Owner::Me, "", None),
+    ]
+}
+
+#[test]
+fn sharing_and_watching_are_reachable_in_every_language_and_size() {
+    let (snapshot, tiles) = (room(4), tiles());
+    let leo = Owner::Peer(PeerId(0));
+    for t in Language::ALL.map(Language::texts) {
+        for size in [SMALLEST, USUAL] {
+            let page = share_page(Kinds::Windows, Some(SourceId::Window(4)));
+            let press = |label| click(share(t, &page).view(), size, label);
+            assert!(matches!(press(t.share.update)[..], [Message::Share(ShareMessage::Start)]));
+            assert!(matches!(press(t.share.stop)[..], [Message::Share(ShareMessage::Stop)]));
+            assert!(matches!(press(t.actions.cancel)[..], [Message::Share(ShareMessage::Close)]));
+            let sent = press(t.share.region);
+            assert!(matches!(sent[..], [Message::Share(ShareMessage::Kinds(Kinds::Region))]));
+            // Sem nada escolhido, não começa.
+            let empty = share_page(Kinds::Windows, None);
+            assert!(click(share(t, &empty).view(), size, t.share.update).is_empty());
+
+            let view = |focus| {
+                let sharing = Some(Some(false));
+                CallView { tiles: &tiles, focus, sharing, ..call(t, &snapshot, &[]) }.view()
+            };
+            for label in [t.share.sharing, t.room.mic, t.room.leave] {
+                assert_eq!(click(view(None), size, label).len(), 1, "{label}");
+            }
+            let sent = click(view(None), size, t.share.watch);
+            assert!(
+                matches!(sent[..], [Message::Stage(StageMessage::Watch(PeerId(1), true)), ..]),
+                "{sent:?}"
+            );
+            let name = (t.share.their_screen)("Leo");
+            let sent = click(view(None), size, &name);
+            assert!(matches!(sent[..], [Message::Stage(StageMessage::Focus(Some(_)))]));
+            let sent = click(view(Some(leo)), size, t.share.mosaic);
+            assert!(matches!(sent[..], [Message::Stage(StageMessage::Focus(None))]));
+            let sent = click(view(Some(leo)), size, t.share.full);
+            assert!(matches!(sent[..], [Message::Stage(StageMessage::FullScreen(true))]));
+        }
+        let full = CallView {
+            tiles: &tiles,
+            focus: Some(leo),
+            full_screen: Some(true),
+            ..call(t, &snapshot, &[])
+        };
+        let sent = click(full.view(), USUAL, t.share.leave_full);
+        assert!(matches!(sent[..], [Message::Stage(StageMessage::FullScreen(false)), ..]));
     }
 }
 
@@ -179,7 +319,7 @@ fn main_buttons_are_reachable_in_every_language_and_size() {
             assert!(matches!(sent[..], [Message::Ask(Question::Remove(_))]), "{sent:?}");
             let sent = click(open(), size, t.room.make_host);
             assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
-            for tab in [Tab::Voice, Tab::Sounds, Tab::Look, Tab::Connection] {
+            for tab in [Tab::Voice, Tab::Sounds, Tab::Stream, Tab::Look, Tab::Connection] {
                 let sounds = Sounds::default();
                 let net = Network::default();
                 let view = preferences(t, tab, &net, &sounds, &devices).view();
@@ -225,9 +365,17 @@ fn every_label_fits_its_fixed_button() {
     for language in Language::ALL {
         let t = language.texts();
         let (h, r, s, a) = (&t.home, &t.room, &t.settings, &t.actions);
+        let x = &t.share;
         let large = [r.remove, h.create, t.lobby.enter, r.end, r.copy, r.copied, r.renew];
         let small = [h.paste, h.join, r.leave];
         let mut labels = Vec::new();
+        labels.extend([x.start, x.update, x.stop].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
+        labels.extend([x.mosaic, x.leave_full].map(|l| (l, theme::LARGE, 12.0, BOLD, 0.0)));
+        labels.extend([x.unwatch, x.full, x.refresh].map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
+        labels.push((x.watch, theme::MEDIUM, 14.0, BOLD, 0.0));
+        labels
+            .extend([x.button, x.sharing].map(|l| (l, theme::SHARE_NARROW, 13.0, SEMIBOLD, 25.0)));
+        labels.push((x.settings, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.extend(large.map(|label| (label, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(small.map(|label| (label, theme::SMALL, 14.0, BOLD, 0.0)));
         labels.push((a.cancel, theme::MEDIUM, 14.0, BOLD, 0.0));
@@ -322,6 +470,39 @@ fn photos() {
         false,
         SMALLEST,
         preferences(es, Tab::Connection, &net, &sounds, &devices).view(),
+    );
+
+    let page = share_page(Kinds::Windows, Some(SourceId::Window(3)));
+    photo("tela-janelas", true, Size::new(1264.0, 1000.0), share(pt, &page).view());
+    photo("tela-janelas-min-es", false, SMALLEST, share(es, &page).view());
+    let mut page = share_page(Kinds::Region, Some(SourceId::Monitor(1)));
+    page.update(ShareMessage::Region(Region { x: 0.2, y: 0.3, width: 0.5, height: 0.4 }));
+    page.update(ShareMessage::Sound(SoundChoice::Programs));
+    page.update(ShareMessage::Program(4, true));
+    photo("tela-regiao", true, Size::new(1264.0, 1500.0), share(pt, &page).view());
+    let shown = tiles();
+    let mut watched = tiles();
+    watched[2].viewers = 2;
+    let staged = |focus, shown| CallView {
+        tiles: shown,
+        focus,
+        sharing: Some(Some(false)),
+        ..call(pt, &some, &speaking)
+    };
+    photo("palco", true, USUAL, staged(None, &shown).view());
+    photo("palco-min", true, SMALLEST, staged(None, &shown).view());
+    let leo = Some(Owner::Peer(PeerId(0)));
+    photo("palco-destaque", true, USUAL, staged(leo, &shown).view());
+    photo("palco-destaque-min", true, SMALLEST, staged(leo, &shown).view());
+    let mine = CallView { dark: false, sharing: Some(Some(true)), ..staged(None, &watched[2..]) };
+    photo("palco-minha", false, USUAL, mine.view());
+    let full = CallView { full_screen: Some(true), ..staged(leo, &shown) };
+    photo("palco-cheia", true, USUAL, full.view());
+    photo(
+        "pref-transmissao",
+        true,
+        USUAL,
+        preferences(pt, Tab::Stream, &net, &sounds, &devices).view(),
     );
 
     let mut busy = room(4);

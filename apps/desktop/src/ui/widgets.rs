@@ -169,6 +169,22 @@ pub fn alert<'a, Message: Clone + 'a>(
     container(content).padding([8, 14]).width(Fill).style(theme::alert(color)).into()
 }
 
+/// Confirma que está tudo bem.
+pub fn good<'a, Message: 'a>(detail: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+    let mark = icons::icon(Icon::Check, 18.0, |c| c.success);
+    let content = row![mark, text(detail).size(14).width(Fill)].spacing(12).align_y(Center);
+    container(content).padding([8, 14]).width(Fill).style(theme::alert(|c| c.success)).into()
+}
+
+/// Corta nomes longos demais para o cartão.
+pub fn shorten(name: &str, most: usize) -> String {
+    if name.chars().count() <= most {
+        return name.to_owned();
+    }
+    let start: String = name.chars().take(most - 1).collect();
+    format!("{}…", start.trim_end())
+}
+
 /// Rodapé: ação principal embaixo à direita, as outras embaixo à esquerda.
 pub fn footer<'a, Message: 'a>(
     others: impl Into<Element<'a, Message>>,
@@ -210,6 +226,12 @@ pub fn avatar<'a, Message: 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_names_end_in_dots() {
+        assert_eq!(shorten("Olá", 3), "Olá");
+        assert_eq!(shorten("Ação longa", 6), "Ação…");
+    }
 
     #[test]
     fn initials_handle_any_name() {

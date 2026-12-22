@@ -3,9 +3,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bandolargo_audio::{Engine, Level, Speaker, Speakers};
-use bandolargo_network::{Event, Invite, Network, PeerId, Room, Sinks, Snapshot, VoiceSink};
+use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume};
+use bandolargo_network::{Event, Invite, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot};
 use bandolargo_session::{Change, MuteState};
+use bandolargo_video::{Screen, playable};
+
+use crate::sharing::{Choice, Sharing, Trouble};
+use crate::watching::Screens;
 
 type Levels = Arc<Mutex<HashMap<PeerId, Level>>>;
 
@@ -15,23 +19,37 @@ pub struct Call {
     engine: Engine,
     mute: MuteState,
     levels: Levels,
+    screens: Screens,
+    sharing: Option<Sharing>,
     pub snapshot: Snapshot,
 }
 
-struct Voice(Speaker);
-
-impl VoiceSink for Voice {
-    fn play(&mut self, sequence: u64, packet: &[u8], captured_at: u64) -> u32 {
-        self.0.play(sequence, packet, captured_at)
-    }
+/// O que chega de uma pessoa. Sem alto-falante quando o som não pôde ser aberto.
+struct Incoming {
+    id: PeerId,
+    speakers: Speakers,
+    voice: Option<Speaker>,
+    /// Aberto só quando a tela dela traz som.
+    sound: Option<Speaker>,
+    screens: Screens,
 }
 
-/// Pessoa cuja voz não pôde ser aberta.
-struct Silence;
+impl Sink for Incoming {
+    fn voice(&mut self, sequence: u64, packet: &[u8], captured_at: u64) -> u32 {
+        self.voice.as_mut().map_or(0, |voice| voice.play(sequence, packet, captured_at))
+    }
 
-impl VoiceSink for Silence {
-    fn play(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
-        0
+    fn sound(&mut self, sequence: u64, packet: &[u8], captured_at: u64) {
+        if self.sound.is_none() {
+            self.sound = self.speakers.add_screen(self.screens.volume(self.id)).ok();
+        }
+        if let Some(sound) = &mut self.sound {
+            sound.play(sequence, packet, captured_at);
+        }
+    }
+
+    fn picture(&mut self, picture: Picture) {
+        self.screens.show(self.id, picture);
     }
 }
 
@@ -39,14 +57,17 @@ fn lock(levels: &Levels) -> MutexGuard<'_, HashMap<PeerId, Level>> {
     levels.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn sinks(speakers: Speakers, levels: Levels) -> Sinks {
+fn sinks(speakers: Speakers, levels: Levels, screens: Screens) -> Sinks {
     Box::new(move |id| {
         let level = Level::default();
         lock(&levels).insert(id, level.clone());
-        match speakers.add(level) {
-            Ok(speaker) => Box::new(Voice(speaker)),
-            Err(_) => Box::new(Silence),
-        }
+        Box::new(Incoming {
+            id,
+            voice: speakers.add(level).ok(),
+            speakers: speakers.clone(),
+            sound: None,
+            screens: screens.clone(),
+        })
     })
 }
 
@@ -60,25 +81,28 @@ impl Call {
         muted: bool,
         network: Network,
     ) -> Result<Self, String> {
-        let levels = Levels::default();
-        let sinks = sinks(engine.speakers(), levels.clone());
+        let (levels, screens) = (Levels::default(), Screens::default());
+        let sinks = sinks(engine.speakers(), levels.clone(), screens.clone());
         let room =
             Room::host(name, room, (muted, false), network, sinks).map_err(|e| e.to_string())?;
-        Ok(Self::new(room, engine, muted, levels))
+        Ok(Self::new(room, engine, muted, levels, screens))
     }
 
     pub fn join(engine: Engine, invite: Invite, name: &str, muted: bool, network: Network) -> Self {
-        let levels = Levels::default();
-        let sinks = sinks(engine.speakers(), levels.clone());
+        let (levels, screens) = (Levels::default(), Screens::default());
+        let sinks = sinks(engine.speakers(), levels.clone(), screens.clone());
         let room = Room::join(invite, name, (muted, false), network, sinks);
-        Self::new(room, engine, muted, levels)
+        Self::new(room, engine, muted, levels, screens)
     }
 
-    fn new(room: Room, engine: Engine, muted: bool, levels: Levels) -> Self {
-        let voice = room.voice();
-        engine.send_to(move |at, packet| voice.send(at, packet));
+    fn new(room: Room, engine: Engine, muted: bool, levels: Levels, screens: Screens) -> Self {
+        let voice = room.media();
+        engine.send_to(move |at, packet| voice.voice(at, packet));
+        screens.connect(room.media());
+        room.set_plays(playable());
         let snapshot = room.snapshot();
-        let call = Self { room, engine, mute: MuteState::new(muted), levels, snapshot };
+        let mute = MuteState::new(muted);
+        let call = Self { room, engine, mute, levels, screens, sharing: None, snapshot };
         call.apply();
         call
     }
@@ -86,7 +110,70 @@ impl Call {
     /// Atualiza o retrato e devolve o que aconteceu desde a última vez.
     pub fn refresh(&mut self) -> Vec<Event> {
         self.snapshot = self.room.snapshot();
-        std::iter::from_fn(|| self.room.poll()).collect()
+        let events: Vec<_> = std::iter::from_fn(|| self.room.poll()).collect();
+        for event in &events {
+            match event {
+                // Quem começa a compartilhar aparece para todos. Dá para parar de assistir.
+                Event::ShareStarted(id) => self.watch(*id, true),
+                Event::ShareEnded(id) | Event::Left(id) => self.screens.set_active(*id, false),
+                Event::KeyframeWanted => {
+                    if let Some(sharing) = &self.sharing {
+                        sharing.request_keyframe();
+                    }
+                }
+                _ => {}
+            }
+        }
+        events
+    }
+
+    pub fn watch(&self, person: PeerId, on: bool) {
+        self.screens.set_active(person, on);
+        self.room.watch(person, on);
+    }
+
+    /// `None` quando não estou assistindo a esta pessoa.
+    pub fn screen(&self, person: PeerId) -> Option<Arc<Screen>> {
+        self.screens.screen(person)
+    }
+
+    pub fn screen_volume(&self, person: PeerId) -> Volume {
+        self.screens.volume(person)
+    }
+
+    pub const fn sharing(&self) -> Option<&Sharing> {
+        self.sharing.as_ref()
+    }
+
+    /// Começa a compartilhar, ou troca o que já estava compartilhando.
+    pub fn share(&mut self, choice: Choice) {
+        let muted = self.sharing.as_ref().is_some_and(|sharing| sharing.muted);
+        let mut sharing = Sharing::new(choice);
+        sharing.set_muted(muted);
+        self.sharing = Some(sharing);
+        self.follow_share();
+    }
+
+    pub fn stop_sharing(&mut self) {
+        if self.sharing.take().is_some() {
+            self.room.share(None, 0);
+        }
+    }
+
+    /// Silencia ou reativa o som da minha tela. Devolve se ficou mudo.
+    pub fn toggle_share_sound(&mut self) -> Option<bool> {
+        let sharing = self.sharing.as_mut().filter(|sharing| sharing.has_sound())?;
+        sharing.set_muted(!sharing.muted);
+        Some(sharing.muted)
+    }
+
+    /// Se a transmissão acabou sozinha, já a encerra.
+    pub fn follow_share(&mut self) -> Option<Trouble> {
+        let trouble = self.sharing.as_mut()?.tick(&self.snapshot, &self.room)?;
+        if !matches!(trouble, Trouble::Silent(_)) {
+            self.stop_sharing();
+        }
+        Some(trouble)
     }
 
     /// `None` quando o áudio total bloqueia o microfone.

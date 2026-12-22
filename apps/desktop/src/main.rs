@@ -5,7 +5,9 @@ mod app;
 mod bootstrap;
 mod call;
 mod graphics;
+mod sharing;
 mod ui;
+mod watching;
 
 fn main() -> iced::Result {
     graphics::prefer_direct3d12();

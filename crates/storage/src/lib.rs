@@ -83,12 +83,89 @@ impl Default for Network {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoFormat {
+    #[default]
+    Automatic,
+    Av1,
+    H264,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Encoder {
+    /// A placa dedicada, se houver.
+    #[default]
+    Automatic,
+    Processor,
+    /// A placa com este nome.
+    Card(String),
+}
+
+/// Que som vai junto com a tela.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SharedSound {
+    Nothing,
+    /// Só da janela compartilhada.
+    #[default]
+    Window,
+    Computer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Video {
+    /// Linhas da imagem. Zero é o tamanho da própria tela.
+    pub height: u32,
+    pub fps: u32,
+    pub format: VideoFormat,
+    pub encoder: Encoder,
+    /// Limite de envio do vídeo, em Mbps, somando todos que assistem.
+    pub upload: u32,
+    pub sound: SharedSound,
+}
+
+impl Video {
+    pub const HEIGHTS: [u32; 5] = [0, 2160, 1440, 1080, 720];
+    pub const RATES: [u32; 3] = [60, 30, 15];
+    pub const UPLOAD: std::ops::RangeInclusive<u32> = 5..=200;
+
+    /// Troca pelo padrão o que alguém tenha escrito errado no arquivo.
+    fn checked(mut self) -> Self {
+        let default = Self::default();
+        if !Self::HEIGHTS.contains(&self.height) {
+            self.height = default.height;
+        }
+        if !Self::RATES.contains(&self.fps) {
+            self.fps = default.fps;
+        }
+        self.upload = self.upload.clamp(*Self::UPLOAD.start(), *Self::UPLOAD.end());
+        self
+    }
+}
+
+impl Default for Video {
+    fn default() -> Self {
+        Self {
+            height: 1080,
+            fps: 60,
+            format: VideoFormat::default(),
+            encoder: Encoder::default(),
+            upload: 40,
+            sound: SharedSound::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub interface: Interface,
     pub audio: Audio,
     pub sounds: Sounds,
     pub network: Network,
+    pub video: Video,
 }
 
 /// Arquivo com a versão na frente.
@@ -123,6 +200,7 @@ impl Store {
             audio: self.read("audio"),
             sounds: self.read("sons"),
             network: self.read("network"),
+            video: self.read::<Video>("video").checked(),
         };
         let password = &mut settings.network.turn_password;
         *password = secret::unprotect(password);
@@ -135,6 +213,7 @@ impl Store {
         self.write("interface", &settings.interface)?;
         self.write("audio", &settings.audio)?;
         self.write("sons", &settings.sounds)?;
+        self.write("video", &settings.video)?;
         // Cada cifra sai diferente. Regravar só quando a senha mudou evita escrever à toa.
         let saved: Network = self.read("network");
         let password = &settings.network.turn_password;
@@ -206,6 +285,14 @@ mod tests {
                 turn_user: "gato".into(),
                 turn_password: if cfg!(windows) { "ninja".into() } else { String::new() },
             },
+            video: Video {
+                height: 0,
+                fps: 15,
+                format: VideoFormat::H264,
+                encoder: Encoder::Card("Placa “X”".into()),
+                upload: 5,
+                sound: SharedSound::Computer,
+            },
         };
         store.save(&settings).unwrap();
         let file = fs::read_to_string(store.path("network", "toml")).unwrap();
@@ -227,6 +314,10 @@ mod tests {
         // Campo que falta usa o padrão, sem perder o resto.
         fs::write(store.path("sons", "toml"), "version = 1\nvolume = 200").unwrap();
         assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100 });
+        fs::write(store.path("video", "toml"), "version = 1\nheight = 7\nfps = 30\nupload = 0")
+            .unwrap();
+        let video = Video { fps: 30, upload: 5, ..Video::default() };
+        assert_eq!(store.load().video, video);
         fs::remove_dir_all(data).unwrap();
     }
 }

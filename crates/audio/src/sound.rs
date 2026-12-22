@@ -152,6 +152,57 @@ mod tests {
         assert!(block.samples()[400..].iter().all(|sample| *sample > 0.3));
     }
 
+    /// Quanto de uma nota de 1 kHz existe no som.
+    fn tone(samples: &[f32]) -> f32 {
+        let (mut sin, mut cos) = (0.0_f32, 0.0_f32);
+        for (index, sample) in (0_u16..).zip(samples) {
+            let angle = std::f32::consts::TAU * f32::from(index % 48) / 48.0;
+            sin += sample * angle.sin();
+            cos += sample * angle.cos();
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let count = samples.len().max(1) as f32;
+        sin.hypot(cos) * 2.0 / count
+    }
+
+    /// As vozes da chamada saem deste programa. No lugar delas, toca uma nota baixinha.
+    #[test]
+    #[ignore = "toca uma nota baixa por alguns segundos"]
+    fn own_sound_never_goes_with_the_computer() {
+        let mut played = 0_u32;
+        let _speaker = platform::play(
+            None,
+            2,
+            Box::new(move |data, channels, _| {
+                for frame in data.chunks_exact_mut(channels) {
+                    #[allow(clippy::cast_precision_loss)]
+                    let angle = std::f32::consts::TAU * (played % 48) as f32 / 48.0;
+                    frame.fill(0.05 * angle.sin());
+                    played += 1;
+                }
+            }),
+        )
+        .unwrap();
+        let me = std::process::id();
+        let hear = |heard| {
+            let (sender, packets) = mpsc::channel();
+            let send = move |_, packet: &[u8]| sender.send(packet.to_vec()).unwrap();
+            let sound = ScreenSound::start(&[heard], send).unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+            drop(sound);
+            let mut decoder = VoiceDecoder::new(2).unwrap();
+            let blocks = packets.iter().skip(20).take(60);
+            let left = blocks.flat_map(|packet| {
+                let block = decoder.decode(&packet, 0).unwrap();
+                block.samples().iter().step_by(2).copied().collect::<Vec<_>>()
+            });
+            tone(&left.collect::<Vec<_>>())
+        };
+        let (own, others) = (hear(Heard::Only(me)), hear(Heard::AllBut(me)));
+        println!("só este programa: {own}, todos menos ele: {others}");
+        assert!(own > 0.005 && others < own / 20.0);
+    }
+
     #[test]
     #[ignore = "ouve o que este computador está tocando"]
     fn windows_gives_the_sound_in_real_time() {

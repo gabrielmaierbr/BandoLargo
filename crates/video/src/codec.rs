@@ -75,7 +75,7 @@ impl Broadcast {
 
 /// Tamanho da parte escolhida.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn region_size(region: Option<Region>, size: (u32, u32)) -> (u32, u32) {
+pub fn region_size(region: Option<Region>, size: (u32, u32)) -> (u32, u32) {
     let Some(region) = region else { return size };
     let of = |fraction: f32, whole: u32| (fraction.clamp(0.0, 1.0) * whole as f32).round() as u32;
     (of(region.width, size.0), of(region.height, size.1))
@@ -156,6 +156,8 @@ pub struct Packet {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Stats {
     pub size: (u32, u32),
+    /// Formato em uso, conhecido só por quem envia.
+    pub codec: Option<Codec>,
     pub fps: f32,
     /// Ao enviar, da captura ao quadro codificado. Ao assistir, da captura até a janela.
     pub delay: Duration,

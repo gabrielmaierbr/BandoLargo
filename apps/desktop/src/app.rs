@@ -9,16 +9,20 @@ use bandolargo_network::{
     End, Event, Invite, Network, Outcome, PeerId, Refusal, Turn, check_stun, clean_name,
 };
 use bandolargo_session::Change;
-use bandolargo_storage::{Settings, Store, ThemeChoice};
+use bandolargo_storage::{Settings, SharedSound, Store, ThemeChoice};
 use iced::keyboard::{self, Key, key};
-use iced::{Element, Subscription, Task, Theme, clipboard, system, theme::Mode, window};
+use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme::Mode, window};
 
 use crate::call::Call;
+use crate::sharing::Trouble;
 use crate::ui::call::CallView;
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::preferences::{Preferences, Tab};
+use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
+use crate::ui::stage::{Owner, StageMessage, Tile};
 use crate::ui::theme;
+use crate::watching::next_picture;
 
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
@@ -26,6 +30,8 @@ const TICK: Duration = Duration::from_millis(50);
 const COPIED: Duration = Duration::from_secs(2);
 /// Quanto tempo uma novidade da chamada fica à vista.
 const NEWS: Duration = Duration::from_secs(8);
+/// Quanto tempo os controles da tela cheia ficam depois que o mouse para.
+const CONTROLS: Duration = Duration::from_secs(2);
 
 /// Aparelho no seletor. Sem `id` é o padrão do sistema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +99,10 @@ pub enum Message {
     Escape,
     Tick,
     CloseWindow(window::Id),
+    Share(ShareMessage),
+    Stage(StageMessage),
+    /// Chegou uma imagem nova: basta redesenhar.
+    Picture,
 }
 
 /// O que precisa de confirmação.
@@ -134,6 +144,14 @@ pub struct App {
     test: Option<String>,
     speaking: Vec<PeerId>,
     cues: Option<Cues>,
+    /// Escolhendo o que compartilhar.
+    page: Option<Page>,
+    /// Placas de vídeo do computador.
+    cards: Vec<String>,
+    tiles: Vec<Tile>,
+    focus: Option<Owner>,
+    /// Em tela cheia, desde a última vez que o mouse andou.
+    full_screen: Option<Instant>,
     /// Ainda sem apelido gravado.
     welcome: bool,
 }
@@ -170,6 +188,11 @@ impl App {
             test: None,
             speaking: Vec::new(),
             cues,
+            page: None,
+            cards: Vec::new(),
+            tiles: Vec::new(),
+            focus: None,
+            full_screen: None,
         }
     }
 
@@ -343,8 +366,11 @@ impl App {
                 }
             }
             Message::Persist => self.persist(),
-            Message::Escape => self.escape(),
-            Message::Tick => self.tick(),
+            Message::Escape => return self.escape(),
+            Message::Tick => return self.tick(),
+            Message::Share(message) => return self.share(message),
+            Message::Stage(message) => return self.stage(message),
+            Message::Picture => {}
             Message::CloseWindow(id) => {
                 self.persist();
                 if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
@@ -356,15 +382,152 @@ impl App {
         Task::none()
     }
 
-    fn escape(&mut self) {
+    fn share(&mut self, message: ShareMessage) -> Task<Message> {
+        let video = &mut self.settings.video;
+        match message {
+            ShareMessage::Open | ShareMessage::Refresh => {
+                if self.page.is_none() {
+                    let Stage::Call(call) = &self.stage else { return Task::none() };
+                    let current = call.sharing().map(|sharing| &sharing.choice);
+                    self.page = Some(Page::new(video.sound, current));
+                    self.cards = bandolargo_video::cards();
+                }
+                // As miniaturas demoram um pouco: roda fora da tela.
+                return Task::future(async {
+                    let (sender, answer) = futures::channel::oneshot::channel();
+                    std::thread::spawn(move || sender.send(share::find()));
+                    answer.await.ok()
+                })
+                .and_then(|found| Task::done(Message::Share(ShareMessage::Found(found))));
+            }
+            ShareMessage::Close => self.page = None,
+            ShareMessage::Height(height) => video.height = height,
+            ShareMessage::Rate(rate) => video.fps = rate,
+            ShareMessage::Encoder(encoder) => video.encoder = encoder,
+            ShareMessage::Format(format) => video.format = format,
+            ShareMessage::Upload(limit) => video.upload = limit,
+            ShareMessage::Start => {
+                let choice = self.page.as_ref().and_then(|page| page.choice(video));
+                if let Stage::Call(call) = &mut self.stage
+                    && let Some(choice) = choice
+                {
+                    call.share(choice);
+                    self.page = None;
+                    self.refresh_tiles();
+                }
+            }
+            ShareMessage::Stop => {
+                if let Stage::Call(call) = &mut self.stage {
+                    call.stop_sharing();
+                }
+                self.page = None;
+                self.play(Cue::ScreenStopSelf);
+                self.refresh_tiles();
+            }
+            ShareMessage::ToggleSound => {
+                if let Stage::Call(call) = &mut self.stage
+                    && let Some(muted) = call.toggle_share_sound()
+                {
+                    self.play(if muted { Cue::ScreenAudioOffSelf } else { Cue::ScreenAudioOnSelf });
+                }
+            }
+            message => {
+                if let ShareMessage::Sound(sound) = &message {
+                    video.sound = match sound {
+                        SoundChoice::Window => SharedSound::Window,
+                        SoundChoice::Computer => SharedSound::Computer,
+                        // A lista de programas só vale para esta vez.
+                        SoundChoice::Nothing | SoundChoice::Programs => SharedSound::Nothing,
+                    };
+                }
+                if let Some(page) = &mut self.page {
+                    page.update(message);
+                }
+            }
+        }
+        // Arrastar o limite só grava ao soltar.
+        self.persist();
+        Task::none()
+    }
+
+    fn stage(&mut self, message: StageMessage) -> Task<Message> {
+        let Stage::Call(call) = &self.stage else { return Task::none() };
+        match message {
+            StageMessage::Focus(focus) => self.focus = focus,
+            StageMessage::Watch(id, on) => {
+                call.watch(id, on);
+                if !on && self.focus == Some(Owner::Peer(id)) {
+                    self.focus = None;
+                }
+            }
+            StageMessage::FullScreen(on) => return self.set_full_screen(on),
+            StageMessage::Volume(id, volume) => call.screen_volume(id).set(volume),
+            StageMessage::Moved => {
+                if let Some(moved) = &mut self.full_screen {
+                    *moved = Instant::now();
+                }
+            }
+        }
+        self.refresh_tiles();
+        Task::none()
+    }
+
+    fn set_full_screen(&mut self, on: bool) -> Task<Message> {
+        if self.full_screen.is_some() == on {
+            return Task::none();
+        }
+        self.full_screen = on.then(Instant::now);
+        let mode = if on { window::Mode::Fullscreen } else { window::Mode::Windowed };
+        window::latest().and_then(move |id| window::set_mode(id, mode))
+    }
+
+    /// Telas à vista, na ordem de chegada das pessoas, e a minha por último.
+    fn refresh_tiles(&mut self) {
+        self.tiles.clear();
+        let Stage::Call(call) = &self.stage else { return };
+        let people = &call.snapshot.people;
+        self.tiles.extend(people.iter().filter_map(|person| {
+            Some(Tile {
+                owner: Owner::Peer(person.id),
+                name: person.name.clone(),
+                stream: person.stream?,
+                screen: call.screen(person.id),
+                picture: None,
+                viewers: 0,
+                volume: call.screen_volume(person.id).get(),
+            })
+        }));
+        if let Some((sharing, stream)) = call.sharing().and_then(|it| Some((it, it.stream()?))) {
+            self.tiles.push(Tile {
+                owner: Owner::Me,
+                name: String::new(),
+                stream,
+                screen: None,
+                picture: sharing.choice.picture.clone(),
+                viewers: people.iter().filter(|person| person.watches_me).count(),
+                volume: 1.0,
+            });
+        }
+        if !self.tiles.iter().any(|tile| Some(tile.owner) == self.focus) {
+            self.focus = None;
+        }
+    }
+
+    fn escape(&mut self) -> Task<Message> {
+        if self.full_screen.is_some() {
+            return self.set_full_screen(false);
+        }
         if self.question.take().is_some() || std::mem::take(&mut self.leave_menu) {
-            return;
+            return Task::none();
         }
         if self.tab.is_some() {
             self.close_settings();
+        } else if self.page.take().is_some() || self.focus.take().is_some() {
+            // Já voltou um passo.
         } else if matches!(self.stage, Stage::Lobby(..)) {
             self.stage = Stage::Home;
         }
+        Task::none()
     }
 
     /// Os campos de texto só são gravados aqui.
@@ -432,6 +595,7 @@ impl App {
     }
 
     fn open_settings(&mut self, tab: Tab) {
+        self.cards = bandolargo_video::cards();
         self.list_devices();
         self.tab = Some(tab);
     }
@@ -485,13 +649,26 @@ impl App {
         self.people_open = false;
         self.news = None;
         self.speaking.clear();
+        self.page = None;
+        self.focus = None;
+        self.tiles.clear();
         if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
             // A despedida leva um instante. A tela não espera.
             std::thread::spawn(move || if for_all { call.close() } else { call.leave() });
         }
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self) -> Task<Message> {
+        self.follow_call();
+        self.refresh_tiles();
+        // A tela que estava cheia acabou.
+        if self.full_screen.is_some() && self.focus.is_none() {
+            return self.set_full_screen(false);
+        }
+        Task::none()
+    }
+
+    fn follow_call(&mut self) {
         if self.copied.is_some_and(|at| at.elapsed() > COPIED) {
             self.copied = None;
         }
@@ -500,11 +677,27 @@ impl App {
         }
         let Stage::Call(call) = &mut self.stage else { return };
         let events = call.refresh();
+        let trouble = call.follow_share();
         self.speaking.clear();
         let people = &call.snapshot.people;
         self.speaking.extend(people.iter().map(|p| p.id).filter(|id| call.is_speaking(*id)));
+        if let Some(trouble) = trouble {
+            let t = &self.t().share;
+            let text = match &trouble {
+                Trouble::Gone => t.gone.to_owned(),
+                Trouble::Failed(reason) => (t.failed)(reason),
+                Trouble::Silent(reason) => (t.sound_failed)(reason),
+            };
+            self.news = Some((text, Instant::now()));
+            if !matches!(trouble, Trouble::Silent(_)) {
+                self.play(Cue::ScreenStopSelf);
+            }
+        }
         for event in events {
             match event {
+                Event::ShareStarted(_) => self.play(Cue::ScreenStartPeer),
+                Event::ShareEnded(_) => self.play(Cue::ScreenStopPeer),
+                Event::KeyframeWanted => {}
                 Event::Entered => self.play(Cue::CallJoinSelf),
                 Event::Joined(_) => self.play(Cue::CallJoinPeer),
                 Event::Left(_) => self.play(Cue::CallLeavePeer),
@@ -569,6 +762,14 @@ impl App {
         if !matches!(self.stage, Stage::Home) {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
         }
+        if self.tiles.iter().any(|tile| tile.screen.is_some()) {
+            all.push(Subscription::run(|| {
+                futures::stream::unfold((), async |()| {
+                    next_picture().await;
+                    Some((Message::Picture, ()))
+                })
+            }));
+        }
         Subscription::batch(all)
     }
 
@@ -601,8 +802,21 @@ impl App {
                 not_saved: self.not_saved,
                 devices: self.lobby(),
                 network: &self.settings.network,
+                video: &self.settings.video,
+                cards: &self.cards,
                 test: self.test.as_deref(),
                 show_level: self.engine().is_some(),
+            }
+            .view();
+        }
+        if let (Some(page), Stage::Call(call)) = (&self.page, &self.stage) {
+            return Share {
+                t,
+                page,
+                video: &self.settings.video,
+                cards: &self.cards,
+                live: call.sharing().is_some(),
+                others: call.snapshot.people.len(),
             }
             .view();
         }
@@ -633,6 +847,10 @@ impl App {
                 leave_menu: self.leave_menu,
                 people_open: self.people_open,
                 news: self.news.as_ref().map(|(text, _)| text.as_str()),
+                tiles: &self.tiles,
+                focus: self.focus,
+                sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),
+                full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
             }
             .view(),
         }
@@ -686,6 +904,89 @@ mod tests {
         assert!(app.bad_invite);
         let _ = app.update(Message::PrepareJoin);
         assert!(app.bad_invite && matches!(app.stage, Stage::Home));
+    }
+
+    /// Dois programas completos: um compartilha uma janela com som, o outro a vê desenhada.
+    ///
+    /// Antes, abrir o jogo simulado: `cargo run --release -p prototipo-chamada --example
+    /// jogo_simulado`. Só ele é compartilhado. A foto fica em `target/telas-reais`.
+    #[test]
+    #[ignore = "usa a tela, a placa de vídeo e o microfone deste computador"]
+    fn shared_window_is_seen_by_the_other_program() {
+        use bandolargo_video::SourceId;
+        use iced_test::Simulator;
+
+        crate::graphics::prefer_direct3d12();
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let _ = leo.update(Message::Pasted(Some(invite)));
+        let _ = leo.update(Message::PrepareJoin);
+        let _ = leo.update(Message::Enter);
+        let _ = leo.update(Message::ToggleDeafen);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| {
+            let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+            met(ana) && met(leo)
+        });
+
+        let found = share::find();
+        let game = found.sources.iter().find(|it| it.source.name.contains("simulado"));
+        let game = game.expect("abra o jogo simulado antes").source.clone();
+        assert!(matches!(game.id, SourceId::Window(_)) && found.sound);
+        let send = |app: &mut App, message| drop(app.update(Message::Share(message)));
+        let photo = |app: &App, name: &str| {
+            let size = iced::Size::new(1264.0, 761.0);
+            let mut screen = Simulator::with_size(iced::Settings::default(), size, app.view());
+            let shot = screen.snapshot(&app.theme()).unwrap();
+            let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas-reais");
+            let _ = std::fs::create_dir_all(folder);
+            let path = std::path::Path::new(folder).join(name);
+            let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wgpu.png")));
+            assert!(shot.matches_image(path).unwrap());
+        };
+        for (height, fps) in [(1080, 60), (720, 30)] {
+            let _ = ana.update(Message::Share(ShareMessage::Open));
+            send(&mut ana, ShareMessage::Found(found.clone()));
+            send(&mut ana, ShareMessage::Pick(game.id));
+            send(&mut ana, ShareMessage::Height(height));
+            send(&mut ana, ShareMessage::Rate(fps));
+            send(&mut ana, ShareMessage::Start);
+            assert!(ana.page.is_none());
+            until([&mut ana, &mut leo], "tela anunciada", |_, leo| {
+                leo.tiles.first().is_some_and(|tile| tile.stream.fps == fps)
+            });
+            let _ = leo.update(Message::Stage(StageMessage::Focus(Some(leo.tiles[0].owner))));
+            // Desenhar uma vez diz em qual placa está a janela.
+            photo(&leo, "espera");
+            let start = Instant::now();
+            until([&mut ana, &mut leo], "imagens", |_, _| start.elapsed() > TICK * 80);
+            let tile = &leo.tiles[0];
+            let stats = tile.screen.as_ref().unwrap().stats();
+            let sent = call(&ana).sharing().unwrap().stats().unwrap();
+            println!("pedido {height}p{fps}: enviado {sent:?}, visto {stats:?}");
+            assert!(tile.stream.has_sound, "{:?}", ana.news);
+            assert_eq!(stats.size, tile.stream.size);
+            assert!(stats.fps > 0.8 * fps as f32, "{stats:?}");
+            assert!(stats.delay < Duration::from_millis(150), "{stats:?}");
+            photo(&leo, &format!("visto-{height}p{fps}"));
+        }
+        photo(&ana, "enviando");
+
+        // Sem ninguém assistindo, para de codificar. Voltando, recomeça.
+        let owner = call(&leo).snapshot.people[0].id;
+        let _ = leo.update(Message::Stage(StageMessage::Watch(owner, false)));
+        until([&mut ana, &mut leo], "pausa", |ana, _| {
+            call(ana).sharing().is_some_and(|sharing| sharing.stats().is_none())
+        });
+        let _ = leo.update(Message::Stage(StageMessage::Watch(owner, true)));
+        until([&mut ana, &mut leo], "volta", |_, leo| {
+            let screen = leo.tiles.first().and_then(|tile| tile.screen.as_ref());
+            screen.is_some_and(|screen| screen.latest().is_some())
+        });
+        send(&mut ana, ShareMessage::Stop);
+        until([&mut ana, &mut leo], "fim", |ana, leo| ana.tiles.is_empty() && leo.tiles.is_empty());
     }
 
     /// Dois programas completos, com microfone e rede de verdade. Quem escuta fica com o áudio

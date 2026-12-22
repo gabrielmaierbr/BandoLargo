@@ -1,7 +1,7 @@
 //! Última imagem recebida, entre quem decodifica e a janela.
 
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use crate::Stats;
@@ -43,6 +43,9 @@ pub struct Screen {
 /// Placa que desenha a janela. Zero enquanto não se sabe.
 static WINDOW_ADAPTER: AtomicI64 = AtomicI64::new(0);
 
+/// Chamada a cada imagem nova.
+static ON_PUBLISH: OnceLock<fn()> = OnceLock::new();
+
 impl Default for Screen {
     fn default() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -76,6 +79,9 @@ impl Screen {
         drop(meter);
         *lock(&self.failure) = None;
         *lock(&self.latest) = Some(Arc::new(frame));
+        if let Some(notify) = ON_PUBLISH.get() {
+            notify();
+        }
     }
 
     /// Por que a última imagem não apareceu.
@@ -96,6 +102,11 @@ impl Screen {
             stats.fps = 0.0;
         }
         stats
+    }
+
+    /// Avisa a janela de que há imagem nova. Vale a primeira.
+    pub fn on_publish(notify: fn()) {
+        let _ = ON_PUBLISH.set(notify);
     }
 
     /// Quem recebe precisa decodificar na mesma placa que desenha a janela.

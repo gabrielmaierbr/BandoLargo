@@ -46,6 +46,7 @@ pub use unsupported::{
 
 pub use codec::{
     Broadcast, Codec, Device, Encoded, Packet, Preview, Quality, Region, Source, SourceId, Stats,
+    region_size,
 };
 pub use frame::{Frame, Screen, SharedTexture};
 
