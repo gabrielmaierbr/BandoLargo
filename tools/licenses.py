@@ -59,8 +59,10 @@ def main():
             name += f", de {', '.join(package['authors']) or package['repository']}"
         entries.append((name, package["license"] or "?", files))
     for name, license_, files in entries + extra:
-        ids = set(re.findall(r"[A-Za-z0-9.+-]+", license_)) - {"OR", "AND", "WITH"}
-        if not ids <= REVIEWED:
+        # Entre alternativas simples, basta uma servir.
+        choices = [license_] if "(" in license_ else re.split(r" OR ", license_)
+        ids = [set(re.findall(r"[A-Za-z0-9.+-]+", one)) - {"OR", "AND", "WITH"} for one in choices]
+        if not any(one <= REVIEWED for one in ids):
             strange.append(f"{name}: {license_}")
         numbers = []
         for path in files:

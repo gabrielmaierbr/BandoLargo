@@ -94,7 +94,7 @@ impl<'a> Preferences<'a> {
     }
 
     fn voice(self) -> Element<'a, Message> {
-        let devices = lobby::devices(self.devices, self.show_level);
+        let devices = lobby::devices(self.devices, self.show_level, true);
         column![title(self.t.settings.voice), devices].spacing(16).into()
     }
 

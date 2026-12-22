@@ -98,6 +98,8 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         muted: true,
         mic_volume: 100,
         auto_gain: true,
+        cancel_echo: true,
+        reduce_noise: false,
         output_volume: 85,
         limit: Audio::USUAL_LIMIT,
         internet: true,

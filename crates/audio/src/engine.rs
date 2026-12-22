@@ -9,6 +9,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::Result;
 use crate::block::{Block, Framer};
+use crate::cleaner::{Cleaner, Switches};
 use crate::codec::VoiceEncoder;
 use crate::keeper::Keeper;
 use crate::level::Level;
@@ -38,6 +39,7 @@ struct Shared {
     closed: AtomicBool,
     mic_level: Level,
     microphone: Settings,
+    cleaning: Switches,
     counters: Arc<Counters>,
 }
 
@@ -71,7 +73,9 @@ impl Engine {
         let shared = Arc::new(Shared::default());
         shared.hearing.store(true, Ordering::Relaxed);
         let (captured, to_encode) = RingBuffer::<Block>::new(32);
-        encode(VoiceEncoder::new(BITRATE)?, to_encode, shared.clone());
+        let (played, to_compare) = RingBuffer::<Block>::new(64);
+        let cleaner = Cleaner::new(shared.cleaning.clone(), to_compare);
+        encode(VoiceEncoder::new(BITRATE)?, to_encode, cleaner, shared.clone());
 
         let microphone = Arc::new(Mutex::new((Framer::new(FRAME), captured)));
         let input = Keeper::start(Flow::Input, input, move |device| {
@@ -85,14 +89,18 @@ impl Engine {
             )
         });
         let voices = shared.clone();
+        // O que sai no fone é a referência para tirar o eco do microfone.
+        let reference = Arc::new(Mutex::new((Framer::new(FRAME), played)));
         let output = Keeper::start(Flow::Output, output, move |device| {
-            let voices = voices.clone();
+            let (voices, reference) = (voices.clone(), reference.clone());
             platform::play(
                 device,
                 1,
                 Box::new(move |data, channels, at| {
                     let audible = voices.hearing.load(Ordering::Relaxed);
                     lock(&voices.mixer).fill(data, channels, at, audible);
+                    let (framer, played) = &mut *lock(&reference);
+                    push(framer, played, data, channels, at);
                 }),
             )
         });
@@ -116,6 +124,12 @@ impl Engine {
     pub fn set_microphone(&self, percent: u16, automatic: bool) {
         self.shared.microphone.volume.set_percent(percent);
         self.shared.microphone.automatic.store(automatic, Ordering::Relaxed);
+    }
+
+    /// Tirar do microfone o eco das caixas de som e o ruído do ambiente.
+    pub fn set_cleaning(&self, echo: bool, noise: bool) {
+        self.shared.cleaning.echo.store(echo, Ordering::Relaxed);
+        self.shared.cleaning.noise.store(noise, Ordering::Relaxed);
     }
 
     /// De 0 a [`crate::MAX_VOLUME`], para tudo que vem da chamada.
@@ -208,7 +222,12 @@ fn push(
     });
 }
 
-fn encode(mut encoder: VoiceEncoder, mut blocks: Consumer<Block>, shared: Arc<Shared>) {
+fn encode(
+    mut encoder: VoiceEncoder,
+    mut blocks: Consumer<Block>,
+    mut cleaner: Cleaner,
+    shared: Arc<Shared>,
+) {
     thread::spawn(move || {
         let mut leveler = Leveler::new(shared.microphone.clone());
         while !shared.closed.load(Ordering::Relaxed) {
@@ -216,6 +235,8 @@ fn encode(mut encoder: VoiceEncoder, mut blocks: Consumer<Block>, shared: Arc<Sh
                 thread::sleep(Duration::from_micros(500));
                 continue;
             };
+            // Antes do ganho, para ele não aumentar o ruído junto.
+            cleaner.process(&mut block);
             leveler.process(&mut block);
             shared.mic_level.measure(block.samples());
             // Mudo: nada do microfone sai deste computador.

@@ -39,6 +39,8 @@ pub struct Lobby<'a> {
     /// Em porcentagem, como os outros volumes.
     pub mic_volume: u16,
     pub auto_gain: bool,
+    pub cancel_echo: bool,
+    pub reduce_noise: bool,
     pub output_volume: u16,
     /// O maior volume que os controles mostram.
     pub limit: u16,
@@ -51,8 +53,8 @@ pub fn back(label: &str) -> Button<'_, Message> {
     with_icon(Icon::Back, label, (12.0, 6.0), Kind::Quiet, (theme::SMALL, theme::CONTROL_SMALL))
 }
 
-/// Microfone, medidor e saída. Também aparece em Preferências.
-pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool) -> Element<'a, Message> {
+/// Microfone, medidor e saída. Em Preferências, com `all`, vêm também os filtros.
+pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<'a, Message> {
     let t = &lobby.t.lobby;
     let chosen = |list: &[DeviceChoice], id: Option<&str>| {
         list.iter().find(|choice| choice.id.as_deref() == id).or(list.first()).cloned()
@@ -70,6 +72,8 @@ pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool) -> Element<'a, Message> {
     .push(missing)
     .push(volume(t.mic_volume, lobby.mic_volume, lobby.limit, Message::MicVolume))
     .push(option(t.auto_gain, t.auto_gain_hint, lobby.auto_gain, Message::AutoGain))
+    .push(all.then(|| option(t.noise, t.noise_hint, lobby.reduce_noise, Message::ReduceNoise)))
+    .push(all.then(|| option(t.echo, t.echo_hint, lobby.cancel_echo, Message::CancelEcho)))
     .push(level)
     .push(field(
         t.output,
@@ -96,7 +100,8 @@ impl<'a> Lobby<'a> {
         .spacing(12)
         .align_y(Center);
         let body = responsive(move |size| {
-            let audio = |height: iced::Length| card(devices(self, true)).width(Fill).height(height);
+            let audio =
+                |height: iced::Length| card(devices(self, true, false)).width(Fill).height(height);
             // Em janela baixa sai a foto, para o botão de entrar ficar sempre à vista.
             let tall = size.height >= HEIGHT + 48.0;
             let content: Element<'_, Message> = if size.width < TWO_COLUMNS {

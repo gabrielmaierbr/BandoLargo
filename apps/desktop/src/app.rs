@@ -77,6 +77,8 @@ pub enum Message {
     Output(DeviceChoice),
     MicVolume(u16),
     AutoGain(bool),
+    CancelEcho(bool),
+    ReduceNoise(bool),
     OutputVolume(u16),
     Boost(bool),
     PersonVolume(PeerId, u16),
@@ -364,20 +366,30 @@ impl App {
             }
             Message::MicVolume(volume) => {
                 self.settings.audio.input_volume = volume;
-                self.apply_volumes();
+                self.apply_audio();
             }
             Message::AutoGain(on) => {
                 self.settings.audio.auto_gain = on;
-                self.apply_volumes();
+                self.apply_audio();
+                self.persist();
+            }
+            Message::CancelEcho(on) => {
+                self.settings.audio.cancel_echo = on;
+                self.apply_audio();
+                self.persist();
+            }
+            Message::ReduceNoise(on) => {
+                self.settings.audio.reduce_noise = on;
+                self.apply_audio();
                 self.persist();
             }
             Message::OutputVolume(volume) => {
                 self.settings.audio.output_volume = volume;
-                self.apply_volumes();
+                self.apply_audio();
             }
             Message::Boost(on) => {
                 self.settings.audio.set_boost(on);
-                self.apply_volumes();
+                self.apply_audio();
                 self.persist();
             }
             Message::PersonVolume(id, volume) => {
@@ -981,11 +993,12 @@ impl App {
         }
     }
 
-    fn apply_volumes(&self) {
+    fn apply_audio(&self) {
         let audio = &self.settings.audio;
         if let Some(engine) = self.engine() {
             engine.set_microphone(audio.input_volume, audio.auto_gain);
             engine.set_output_volume(audio.output_volume);
+            engine.set_cleaning(audio.cancel_echo, audio.reduce_noise);
         }
     }
 
@@ -1084,7 +1097,7 @@ impl App {
             Ok(engine) => self.stage = Stage::Lobby(goal, Some(engine)),
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
         }
-        self.apply_volumes();
+        self.apply_audio();
     }
 
     fn enter(&mut self) {
@@ -1330,6 +1343,8 @@ impl App {
             muted: self.settings.audio.join_muted,
             mic_volume: self.settings.audio.input_volume,
             auto_gain: self.settings.audio.auto_gain,
+            cancel_echo: self.settings.audio.cancel_echo,
+            reduce_noise: self.settings.audio.reduce_noise,
             output_volume: self.settings.audio.output_volume,
             limit: self.settings.audio.limit(),
             internet: self.settings.network.internet,

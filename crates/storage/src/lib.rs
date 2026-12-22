@@ -54,6 +54,9 @@ pub struct Audio {
     /// De 0 a 200. Com o ganho automático, 100 é o volume ideal.
     pub input_volume: u16,
     pub auto_gain: bool,
+    /// Tira do microfone o que sai das caixas de som.
+    pub cancel_echo: bool,
+    pub reduce_noise: bool,
     /// De 0 a 200, para tudo que vem da chamada.
     pub output_volume: u16,
     /// Permite passar de [`Audio::USUAL_LIMIT`].
@@ -71,6 +74,8 @@ impl Default for Audio {
             join_muted: false,
             input_volume: 100,
             auto_gain: true,
+            cancel_echo: true,
+            reduce_noise: true,
             output_volume: 100,
             boost: false,
             people: BTreeMap::new(),
@@ -473,6 +478,8 @@ mod tests {
                 join_muted: true,
                 input_volume: 150,
                 auto_gain: false,
+                cancel_echo: false,
+                reduce_noise: false,
                 output_volume: 80,
                 boost: true,
                 people: BTreeMap::from([("Zé “Aspas”".into(), 240)]),
