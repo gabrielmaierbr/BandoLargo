@@ -1,4 +1,7 @@
-﻿# Prepara os arquivos de um lançamento, assinados, em dist\release.
+﻿# Prepara os arquivos de um lançamento, assinados, em dist\release:
+#   BandoLargo-<versão>-windows-x64.zip   a pasta BandoLargo, com o programa e as licenças
+#   update.json e update.json.sig         a descrição que os programas conferem
+#   BandoLargo.exe                        só para as versões até a 0.3.0 se atualizarem
 # Uso: powershell -ExecutionPolicy Bypass -File tools\release.ps1
 #
 # A versão vem de apps\desktop\Cargo.toml. A chave fica fora do projeto: quem a tiver pode
@@ -37,7 +40,6 @@ Remove-Item Env:CARGO_ENCODED_RUSTFLAGS, Env:CL
 $out = Join-Path $root 'dist\release'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
-Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $program $out
-Copy-Item THIRD-PARTY-LICENSES.txt, LICENSE $out
+Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program LICENSE THIRD-PARTY-LICENSES.txt
 Write-Host "`nVersão $version pronta em $out"
 Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe todos os arquivos dessa pasta."

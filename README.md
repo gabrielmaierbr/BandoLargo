@@ -12,15 +12,13 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Webcam, com prévia antes de aparecer para os outros
 - Chat de grupo e privado, que não passa por servidor nem é gravado
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
-- Ganho automático no microfone e volume de até 200% para cada pessoa
+- Ganho automático no microfone e volume de até 250% para cada pessoa
 - Português, inglês e espanhol, em tema escuro e claro
 - Atualização automática, com cada versão assinada
 
-Ainda não tem webcam, chat, envio de arquivos nem cancelamento de eco. Use fones.
-
 ## Usar
 
-Baixe `BandoLargo.exe` nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e abra. Não precisa instalar. As preferências ficam na pasta `Data`, ao lado do programa.
+Baixe o `.zip` nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest), extraia a pasta `BandoLargo` onde quiser e abra o `BandoLargo.exe`. Não precisa instalar. As preferências ficam na pasta `Data`, ao lado do programa.
 
 Precisa de Windows 10 ou 11 de 64 bits. O Windows pode avisar que não conhece o programa, porque ele ainda não tem certificado da Microsoft.
 

@@ -4,7 +4,11 @@
 //! Só o dono do projeto tem a chave que assina. Uma conta invadida ou um servidor no caminho não
 //! bastam para entregar outro programa no lugar.
 //!
-//! O programa novo é baixado para `Data/Update` e entra no lugar do atual ao abrir de novo.
+//! O pacote é um zip com uma pasta, e nela o programa e as licenças. Ele é baixado para
+//! `Data/Update`, e o que está dentro entra no lugar do atual ao abrir de novo. As preferências
+//! nunca vão no pacote nem são tocadas.
+
+mod package;
 
 use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
@@ -21,19 +25,26 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
 const RELEASES: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases";
-/// Nomes dos arquivos em cada lançamento.
+pub use package::pack;
+
+/// Pasta dentro do pacote.
+pub const FOLDER: &str = "BandoLargo";
 pub const PROGRAM: &str = "BandoLargo.exe";
+/// Nomes dos arquivos em cada lançamento.
 pub const MANIFEST: &str = "update.json";
 pub const SIGNATURE: &str = "update.json.sig";
 /// O programa que estava em uso, até o novo abrir.
 const PREVIOUS: &str = "previous.exe";
+/// O pacote baixado, e o que saiu dele enquanto a troca não termina.
+const PACKAGE: &str = "package.zip";
+const UNPACKED: &str = "new";
 /// Começo do nome do que ainda está sendo baixado.
 const PARTIAL: &str = "partial-";
 /// Chave pública, em hexadecimal.
 const KEY: &str = include_str!("../release.pub");
 
 const MAX_MANIFEST: u64 = 4 * 1024;
-const MAX_PROGRAM: u64 = 200 * 1024 * 1024;
+const MAX_PACKAGE: u64 = 200 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// O GitHub às vezes entrega uma conexão muito mais lenta que as outras. Passado este tempo, abre
 /// outra e continua de onde parou, então quem tem internet lenta também chega ao fim.
@@ -55,21 +66,54 @@ impl Version {
     }
 }
 
+/// Tamanho e resumo de um arquivo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Manifest {
-    pub version: String,
+pub struct Contents {
     pub size: u64,
     pub sha256: String,
 }
 
+impl Contents {
+    /// # Errors
+    /// Quando o arquivo não pode ser lido.
+    pub fn of(file: &Path) -> io::Result<Self> {
+        Ok(Self { size: fs::metadata(file)?.len(), sha256: digest(file)? })
+    }
+
+    fn matches(&self, file: &Path) -> bool {
+        fs::metadata(file).is_ok_and(|about| about.len() == self.size)
+            && digest(file).is_ok_and(|sha256| sha256 == self.sha256)
+    }
+
+    fn makes_sense(&self) -> bool {
+        self.size <= MAX_PACKAGE && unhex(&self.sha256).is_some_and(|sum| sum.len() == 32)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub version: String,
+    /// O programa. Fica fora de `package` porque é só isto que as versões até a 0.3.0 leem.
+    #[serde(flatten)]
+    pub program: Contents,
+    /// Falta nos lançamentos até a 0.3.0.
+    #[serde(default)]
+    pub package: Option<Contents>,
+}
+
+/// Nome do pacote de uma versão.
+pub fn package_name(version: &str) -> String {
+    format!("{FOLDER}-{version}-windows-x64.zip")
+}
+
 impl Manifest {
-    /// Descreve um programa pronto para lançar.
+    /// Descreve um lançamento pronto.
     ///
     /// # Errors
     /// Quando o arquivo não pode ser lido.
-    pub fn describe(version: &str, program: &Path) -> io::Result<Self> {
-        let size = fs::metadata(program)?.len();
-        Ok(Self { version: version.to_owned(), size, sha256: digest(program)? })
+    pub fn describe(version: &str, program: &Path, package: &Path) -> io::Result<Self> {
+        let (program, package) = (Contents::of(program)?, Contents::of(package)?);
+        Ok(Self { version: version.to_owned(), program, package: Some(package) })
     }
 
     fn is_newer_than(&self, current: &str) -> bool {
@@ -77,11 +121,6 @@ impl Manifest {
             (Some(new), Some(current)) => new.cmp(&current) == Ordering::Greater,
             _ => false,
         }
-    }
-
-    fn matches(&self, program: &Path) -> bool {
-        fs::metadata(program).is_ok_and(|file| file.len() == self.size)
-            && digest(program).is_ok_and(|sha256| sha256 == self.sha256)
     }
 }
 
@@ -172,36 +211,38 @@ impl Updater {
         if !manifest.is_newer_than(&self.current) {
             return Ok(None);
         }
+        let package = manifest.package.as_ref().ok_or("este lançamento não tem pacote")?;
         let ready = self.ready();
         if ready.as_ref() == Some(&manifest.version) {
             return Ok(ready);
         }
-        // O nome diz de qual programa é o pedaço que já veio.
-        let partial = self.folder.join(format!("{PARTIAL}{}", &manifest.sha256[..16]));
+        // O nome diz de qual pacote é o pedaço que já veio.
+        let partial = self.folder.join(format!("{PARTIAL}{}", &package.sha256[..16]));
         if !partial.exists() {
             self.clear();
         }
         fs::create_dir_all(&self.folder)?;
-        self.download(&agent, &manifest, &partial)?;
-        if !manifest.matches(&partial) {
+        self.download(&agent, (&manifest.version, package.size), &partial)?;
+        if !package.matches(&partial) {
             let _ = fs::remove_file(&partial);
             return Err("o arquivo baixado não confere".into());
         }
-        // O programa primeiro: sem os outros dois, ele é ignorado.
-        fs::rename(&partial, self.folder.join(PROGRAM))?;
+        // O pacote primeiro: sem os outros dois, ele é ignorado.
+        fs::rename(&partial, self.folder.join(PACKAGE))?;
         fs::write(self.folder.join(SIGNATURE), signature)?;
         fs::write(self.folder.join(MANIFEST), text)?;
         Ok(Some(manifest.version))
     }
 
     /// Completa `partial`, em quantas conexões for preciso. Fechar o programa não perde nada.
-    fn download(&self, agent: &Agent, manifest: &Manifest, partial: &Path) -> Result<()> {
-        let address = format!("{}/download/v{}/{PROGRAM}", self.releases, manifest.version);
+    fn download(&self, agent: &Agent, (version, size): (&str, u64), partial: &Path) -> Result<()> {
+        let name = package_name(version);
+        let address = format!("{}/download/v{}/{name}", self.releases, version);
         let mut file = OpenOptions::new().create(true).append(true).open(partial)?;
         let (mut empty, mut failure) = (0, None);
         loop {
             let have = file.metadata()?.len();
-            if have >= manifest.size {
+            if have >= size {
                 return Ok(file.sync_all()?);
             }
             if empty == MAX_EMPTY {
@@ -213,7 +254,7 @@ impl Updater {
                         // Mandou desde o começo.
                         file.set_len(0)?;
                     }
-                    let left = manifest.size + 1 - file.metadata()?.len();
+                    let left = size + 1 - file.metadata()?.len();
                     let mut body = answer.body_mut().as_reader().take(left);
                     // O que chegou antes de um erro já está no arquivo.
                     if let Err(error) = io::copy(&mut body, &mut file) {
@@ -231,8 +272,10 @@ impl Updater {
             .verify(text, signature)
             .map_err(|_| "a assinatura da atualização não confere")?;
         let manifest: Manifest = serde_json::from_slice(text)?;
-        let is_digest = unhex(&manifest.sha256).is_some_and(|sum| sum.len() == 32);
-        if Version::parse(&manifest.version).is_none() || manifest.size > MAX_PROGRAM || !is_digest
+        let is_known = Version::parse(&manifest.version).is_some();
+        if !(is_known
+            && manifest.program.makes_sense()
+            && manifest.package.as_ref().is_none_or(Contents::makes_sense))
         {
             return Err("a descrição da atualização não faz sentido".into());
         }
@@ -241,11 +284,15 @@ impl Updater {
 
     /// Versão já baixada, conferida de novo: a pasta não é protegida.
     pub fn ready(&self) -> Option<String> {
+        self.downloaded().map(|manifest| manifest.version)
+    }
+
+    fn downloaded(&self) -> Option<Manifest> {
         let read = |name| fs::read(self.folder.join(name)).ok();
         let manifest = self.verify(&read(MANIFEST)?, &read(SIGNATURE)?).ok()?;
-        let is_good =
-            manifest.is_newer_than(&self.current) && manifest.matches(&self.folder.join(PROGRAM));
-        is_good.then_some(manifest.version)
+        let is_good = manifest.is_newer_than(&self.current)
+            && manifest.package.as_ref()?.matches(&self.folder.join(PACKAGE));
+        is_good.then_some(manifest)
     }
 
     /// Põe a versão baixada no lugar desta e a abre. Quem chama deve fechar em seguida.
@@ -259,14 +306,29 @@ impl Updater {
     }
 
     fn swap(&self) -> Result<()> {
-        self.ready().ok_or("nenhuma versão nova pronta")?;
-        let previous = self.folder.join(PREVIOUS);
+        let manifest = self.downloaded().ok_or("nenhuma versão nova pronta")?;
+        let (unpacked, previous) = (self.folder.join(UNPACKED), self.folder.join(PREVIOUS));
+        let _ = fs::remove_dir_all(&unpacked);
+        let others = package::unpack(&self.folder.join(PACKAGE), &unpacked)?;
+        let program = unpacked.join(PROGRAM);
+        if !manifest.program.matches(&program) {
+            return Err("o programa dentro do pacote não confere".into());
+        }
         let _ = fs::remove_file(&previous);
         // O Windows não deixa apagar um programa aberto, mas deixa mudar o nome dele.
         fs::rename(&self.program, &previous)?;
-        if let Err(error) = fs::rename(self.folder.join(PROGRAM), &self.program) {
+        if let Err(error) = fs::rename(&program, &self.program) {
             fs::rename(&previous, &self.program)?;
             return Err(error.into());
+        }
+        // As licenças acompanham o programa. Sem elas ele funciona, então uma falha não desfaz nada.
+        let home = self.program.parent().unwrap_or(&self.folder);
+        for name in others.iter().filter(|name| *name != Path::new(PROGRAM)) {
+            let target = home.join(name);
+            if let Some(folder) = target.parent() {
+                let _ = fs::create_dir_all(folder);
+            }
+            let _ = fs::rename(unpacked.join(name), target);
         }
         let _ = fs::remove_file(self.folder.join(MANIFEST));
         Ok(())
@@ -282,7 +344,10 @@ impl Updater {
             for _ in 0..30 {
                 thread::sleep(Duration::from_secs(1));
                 if fs::remove_file(&previous).is_ok() {
-                    let _ = fs::remove_file(folder.join(SIGNATURE));
+                    for name in [SIGNATURE, PACKAGE] {
+                        let _ = fs::remove_file(folder.join(name));
+                    }
+                    let _ = fs::remove_dir_all(folder.join(UNPACKED));
                     // Só some se estiver vazia.
                     let _ = fs::remove_dir(&folder);
                     return;
@@ -295,7 +360,9 @@ impl Updater {
     pub fn clear(&self) {
         let Ok(files) = fs::read_dir(&self.folder) else { return };
         for file in files.flatten().filter(|file| file.file_name() != PREVIOUS) {
-            let _ = fs::remove_file(file.path());
+            if fs::remove_file(file.path()).is_err() {
+                let _ = fs::remove_dir_all(file.path());
+            }
         }
     }
 }
@@ -349,6 +416,21 @@ mod tests {
         address
     }
 
+    /// Entrega o pacote prometido.
+    const GOOD: &[u8] = b"";
+    const NEW: &str = "novo/BandoLargo.exe";
+
+    /// Monta um pacote com este programa e uma licença.
+    fn package(folder: &Path, program: &[u8]) -> PathBuf {
+        let source = folder.join("novo");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(folder.join(NEW), program).unwrap();
+        fs::write(source.join("LICENSE"), "licença nova").unwrap();
+        let package = folder.join("pacote.zip");
+        pack(&[&folder.join(NEW), &source.join("LICENSE")], &package).unwrap();
+        package
+    }
+
     struct Scene {
         updater: Updater,
         folder: PathBuf,
@@ -368,15 +450,16 @@ mod tests {
 
     /// O mesmo, com conexões que caem depois de `most` bytes.
     fn dropping(name: &str, version: &str, honest: bool, delivered: &[u8], most: usize) -> Scene {
-        let promised = b"programa novo";
         let folder =
             std::env::temp_dir().join(format!("bandolargo-atualiza-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let program = folder.join("BandoLargo.exe");
         fs::write(&program, b"programa velho").unwrap();
-        fs::write(folder.join("novo"), promised).unwrap();
-        let manifest = Manifest::describe(version, &folder.join("novo")).unwrap();
+        let promised = package(&folder, b"programa novo");
+        let manifest = Manifest::describe(version, &folder.join(NEW), &promised).unwrap();
+        let delivered =
+            if delivered == GOOD { fs::read(&promised).unwrap() } else { delivered.to_vec() };
         let text = serde_json::to_vec(&manifest).unwrap();
         let (owner, thief) =
             (Ed25519KeyPair::generate().unwrap(), Ed25519KeyPair::generate().unwrap());
@@ -385,7 +468,7 @@ mod tests {
             HashMap::from([
                 (format!("/latest/download/{MANIFEST}"), text),
                 (format!("/latest/download/{SIGNATURE}"), signature.as_ref().to_vec()),
-                (format!("/download/v{version}/{PROGRAM}"), delivered.to_vec()),
+                (format!("/download/v{version}/{}", package_name(version)), delivered),
             ]),
             most,
         );
@@ -395,12 +478,18 @@ mod tests {
 
     #[test]
     fn newer_version_is_fetched_and_takes_the_place() {
-        let Scene { updater, .. } = &scene("nova", "0.10.0", true, b"programa novo");
+        let Scene { updater, .. } = &scene("nova", "0.10.0", true, GOOD);
+        let home = updater.program.parent().unwrap();
+        fs::write(home.join("LICENSE"), "licença velha").unwrap();
+        fs::create_dir_all(home.join("Data/Settings")).unwrap();
+        fs::write(home.join("Data/Settings/audio.toml"), "meu").unwrap();
         assert_eq!(updater.fetch().unwrap().as_deref(), Some("0.10.0"));
         assert_eq!(updater.ready().as_deref(), Some("0.10.0"));
         updater.swap().unwrap();
         assert_eq!(fs::read(&updater.program).unwrap(), b"programa novo");
         assert_eq!(fs::read(updater.folder.join(PREVIOUS)).unwrap(), b"programa velho");
+        assert_eq!(fs::read_to_string(home.join("LICENSE")).unwrap(), "licença nova");
+        assert_eq!(fs::read_to_string(home.join("Data/Settings/audio.toml")).unwrap(), "meu");
         assert!(updater.ready().is_none() && updater.swap().is_err());
     }
 
@@ -409,26 +498,28 @@ mod tests {
         // Cabem a descrição e a assinatura, mas o programa só vem aos pedaços.
         let program: Vec<u8> = (0..=255).cycle().take(5_000).collect();
         let Scene { updater, .. } = &dropping("pedacos", "0.3.0", true, &program, 700);
-        let promised = updater.program.with_file_name("novo");
+        let promised = updater.program.with_file_name("prometido");
         fs::write(&promised, &program).unwrap();
-        let manifest = Manifest::describe("0.3.0", &promised).unwrap();
+        let manifest = Manifest::describe("0.3.0", &promised, &promised).unwrap();
         fs::create_dir_all(&updater.folder).unwrap();
         let partial = updater.folder.join("partial-teste");
         // Parte já tinha vindo antes de o programa fechar.
         fs::write(&partial, &program[..1_000]).unwrap();
-        updater.download(&Updater::agent(), &manifest, &partial).unwrap();
-        assert!(manifest.matches(&partial));
+        let promised = manifest.package.unwrap();
+        let wanted = ("0.3.0", promised.size);
+        updater.download(&Updater::agent(), wanted, &partial).unwrap();
+        assert!(promised.matches(&partial));
         // Um servidor sem nada desiste, sem apagar o que já veio.
         let gone = Updater { releases: "http://127.0.0.1:9".into(), ..updater.clone() };
         fs::write(&partial, &program[..1_000]).unwrap();
-        assert!(gone.download(&Updater::agent(), &manifest, &partial).is_err());
+        assert!(gone.download(&Updater::agent(), wanted, &partial).is_err());
         assert_eq!(fs::metadata(&partial).unwrap().len(), 1_000);
     }
 
     #[test]
     fn same_or_older_version_is_ignored() {
         for version in ["0.2.0", "0.1.9"] {
-            let Scene { updater, .. } = &scene(version, version, true, b"programa novo");
+            let Scene { updater, .. } = &scene(version, version, true, GOOD);
             assert_eq!(updater.fetch().unwrap(), None);
             assert!(!updater.folder.exists());
         }
@@ -436,7 +527,7 @@ mod tests {
 
     #[test]
     fn forged_or_damaged_releases_are_refused() {
-        let Scene { updater, .. } = &scene("ladrao", "0.3.0", false, b"programa novo");
+        let Scene { updater, .. } = &scene("ladrao", "0.3.0", false, GOOD);
         assert!(updater.fetch().unwrap_err().to_string().contains("assinatura"));
         for (name, delivered) in [
             ("troca", &b"programa ruim"[..]),
@@ -449,11 +540,29 @@ mod tests {
             assert_eq!(fs::read(&updater.program).unwrap(), b"programa velho");
         }
         // Trocado na pasta depois de baixado.
-        let Scene { updater, .. } = &scene("pasta", "0.3.0", true, b"programa novo");
+        let Scene { updater, .. } = &scene("pasta", "0.3.0", true, GOOD);
         updater.fetch().unwrap();
-        fs::write(updater.folder.join(PROGRAM), b"programa ruim").unwrap();
+        fs::write(updater.folder.join(PACKAGE), b"pacote ruim").unwrap();
         assert!(updater.swap().is_err());
         assert_eq!(fs::read(&updater.program).unwrap(), b"programa velho");
+    }
+
+    /// As versões até a 0.3.0 só conhecem estes três campos, e baixam o programa solto.
+    #[test]
+    fn older_programs_still_understand_the_manifest() {
+        #[derive(Deserialize)]
+        struct Old {
+            version: String,
+            size: u64,
+            sha256: String,
+        }
+        let Scene { updater, .. } = &scene("antigas", "0.4.0", true, GOOD);
+        let program = updater.program.with_file_name(NEW);
+        let package = updater.program.with_file_name("pacote.zip");
+        let manifest = Manifest::describe("0.4.0", &program, &package).unwrap();
+        let old: Old = serde_json::from_slice(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!((old.version.as_str(), old.size), ("0.4.0", 13));
+        assert_eq!(old.sha256, digest(&program).unwrap());
     }
 
     #[test]
