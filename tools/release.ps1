@@ -1,5 +1,6 @@
 ﻿# Prepara os arquivos de um lançamento, assinados, em dist\release:
 #   BandoLargo-<versão>-windows-x64.zip   a pasta BandoLargo, com o programa e as licenças
+#   BandoLargo-<versão>-linux-x64.zip     o mesmo, com o AppImage
 #   update.json e update.json.sig         a descrição que os programas conferem
 #   BandoLargo.exe                        só para as versões até a 0.3.0 se atualizarem
 # Uso: powershell -ExecutionPolicy Bypass -File tools\release.ps1
@@ -18,6 +19,9 @@ Remove-Item Env:BANDO_TEST_RELEASES, Env:BANDO_TEST_VERSION -ErrorAction Silentl
 function Invoke-Step { & $args[0] @($args[1..($args.Count - 1)]); if ($LASTEXITCODE -ne 0) { throw "Falhou: $args" } }
 $env:PYTHONUTF8 = '1'
 Invoke-Step python tools\licenses.py --check
+# O do Linux é compilado e provado pelo GitHub, a partir deste mesmo commit.
+$appimage = Join-Path $root 'target\lancamento\BandoLargo.AppImage'
+Invoke-Step python tools\linux_artifact.py $appimage
 Invoke-Step cargo test --workspace --quiet
 # Sem isto, os caminhos deste computador, com o nome de quem compila, vão dentro do programa.
 # A pasta é outra para não refazer as compilações do dia a dia.
@@ -40,6 +44,6 @@ Remove-Item Env:CARGO_ENCODED_RUSTFLAGS, Env:CL
 $out = Join-Path $root 'dist\release'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
-Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program LICENSE THIRD-PARTY-LICENSES.txt
+Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program $appimage LICENSE THIRD-PARTY-LICENSES.txt
 Write-Host "`nVersão $version pronta em $out"
 Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe todos os arquivos dessa pasta."

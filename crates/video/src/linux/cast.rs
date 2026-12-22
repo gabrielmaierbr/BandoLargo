@@ -168,7 +168,7 @@ fn run(
     failure.take().map_or(Ok(()), |reason: String| Err(reason.into()))
 }
 
-fn serialize(object: Object) -> Result<Vec<u8>> {
+pub(super) fn serialize(object: Object) -> Result<Vec<u8>> {
     let written =
         PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &Value::Object(object));
     Ok(written.map_err(|_| "formato de captura inválido")?.0.into_inner())

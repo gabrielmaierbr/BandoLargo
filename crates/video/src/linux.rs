@@ -9,6 +9,8 @@ mod codec;
 mod picks;
 mod picture;
 mod publisher;
+#[cfg(test)]
+mod source;
 mod viewer;
 
 use crate::{Codec, Preview, Source};
@@ -63,17 +65,17 @@ mod tests {
     use crate::{Broadcast, Device, Packet, Quality, Region, Screen};
 
     /// Outro programa mostra um vídeo pelo PipeWire, e ele é captado, codificado, decodificado e
-    /// publicado. O número do nó vem em `BANDO_NODE`.
+    /// publicado.
     #[test]
-    #[ignore = "precisa do PipeWire com um vídeo de 1280 por 720"]
+    #[ignore = "precisa do PipeWire"]
     fn what_another_program_shows_reaches_the_window() {
-        let node = std::env::var("BANDO_NODE").unwrap().trim().parse().unwrap();
-        let id = picks::keep(false, node, (0, 0), None);
+        let id = picks::keep(false, source::show(), (0, 0), None);
         let mut source = list().remove(0);
         assert_eq!((source.id, measure(id)), (id, None));
         let picture = preview(&source, (480, 270)).expect("nenhuma imagem");
         assert_eq!(picture.size, (480, 270));
-        assert!(picture.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[..3] != [0; 3]));
+        // A metade da direita é vermelha.
+        assert_eq!(picture.pixels[479 * 4..480 * 4], [220, 0, 0, 255]);
         source.size = measure(id).unwrap();
         assert_eq!(source.size, (1280, 720));
 
@@ -110,7 +112,12 @@ mod tests {
             sleep(Duration::from_millis(3500));
             assert_eq!((publisher.ended(), screen.failure()), (None, None));
             println!("{size:?}: envio {:?}, recepção {:?}", publisher.stats(), screen.stats());
-            assert_eq!(screen.latest().expect("nada apareceu").size, size);
+            let frame = screen.latest().expect("nada apareceu");
+            assert_eq!(frame.size, size);
+            let corner = (size.0 as usize - 8) * 4;
+            let red = &frame.texture.pixels()[corner..corner + 3];
+            assert!(red[0].abs_diff(220) < 12 && red[1] < 14 && red[2] < 14, "{red:?}");
+            assert!(screen.stats().fps > 45.0);
             // Um pedido durante a transmissão, e a taxa.
             publisher.set_bitrate(1_000_000);
             publisher.request_keyframe();

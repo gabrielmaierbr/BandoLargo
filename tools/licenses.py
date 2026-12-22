@@ -22,10 +22,20 @@ REVIEWED = {
 NAMES = re.compile(r"^(licen[sc]e|copying|notice|unlicense|copyright)", re.I)
 
 
+PLATFORMS = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+
+
 def shipped():
-    """Pacotes de fora que entram no programa para Windows."""
+    """Pacotes de fora que entram no programa, em qualquer dos sistemas."""
+    found = {}
+    for platform in PLATFORMS:
+        found.update((package["id"], package) for package in shipped_for(platform))
+    return sorted(found.values(), key=lambda package: (package["name"], package["version"]))
+
+
+def shipped_for(platform):
     command = ["cargo", "metadata", "--format-version", "1", "--locked",
-               "--filter-platform", "x86_64-pc-windows-msvc"]
+               "--filter-platform", platform]
     data = json.loads(subprocess.run(command, cwd=ROOT, check=True, capture_output=True).stdout)
     packages = {package["id"]: package for package in data["packages"]}
     nodes = {node["id"]: node for node in data["resolve"]["nodes"]}
@@ -39,8 +49,7 @@ def shipped():
         for dependency in nodes[key]["deps"]:
             if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
                 waiting.append(dependency["pkg"])
-    found = [packages[key] for key in seen if packages[key]["source"]]
-    return sorted(found, key=lambda package: (package["name"], package["version"]))
+    return [packages[key] for key in seen if packages[key]["source"]]
 
 
 def main():

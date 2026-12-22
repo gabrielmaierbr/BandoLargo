@@ -338,6 +338,6 @@ mod tests {
         }
         assert!(ring.write((2, 2), |_| Ok(())).unwrap().is_none());
         held.pop();
-        assert!(ring.write((4, 4), |pixels| Ok(pixels.fill(1))).unwrap().is_some());
+        assert!(ring.write((4, 4), |_| Ok(())).unwrap().is_some());
     }
 }

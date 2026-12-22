@@ -4,20 +4,20 @@ name: Linux
 
 on:
   push:
-    branches: [linux]
+    branches: [main, linux]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: linux-${{ github.ref }}
+  group: linux-${{ github.sha }}
   cancel-in-progress: true
 
 env:
   PACKAGES: >-
     nasm clang libpulse-dev libpipewire-0.3-dev pulseaudio pulseaudio-utils pipewire
-    pipewire-media-session gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
+    pipewire-media-session
     xvfb xdotool imagemagick mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
 
 jobs:
@@ -40,6 +40,7 @@ jobs:
       - name: Exame do código
         run: cargo clippy --locked --all-targets -p 'bandolargo*' -- -D warnings
       - name: Som de mentira
+        if: success() || failure()
         run: |
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=caixa
@@ -79,13 +80,11 @@ jobs:
           export XDG_RUNTIME_DIR=/run/user/$(id -u); sudo mkdir -p $XDG_RUNTIME_DIR; sudo chown $(id -u) $XDG_RUNTIME_DIR
           cat > /tmp/prova.sh <<'FIM'
           pipewire & sleep 1; pipewire-media-session & sleep 1
-          gst-launch-1.0 -q videotestsrc is-live=true pattern=ball ! video/x-raw,format=BGRx,width=1280,height=720,framerate=60/1 ! pipewiresink mode=provide stream-properties="props,media.class=Video/Source,node.name=prova" &
-          sleep 3; pw-cli ls Node
-          export BANDO_NODE=$(pw-dump | python3 -c "import json,sys; print(next(o['id'] for o in json.load(sys.stdin) if o.get('info') and (o['info'].get('props') or {}).get('node.name')=='prova'))")
-          echo "nó $BANDO_NODE"
-          timeout 10 gst-launch-1.0 -v pipewiresrc path=$BANDO_NODE num-buffers=3 ! fakesink 2>&1 | tail -5
-          if ! cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture; then
-            PIPEWIRE_DEBUG=4 timeout 60 cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture 2>&1 | grep -v alsa | head -300
+          run() { timeout 100 cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture; }
+          if ! run; then
+            export PIPEWIRE_DEBUG=4
+            run 2>&1 | grep -E 'pw.stream|pw.link|pw.node|fonte|panicked' | grep -v enum_params | tail -200
+            pw-dump | python3 -c "import json,sys; [print(o['id'],o['type'],(o.get('info') or {}).get('props',{}).get('node.name'),(o.get('info') or {}).get('state'),(o.get('info') or {}).get('error')) for o in json.load(sys.stdin)]"
             exit 1
           fi
           FIM

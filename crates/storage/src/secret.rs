@@ -58,6 +58,7 @@ mod system {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 
@@ -80,12 +81,19 @@ mod system {
             let folder = place.parent()?;
             fs::create_dir_all(folder).ok()?;
             let _ = fs::set_permissions(folder, Permissions::from_mode(0o700));
-            // Só o dono lê. Se outro programa aberto a criou agora mesmo, vale a dele.
-            let made = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&place);
-            match made {
-                Ok(mut file) => file.write_all(&bytes).and_then(|()| file.sync_all()).ok()?,
-                Err(_) => bytes = fs::read(&place).ok()?,
-            }
+            // Escrita inteira antes de ganhar o nome. Se outro criou a dele agora mesmo, ela vale,
+            // e esta é descartada.
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let draft = folder.join(format!("key-{}-{number}", std::process::id()));
+            let mut options = OpenOptions::new();
+            // Só o dono lê.
+            let mut file = options.write(true).create_new(true).mode(0o600).open(&draft).ok()?;
+            let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+            let _ = fs::hard_link(&draft, &place);
+            let _ = fs::remove_file(&draft);
+            written.ok()?;
+            bytes = fs::read(&place).ok()?;
         }
         RandomizedNonceKey::new(&AES_256_GCM, bytes.get(..KEY)?).ok()
     }
