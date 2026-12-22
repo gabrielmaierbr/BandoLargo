@@ -33,12 +33,14 @@ pub struct Interface {
     pub theme: ThemeChoice,
     /// Baixa versões novas sem perguntar.
     pub auto_update: bool,
+    /// Última pasta em que um arquivo recebido foi guardado. `None` usa a de downloads.
+    pub download_folder: Option<PathBuf>,
 }
 
 impl Default for Interface {
     fn default() -> Self {
         let (nickname, language, theme) = Default::default();
-        Self { nickname, language, theme, auto_update: true }
+        Self { nickname, language, theme, auto_update: true, download_folder: None }
     }
 }
 
@@ -463,6 +465,7 @@ mod tests {
                 language: Some("es".into()),
                 theme: ThemeChoice::System,
                 auto_update: false,
+                download_folder: Some("D:\\Coisas “X”".into()),
             },
             audio: Audio {
                 input: Some("{0.0.1}".into()),

@@ -1,10 +1,11 @@
 //! Conversa escrita da chamada. Só existe em memória: some ao sair da sala.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::ui::widgets::shorten;
-use bandolargo_network::{MAX_TEXT_LETTERS, PeerId, Snapshot, clean_text};
+use bandolargo_network::{FileId, MAX_TEXT_LETTERS, PeerId, Snapshot, clean_text};
 
 /// Mensagens guardadas. As mais antigas saem.
 const MOST: usize = 500;
@@ -53,6 +54,25 @@ pub struct Line {
     /// Hora e minuto.
     pub time: Option<(u16, u16)>,
     pub at: Instant,
+    /// Um arquivo, em vez de texto.
+    pub file: Option<FileCard>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FileCard {
+    pub id: FileId,
+    pub name: String,
+    pub size: u64,
+    /// Apelido de quem mandou.
+    pub from: String,
+}
+
+/// Escolhido, mas ainda não enviado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Default)]
@@ -61,6 +81,7 @@ pub struct Chat {
     /// Pessoa escolhida. `None` é a sala toda.
     pub to: Option<Recipient>,
     pub lines: Vec<Line>,
+    pub files: Vec<Attachment>,
     pub unread: usize,
     /// Mensagem que chegou com o painel fechado: quem mandou e o começo do texto.
     preview: Option<(String, String, Instant)>,
@@ -74,6 +95,21 @@ pub enum ChatMessage {
     Send,
     /// Copia a mensagem nesta posição.
     Copy(usize),
+    /// Abre a escolha de arquivos.
+    Attach,
+    /// Escolhidos ou soltos na janela.
+    Picked(Vec<PathBuf>),
+    Attached(Vec<Attachment>),
+    /// Tira o anexo nesta posição.
+    Detach(usize),
+    /// Pergunta onde salvar.
+    Accept(FileId),
+    SaveTo(FileId, Option<PathBuf>),
+    /// Recusa ou desiste.
+    Stop(FileId),
+    Hold(FileId, bool),
+    /// Abre a pasta com o arquivo selecionado.
+    Reveal(PathBuf),
 }
 
 impl Chat {
@@ -92,11 +128,11 @@ impl Chat {
         (!is_here).then_some(&to.name)
     }
 
-    /// O texto a mandar agora, se der para mandar.
+    /// O texto a mandar agora, se der para mandar. Só com anexos, vem vazio.
     pub fn ready(&self, snapshot: &Snapshot) -> Option<String> {
         let text = clean_text(&self.draft);
         let can = !snapshot.people.is_empty() && self.lost_recipient(snapshot).is_none();
-        (can && !text.is_empty()).then_some(text)
+        (can && !(text.is_empty() && self.files.is_empty())).then_some(text)
     }
 
     pub fn add(&mut self, line: Line) {
@@ -179,6 +215,11 @@ mod tests {
         assert_eq!((chat.ready(&room), chat.lost_recipient(&room)), (None, Some("Leo")));
         chat.choose(Recipient { id: None, name: "Todos".into() });
         assert!(chat.ready(&room).is_some());
+        // Só com anexos também vai.
+        chat.write("");
+        assert!(chat.ready(&room).is_none());
+        chat.files.push(Attachment { path: "a".into(), name: "a".into(), size: 1 });
+        assert_eq!(chat.ready(&room).as_deref(), Some(""));
         // Sozinho, ninguém leria.
         room.people.clear();
         assert!(chat.ready(&room).is_none());
@@ -192,7 +233,15 @@ mod tests {
         for number in 0..=u32::try_from(MOST).unwrap() {
             let (name, text) = (String::new(), number.to_string());
             let author = Author::Me(number);
-            chat.add(Line { author, name, private: false, text, time: None, at: Instant::now() });
+            chat.add(Line {
+                author,
+                name,
+                private: false,
+                text,
+                time: None,
+                at: Instant::now(),
+                file: None,
+            });
         }
         assert_eq!((chat.lines.len(), chat.lines[0].text.as_str()), (MOST, "1"));
         assert_eq!(chat.copy(0).as_deref(), Some("1"));

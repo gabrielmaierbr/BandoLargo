@@ -63,8 +63,8 @@ pub enum Command {
     Say(u32, Option<PeerId>, String),
     /// Oferece um arquivo.
     OfferFile(Outgoing),
-    /// Aceita, gravando neste caminho.
-    TakeFile(FileId, PathBuf),
+    /// Aceita, gravando neste caminho, e se pode trocar o que está nele.
+    TakeFile(FileId, PathBuf, bool),
     /// Recusa ou desiste.
     StopFile(FileId),
     HoldFile(FileId, bool),
@@ -508,7 +508,7 @@ impl Node {
             Command::Watch(feed, person, on) => self.watch(feed, person, on),
             Command::Say(number, to, text) => self.say(number, to, &text),
             Command::OfferFile(file) => self.offer_file(file),
-            Command::TakeFile(id, target) => self.take_file(id, target),
+            Command::TakeFile(id, target, replaces) => self.take_file(id, target, replaces),
             Command::StopFile(id) => self.stop_file(id),
             Command::HoldFile(id, on) => self.hold_file(id, on),
             Command::Stored(from, number, progress) => self.stored(from, number, progress),

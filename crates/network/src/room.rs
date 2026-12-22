@@ -173,9 +173,10 @@ impl Room {
         FileId { owner: None, number }
     }
 
-    /// Aceita um arquivo. `target` precisa ter sido escolhido pela pessoa.
-    pub fn take_file(&self, id: FileId, target: PathBuf) {
-        self.command(Command::TakeFile(id, target));
+    /// Aceita um arquivo. `target` precisa ter sido escolhido pela pessoa. Sem `replaces`, um
+    /// arquivo que já exista ali fica como está, e o novo ganha um número.
+    pub fn take_file(&self, id: FileId, target: PathBuf, replaces: bool) {
+        self.command(Command::TakeFile(id, target, replaces));
     }
 
     /// Recusa, ou desiste de receber ou de mandar.

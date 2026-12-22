@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Arrival, Blocked, Each, Feed, Invite, Path, PeerId, Person, Phase, Reach, Snapshot, Stream,
+    Arrival, Blocked, Each, Feed, FileId, Invite, Path, PeerId, Person, Phase, Reach, Snapshot,
+    Stream, Transfer, TransferState,
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{Audio, Network, SavedRoom, SharedSound, Sounds, ThemeChoice, Video};
@@ -22,7 +23,7 @@ use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoi
 use super::stage::{Owner, StageMessage, Tile};
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
-use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
+use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::update::Status;
 
 /// A menor janela.
@@ -138,6 +139,7 @@ fn room(people: usize) -> Snapshot {
         video_limit: Each::default(),
         key: None,
         undelivered: Vec::new(),
+        transfers: Vec::new(),
     }
 }
 
@@ -158,6 +160,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         side: None,
         chat: silent_chat(),
         news: None,
+        dropping: false,
         audio: audio(),
         volume_of: None,
         tiles: &[],
@@ -184,7 +187,7 @@ fn busy_chat() -> Chat {
     let mut say = |author, name: &str, private, text: &str| {
         let (name, text) = (name.to_owned(), text.to_owned());
         let time = Some((21, 4));
-        chat.add(Line { author, name, private, text, time, at: long_ago.unwrap() });
+        chat.add(Line { author, name, private, text, time, at: long_ago.unwrap(), file: None });
     };
     say(Author::Peer(PeerId(0)), "Leo", false, "Olha o FPS liso, zero travamento! 🐱🔥");
     say(Author::Peer(PeerId(2)), "Ana Clara", true, "Já volto pro microfone.");
@@ -196,6 +199,40 @@ fn busy_chat() -> Chat {
     );
     say(Author::Me(2), "Leo", true, "Bora depois?");
     chat
+}
+
+/// Arquivos em todos os estados. Os três primeiros são de Leo, e o último é meu.
+fn files_chat() -> (Chat, Vec<Transfer>) {
+    let mut chat = Chat::default();
+    let mut transfers = Vec::new();
+    let mut add =
+        |owner: Option<PeerId>, number, name: &str, size, states: &[(u32, u64, TransferState)]| {
+            let id = FileId { owner, number };
+            let from = "Leo".to_owned();
+            let file = Some(FileCard { id, name: name.to_owned(), size, from: from.clone() });
+            let author = owner.map_or(Author::Me(number), Author::Peer);
+            let (time, at) = (Some((21, 4)), std::time::Instant::now());
+            let name = if owner.is_some() { from } else { String::new() };
+            chat.add(Line { author, name, private: false, text: String::new(), time, at, file });
+            transfers.extend(states.iter().map(|(peer, done, state)| Transfer {
+                id,
+                peer: PeerId(*peer),
+                done: *done,
+                state: state.clone(),
+                path: (*state == TransferState::Kept).then(|| "C:/x".into()),
+            }));
+        };
+    let leo = Some(PeerId(0));
+    add(leo, 1, "instalador.exe", 9_000_000, &[(0, 0, TransferState::Offered)]);
+    add(leo, 2, "mapa-coop-v3.zip", 50_541_363, &[(0, 22_000_000, TransferState::Running)]);
+    add(leo, 3, "foto.png", 2_400_000, &[(0, 2_400_000, TransferState::Kept)]);
+    let mine = [
+        (0, 1_000_000, TransferState::Running),
+        (2, 3_000_000, TransferState::Kept),
+        (3, 0, TransferState::Refused),
+    ];
+    add(None, 4, "gravação da partida de ontem à noite.mp4", 3_000_000, &mine);
+    (chat, transfers)
 }
 
 fn audio() -> &'static Audio {
@@ -407,6 +444,15 @@ fn main_buttons_are_reachable(language: Language) {
         assert!(matches!(sent[..], [Message::Camera(CameraMessage::Cancel)]), "{sent:?}");
         // Sem imagem na prévia, não dá para mostrar aos outros.
         assert!(click(choosing(), size, t.camera.start).is_empty());
+        let (mut files, transfers) = files_chat();
+        files.lines.truncate(1);
+        let sharing = Snapshot { transfers, ..room(1) };
+        let side = Some(Side::Chat);
+        let open = || CallView { side, chat: &files, ..call(t, &sharing, &[]) }.view();
+        let sent = click(open(), USUAL, t.files.accept);
+        assert!(matches!(sent[..], [Message::Chat(ChatMessage::Accept(_))]), "{sent:?}");
+        let sent = click(open(), USUAL, t.room.refuse);
+        assert!(matches!(sent[..], [Message::Chat(ChatMessage::Stop(_))]), "{sent:?}");
         let mut chat = busy_chat();
         chat.write("oi");
         let open = |chat| CallView { side: Some(Side::Chat), chat, ..call(t, &full, &[]) };
@@ -532,6 +578,10 @@ fn every_label_fits_its_fixed_button() {
                 .map(|label| (label, theme::MEDIA, 13.0, SEMIBOLD, 25.0)),
         );
         labels.push((cam.start, theme::LARGE, 14.0, BOLD, 0.0));
+        let f = &t.files;
+        labels.push((f.accept, super::files::ACCEPT, 12.0, BOLD, 0.0));
+        labels.push((f.show, theme::MEDIUM, 12.0, BOLD, 0.0));
+        labels.extend([f.pause, f.resume].map(|label| (label, theme::SMALL, 12.0, BOLD, 0.0)));
         labels.push((cam.search, theme::LARGE, 12.0, BOLD, 0.0));
         labels.extend([cam.hide, cam.show].map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
         labels.extend(
@@ -595,6 +645,19 @@ fn photos() {
     let late = Snapshot { undelivered: vec![(1, PeerId(1))], ..room(4) };
     let talking = CallView { side: Some(Side::Chat), chat: &chat, ..call(pt, &late, &speaking) };
     photo("chat", true, USUAL, talking.view());
+    let (mut files, transfers) = files_chat();
+    let sharing = Snapshot { transfers, ..room(4) };
+    let view = CallView { side: Some(Side::Chat), chat: &files, ..call(pt, &sharing, &[]) };
+    photo("arquivos", true, Size::new(1280.0, 1000.0), view.view());
+    files.lines.drain(..3);
+    for (name, size) in [("mapa.zip", 50_541_363), ("anotações da campanha.txt", 1_200)] {
+        files.files.push(Attachment { path: name.into(), name: name.into(), size });
+    }
+    let view =
+        CallView { dark: false, side: Some(Side::Chat), chat: &files, ..call(es, &sharing, &[]) };
+    photo("arquivos-min-es", false, SMALLEST, view.view());
+    let view = CallView { dropping: true, ..call(pt, &some, &[]) };
+    photo("arquivos-soltar", true, USUAL, view.view());
     let mut unread = Chat::default();
     for _ in 0..12 {
         unread.announce("Privada de Ana Clara".into(), "Já volto pro microfone.");

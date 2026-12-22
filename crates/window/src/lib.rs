@@ -6,13 +6,23 @@
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
-pub use desktop::{local_time, primary, wants_animations};
+pub use desktop::{downloads, local_time, primary, reveal, wants_animations};
 
 /// Hora e minuto no relógio da pessoa.
 #[cfg(not(windows))]
 pub const fn local_time() -> Option<(u16, u16)> {
     None
 }
+
+/// Pasta de downloads da pessoa.
+#[cfg(not(windows))]
+pub const fn downloads() -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Abre a pasta com o arquivo selecionado, sem abrir o arquivo.
+#[cfg(not(windows))]
+pub const fn reveal(_: &std::path::Path) {}
 
 /// Tamanho da janela quando a tela permite.
 pub const IDEAL: Size = Size { width: 1280.0, height: 800.0 };

@@ -12,5 +12,5 @@ mod texts;
 pub use language::Language;
 pub use texts::{
     ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
-    HomeTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    FileTexts, HomeTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };

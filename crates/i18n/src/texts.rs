@@ -13,6 +13,7 @@ pub struct Texts {
     pub share: ShareTexts,
     pub camera: CameraTexts,
     pub chat: ChatTexts,
+    pub files: FileTexts,
     pub cues: CueTexts,
     pub common: CommonTexts,
     pub capture: CaptureTexts,
@@ -393,6 +394,36 @@ pub struct ChatTexts {
     pub alone: &'static str,
 }
 
+/// Arquivos no chat.
+#[derive(Debug)]
+pub struct FileTexts {
+    pub decimal: &'static str,
+    pub attach: &'static str,
+    pub drop: &'static str,
+    pub no_folders: &'static str,
+    pub sent_you: fn(&str) -> String,
+    pub accept: &'static str,
+    pub program: &'static str,
+    pub waiting: &'static str,
+    pub progress: fn(&str, &str) -> String,
+    pub pause: &'static str,
+    pub resume: &'static str,
+    pub paused: &'static str,
+    pub paused_by: fn(&str) -> String,
+    pub reconnecting: &'static str,
+    pub kept: &'static str,
+    pub show: &'static str,
+    pub received: &'static str,
+    pub refused: &'static str,
+    pub you_refused: &'static str,
+    pub cancelled: &'static str,
+    pub failed: &'static str,
+    pub no_space: &'static str,
+    pub changed: &'static str,
+    pub unreadable: fn(&str) -> String,
+    pub unwritable: fn(&str) -> String,
+}
+
 /// Nome de cada som, em Preferências.
 #[derive(Debug)]
 pub struct CueTexts {
@@ -414,6 +445,8 @@ pub struct CueTexts {
     pub camera_off_self: &'static str,
     pub camera_on: &'static str,
     pub camera_off: &'static str,
+    pub file_offer: &'static str,
+    pub file_done: &'static str,
     pub message_all: &'static str,
     pub message_private: &'static str,
 }

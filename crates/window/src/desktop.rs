@@ -1,13 +1,18 @@
 #![allow(unsafe_code)] // Consulta da área de trabalho ao Windows.
 
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
@@ -20,6 +25,26 @@ pub fn local_time() -> Option<(u16, u16)> {
     // SAFETY: sem parâmetros. Devolve uma cópia.
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     Some((now.wHour, now.wMinute))
+}
+
+/// Pasta de downloads da pessoa, mesmo que ela a tenha mudado de lugar.
+pub fn downloads() -> Option<PathBuf> {
+    // SAFETY: o texto devolvido é lido uma vez e liberado em seguida.
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let copy = path.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(path.0.cast_const().cast()));
+        copy
+    }
+}
+
+/// Abre a pasta com o arquivo selecionado, sem abrir o arquivo.
+pub fn reveal(path: &Path) {
+    // O Explorer só entende as aspas em volta do caminho, e não do argumento inteiro. Um nome de
+    // arquivo no Windows não pode ter aspas.
+    let _ = std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn();
 }
 
 /// Área livre da tela principal.

@@ -11,6 +11,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - A sala continua quando quem a criou sai ou cai, e qualquer um que esteve nela a reabre com o mesmo convite
 - Webcam, com prévia antes de aparecer para os outros
 - Chat de grupo e privado, que não passa por servidor nem é gravado
+- Envio de arquivos com pausa e retomada, que cede a vez à voz
 - Ganho automático no microfone e volume de até 200% para cada pessoa
 - Português, inglês e espanhol, em tema escuro e claro
 - Atualização automática, com cada versão assinada

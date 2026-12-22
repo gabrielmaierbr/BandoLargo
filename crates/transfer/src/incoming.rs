@@ -31,10 +31,16 @@ enum Work {
 pub struct Writer(Sender<Work>);
 
 impl Writer {
-    /// `target` foi escolhido pela pessoa neste computador. `report` roda na thread da gravação.
-    pub fn start(target: PathBuf, size: u64, report: impl Fn(Progress) + Send + 'static) -> Self {
+    /// `target` foi escolhido pela pessoa neste computador. Com `replaces`, ela já aceitou
+    /// trocar o arquivo que está lá. `report` roda na thread da gravação.
+    pub fn start(
+        target: PathBuf,
+        replaces: bool,
+        size: u64,
+        report: impl Fn(Progress) + Send + 'static,
+    ) -> Self {
         let (sender, work) = channel();
-        thread::spawn(move || match run(&target, size, &work, &report) {
+        thread::spawn(move || match run((&target, replaces), size, &work, &report) {
             Ok(Some(path)) => report(Progress::Kept(path)),
             // Desistiram.
             Ok(None) => {}
@@ -93,7 +99,7 @@ impl Partial {
 }
 
 fn run(
-    target: &Path,
+    (target, replaces): (&Path, bool),
     size: u64,
     work: &Receiver<Work>,
     report: &impl Fn(Progress),
@@ -129,12 +135,16 @@ fn run(
     if let Some(file) = partial.file.take() {
         file.sync_all().map_err(|error| fail(&error))?;
     }
-    keep(&partial.path, target).map(Some)
+    keep(&partial.path, target, replaces).map(Some)
 }
 
 /// Dá o nome definitivo sem apagar nada que já exista: na dúvida, numera.
-fn keep(partial: &Path, target: &Path) -> Result<PathBuf, FileTrouble> {
+fn keep(partial: &Path, target: &Path, replaces: bool) -> Result<PathBuf, FileTrouble> {
     mark_as_foreign(partial);
+    if replaces {
+        fs::rename(partial, target).map_err(|error| fail(&error))?;
+        return Ok(target.to_owned());
+    }
     let stem = target.file_stem().unwrap_or_default().to_string_lossy();
     let extension = target.extension().map(|it| format!(".{}", it.to_string_lossy()));
     for number in 1..1000 {
@@ -188,7 +198,7 @@ mod tests {
 
     fn start(target: PathBuf, size: u64) -> (Writer, Receiver<Progress>) {
         let (sender, progress) = channel();
-        (Writer::start(target, size, move |it| drop(sender.send(it))), progress)
+        (Writer::start(target, false, size, move |it| drop(sender.send(it))), progress)
     }
 
     fn end(progress: &Receiver<Progress>) -> Result<PathBuf, FileTrouble> {
@@ -240,6 +250,22 @@ mod tests {
             assert!(mark.unwrap().contains("ZoneId=3"));
         }
         assert_eq!(files(&home), ["de.bin", "para (2).bin", "para.bin"]);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn replaces_only_when_the_person_agreed() {
+        let home = folder("troca");
+        let target = home.join("a.txt");
+        fs::write(&target, "antigo").unwrap();
+        let (sender, progress) = channel();
+        let writer = Writer::start(target.clone(), true, 4, move |it| drop(sender.send(it)));
+        writer.write(b"novo".to_vec());
+        let source = home.join("fonte");
+        fs::write(&source, "novo").unwrap();
+        writer.finish(digest(&source, 4).unwrap());
+        assert_eq!(end(&progress).unwrap(), target);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "novo");
         fs::remove_dir_all(home).unwrap();
     }
 

@@ -242,7 +242,7 @@ impl Node {
     }
 
     /// Aceita e grava em `target`, escolhido pela pessoa.
-    pub(super) fn take_file(&mut self, id: FileId, target: PathBuf) {
+    pub(super) fn take_file(&mut self, id: FileId, target: PathBuf, replaces: bool) {
         let FileId { owner: Some(from), number } = id else { return };
         let commands = self.commands.clone();
         let Some(arrival) = self.files.arrival(from, number) else { return };
@@ -250,7 +250,7 @@ impl Node {
             return;
         }
         arrival.state.now = TransferState::Running;
-        arrival.writer = Some(Writer::start(target, arrival.size, move |progress| {
+        arrival.writer = Some(Writer::start(target, replaces, arrival.size, move |progress| {
             let _ = commands.send(Command::Stored(from, number, progress));
         }));
         self.publish();

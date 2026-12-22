@@ -130,7 +130,7 @@ fn each_person_decides_and_gets_the_same_bytes() {
     thread::sleep(Duration::from_millis(200));
     assert!(rooms[1].snapshot().transfers.iter().all(|it| it.state == TransferState::Offered));
     rooms[2].stop_file(at_leo);
-    rooms[0].take_file(at_ana, home.0.join("copia.zip"));
+    rooms[0].take_file(at_ana, home.0.join("copia.zip"), false);
     let kept = reaches(&rooms[0], at_ana, &TransferState::Kept);
     assert_eq!((kept.done, kept.path.as_deref()), (3_000_001, Some(&*home.0.join("copia.zip"))));
     assert!(same(&source, &home.0.join("copia.zip")));
@@ -146,7 +146,7 @@ fn each_person_decides_and_gets_the_same_bytes() {
     rooms[0].offer_file(Some(leo), home.file("vazio.txt", 0), 0);
     let (id, .., private) = offered(&rooms[2]);
     assert!(private);
-    rooms[2].take_file(id, home.0.join("vazio2.txt"));
+    rooms[2].take_file(id, home.0.join("vazio2.txt"), false);
     reaches(&rooms[2], id, &TransferState::Kept);
     assert_eq!(rooms[1].snapshot().transfers.len(), 2);
 }
@@ -159,7 +159,7 @@ fn drop_in_the_middle_resumes_and_giving_up_leaves_nothing() {
     let source = home.file("grande.bin", size);
     rooms[0].offer_file(None, source.clone(), size as u64);
     let (id, ..) = offered(&rooms[1]);
-    rooms[1].take_file(id, home.0.join("recebido.bin"));
+    rooms[1].take_file(id, home.0.join("recebido.bin"), false);
     let half = until("metade", || transfer(&rooms[1], id).filter(|it| it.done > 5_000_000));
     assert!(half.done < size as u64, "rápido demais para o teste");
     rooms[1].unplug(true);
@@ -182,7 +182,7 @@ fn drop_in_the_middle_resumes_and_giving_up_leaves_nothing() {
     // Desistir no meio apaga o que já tinha chegado.
     rooms[0].offer_file(None, source, size as u64);
     let (id, ..) = offered(&rooms[1]);
-    rooms[1].take_file(id, home.0.join("outro.bin"));
+    rooms[1].take_file(id, home.0.join("outro.bin"), false);
     until("começo", || transfer(&rooms[1], id).filter(|it| it.done > 1_000_000));
     assert_eq!(home.names().len(), 3);
     rooms[1].stop_file(id);
@@ -199,7 +199,7 @@ fn changed_file_is_never_kept() {
     // Encolheu depois de oferecido.
     rooms[0].offer_file(None, source, 200_000);
     let (id, ..) = offered(&rooms[1]);
-    rooms[1].take_file(id, home.0.join("b.bin"));
+    rooms[1].take_file(id, home.0.join("b.bin"), false);
     reaches(&rooms[1], id, &TransferState::Cancelled);
     let mine = FileId { owner: None, number: id.number };
     until("falha", || {
@@ -221,7 +221,7 @@ fn voice_keeps_flowing_under_a_large_file() {
     let media = rooms[0].media();
     heard.lock().unwrap().clear();
     let started = Instant::now();
-    rooms[1].take_file(id, home.0.join("copia.iso"));
+    rooms[1].take_file(id, home.0.join("copia.iso"), false);
     let (mut sent, mut next) = (0, started);
     let is_open = |state| matches!(state, TransferState::Offered | TransferState::Running);
     while transfer(&rooms[1], id).is_none_or(|it| is_open(it.state)) {

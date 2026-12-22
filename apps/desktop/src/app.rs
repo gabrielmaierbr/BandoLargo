@@ -1,13 +1,14 @@
 //! Estado do aplicativo e o que cada comando faz.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    End, Event, Feed, Invite, Key as RoomKey, Network, Outcome, PeerId, Refusal, Turn,
-    check_meeting, check_stun, clean_name,
+    End, Event, Feed, FileId, Invite, Key as RoomKey, Network, Outcome, PeerId, Refusal, Turn,
+    check_meeting, check_stun, clean_file_name, clean_name, size_of,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
@@ -16,7 +17,7 @@ use iced::widget::operation;
 use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme::Mode, window};
 
 use crate::call::Call;
-use crate::chat::{Author, Chat, ChatMessage, Line};
+use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line};
 use crate::sharing::Trouble;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
@@ -98,6 +99,10 @@ pub enum Message {
     /// Abre ou fecha o painel ao lado.
     ToggleSide(Side),
     Chat(ChatMessage),
+    /// Um arquivo passa por cima da janela, ou saiu.
+    Dragging(bool),
+    /// Um arquivo foi solto na janela.
+    Dropped(PathBuf),
     Approval(bool),
     Decide(PeerId, bool),
     MakeHost(PeerId),
@@ -177,6 +182,8 @@ pub struct App {
     /// Painel à vista ao lado do palco.
     side: Option<Side>,
     chat: Chat,
+    /// Um arquivo está sendo arrastado sobre a janela.
+    dropping: bool,
     /// Novidade da chamada, como a troca de anfitrião.
     news: Option<(String, Instant)>,
     /// Resultado do teste de conexão.
@@ -250,6 +257,7 @@ impl App {
             leave_menu: false,
             side: None,
             chat: Chat::default(),
+            dropping: false,
             news: None,
             test: None,
             meeting_test: None,
@@ -437,6 +445,11 @@ impl App {
                 }
             }
             Message::Chat(message) => return self.write(message),
+            Message::Dragging(on) => self.dropping = on,
+            Message::Dropped(path) => {
+                self.dropping = false;
+                return self.write(ChatMessage::Picked(vec![path]));
+            }
             Message::Approval(on) => self.with_room(|room| room.set_approval(on)),
             Message::Decide(id, yes) => self.with_room(|room| room.decide(id, yes)),
             Message::MakeHost(id) => self.with_room(|room| room.make_host(id)),
@@ -714,16 +727,27 @@ impl App {
                 let Stage::Call(call) = &self.stage else { return Task::none() };
                 if let Some(text) = self.chat.ready(&call.snapshot) {
                     let to = self.chat.to.clone();
-                    let number = call.room().say(to.as_ref().and_then(|to| to.id), text.clone());
-                    self.chat.draft.clear();
-                    self.chat.add(Line {
+                    let id = to.as_ref().and_then(|to| to.id);
+                    let name = to.map(|to| to.name).unwrap_or_default();
+                    let line = |number, text: String, file| Line {
                         author: Author::Me(number),
-                        private: to.is_some(),
-                        name: to.map(|to| to.name).unwrap_or_default(),
+                        private: id.is_some(),
+                        name: name.clone(),
                         text,
                         time: bandolargo_window::local_time(),
                         at: Instant::now(),
-                    });
+                        file,
+                    };
+                    if !text.is_empty() {
+                        let number = call.room().say(id, text.clone());
+                        self.chat.add(line(number, text, None));
+                    }
+                    for Attachment { path, name, size } in std::mem::take(&mut self.chat.files) {
+                        let file = call.room().offer_file(id, path, size);
+                        let card = FileCard { id: file, name, size, from: String::new() };
+                        self.chat.add(line(file.number, String::new(), Some(card)));
+                    }
+                    self.chat.draft.clear();
                 }
                 return operation::focus(FIELD);
             }
@@ -732,20 +756,96 @@ impl App {
                     return clipboard::write(text);
                 }
             }
+            ChatMessage::Attach => {
+                let chosen = dialog(|dialog| dialog.pick_files());
+                return chosen.and_then(|files| {
+                    let paths = files.iter().map(|file| file.path().to_owned()).collect();
+                    Task::done(Message::Chat(ChatMessage::Picked(paths)))
+                });
+            }
+            ChatMessage::Picked(paths) => {
+                if !matches!(self.stage, Stage::Call(_)) {
+                    return Task::none();
+                }
+                // O disco pode demorar a responder.
+                return in_background(move || paths.into_iter().filter_map(attachment).collect())
+                    .and_then(|files| Task::done(Message::Chat(ChatMessage::Attached(files))));
+            }
+            ChatMessage::Attached(files) => {
+                if files.is_empty() {
+                    self.news = Some((self.t().files.no_folders.to_owned(), Instant::now()));
+                    return Task::none();
+                }
+                self.chat.files.extend(files);
+                self.side = Some(Side::Chat);
+                self.chat.read();
+                return operation::focus(FIELD);
+            }
+            ChatMessage::Detach(index) => {
+                if index < self.chat.files.len() {
+                    self.chat.files.remove(index);
+                }
+            }
+            ChatMessage::Accept(id) => {
+                let card = self.chat.lines.iter().filter_map(|line| line.file.as_ref());
+                let Some(card) = card.into_iter().find(|card| card.id == id) else {
+                    return Task::none();
+                };
+                let last = self.settings.interface.download_folder.clone();
+                let folder = last.filter(|folder| folder.is_dir());
+                let folder = folder.or_else(bandolargo_window::downloads);
+                let name = card.name.clone();
+                let chosen = dialog(move |dialog| {
+                    let dialog = dialog.set_file_name(&name);
+                    match &folder {
+                        Some(folder) => dialog.set_directory(folder),
+                        None => dialog,
+                    }
+                    .save_file()
+                });
+                return chosen.and_then(move |file| {
+                    let path = Some(file.path().to_owned());
+                    Task::done(Message::Chat(ChatMessage::SaveTo(id, path)))
+                });
+            }
+            ChatMessage::SaveTo(id, path) => {
+                if let (Some(path), Stage::Call(call)) = (path, &self.stage) {
+                    self.settings.interface.download_folder = path.parent().map(Into::into);
+                    // Se já existe, a janela de salvar perguntou se podia trocar.
+                    let replaces = path.exists();
+                    call.room().take_file(id, path, replaces);
+                    self.persist();
+                }
+            }
+            ChatMessage::Stop(id) => self.with_room(|room| room.stop_file(id)),
+            ChatMessage::Hold(id, on) => self.with_room(|room| room.hold_file(id, on)),
+            ChatMessage::Reveal(path) => bandolargo_window::reveal(&path),
         }
         Task::none()
     }
 
-    fn hear_message(&mut self, from: PeerId, text: String, private: bool) {
+    fn hear_message(
+        &mut self,
+        from: PeerId,
+        text: String,
+        private: bool,
+        file: Option<(FileId, String, u64)>,
+    ) {
         let Stage::Call(call) = &self.stage else { return };
         let person = call.snapshot.people.iter().find(|person| person.id == from);
         let name = person.map(|person| person.name.clone()).unwrap_or_default();
         if self.side != Some(Side::Chat) {
             let t = &self.t().chat;
             let who = if private { (t.private_from)(&name) } else { name.clone() };
-            self.chat.announce(who, &text);
+            match &file {
+                Some((_, name, _)) => self.chat.announce(who, &(self.t().files.sent_you)(name)),
+                None => self.chat.announce(who, &text),
+            }
         }
         let (author, at) = (Author::Peer(from), Instant::now());
+        let is_file = file.is_some();
+        let file =
+            file.map(|(id, file, size)| FileCard { id, name: file, size, from: name.clone() });
         self.chat.add(Line {
             author,
             name,
@@ -753,8 +853,13 @@ impl App {
             text,
             time: bandolargo_window::local_time(),
             at,
+            file,
         });
-        self.play(if private { Cue::MessagePrivate } else { Cue::MessageGroup });
+        self.play(match (is_file, private) {
+            (true, _) => Cue::FileOffer,
+            (false, true) => Cue::MessagePrivate,
+            (false, false) => Cue::MessageGroup,
+        });
     }
 
     fn set_full_screen(&mut self, on: bool) -> Task<Message> {
@@ -1111,7 +1216,13 @@ impl App {
                     self.close_call(false);
                     return;
                 }
-                Event::Said { from, text, private } => self.hear_message(from, text, private),
+                Event::Said { from, text, private } => self.hear_message(from, text, private, None),
+                Event::FileOffered { id, name, size, private } => {
+                    if let Some(from) = id.owner {
+                        self.hear_message(from, String::new(), private, Some((id, name, size)));
+                    }
+                }
+                Event::FileKept(_) => self.play(Cue::FileComplete),
                 Event::Arrived => self.play(Cue::MessagePrivate),
                 Event::HostChanged(id) => {
                     self.play(Cue::MessageGroup);
@@ -1162,6 +1273,16 @@ impl App {
         let mut all = vec![
             keys,
             window::close_requests().map(Message::CloseWindow),
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::FileHovered(_)) => Some(Message::Dragging(true)),
+                iced::Event::Window(window::Event::FilesHoveredLeft) => {
+                    Some(Message::Dragging(false))
+                }
+                iced::Event::Window(window::Event::FileDropped(path)) => {
+                    Some(Message::Dropped(path))
+                }
+                _ => None,
+            }),
             window::resize_events().map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme_changes().map(Message::SystemTheme),
         ];
@@ -1290,6 +1411,7 @@ impl App {
                 side: self.side,
                 chat: &self.chat,
                 news: self.news.as_ref().map(|(text, _)| text.as_str()),
+                dropping: self.dropping,
                 audio: &self.settings.audio,
                 volume_of: self.volume_of,
                 tiles: &self.tiles,
@@ -1305,6 +1427,29 @@ impl App {
             .view(),
         }
     }
+}
+
+/// Só arquivos comuns. Pastas ficam de fora.
+fn attachment(path: PathBuf) -> Option<Attachment> {
+    let size = size_of(&path).ok()?;
+    let name = clean_file_name(&path.file_name()?.to_string_lossy());
+    Some(Attachment { path, name, size })
+}
+
+/// Janela do sistema para escolher arquivos, presa à nossa.
+fn dialog<T, F>(
+    open: impl Fn(rfd::AsyncFileDialog) -> F + Clone + Send + 'static,
+) -> Task<Option<T>>
+where
+    T: Send + 'static,
+    F: Future<Output = Option<T>> + Send + 'static,
+{
+    window::latest().and_then(move |id| {
+        let open = open.clone();
+        // A janela nasce presa à nossa, para não ficar escondida atrás dela.
+        window::run(id, move |parent| open(rfd::AsyncFileDialog::new().set_parent(&parent)))
+            .then(Task::future)
+    })
 }
 
 /// Segundos desde 1970.
@@ -1647,6 +1792,31 @@ mod tests {
             leo.chat.lines.len() == 2 && call(ana).snapshot.undelivered.is_empty()
         });
         assert!(!leo.chat.lines[1].private && leo.chat.lines[1].name == "Ana");
+
+        // Um arquivo solto na janela vai como anexo, e Leo escolhe onde guardar.
+        let home = std::env::temp_dir().join(format!("bando-app-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let source = home.join("notas.txt");
+        std::fs::write(&source, "conteúdo ".repeat(100_000)).unwrap();
+        let attached = [source.clone(), home.clone()].into_iter().filter_map(attachment);
+        let attached: Vec<_> = attached.collect();
+        assert_eq!(attached.len(), 1, "a pasta não pode ir");
+        let _ = ana.update(Message::Chat(ChatMessage::Attached(attached)));
+        write(&mut ana, "");
+        assert!(ana.chat.files.is_empty());
+        let offered = |app: &App| app.chat.lines.last()?.file.as_ref().map(|file| file.id);
+        until([&mut ana, &mut leo], "oferta", |_, leo| offered(leo).is_some());
+        assert_eq!(leo.chat.preview().unwrap().1, "enviou notas.txt");
+        let (id, copy) = (offered(&leo).unwrap(), home.join("copia.txt"));
+        let _ = leo.update(Message::Chat(ChatMessage::SaveTo(id, Some(copy.clone()))));
+        let is_kept = |app: &App| {
+            let all = &call(app).snapshot.transfers;
+            all.iter().all(|it| it.state == bandolargo_network::TransferState::Kept)
+        };
+        until([&mut ana, &mut leo], "arquivo", |ana, leo| is_kept(ana) && is_kept(leo));
+        assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&copy).unwrap());
+        assert_eq!(leo.settings.interface.download_folder.as_deref(), Some(&*home));
+        std::fs::remove_dir_all(home).unwrap();
 
         // Encerrar para todos pede confirmação.
         let _ = ana.update(Message::Ask(Question::EndRoom));

@@ -6,10 +6,11 @@ use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Padding, mouse};
 
 use super::button::{button, mark};
+use super::call::hinted;
 use super::icons::Icon;
 use super::theme::{self, Kind};
 use super::widgets::{caption, input, quiet, select, title};
-use super::{fonts, widgets};
+use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
 
@@ -72,17 +73,44 @@ impl<'a> ChatView<'a> {
         let late = (!missing.is_empty()).then(|| {
             caption((t.not_delivered)(&missing.join(", "))).style(theme::tinted(|c| c.warning))
         });
-        let words = text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
-        let bubble = container(column![head, words].push(late).spacing(3))
+        let words: Element<'_, Message> = match &line.file {
+            Some(file) => files::card(self.t, file, self.snapshot),
+            None => text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into(),
+        };
+        let gap = if line.file.is_some() { 8 } else { 3 };
+        let bubble = container(column![head, words].push(late).spacing(gap))
             .padding([8, 10])
             .width(Fill)
             .style(move |theme| {
                 if line.private { theme::alert(|c| c.info)(theme) } else { theme::panel(theme) }
             });
+        if line.file.is_some() {
+            return bubble.into();
+        }
         mouse_area(bubble)
             .on_press(send(ChatMessage::Copy(index)))
             .interaction(mouse::Interaction::Pointer)
             .into()
+    }
+
+    /// O que vai junto quando a pessoa enviar.
+    fn attachments(self) -> Element<'a, Message> {
+        let rows = self.chat.files.iter().enumerate().map(|(index, file)| {
+            let name = text(widgets::shorten(&file.name, 24)).size(12).font(fonts::SEMIBOLD);
+            let remove = button(iced::widget::center(mark(Icon::Close, 10.0)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(24)
+                .height(24)
+                .on_press(send(ChatMessage::Detach(index)));
+            row![name, space::horizontal(), caption(files::size(file.size, self.t)), remove]
+                .spacing(8)
+                .align_y(Center)
+                .into()
+        });
+        let list = container(column(rows).spacing(4)).padding([6, 10]).style(theme::inset);
+        // Muitos anexos rolam, em vez de tomar a conversa.
+        container(scrollable(list.width(Fill)).style(theme::scroll)).max_height(120).into()
     }
 
     fn compose(self) -> Element<'a, Message> {
@@ -105,19 +133,31 @@ impl<'a> ChatView<'a> {
             .width(theme::CONTROL)
             .height(theme::CONTROL)
             .on_press_maybe(ready);
+        let clip = button(iced::widget::center(mark(Icon::Clip, 17.0)))
+            .kind(Kind::Secondary)
+            .padding(0)
+            .width(theme::CONTROL)
+            .height(theme::CONTROL)
+            .on_press(send(ChatMessage::Attach));
+        let clip = hinted(clip, self.t.files.attach);
         let warning = match self.chat.lost_recipient(self.snapshot) {
             Some(name) => Some((t.recipient_left)(name)),
             None if self.snapshot.people.is_empty() => Some(t.alone.to_owned()),
             None => None,
         };
         let warning = warning.map(|words| caption(words).style(theme::tinted(|c| c.warning)));
-        column![
-            row![caption(t.to), to].spacing(8).align_y(Center),
-            row![field, go].spacing(8).align_y(Center),
-        ]
-        .push(warning)
-        .spacing(8)
-        .padding(12)
-        .into()
+        column![]
+            .push((!self.chat.files.is_empty()).then(|| self.attachments()))
+            .push(
+                column![
+                    row![caption(t.to), to].spacing(8).align_y(Center),
+                    row![clip, field, go].spacing(8).align_y(Center),
+                ]
+                .spacing(8),
+            )
+            .push(warning)
+            .spacing(8)
+            .padding(12)
+            .into()
     }
 }

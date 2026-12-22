@@ -64,6 +64,8 @@ pub struct CallView<'a> {
     pub side: Option<Side>,
     pub chat: &'a Chat,
     pub news: Option<&'a str>,
+    /// Um arquivo está sendo arrastado sobre a janela.
+    pub dropping: bool,
     pub audio: &'a Audio,
     /// De quem o volume está aberto no cartão.
     pub volume_of: Option<PeerId>,
@@ -123,6 +125,14 @@ impl<'a> CallView<'a> {
             let page = column![self.top(), self.notices(), middle, self.dock(size)];
             if self.leave_menu { stack![page, self.menu(size)].into() } else { page.into() }
         });
+        if self.dropping {
+            let words = row![
+                icons::icon(Icon::Clip, 24.0, |c| c.text),
+                text(self.t.files.drop).size(18).font(fonts::BOLD)
+            ];
+            let note = card(words.spacing(12).align_y(Center));
+            return stack![screen, container(note).center(Fill).style(theme::veil)].into();
+        }
         if let Some(question) = self.question {
             return stack![screen, self.confirm(question)].into();
         }
@@ -175,7 +185,7 @@ impl<'a> CallView<'a> {
                 .width(theme::CONTROL_LARGE)
                 .height(theme::CONTROL_LARGE)
                 .on_press(Message::Share(ShareMessage::ToggleSound));
-            locked(button, why)
+            hinted(button, why)
         });
         row![share].push(sound).spacing(4).into()
     }
@@ -417,7 +427,7 @@ impl<'a> CallView<'a> {
         };
         let deafened = self.mute.is_deafened();
         let mic = if deafened {
-            locked(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.locked_hint)
+            hinted(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.locked_hint)
         } else if !self.has_microphone {
             media(Icon::MicOff, t.mic_missing, Kind::Muted).on_press(Message::OpenVoice).into()
         } else if self.mute.sends_voice() {
@@ -442,7 +452,7 @@ impl<'a> CallView<'a> {
                 .width(theme::CONTROL_LARGE)
                 .height(theme::CONTROL_LARGE)
                 .on_press(message);
-            locked(small, label)
+            hinted(small, label)
         };
         let (camera, kind) = if self.camera_on {
             (self.t.camera.button_on, Kind::Selected)
@@ -651,7 +661,7 @@ fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
 }
 
 /// Botão com explicação ao passar o mouse.
-fn locked<'a>(button: Button<'a, Message>, why: &'a str) -> Element<'a, Message> {
+pub fn hinted<'a>(button: Button<'a, Message>, why: &'a str) -> Element<'a, Message> {
     let hint = container(text(why).size(12)).padding(8).max_width(260).style(theme::panel);
     tooltip(button, hint, tooltip::Position::Top).gap(8).into()
 }
