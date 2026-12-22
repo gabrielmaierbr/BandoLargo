@@ -13,7 +13,7 @@ use iced_test::selector::{self, Selector};
 use iced_test::simulator::press_key;
 
 use super::*;
-use crate::ui::reach::show_focused;
+use crate::ui::reach::walk;
 
 struct Keyboard<'a> {
     screen: UserInterface<'a, Message, iced::Theme, Renderer>,
@@ -52,8 +52,7 @@ impl<'a> Keyboard<'a> {
 
     /// Vai ao próximo controle, que precisa aparecer inteiro.
     fn tab(&mut self) {
-        self.run(focusable::focus_next());
-        self.run(show_focused());
+        self.run(walk(false));
         let mut find = selector::is_focused().find();
         self.screen.operate(&self.renderer, &mut black_box(&mut find));
         let Outcome::Some(Some(target)) = find.finish() else { panic!("nada em foco") };
@@ -212,7 +211,11 @@ fn arrows_adjust_and_choose() {
 #[test]
 fn a_click_hides_the_ring_and_holding_does_not_repeat() {
     let mut keyboard = Keyboard::new(home(Language::English.texts()).view(), USUAL);
+    // Voltar do início vai ao fim, e o seguinte recomeça.
+    keyboard.run(walk(true));
+    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::PrepareRoom]));
     keyboard.tab();
+    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::OpenSettings]));
     let mut held = press_key(Key::Named(Named::Enter), None);
     if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { repeat, .. }) = &mut held {
         *repeat = true;

@@ -23,9 +23,11 @@ pub fn is_modifier(key: u16) -> bool {
 }
 
 /// Teclas que podem virar atalho. Os botões principais do mouse ficam de fora, e também os
-/// códigos genéricos de Shift, Ctrl e Alt, que repetem os da esquerda e da direita.
+/// códigos genéricos de Shift, Ctrl e Alt, que repetem os da esquerda e da direita, e os que o
+/// Windows usa para escrita por métodos de entrada.
 pub fn choosable() -> impl Iterator<Item = u16> {
-    (0x04..=0xFE).filter(|key| !matches!(key, 0x10..=0x12 | 0x1B | 0x07 | 0x0A | 0x0B | 0xFF))
+    (0x04..=0xFE)
+        .filter(|key| !matches!(key, 0x10..=0x12 | 0x1B | 0x07 | 0x0A | 0x0B | 0xE5 | 0xE7))
 }
 
 impl Combo {
@@ -67,6 +69,8 @@ impl Combo {
             0x04 => mouse(3),
             0x05 => mouse(4),
             0x06 => mouse(5),
+            // O Windows não tem nome para estas, que muitos mouses e teclados de jogo enviam.
+            key @ 0x7C..=0x87 => format!("F{}", key - 0x6F),
             key => keys::name(key).unwrap_or_else(|| format!("{key:02X}")),
         };
         let with = ["Ctrl", "Alt", "Shift", "Win"].into_iter().zip(self.with);
@@ -116,6 +120,12 @@ mod tests {
         for text in ["", "ctrl", "ctrl+", "01", "1B", "10", "FFFF", "super+4D", "zz"] {
             assert!(text.parse::<Combo>().is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn game_keys_have_names() {
+        let name = |text: &str| text.parse::<Combo>().unwrap().name(|_| String::new());
+        assert_eq!((name("7C"), name("ctrl+87")), ("F13".into(), "Ctrl + F24".into()));
     }
 
     #[test]

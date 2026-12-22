@@ -14,7 +14,9 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
 - Cancelamento de eco e redução de ruído, feitos no próprio computador
 - Ganho automático no microfone e volume de até 250% para cada pessoa
-- Português, inglês e espanhol, em tema escuro e claro
+- Apertar para falar e atalhos que funcionam com o jogo na frente
+- Uso completo pelo teclado
+- Português, inglês e espanhol, em tema escuro, claro e de alto contraste
 - Atualização automática, com cada versão assinada
 
 ## Usar

@@ -201,8 +201,8 @@ impl<'a> Preferences<'a> {
         });
         let robbed = self.robbed.map(|action| caption((t.moved)(label(action))));
         let head = column![title(t.tab), caption(t.hint)].spacing(2);
-        column![head, mode]
-            .push(missing)
+        // O aviso some no mesmo grupo, para não tirar o foco de quem usa o teclado.
+        column![head, column![mode].push(missing).spacing(16)]
             .push(card(column(rows).spacing(12)))
             .push(robbed)
             .spacing(16)

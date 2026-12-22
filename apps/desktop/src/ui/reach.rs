@@ -83,7 +83,7 @@ impl Focus {
             return;
         }
         let c = theme::colors(theme);
-        for (inset, color) in [(0.0, c.text), (RING, c.background)] {
+        for (inset, color) in [(0.0, c.focus), (RING, c.background)] {
             let quad = renderer::Quad {
                 bounds: bounds.shrink(inset),
                 border: border::rounded((radius - inset).max(0.0)).width(RING).color(color),
@@ -370,11 +370,69 @@ impl<Message> Widget<Message, Theme, Renderer> for Behind<'_, Message> {
     }
 }
 
-/// Rola até o controle em foco aparecer inteiro.
-pub fn show_focused<T: Send + 'static>() -> impl Operation<T> {
-    ShowFocused { areas: Vec::new(), inside: None, entering: None, wanted: None }
+/// Vai ao próximo controle, ou ao anterior, e rola até ele aparecer inteiro. Depois do último
+/// vem o primeiro.
+pub fn walk<T: Send + 'static>(back: bool) -> impl Operation<T> {
+    Look { back, seen: 0, focused: None }
 }
 
+struct Look {
+    back: bool,
+    seen: usize,
+    focused: Option<usize>,
+}
+
+impl<T: Send + 'static> Operation<T> for Look {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if state.is_focused() {
+            self.focused = Some(self.seen);
+        }
+        self.seen += 1;
+    }
+
+    fn finish(&self) -> Outcome<T> {
+        if self.seen == 0 {
+            return Outcome::None;
+        }
+        let target = match (self.focused, self.back) {
+            (None, false) => 0,
+            (None, true) => self.seen - 1,
+            (Some(now), false) => (now + 1) % self.seen,
+            (Some(now), true) => (now + self.seen - 1) % self.seen,
+        };
+        Outcome::Chain(Box::new(Go { target, seen: 0 }))
+    }
+}
+
+struct Go {
+    target: usize,
+    seen: usize,
+}
+
+impl<T: Send + 'static> Operation<T> for Go {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if self.seen == self.target {
+            state.focus();
+        } else {
+            state.unfocus();
+        }
+        self.seen += 1;
+    }
+
+    fn finish(&self) -> Outcome<T> {
+        Outcome::Chain(Box::new(ShowFocused::default()))
+    }
+}
+
+#[derive(Default)]
 struct ShowFocused {
     /// O que cada área mostra, e quanto já rolou.
     areas: Vec<(Rectangle, Vector)>,

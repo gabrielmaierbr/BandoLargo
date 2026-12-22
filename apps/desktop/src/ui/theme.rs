@@ -55,6 +55,8 @@ pub struct Colors {
     pub danger_hover: Color,
     pub on_danger: Color,
     pub info: Color,
+    /// Contorno do controle em foco, para quem usa o teclado.
+    pub focus: Color,
     /// Fundo e letra das iniciais.
     pub avatars: [(Color, Color); 5],
 }
@@ -86,6 +88,7 @@ static DARK: Colors = Colors {
     danger_hover: hex(0xF5_645B),
     on_danger: hex(0x0D_0D12),
     info: hex(0x4D_A3FF),
+    focus: hex(0xFF_FFFF),
     avatars: [
         (hex(0x2E_223A), hex(0xE9_B8FF)),
         (hex(0x1B_2F38), hex(0x8E_E5FF)),
@@ -118,6 +121,7 @@ static LIGHT: Colors = Colors {
     danger_hover: hex(0xAB_2020),
     on_danger: hex(0xFF_FFFF),
     info: hex(0x15_65C0),
+    focus: hex(0x0D_0D12),
     avatars: [
         (hex(0xF3_E5FA), hex(0x66_248A)),
         (hex(0xE1_F2FA), hex(0x0D_5E82)),
@@ -151,6 +155,7 @@ static CONTRAST: Colors = Colors {
     danger_hover: hex(0xFF_ABA5),
     on_danger: hex(0x00_0000),
     info: hex(0x8C_C5FF),
+    focus: hex(0xFF_E600),
     avatars: [
         (hex(0x1C_0F26), hex(0xE9_B8FF)),
         (hex(0x06_1C24), hex(0x8E_E5FF)),

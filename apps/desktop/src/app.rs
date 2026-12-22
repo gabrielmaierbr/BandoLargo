@@ -31,7 +31,7 @@ use crate::ui::frame::{self, FrameMessage};
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::preferences::{Preferences, Tab};
-use crate::ui::reach::show_focused;
+use crate::ui::reach::walk;
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
 use crate::ui::theme::{self, Tone};
@@ -602,8 +602,7 @@ impl App {
                 if self.full_screen.is_some() {
                     self.full_screen = Some(Instant::now());
                 }
-                let walk = if back { operation::focus_previous() } else { operation::focus_next() };
-                return walk.chain(iced::advanced::widget::operate(show_focused()));
+                return iced::advanced::widget::operate(walk(back));
             }
             Message::Language(language) => {
                 self.language = language;
