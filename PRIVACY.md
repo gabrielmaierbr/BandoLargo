@@ -26,4 +26,4 @@ O programa procura versões novas no GitHub ao abrir e a cada seis horas. O GitH
 
 ## No seu computador
 
-As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada pelo Windows. Convites e conversas não são gravados.
+As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada pelo Windows. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados pelo Windows, e “Esquecer” apaga tudo. O volume escolhido para cada pessoa é gravado pelo apelido. Conversas não são gravadas.

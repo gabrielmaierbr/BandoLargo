@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "bandolargo"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bandolargo-audio",
  "bandolargo-i18n",
