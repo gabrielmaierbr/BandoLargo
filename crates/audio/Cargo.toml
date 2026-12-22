@@ -11,6 +11,10 @@ opus = "0.4.0"
 rtrb = "0.4.1"
 sonora = "0.3"
 
+[target.'cfg(not(windows))'.dependencies]
+bandolargo-clock = { path = "../clock" }
+libpulse-binding = "2.30"
+
 [target.'cfg(windows)'.dependencies]
 # Pedida pela macro `implement`, na mesma versão.
 windows-core = "0.62.2"

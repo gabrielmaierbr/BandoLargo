@@ -10,9 +10,9 @@ pub use loopback::listen;
 pub use windows::{Stream, default_device, devices, exists, play, record};
 
 #[cfg(not(windows))]
-mod unsupported;
+mod pulse;
 #[cfg(not(windows))]
-pub use unsupported::{Stream, default_device, devices, exists, listen, play, record};
+pub use pulse::{Stream, default_device, devices, exists, listen, play, playing, record};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
@@ -26,6 +26,19 @@ pub enum Flow {
 pub struct Device {
     pub id: String,
     pub name: String,
+}
+
+/// Programa que está tocando algo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playing {
+    pub process: u32,
+    pub name: String,
+}
+
+/// No Windows os programas são escolhidos pelas janelas.
+#[cfg(windows)]
+pub const fn playing() -> Vec<Playing> {
+    Vec::new()
 }
 
 /// Que programas ouvir, com os processos que eles abriram.

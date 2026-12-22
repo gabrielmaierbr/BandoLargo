@@ -19,7 +19,7 @@ mod speaker;
 pub use cues::{Cue, Cues};
 pub use engine::{Engine, Speakers, Stats};
 pub use level::Level;
-pub use platform::{Device, Flow, Heard, devices};
+pub use platform::{Device, Flow, Heard, Playing, devices, playing};
 pub use player::{MAX_VOLUME, Volume};
 pub use sound::ScreenSound;
 pub use speaker::Speaker;

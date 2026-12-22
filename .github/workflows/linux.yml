@@ -30,9 +30,17 @@ jobs:
       - name: Rust
         run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Exame do código
         run: cargo clippy --locked --all-targets -p 'bandolargo*' -- -D warnings
-      - name: Testes
+      - name: Som de mentira
         run: |
-          pulseaudio --start --exit-idle-time=-1 || true
-          xvfb-run -a cargo test --locked -p 'bandolargo*'
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=caixa
+          pactl set-default-sink caixa
+          pactl set-default-source caixa.monitor
+      - name: Testes
+        run: xvfb-run -a cargo test --locked -p 'bandolargo*'
+      - name: Testes de som
+        run: cargo test --locked -p bandolargo-audio -- --ignored --nocapture --test-threads 1

@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     #[ignore = "ouve o que este computador está tocando"]
-    fn windows_gives_the_sound_in_real_time() {
+    fn system_gives_the_sound_in_real_time() {
         assert!(ScreenSound::is_supported());
         let me = std::process::id();
         for heard in [vec![Heard::AllBut(me)], vec![Heard::Only(me)], vec![Heard::Only(me); 2]] {
