@@ -7,12 +7,12 @@ pub(crate) static TEXTS: Texts = Texts {
     // Aplicativo.
     home: HomeTexts {
         settings: "Preferencias",
-        create_title: "Crear llamada",
+        create_title: "Crear una sala",
+        create_text: "Recibes una invitación para enviar a tus amigos.",
         nickname: "Tu apodo",
         nickname_hint: "Cómo te llama tu grupo",
         create: "Crear nueva sala",
         join_title: "Unirse a una sala",
-        invite: "Invitación",
         invite_hint: "Pega la invitación aquí",
         paste: "Pegar",
         join: "Entrar",
@@ -121,7 +121,6 @@ pub(crate) static TEXTS: Texts = Texts {
         internet: "Recibir gente de fuera de mi red",
         internet_hint: "Al crear una sala, pide al router que abra un puerto, y lo cierra al salir. Quienes están en la sala pueden ver tu dirección de red.",
         meeting: "Punto de encuentro (opcional)",
-        meeting_hint: "Presenta a quien tiene la invitación con quien creó la sala, aunque las redes no permitan conectar directamente. No ve la contraseña, la voz ni la pantalla, y la invitación deja de llevar tu dirección.",
         meeting_test: "Probar",
         meeting_ok: "El punto de encuentro funciona.",
         meeting_bad: "No hay un punto de encuentro en esta dirección, o no respondió.",

@@ -295,7 +295,12 @@ fn main_buttons_are_reachable_in_every_language_and_size() {
         for size in [SMALLEST, USUAL] {
             let sent = click(home(t).view(), size, t.home.create);
             assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
-            click(home(t).view(), size, t.home.join);
+            let sent = click(home(t).view(), size, t.home.join);
+            assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
+            // Sem convite, só dá para criar.
+            let uninvited = || Home { invite: "", ..home(t) }.view();
+            assert!(click(uninvited(), size, t.home.join).is_empty());
+            assert!(matches!(click(uninvited(), size, t.home.create)[..], [Message::PrepareRoom]));
             for snapshot in [&alone, &full] {
                 let view = || call(t, snapshot, &[]).view();
                 let sent = click(view(), size, t.room.leave);
@@ -375,8 +380,8 @@ fn every_label_fits_its_fixed_button() {
         let t = language.texts();
         let (h, r, s, a) = (&t.home, &t.room, &t.settings, &t.actions);
         let x = &t.share;
-        let large = [r.remove, h.create, t.lobby.enter, r.end, r.copy, r.copied, r.renew];
-        let small = [h.paste, h.join, r.leave];
+        let large = [r.remove, h.join, h.create, t.lobby.enter, r.end, r.copy, r.copied, r.renew];
+        let small = [h.paste, r.leave];
         let mut labels = Vec::new();
         labels.extend([x.start, x.update, x.stop].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend([x.mosaic, x.leave_full].map(|l| (l, theme::LARGE, 12.0, BOLD, 0.0)));
@@ -439,6 +444,7 @@ fn photos() {
         let shot = simulate(element, size).snapshot(&theme::new(dark)).unwrap();
         assert!(shot.matches_image(folder.join(name)).unwrap());
     };
+    photo("inicio-sem-convite", true, USUAL, Home { invite: "", ..home(pt) }.view());
     photo("inicio", true, USUAL, Home { welcome: true, ..home(pt) }.view());
     let ready = Status::Ready("0.3.0".into());
     photo("inicio-versao", true, USUAL, Home { update: &ready, ..home(pt) }.view());

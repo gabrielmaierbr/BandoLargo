@@ -197,9 +197,7 @@ impl<'a> Preferences<'a> {
         .spacing(8);
         column![
             title(t.connection),
-            field(t.meeting, meeting)
-                .push(caption(t.meeting_hint))
-                .push(self.meeting_test.map(|result| text(result).size(14))),
+            field(t.meeting, meeting).push(self.meeting_test.map(|result| text(result).size(14))),
             card(internet),
             field(t.stun, stun)
                 .push(caption(t.stun_hint))

@@ -1,20 +1,23 @@
-//! Tela inicial: criar uma sala ou entrar em uma.
+//! Tela inicial: quem é a pessoa, e se ela cria uma sala ou entra em uma.
 
 use bandolargo_i18n::Texts;
 use iced::widget::{column, container, responsive, row, space, text};
-use iced::{Center, Element, Fill};
+use iced::{Bottom, Center, Element, Fill};
 
+use super::button::Button;
 use super::frame::bar;
 use super::icons::{self, Icon};
 use super::motion::enter;
 use super::theme::{self, Kind};
-use super::widgets::{action, alert, card, field, footer, input, scroll, title, with_icon};
+use super::widgets::{action, alert, avatar, card, field, footer, input, scroll, title, with_icon};
 use super::{fonts, widgets};
 use crate::app::Message;
 use crate::update::Status;
 
-/// Abaixo desta largura os dois cartões ficam um sobre o outro.
+/// Abaixo desta largura as duas escolhas ficam uma sobre a outra.
 const TWO_COLUMNS: f32 = 760.0;
+/// Altura delas lado a lado, com espaço para o aviso de convite incompleto.
+const CHOICE: f32 = 164.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Home<'a> {
@@ -27,11 +30,6 @@ pub struct Home<'a> {
     pub notice: Option<&'a str>,
     pub welcome: bool,
     pub update: &'a Status,
-}
-
-/// Lado a lado, os dois cartões têm a mesma altura.
-fn card_height(side_by_side: bool) -> iced::Length {
-    if side_by_side { 232.0.into() } else { iced::Shrink }
 }
 
 impl<'a> Home<'a> {
@@ -50,11 +48,6 @@ impl<'a> Home<'a> {
         ]
         .align_y(Center);
         let body = responsive(move |size| {
-            let cards: Element<'_, Message> = if size.width >= TWO_COLUMNS {
-                row![self.create(true), self.join(true)].spacing(16).into()
-            } else {
-                column![self.create(false), self.join(false)].spacing(16).into()
-            };
             let content = column![]
                 .push(self.notice.map(|notice| {
                     let ok = widgets::small(self.t.actions.dismiss, Kind::Secondary, theme::SMALL)
@@ -71,9 +64,9 @@ impl<'a> Home<'a> {
                     _ => None,
                 })
                 .push(self.welcome.then(|| self.greeting()))
-                .push(cards)
+                .push(self.start(size.width >= TWO_COLUMNS))
                 .spacing(16)
-                .max_width(1020);
+                .max_width(920);
             scroll(container(content).padding(24).center_x(Fill))
         });
         column![bar(top), enter(1_u64, body)].into()
@@ -94,42 +87,82 @@ impl<'a> Home<'a> {
         row![icons::icon(icon, 20.0, |c| c.text), title(label)].spacing(8).align_y(Center).into()
     }
 
+    /// O apelido vale para as duas escolhas, por isso fica em cima delas, no mesmo cartão.
+    fn start(self, side_by_side: bool) -> Element<'a, Message> {
+        let t = &self.t.home;
+        let nickname = input(t.nickname_hint, self.nickname, Message::Nickname)
+            .on_submit_maybe(self.main_action());
+        let who =
+            row![avatar(self.nickname, 0, 56.0, false), field(t.nickname, nickname).width(Fill),]
+                .spacing(16)
+                .align_y(Bottom);
+        let choices: Element<'_, Message> = if side_by_side {
+            let line = container(space()).width(1).height(Fill).style(theme::plain(|c| c.edge));
+            row![self.create(true), line, self.join(true)].spacing(24).height(CHOICE).into()
+        } else {
+            column![self.create(false), divider(), self.join(false)].spacing(20).into()
+        };
+        card(column![who, divider(), choices].spacing(20)).width(Fill).into()
+    }
+
+    fn has_name(self) -> bool {
+        !self.nickname.trim().is_empty()
+    }
+
+    fn has_invite(self) -> bool {
+        !self.invite.trim().is_empty()
+    }
+
+    /// Com um convite no campo, entrar é o que a pessoa quer. Sem ele, criar.
+    fn main_action(self) -> Option<Message> {
+        let action = if self.has_invite() { Message::PrepareJoin } else { Message::PrepareRoom };
+        self.has_name().then_some(action)
+    }
+
+    /// Título, conteúdo e o botão embaixo à direita, na mesma altura nas duas escolhas.
+    fn choice(
+        (icon, label): (Icon, &'a str),
+        content: Element<'a, Message>,
+        button: Button<'a, Message>,
+        side_by_side: bool,
+    ) -> Element<'a, Message> {
+        column![Self::heading(icon, label), content]
+            .spacing(12)
+            .push(side_by_side.then(space::vertical))
+            .push(footer(space::horizontal().width(0), button))
+            .width(Fill)
+            .into()
+    }
+
     fn create(self, side_by_side: bool) -> Element<'a, Message> {
         let t = &self.t.home;
-        let ready = !self.nickname.trim().is_empty();
-        let nickname = input(t.nickname_hint, self.nickname, Message::Nickname)
-            .on_submit_maybe(ready.then_some(Message::PrepareRoom));
-        let create = action(t.create, Kind::Primary, theme::LARGE)
-            .on_press_maybe(ready.then_some(Message::PrepareRoom));
-        let content =
-            column![Self::heading(Icon::Plus, t.create_title), field(t.nickname, nickname),]
-                .spacing(16)
-                .push(side_by_side.then(space::vertical))
-                .push(footer(space::horizontal().width(0), create));
-        card(content).width(Fill).height(card_height(side_by_side)).into()
+        let kind = if self.has_invite() { Kind::Secondary } else { Kind::Primary };
+        let button = action(t.create, kind, theme::LARGE)
+            .on_press_maybe(self.has_name().then_some(Message::PrepareRoom));
+        let words = widgets::quiet(t.create_text).into();
+        Self::choice((Icon::Plus, t.create_title), words, button, side_by_side)
     }
 
     fn join(self, side_by_side: bool) -> Element<'a, Message> {
         let t = &self.t.home;
-        let ready = !self.invite.trim().is_empty() && !self.nickname.trim().is_empty();
+        let ready = self.has_invite() && self.has_name();
         let invite = row![
             input(t.invite_hint, self.invite, Message::Invite)
                 .on_submit_maybe(ready.then_some(Message::PrepareJoin)),
             action(t.paste, Kind::Secondary, theme::SMALL).on_press(Message::Paste),
         ]
         .spacing(8);
-        let join = action(t.join, Kind::Primary, theme::SMALL)
-            .on_press_maybe(ready.then_some(Message::PrepareJoin));
         let warning = self.bad_invite.then(|| {
             text(t.bad_invite).size(12).font(fonts::MEDIUM).style(theme::tinted(|c| c.danger))
         });
-        let content = column![
-            Self::heading(Icon::Enter, t.join_title),
-            field(t.invite, invite).push(warning),
-        ]
-        .spacing(16)
-        .push(side_by_side.then(space::vertical))
-        .push(footer(space::horizontal().width(0), join));
-        card(content).width(Fill).height(card_height(side_by_side)).into()
+        let kind = if self.has_invite() { Kind::Primary } else { Kind::Secondary };
+        let button = action(t.join, kind, theme::LARGE)
+            .on_press_maybe(ready.then_some(Message::PrepareJoin));
+        let content = column![invite].push(warning).spacing(6).into();
+        Self::choice((Icon::Enter, t.join_title), content, button, side_by_side)
     }
+}
+
+fn divider<'a>() -> Element<'a, Message> {
+    container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge)).into()
 }

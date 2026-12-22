@@ -7,12 +7,12 @@ pub(crate) static TEXTS: Texts = Texts {
     // Aplicativo.
     home: HomeTexts {
         settings: "Settings",
-        create_title: "Create call",
+        create_title: "Create a room",
+        create_text: "You get an invite to send to your friends.",
         nickname: "Your nickname",
         nickname_hint: "What your group calls you",
         create: "Create new room",
         join_title: "Join a room",
-        invite: "Invite",
         invite_hint: "Paste the invite here",
         paste: "Paste",
         join: "Join",
@@ -121,7 +121,6 @@ pub(crate) static TEXTS: Texts = Texts {
         internet: "Accept people from outside my network",
         internet_hint: "When you create a room, asks the router to open a port, and closes it when you leave. People in the room can see your network address.",
         meeting: "Meeting point (optional)",
-        meeting_hint: "Introduces people with the invite to whoever created the room, even when networks block direct connections. It never sees the password, voice or screen, and the invite no longer carries your address.",
         meeting_test: "Test",
         meeting_ok: "The meeting point is working.",
         meeting_bad: "There is no meeting point at this address, or it did not answer.",

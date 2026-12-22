@@ -9,6 +9,9 @@ use super::fonts;
 use super::icons::{self, Icon};
 use super::theme::{self, Kind, Pick};
 
+/// Deixa os campos com a mesma altura dos botões.
+const FIELD: [f32; 2] = [9.9, 12.0];
+
 /// Botão de texto. Sem `on_press` ele aparece apagado.
 pub fn action<'a, Message: 'a>(label: &'a str, kind: Kind, width: f32) -> Button<'a, Message> {
     face(text(label).size(14).font(fonts::BOLD), kind, width, theme::CONTROL)
@@ -92,7 +95,7 @@ pub fn input<'a, Message: Clone + 'a>(
         .on_input(on_input)
         .style(theme::input)
         .size(14)
-        .padding([9, 12])
+        .padding(FIELD)
 }
 
 pub fn select<'a, T, Message>(
@@ -108,7 +111,7 @@ where
         .style(theme::select)
         .menu_style(theme::menu)
         .text_size(14)
-        .padding([9, 12])
+        .padding(FIELD)
         .width(Fill)
         .into()
 }
