@@ -47,7 +47,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         t,
         dark: true,
         nickname: "Gabriel",
-        invite: "192.168.0.10:47800#K7QWMRT4XH2PZN8C",
+        invite: "BANDO-K7QWMRT4XH2PZN8CASWAVABKXLRHTKY",
         bad_invite: false,
         notice: None,
         welcome: false,

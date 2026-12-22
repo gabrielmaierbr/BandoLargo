@@ -77,7 +77,9 @@ fn window_settings(on_top: bool) -> iced::window::Settings {
         ..Settings::default()
     };
     match bandolargo_window::primary() {
-        Ok((area, frame)) => {
+        Ok(area) => {
+            // Moldura do Windows em 100%, com sobra.
+            let frame = bandolargo_window::Size { width: 16.0, height: 39.0 };
             let window = area.place();
             // O Iced mede o conteúdo, sem a moldura.
             let content = |size: bandolargo_window::Size| {

@@ -59,30 +59,102 @@ pub fn same_secret(right: &str, given: &str) -> bool {
         && given.bytes().zip(right.bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
+/// Começo do código, para a pessoa reconhecer o que copiou.
+const PREFIX: &str = "BANDO-";
+
+/// Cinco bits por letra.
+fn letters(bytes: &[u8]) -> String {
+    let (mut text, mut buffer, mut bits) = (String::new(), 0_u32, 0);
+    for byte in bytes {
+        buffer = buffer << 8 | u32::from(*byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            text.push(char::from(ALPHABET[(buffer >> bits & 31) as usize]));
+        }
+    }
+    if bits > 0 {
+        text.push(char::from(ALPHABET[(buffer << (5 - bits) & 31) as usize]));
+    }
+    text
+}
+
+fn bytes(text: &str) -> Option<Vec<u8>> {
+    let (mut bytes, mut buffer, mut bits) = (Vec::new(), 0_u32, 0);
+    for letter in text.bytes() {
+        let value = ALPHABET.iter().position(|known| *known == letter)?;
+        buffer = buffer << 5 | u32::try_from(value).ok()?;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((buffer >> bits & 0xFF) as u8);
+        }
+    }
+    Some(bytes)
+}
+
+/// Pega letra trocada ou convite cortado. Não protege contra adulteração: quem decide se a
+/// senha vale é o anfitrião.
+fn checksum(bytes: &[u8]) -> [u8; 2] {
+    let sum = bytes
+        .iter()
+        .fold(0x811C_9DC5_u32, |sum, byte| (sum ^ u32::from(*byte)).wrapping_mul(0x0100_0193));
+    ((sum >> 16 ^ sum & 0xFFFF) as u16).to_be_bytes()
+}
+
+/// Um código só, sem endereço à mostra. É para não expor o IP em uma captura de tela ou em um
+/// grupo, e não é criptografia: quem tem o convite precisa do endereço para chegar à sala.
 impl fmt::Display for Invite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, address) in self.addresses.iter().enumerate() {
-            write!(f, "{}{address}", if index == 0 { "" } else { "," })?;
+        let mut content = Vec::new();
+        for address in &self.addresses {
+            match address.ip() {
+                IpAddr::V4(ip) => {
+                    content.push(4);
+                    content.extend(ip.octets());
+                }
+                IpAddr::V6(ip) => {
+                    content.push(6);
+                    content.extend(ip.octets());
+                }
+            }
+            content.extend(address.port().to_be_bytes());
         }
-        write!(f, "#{}", self.secret)
+        content.extend(checksum(&[&content, self.secret.as_bytes()].concat()));
+        write!(f, "{PREFIX}{}{}", self.secret, letters(&content))
     }
+}
+
+/// Endereços guardados no código, um atrás do outro.
+fn addresses(mut content: &[u8]) -> Option<Vec<SocketAddr>> {
+    let mut found = Vec::new();
+    while let Some((kind, rest)) = content.split_first() {
+        let (ip, rest): (IpAddr, _) = match kind {
+            4 => rest.split_first_chunk::<4>().map(|(ip, rest)| ((*ip).into(), rest))?,
+            6 => rest.split_first_chunk::<16>().map(|(ip, rest)| ((*ip).into(), rest))?,
+            _ => return None,
+        };
+        let (port, rest) = rest.split_first_chunk::<2>()?;
+        found.push(SocketAddr::new(ip, u16::from_be_bytes(*port)));
+        content = rest;
+    }
+    (!found.is_empty() && found.len() <= MAX_ADDRESSES).then_some(found)
 }
 
 impl FromStr for Invite {
     type Err = ();
 
     fn from_str(text: &str) -> Result<Self, ()> {
-        let (addresses, secret) = text.trim().split_once('#').ok_or(())?;
-        let secret = secret.to_ascii_uppercase();
-        if secret.len() != SECRET_LEN || !secret.bytes().all(|byte| ALPHABET.contains(&byte)) {
+        // Aplicativos de conversa podem quebrar o código em linhas.
+        let text: String = text.split_whitespace().collect::<String>().to_ascii_uppercase();
+        let code = text.strip_prefix(PREFIX).ok_or(())?;
+        let (secret, rest) = code.split_at_checked(SECRET_LEN).ok_or(())?;
+        let content = bytes(rest).filter(|_| bytes(secret).is_some()).ok_or(())?;
+        let (content, sum) = content.split_last_chunk::<2>().ok_or(())?;
+        if checksum(&[content, secret.as_bytes()].concat()) != *sum {
             return Err(());
         }
-        let addresses: Vec<SocketAddr> =
-            addresses.split(',').map(str::parse).collect::<Result<_, _>>().map_err(drop)?;
-        if addresses.is_empty() || addresses.len() > MAX_ADDRESSES {
-            return Err(());
-        }
-        Ok(Self { addresses, secret })
+        Ok(Self { addresses: addresses(content).ok_or(())?, secret: secret.to_owned() })
     }
 }
 
@@ -114,8 +186,28 @@ mod tests {
     }
 
     #[test]
+    fn address_is_not_readable_and_typos_are_caught() {
+        let invite = Invite {
+            addresses: vec!["200.1.2.3:47801".parse().unwrap()],
+            secret: "K7QWMRT4XH2PZN8C".into(),
+        };
+        let code = invite.to_string();
+        assert!(!code.contains("200") && !code.contains('.') && code.len() < 45, "{code}");
+        assert_eq!(code.to_lowercase().parse(), Ok(invite.clone()));
+        let (start, end) = code.split_at(20);
+        assert_eq!(format!("{start}\n {end}").parse(), Ok(invite));
+        for index in PREFIX.len()..code.len() - 1 {
+            let mut wrong = code.clone().into_bytes();
+            wrong[index] = if wrong[index] == b'A' { b'B' } else { b'A' };
+            assert!(String::from_utf8(wrong).unwrap().parse::<Invite>().is_err(), "{index}");
+            assert!(code[..index].parse::<Invite>().is_err(), "{index}");
+        }
+    }
+
+    #[test]
     fn rejects_malformed_text() {
-        for text in ["", "192.168.0.10:47800", "192.168.0.10#AAAAAAAAAAAAAAAA", "1.2.3.4:5#CURTO"] {
+        for text in ["", "BANDO-", "192.168.0.10:47800#AAAAAAAAAAAAAAAA", "BANDO-ÇÇÇÇÇÇÇÇÇÇÇ"]
+        {
             assert!(text.parse::<Invite>().is_err(), "{text}");
         }
     }

@@ -168,6 +168,18 @@ pub struct Settings {
     pub video: Video,
 }
 
+/// `audio.toml`: aparelhos e avisos sonoros juntos.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct AudioFile {
+    #[serde(flatten)]
+    audio: Audio,
+    alerts: Option<Sounds>,
+}
+
+/// Onde os avisos sonoros ficavam antes de irem para `audio.toml`.
+const OLD_SOUNDS: &str = "sons";
+
 /// Arquivo com a versão na frente.
 #[derive(Serialize, Deserialize)]
 struct Versioned<T> {
@@ -195,10 +207,11 @@ impl Store {
     /// Arquivo ausente vira o padrão. Um que não dá para ler é guardado com outro nome, para
     /// não ser sobrescrito.
     pub fn load(&self) -> Settings {
+        let AudioFile { audio, alerts } = self.read("audio");
         let mut settings = Settings {
             interface: self.read("interface"),
-            audio: self.read("audio"),
-            sounds: self.read("sons"),
+            audio,
+            sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
             network: self.read("network"),
             video: self.read::<Video>("video").checked(),
         };
@@ -211,8 +224,10 @@ impl Store {
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
         fs::create_dir_all(&self.0)?;
         self.write("interface", &settings.interface)?;
-        self.write("audio", &settings.audio)?;
-        self.write("sons", &settings.sounds)?;
+        let (audio, alerts) = (settings.audio.clone(), Some(settings.sounds.clone()));
+        self.write("audio", &AudioFile { audio, alerts })?;
+        // Já está em `audio.toml`. Se não der para apagar, só sobra um arquivo sem uso.
+        let _ = fs::remove_file(self.path(OLD_SOUNDS, "toml"));
         self.write("video", &settings.video)?;
         // Cada cifra sai diferente. Regravar só quando a senha mudou evita escrever à toa.
         let saved: Network = self.read("network");
@@ -235,7 +250,7 @@ impl Store {
         match toml::from_str::<Versioned<T>>(&text) {
             Ok(file) if file.version <= VERSION => file.content,
             _ => {
-                let _ = fs::rename(&path, self.path(name, "invalido.toml"));
+                let _ = fs::rename(&path, self.path(name, "invalid.toml"));
                 T::default()
             }
         }
@@ -307,17 +322,33 @@ mod tests {
         let store = Store::at(&data);
         store.save(&Settings::default()).unwrap();
         fs::write(store.path("audio", "toml"), "isto não é toml").unwrap();
-        fs::write(store.path("sons", "toml"), "version = 99\nvolume = 3").unwrap();
+        fs::write(store.path("network", "toml"), "version = 99\nstun = \"x\"").unwrap();
         assert_eq!(store.load(), Settings::default());
-        assert!(store.path("audio", "invalido.toml").exists());
-        assert!(store.path("sons", "invalido.toml").exists());
+        assert!(store.path("audio", "invalid.toml").exists());
+        assert!(store.path("network", "invalid.toml").exists());
         // Campo que falta usa o padrão, sem perder o resto.
-        fs::write(store.path("sons", "toml"), "version = 1\nvolume = 200").unwrap();
+        fs::write(store.path("audio", "toml"), "version = 1\n[alerts]\nvolume = 200").unwrap();
         assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100 });
         fs::write(store.path("video", "toml"), "version = 1\nheight = 7\nfps = 30\nupload = 0")
             .unwrap();
         let video = Video { fps: 30, upload: 5, ..Video::default() };
         assert_eq!(store.load().video, video);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn old_sounds_file_moves_into_audio() {
+        let data = folder("muda");
+        let store = Store::at(&data);
+        fs::create_dir_all(&store.0).unwrap();
+        fs::write(store.path("audio", "toml"), "version = 1\njoin_muted = true").unwrap();
+        fs::write(store.path("sons", "toml"), "version = 1\nenabled = false\nvolume = 20").unwrap();
+        let settings = store.load();
+        assert_eq!(settings.sounds, Sounds { enabled: false, volume: 20 });
+        assert!(settings.audio.join_muted);
+        store.save(&settings).unwrap();
+        assert!(!store.path("sons", "toml").exists());
+        assert_eq!(store.load(), settings);
         fs::remove_dir_all(data).unwrap();
     }
 }

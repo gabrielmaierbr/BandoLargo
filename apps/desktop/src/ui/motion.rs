@@ -14,7 +14,7 @@ use super::theme;
 /// Mudança de cor de um botão.
 pub const HOVER: Duration = Duration::from_millis(200);
 /// Entrada de uma tela.
-const SCREEN: Duration = Duration::from_millis(240);
+const SCREEN: Duration = Duration::from_millis(200);
 /// Quanto a tela sobe enquanto aparece.
 const RISE: f32 = 10.0;
 
