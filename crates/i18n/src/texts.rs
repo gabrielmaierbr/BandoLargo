@@ -68,6 +68,11 @@ pub struct CallTexts {
     pub measure: &'static str,
     pub measuring: &'static str,
     pub measured: &'static str,
+    pub game: &'static str,
+    pub game_waiting: &'static str,
+    pub game_running: &'static str,
+    pub game_paused: &'static str,
+    pub game_denied: &'static str,
     pub call_failed: fn(&str) -> String,
     pub screen_failed: fn(&str) -> String,
 }

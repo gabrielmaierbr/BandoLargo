@@ -10,11 +10,17 @@ mod clock;
 #[cfg(windows)]
 mod control;
 #[cfg(windows)]
+mod foreground;
+#[cfg(windows)]
+mod game;
+#[cfg(windows)]
 mod invite;
 #[cfg(windows)]
 mod measure;
 #[cfg(windows)]
 mod options;
+#[cfg(windows)]
+mod presents;
 #[cfg(windows)]
 mod session;
 #[cfg(windows)]
@@ -55,7 +61,9 @@ fn main() -> iced::Result {
     for file in fonts::FILES {
         application = application.font(file);
     }
-    application.run()
+    let result = application.run();
+    presents::close();
+    result
 }
 
 /// Abre a janela inteira dentro da área livre da tela.

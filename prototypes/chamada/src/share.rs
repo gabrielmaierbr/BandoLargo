@@ -21,13 +21,21 @@ const START_MBPS: u32 = 6;
 /// Encerra o compartilhamento ao ser descartado.
 pub struct Share {
     messages: Sender<Message>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Share {
     /// Falhou ou terminou por conta própria.
     pub fn is_over(&self) -> bool {
-        self.thread.is_finished()
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Encerra e espera a placa ficar livre.
+    pub fn finish(mut self) {
+        let _ = self.messages.send(Message::End);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -59,7 +67,7 @@ pub fn start(
         let _ = commands.send(Command::Sharing(None));
         state.update(|details| details.encoder = None);
     });
-    Share { messages: ending, thread }
+    Share { messages: ending, thread: Some(thread) }
 }
 
 fn run(

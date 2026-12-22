@@ -8,6 +8,14 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 
 /// Nanossegundos desde que o computador ligou.
 pub fn now() -> u64 {
+    let mut ticks = 0;
+    // SAFETY: escreve em uma variável local.
+    let _ = unsafe { QueryPerformanceCounter(&raw mut ticks) };
+    from_ticks(ticks)
+}
+
+/// Converte uma leitura do contador de desempenho.
+pub fn from_ticks(ticks: i64) -> u64 {
     static FREQUENCY: OnceLock<i64> = OnceLock::new();
     let frequency = *FREQUENCY.get_or_init(|| {
         let mut frequency = 0;
@@ -15,9 +23,6 @@ pub fn now() -> u64 {
         let _ = unsafe { QueryPerformanceFrequency(&raw mut frequency) };
         frequency.max(1)
     });
-    let mut ticks = 0;
-    // SAFETY: escreve em uma variável local.
-    let _ = unsafe { QueryPerformanceCounter(&raw mut ticks) };
     u64::try_from(i128::from(ticks) * 1_000_000_000 / i128::from(frequency)).unwrap_or(0)
 }
 

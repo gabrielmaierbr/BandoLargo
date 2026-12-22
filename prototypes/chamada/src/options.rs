@@ -17,6 +17,7 @@ pub struct Options {
     /// `--volume 30`: de 0 a 100.
     pub volume: Option<u8>,
     /// `--segundos 10`: mede a partir da conexão, mostra o resumo e fecha.
+    /// Com `--medir-jogo`, é a duração de cada trecho.
     pub run_for: Option<Duration>,
     /// `--formato h264`: finge que só este formato existe aqui.
     pub only_h264: bool,
@@ -24,6 +25,8 @@ pub struct Options {
     pub other_card: bool,
     /// `--medir sim`: compara ajustes do codificador, grava o resultado e fecha.
     pub measure: bool,
+    /// `--medir-jogo sim`: mede a perda de FPS de um jogo. Precisa de administrador.
+    pub game: bool,
 }
 
 impl Options {
@@ -49,6 +52,7 @@ impl Options {
                 }
                 "--ponte" => options.other_card = value == "sim",
                 "--medir" => options.measure = value == "sim",
+                "--medir-jogo" => options.game = value == "sim",
                 "--formato" if value == "h264" => options.only_h264 = true,
                 _ => return Err(format!("opção desconhecida: {name} {value}")),
             }

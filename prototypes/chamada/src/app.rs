@@ -16,9 +16,12 @@ use prototipo_captura::theme;
 use prototipo_voz::cues::{Cue, CuePlayer};
 
 use crate::call::{Attempt, Call, Config};
+use crate::foreground;
+use crate::game::{self, GameTest};
 use crate::invite::Invite;
 use crate::measure::{Measurement, Progress};
 use crate::options::Options;
+use crate::presents::{Presents, Refusal};
 use crate::signaling::Host;
 
 const REFRESH: Duration = Duration::from_millis(500);
@@ -42,6 +45,7 @@ enum Stage {
     InCall(Box<Call>),
     /// Ajustes já medidos.
     Measuring(Measurement, usize),
+    Gaming(GameTest, game::Progress),
 }
 
 /// O que explicar na tela inicial.
@@ -51,6 +55,8 @@ enum Notice {
     Failed(String),
     /// Texto das medidas.
     Measured(String),
+    GameFailed(String),
+    GameDenied,
 }
 
 /// Medidas mostradas embaixo e no resumo.
@@ -85,6 +91,7 @@ pub enum Message {
     LanguageSelected(Language),
     Host,
     Measure,
+    MeasureGame,
     Typed(String),
     Join,
     CopyInvite,
@@ -114,7 +121,12 @@ impl App {
                 .inspect_err(|error| eprintln!("sons do programa indisponíveis: {error}"))
                 .ok(),
         };
-        if app.options.measure {
+        if app.options.game {
+            // Já deveria ter a permissão. Sem ela, explica em vez de perguntar de novo.
+            if app.measure_game().is_err() {
+                app.game_denied();
+            }
+        } else if app.options.measure {
             app.stage = Stage::Measuring(Measurement::start(config.other_card), 0);
         } else if app.options.host.is_some() {
             app.host();
@@ -135,6 +147,16 @@ impl App {
             Message::Measure => {
                 self.stage = Stage::Measuring(Measurement::start(self.config.other_card), 0);
                 return keep_on_top(true);
+            }
+            Message::MeasureGame => {
+                if self.measure_game().is_err() {
+                    let language = self.language.code();
+                    let arguments = format!("--medir-jogo sim --idioma {language}");
+                    if foreground::restart_as_administrator(&arguments) {
+                        return iced::exit();
+                    }
+                    self.game_denied();
+                }
             }
             Message::Typed(text) => self.typed = text,
             Message::Join => self.join(),
@@ -166,6 +188,28 @@ impl App {
             Message::Tick(now) => return self.tick(now),
         }
         Task::none()
+    }
+
+    /// Falha só por falta de permissão. Outros problemas aparecem na tela.
+    fn measure_game(&mut self) -> Result<(), ()> {
+        match Presents::start() {
+            Ok(presents) => {
+                let test = GameTest::start(
+                    presents,
+                    self.options.only_h264,
+                    self.config.other_card,
+                    self.options.run_for,
+                );
+                self.stage = Stage::Gaming(test, game::Progress::Waiting);
+            }
+            Err(Refusal::NeedsAdministrator) => return Err(()),
+            Err(Refusal::Failed(reason)) => self.finish(Notice::Measured(reason)),
+        }
+        Ok(())
+    }
+
+    fn game_denied(&mut self) {
+        self.finish(Notice::GameDenied);
     }
 
     fn play(&mut self, cue: Cue) {
@@ -241,6 +285,32 @@ impl App {
                 }
                 None => {}
             },
+            Stage::Gaming(test, progress) => {
+                let Some(next) = test.poll() else { return Task::none() };
+                heard = match (&progress, &next) {
+                    (game::Progress::Waiting, game::Progress::Running(..)) => {
+                        Some(Cue::ScreenStartPeer)
+                    }
+                    (_, game::Progress::Paused) => Some(Cue::MicOff),
+                    (_, game::Progress::Finished(_)) => Some(Cue::FileComplete),
+                    (_, game::Progress::Failed(_)) => Some(Cue::CallEnded),
+                    _ => None,
+                };
+                match next {
+                    game::Progress::Finished(text) => {
+                        save(&text);
+                        self.finish(Notice::Measured(text));
+                    }
+                    game::Progress::Failed(reason) => {
+                        save(&format!("teste com jogo falhou: {reason}"));
+                        self.finish(Notice::GameFailed(reason));
+                    }
+                    next => *progress = next,
+                }
+                if self.options.run_for.is_some() && matches!(self.stage, Stage::Home) {
+                    return iced::exit();
+                }
+            }
             Stage::InCall(call) => {
                 if call.has_ended() {
                     let notice = call.state.details().error.map_or(Notice::Ended, Notice::Failed);
@@ -347,6 +417,8 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         match self.stage {
             Stage::Home if self.options.run_for.is_none() => Subscription::none(),
+            // Redesenhar sem parar tiraria desempenho do jogo.
+            Stage::Gaming(..) => iced::time::every(REFRESH).map(Message::Tick),
             _ => window::frames().map(Message::Tick),
         }
     }
@@ -357,6 +429,7 @@ impl App {
             Stage::Hosting(_, invite, copied) => self.hosting(invite, *copied),
             Stage::Joining(_) => self.joining(),
             Stage::Measuring(measurement, done) => self.measuring(*done, measurement.total),
+            Stage::Gaming(_, progress) => self.gaming(progress),
             Stage::InCall(call) => self.in_call(call),
         };
         container(content).padding(16).into()
@@ -381,6 +454,8 @@ impl App {
                 Notice::Ended => t.ended.to_owned(),
                 Notice::Failed(reason) => (t.call_failed)(reason),
                 Notice::Measured(text) => format!("{}\n\n{text}", t.measured),
+                Notice::GameFailed(reason) => reason.clone(),
+                Notice::GameDenied => t.game_denied.to_owned(),
             })
         });
         let join = row![
@@ -398,6 +473,7 @@ impl App {
             card(column![action(t.host, theme::MEDIUM, Message::Host)]),
             card(column![join]),
             measure,
+            action(t.game, 360.0, Message::MeasureGame).style(theme::quiet),
         ]
         .push(notice)
         .spacing(16)
@@ -444,6 +520,23 @@ impl App {
         ]
         .spacing(16)
         .max_width(560);
+        column![self.languages(), center(form)].into()
+    }
+
+    fn gaming(&self, progress: &game::Progress) -> Element<'_, Message> {
+        let t = &self.language.texts().call;
+        let (message, count) = match progress {
+            game::Progress::Running(index, total) => {
+                (t.game_running, Some(format!("{index} / {total}")))
+            }
+            game::Progress::Paused => (t.game_paused, None),
+            _ => (t.game_waiting, None),
+        };
+        let form = column![text(message)]
+            .push(count.map(|count| text(count).size(18).font(fonts::BOLD)))
+            .push(action(t.cancel, theme::SMALL, Message::Cancel).style(theme::secondary))
+            .spacing(16)
+            .max_width(560);
         column![self.languages(), center(form)].into()
     }
 
@@ -623,6 +716,7 @@ mod tests {
                 (t.copy, theme::LARGE),
                 (t.copied, theme::LARGE),
                 (t.measure, 360.0),
+                (t.game, 360.0),
             ];
             let media = [t.mute, t.unmute, t.share, t.stop_sharing].map(|t| (t, theme::MEDIA.1));
             let labels = actions
