@@ -1,10 +1,13 @@
 //! Telas, componentes e tema. Só desenha o estado e devolve intenções.
 
+pub mod button;
 pub mod call;
 pub mod fonts;
+pub mod frame;
 pub mod home;
 pub mod icons;
 pub mod lobby;
+pub mod motion;
 pub mod preferences;
 mod region;
 pub mod screen;

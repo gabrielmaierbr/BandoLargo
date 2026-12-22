@@ -4,12 +4,14 @@ use bandolargo_i18n::Texts;
 use iced::widget::{checkbox, column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill, Shrink};
 
+use super::button::Button;
 use super::fonts;
+use super::frame::bar;
 use super::icons::Icon;
+use super::motion::enter;
 use super::theme::{self, Kind};
 use super::widgets::{
-    Button, action, alert, avatar, caption, card, field, footer, header, input, scroll, select,
-    title, with_icon,
+    action, alert, avatar, caption, card, field, footer, input, scroll, select, title, with_icon,
 };
 use crate::app::{DeviceChoice, Message};
 
@@ -88,7 +90,7 @@ impl<'a> Lobby<'a> {
             };
             scroll(container(container(content).max_width(880)).padding(24).center_x(Fill))
         });
-        column![header(top), body].into()
+        column![bar(top), enter(2_u64, body)].into()
     }
 
     fn person(self, with_face: bool, side_by_side: bool) -> Element<'a, Message> {

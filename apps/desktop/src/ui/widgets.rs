@@ -4,11 +4,10 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, Text, center, column, container, pick_list, row, space, text};
 use iced::{Center, Element, Fill, Theme};
 
+use super::button::{Button, button, mark};
 use super::fonts;
 use super::icons::{self, Icon};
 use super::theme::{self, Kind, Pick};
-
-pub type Button<'a, Message> = iced::widget::Button<'a, Message, Theme>;
 
 /// Botão de texto. Sem `on_press` ele aparece apagado.
 pub fn action<'a, Message: 'a>(label: &'a str, kind: Kind, width: f32) -> Button<'a, Message> {
@@ -26,11 +25,17 @@ fn face<'a, Message: 'a>(
     width: f32,
     height: f32,
 ) -> Button<'a, Message> {
-    iced::widget::button(center(content))
-        .style(theme::press(kind))
+    button(center(content))
+        .kind(kind)
         .padding([0, theme::BUTTON_PADDING])
         .width(width)
         .height(height)
+}
+
+/// Desce o texto o bastante para as letras ficarem no centro do ícone ao lado. A linha da fonte
+/// reserva espaço para acentos e pernas, e sem isto o texto parece alto.
+pub fn level<'a, Message: 'a>(label: Text<'a, Theme>) -> Element<'a, Message> {
+    container(label).padding(iced::Padding::ZERO.top(1.5)).into()
 }
 
 /// Botão com ícone. A cor do ícone acompanha a do texto.
@@ -41,28 +46,18 @@ pub fn with_icon<'a, Message: 'a>(
     kind: Kind,
     (width, height): (f32, f32),
 ) -> Button<'a, Message> {
-    let ink: Pick = match kind {
-        Kind::Primary => |c| c.on_accent,
-        Kind::Danger => |c| c.on_danger,
-        Kind::Secondary => |c| c.text,
-        Kind::Quiet => |c| c.secondary,
-        Kind::Muted => |c| c.danger_hover,
-        Kind::Selected => |c| c.accent,
-        Kind::Locked => |c| c.muted,
-    };
     let label = text(label).size(size).font(fonts::SEMIBOLD).wrapping(Wrapping::None);
-    let content = row![icons::icon(icon, size + 4.0, ink), label].spacing(gap).align_y(Center);
+    let content = row![mark(icon, size + 4.0), level(label)].spacing(gap).align_y(Center);
     face(content, kind, width, height)
 }
 
 /// Item de uma lista lateral, alinhado à esquerda.
 pub fn tab<'a, Message: 'a>(icon: Icon, label: &'a str, selected: bool) -> Button<'a, Message> {
-    let (kind, ink): (Kind, Pick) =
-        if selected { (Kind::Selected, |c| c.accent) } else { (Kind::Quiet, |c| c.secondary) };
+    let kind = if selected { Kind::Selected } else { Kind::Quiet };
     let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(Wrapping::None);
-    let content = row![icons::icon(icon, 17.0, ink), label].spacing(10).align_y(Center);
-    iced::widget::button(container(content).center_y(Fill))
-        .style(theme::press(kind))
+    let content = row![mark(icon, 17.0), level(label)].spacing(10).align_y(Center);
+    button(container(content).center_y(Fill))
+        .kind(kind)
         .padding([0, 12])
         .width(206)
         .height(theme::CONTROL)
@@ -191,11 +186,6 @@ pub fn footer<'a, Message: 'a>(
     main: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     row![others.into(), space::horizontal(), main.into()].align_y(Center).into()
-}
-
-/// Faixa do topo de cada tela.
-pub fn header<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    container(content).padding([14, 24]).width(Fill).style(theme::plain(|c| c.subtle)).into()
 }
 
 pub fn scroll<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {

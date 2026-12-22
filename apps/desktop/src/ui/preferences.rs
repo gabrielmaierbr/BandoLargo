@@ -6,12 +6,14 @@ use bandolargo_storage::{Network, Sounds, ThemeChoice, Video};
 use iced::widget::{column, container, row, slider, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
+use super::frame::bar;
 use super::icons::Icon;
 use super::lobby::{self, Lobby};
+use super::motion::enter;
 use super::share::{self, ShareMessage};
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, header, input, option, scroll, segmented, select, title,
+    action, alert, caption, card, field, input, option, scroll, segmented, select, title,
 };
 use crate::app::Message;
 
@@ -75,7 +77,11 @@ impl<'a> Preferences<'a> {
             .push(page)
             .spacing(16)
             .max_width(620);
-        column![header(top), row![side, scroll(container(page).padding(24))]].into()
+        column![
+            bar(top),
+            row![side, enter(10 + self.tab as u64, scroll(container(page).padding(24)))]
+        ]
+        .into()
     }
 
     fn voice(self) -> Element<'a, Message> {

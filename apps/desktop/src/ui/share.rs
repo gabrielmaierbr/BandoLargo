@@ -10,11 +10,14 @@ use iced::widget::image::{self, Handle};
 use iced::widget::{checkbox, column, container, grid, radio, responsive, row, stack, text};
 use iced::{Center, ContentFit, Element, Fill};
 
+use super::button::button;
+use super::frame::bar;
 use super::icons::{self, Icon};
+use super::motion::enter;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, footer, good, header, quiet, scroll, segmented, select,
-    shorten, small, title,
+    action, alert, caption, card, field, footer, good, quiet, scroll, segmented, select, shorten,
+    small, title,
 };
 use super::{fonts, lobby, region};
 use crate::app::Message;
@@ -323,7 +326,7 @@ impl<'a> Share<'a> {
                 column![self.tabs(), self.sources(wide), options].spacing(16).max_width(960);
             scroll(container(content).padding([16, 24]).center_x(Fill))
         });
-        column![header(top), body, self.dock()].into()
+        column![bar(top), enter(3 + self.page.kinds as u64, body), self.dock()].into()
     }
 
     fn tabs(self) -> Element<'a, Message> {
@@ -398,10 +401,10 @@ impl<'a> Share<'a> {
         .spacing(2);
         let words = container(words).padding([8, 10]).width(Fill).clip(true);
         let selected = self.page.chosen().is_some_and(|chosen| chosen.source.id == *id);
-        iced::widget::button(column![picture, words])
+        button(column![picture, words])
             .padding(5)
             .width(Fill)
-            .style(theme::press(if selected { Kind::Selected } else { Kind::Secondary }))
+            .kind(if selected { Kind::Selected } else { Kind::Secondary })
             .on_press(Message::Share(ShareMessage::Pick(*id)))
             .into()
     }

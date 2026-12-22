@@ -3,11 +3,15 @@
 use iced::window;
 
 use crate::app::App;
-use crate::ui::fonts;
+use crate::ui::{fonts, motion};
 
 const ICON: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
 
 pub fn run() -> iced::Result {
+    #[cfg(windows)]
+    motion::enable(bandolargo_window::wants_animations());
+    #[cfg(not(windows))]
+    motion::enable(true);
     let mut application = iced::application(App::open, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
@@ -33,14 +37,16 @@ fn window_settings() -> window::Settings {
 /// Abre a janela inteira dentro da área livre da tela.
 #[cfg(windows)]
 fn placed(mut settings: window::Settings) -> window::Settings {
+    use iced::window::settings::platform::CornerPreference;
     use iced::{Point, Size};
 
-    if let Ok((area, frame)) = bandolargo_window::primary() {
+    // A moldura é nossa. Do Windows ficam a sombra e os cantos.
+    settings.decorations = false;
+    settings.platform_specific.undecorated_shadow = true;
+    settings.platform_specific.corner_preference = CornerPreference::Round;
+    if let Ok(area) = bandolargo_window::primary() {
         let window = area.place();
-        // O Iced mede o conteúdo, sem a moldura.
-        let content = |size: bandolargo_window::Size| {
-            Size::new(size.width - frame.width, size.height - frame.height)
-        };
+        let content = |size: bandolargo_window::Size| Size::new(size.width, size.height);
         settings.size = content(window.size);
         settings.min_size = Some(content(window.minimum));
         settings.position = window::Position::Specific(Point::new(window.x, window.y));

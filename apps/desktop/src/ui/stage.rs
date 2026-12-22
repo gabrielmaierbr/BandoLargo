@@ -9,6 +9,7 @@ use iced::widget::image::{self, Handle};
 use iced::widget::{column, container, mouse_area, responsive, row, slider, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Size};
 
+use super::button::button;
 use super::icons::{self, Icon};
 use super::theme::{self, Kind};
 use super::widgets::{action, avatar, caption, small};
@@ -197,16 +198,14 @@ impl<'a> Stage<'a> {
         .spacing(8)
         .align_y(Center);
         let words = container(words).padding([0, 10]).center_y(FOOTER);
-        let content = container(column![picture, words])
+
+        let focus = if is_focused { None } else { Some(tile.owner) };
+        button(column![picture, words])
+            .kind(Kind::Tile)
             .padding(5)
             .width(size.width)
             .height(size.height)
-            .clip(true)
-            .style(theme::tile(false));
-        let focus = if is_focused { None } else { Some(tile.owner) };
-        mouse_area(content)
             .on_press(Message::Stage(StageMessage::Focus(focus)))
-            .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }
 

@@ -16,6 +16,7 @@ use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme
 use crate::call::Call;
 use crate::sharing::Trouble;
 use crate::ui::call::CallView;
+use crate::ui::frame::{self, FrameMessage};
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::preferences::{Preferences, Tab};
@@ -101,6 +102,7 @@ pub enum Message {
     CloseWindow(window::Id),
     Share(ShareMessage),
     Stage(StageMessage),
+    Frame(FrameMessage),
     /// Chegou uma imagem nova: basta redesenhar.
     Picture,
 }
@@ -152,6 +154,7 @@ pub struct App {
     focus: Option<Owner>,
     /// Em tela cheia, desde a última vez que o mouse andou.
     full_screen: Option<Instant>,
+    maximized: bool,
     /// Ainda sem apelido gravado.
     welcome: bool,
 }
@@ -161,7 +164,11 @@ impl App {
         let store = Store::beside_program().ok();
         let settings = store.as_ref().map(Store::load).unwrap_or_default();
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
-        (Self::new(settings, store, Some(cues)), system::theme().map(Message::SystemTheme))
+        let start = [
+            system::theme().map(Message::SystemTheme),
+            Task::done(Message::Frame(FrameMessage::Resized)),
+        ];
+        (Self::new(settings, store, Some(cues)), Task::batch(start))
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
@@ -193,6 +200,7 @@ impl App {
             tiles: Vec::new(),
             focus: None,
             full_screen: None,
+            maximized: false,
         }
     }
 
@@ -370,6 +378,7 @@ impl App {
             Message::Tick => return self.tick(),
             Message::Share(message) => return self.share(message),
             Message::Stage(message) => return self.stage(message),
+            Message::Frame(message) => return self.frame(message),
             Message::Picture => {}
             Message::CloseWindow(id) => {
                 self.persist();
@@ -448,6 +457,25 @@ impl App {
         // Arrastar o limite só grava ao soltar.
         self.persist();
         Task::none()
+    }
+
+    fn frame(&mut self, message: FrameMessage) -> Task<Message> {
+        let latest = window::latest();
+        match message {
+            FrameMessage::Drag => latest.and_then(window::drag),
+            FrameMessage::Resize(to) => latest.and_then(move |id| window::drag_resize(id, to)),
+            FrameMessage::Minimize => latest.and_then(|id| window::minimize(id, true)),
+            FrameMessage::ToggleMaximize => latest.and_then(window::toggle_maximize),
+            FrameMessage::Menu => latest.and_then(window::show_system_menu),
+            FrameMessage::Close => latest.and_then(|id| Task::done(Message::CloseWindow(id))),
+            FrameMessage::Resized => latest
+                .and_then(window::is_maximized)
+                .map(|on| Message::Frame(FrameMessage::Maximized(on))),
+            FrameMessage::Maximized(on) => {
+                self.maximized = on;
+                Task::none()
+            }
+        }
     }
 
     fn stage(&mut self, message: StageMessage) -> Task<Message> {
@@ -757,6 +785,7 @@ impl App {
         let mut all = vec![
             keys,
             window::close_requests().map(Message::CloseWindow),
+            window::resize_events().map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme_changes().map(Message::SystemTheme),
         ];
         if !matches!(self.stage, Stage::Home) {
@@ -791,6 +820,15 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let screen = self.screen();
+        if frame::IS_OURS && self.full_screen.is_none() {
+            iced::widget::stack![screen, frame::around(self.maximized)].into()
+        } else {
+            screen
+        }
+    }
+
+    fn screen(&self) -> Element<'_, Message> {
         let t = self.t();
         if let Some(tab) = self.tab {
             return Preferences {

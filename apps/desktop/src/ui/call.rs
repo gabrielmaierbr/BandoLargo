@@ -8,12 +8,15 @@ use iced::widget::{
 };
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 
+use super::button::{Button, button, mark};
+use super::frame;
 use super::icons::{self, Icon};
+use super::motion::enter;
 use super::share::ShareMessage;
 use super::stage::{self, Owner, Stage, StageMessage};
 use super::theme::{self, Kind, Pick};
 use super::widgets::{
-    Button, action, alert, avatar, caption, card, footer, header, scroll, small, title, with_icon,
+    action, alert, avatar, caption, card, footer, scroll, small, title, with_icon,
 };
 use super::{fonts, widgets};
 use crate::app::{Message, Question};
@@ -72,7 +75,14 @@ impl<'a> CallView<'a> {
             } else {
                 screens.view()
             };
-            let middle = container(stage).height(Fill);
+            // Voz, mosaico e destaque entram com suavidade.
+            let mode = match (self.snapshot.people.is_empty(), self.tiles.is_empty()) {
+                (true, _) => 20_u64,
+                (_, true) => 21,
+                _ if self.focus.is_some() => 22,
+                _ => 23,
+            };
+            let middle = container(enter(mode, stage)).height(Fill);
             // Sem espaço ao lado, o painel passa por cima do palco.
             let middle: Element<'_, Message> = match (self.people_open, size.width < NARROW) {
                 (false, _) => middle.into(),
@@ -109,20 +119,20 @@ impl<'a> CallView<'a> {
         let (label, kind) = if self.sharing.is_some() {
             (t.sharing, Kind::Selected)
         } else {
-            (t.button, Kind::Secondary)
+            (t.button, Kind::Media)
         };
         let share =
             with_icon(Icon::Screen, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
                 .on_press(Message::Share(ShareMessage::Open));
         let sound = self.sharing.flatten().map(|muted| {
-            let (icon, kind, why, ink): (_, _, _, Pick) = if muted {
-                (Icon::SoundOff, Kind::Muted, t.unmute_sound, |c| c.danger_hover)
+            let (icon, kind, why) = if muted {
+                (Icon::SoundOff, Kind::Muted, t.unmute_sound)
             } else {
-                (Icon::Sound, Kind::Selected, t.mute_sound, |c| c.accent)
+                (Icon::Sound, Kind::Selected, t.mute_sound)
             };
-            let face = iced::widget::center(icons::icon(icon, 17.0, ink));
-            let button = iced::widget::button(face)
-                .style(theme::press(kind))
+            let face = iced::widget::center(mark(icon, 17.0));
+            let button = button(face)
+                .kind(kind)
                 .padding(0)
                 .width(theme::CONTROL_LARGE)
                 .height(theme::CONTROL_LARGE)
@@ -144,7 +154,7 @@ impl<'a> CallView<'a> {
         ]
         .spacing(16)
         .align_x(Center);
-        container(wait).center(Fill).into()
+        column![frame::bar(space()), enter(24_u64, container(wait).center(Fill))].into()
     }
 
     fn top(self) -> Element<'a, Message> {
@@ -176,7 +186,7 @@ impl<'a> CallView<'a> {
         ]
         .spacing(10)
         .align_y(Center);
-        header(bar)
+        frame::bar(bar)
     }
 
     fn notices(self) -> Element<'a, Message> {
@@ -353,28 +363,28 @@ impl<'a> CallView<'a> {
         } else if !self.has_microphone {
             media(Icon::MicOff, t.mic_missing, Kind::Muted).on_press(Message::OpenVoice).into()
         } else if self.mute.sends_voice() {
-            media(Icon::Mic, t.mic, Kind::Secondary).on_press(Message::ToggleMic).into()
+            media(Icon::Mic, t.mic, Kind::Media).on_press(Message::ToggleMic).into()
         } else {
             media(Icon::MicOff, t.mic_muted, Kind::Muted).on_press(Message::ToggleMic).into()
         };
         let all = if deafened {
             media(Icon::HeadphonesOff, t.all_muted, Kind::Muted)
         } else {
-            media(Icon::Headphones, t.all, Kind::Secondary)
+            media(Icon::Headphones, t.all, Kind::Media)
         };
         let leave = action(t.leave, Kind::Secondary, theme::SMALL).height(theme::CONTROL_LARGE);
         let controls = row![
             mic,
             all.on_press(Message::ToggleDeafen),
             self.share(width),
-            media(Icon::Gear, t.settings, Kind::Secondary).on_press(Message::OpenSettings),
+            media(Icon::Gear, t.settings, Kind::Media).on_press(Message::OpenSettings),
             space::horizontal().width(8),
             leave.on_press(Message::Leave),
         ]
         .push(self.can_end().then(|| {
-            let more = icons::icon(Icon::ChevronUp, 16.0, |c| c.text);
-            iced::widget::button(iced::widget::center(more))
-                .style(theme::press(Kind::Secondary))
+            let more = mark(Icon::ChevronUp, 16.0);
+            button(iced::widget::center(more))
+                .kind(Kind::Media)
                 .padding(0)
                 .width(CHEVRON)
                 .height(theme::CONTROL_LARGE)

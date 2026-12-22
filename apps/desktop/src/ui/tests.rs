@@ -22,9 +22,9 @@ use super::stage::{Owner, StageMessage, Tile};
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 
-/// Conteúdo da menor janela, sem a barra de título.
-const SMALLEST: Size = Size::new(824.0, 401.0);
-const USUAL: Size = Size::new(1264.0, 761.0);
+/// A menor janela.
+const SMALLEST: Size = Size::new(840.0, 440.0);
+const USUAL: Size = Size::new(1280.0, 800.0);
 
 fn simulate(element: Element<'_, Message>, size: Size) -> Simulator<'_, Message> {
     let settings = Settings {

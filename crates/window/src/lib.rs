@@ -6,7 +6,7 @@
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
-pub use desktop::primary;
+pub use desktop::{primary, wants_animations};
 
 /// Tamanho da janela quando a tela permite.
 pub const IDEAL: Size = Size { width: 1280.0, height: 800.0 };
@@ -37,7 +37,7 @@ pub struct WorkArea {
     pub size: Size,
 }
 
-/// Janela por fora, com a barra de título.
+/// Janela inteira. A barra do topo é desenhada pelo programa.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub x: f32,

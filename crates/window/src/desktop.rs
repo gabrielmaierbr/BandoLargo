@@ -5,20 +5,23 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
 use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor,
-    MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
+    SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::WindowsAndMessaging::{WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+};
+use windows::core::BOOL;
 
 use crate::{Size, WorkArea};
 
-/// Área livre da tela principal e quanto a moldura do Windows soma ao conteúdo da janela.
+/// Área livre da tela principal.
 /// Chamar antes de criar qualquer janela.
-pub fn primary() -> windows::core::Result<(WorkArea, Size)> {
+pub fn primary() -> windows::core::Result<WorkArea> {
     let mut info =
         MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
     let (mut dpi, mut vertical) = (96, 96);
-    let mut frame = RECT::default();
+
     // SAFETY: os ponteiros são de variáveis locais vivas durante cada chamada, e `cbSize` está
     // preenchido.
     unsafe {
@@ -28,13 +31,6 @@ pub fn primary() -> windows::core::Result<(WorkArea, Size)> {
         let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
         GetMonitorInfoW(monitor, &mut info).ok()?;
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical)?;
-        AdjustWindowRectExForDpi(
-            &mut frame,
-            WS_OVERLAPPEDWINDOW,
-            false,
-            WINDOW_EX_STYLE::default(),
-            dpi,
-        )?;
     }
     let logical = |pixels: i32| pixels as f32 * 96.0 / dpi as f32;
     let size = |rect: RECT| Size {
@@ -42,5 +38,20 @@ pub fn primary() -> windows::core::Result<(WorkArea, Size)> {
         height: logical(rect.bottom - rect.top),
     };
     let work = info.rcWork;
-    Ok((WorkArea { x: logical(work.left), y: logical(work.top), size: size(work) }, size(frame)))
+    Ok(WorkArea { x: logical(work.left), y: logical(work.top), size: size(work) })
+}
+
+/// Falso quando a pessoa desligou os efeitos de animação do Windows.
+pub fn wants_animations() -> bool {
+    let mut on = BOOL(1);
+    // SAFETY: este parâmetro escreve um `BOOL`, que vive durante a chamada.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )
+    };
+    read.is_err() || on.as_bool()
 }

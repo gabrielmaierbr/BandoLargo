@@ -4,9 +4,11 @@ use bandolargo_i18n::Texts;
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill};
 
+use super::frame::bar;
 use super::icons::{self, Icon};
+use super::motion::enter;
 use super::theme::{self, Kind};
-use super::widgets::{action, alert, card, field, footer, header, input, scroll, title, with_icon};
+use super::widgets::{action, alert, card, field, footer, input, scroll, title, with_icon};
 use super::{fonts, widgets};
 use crate::app::Message;
 
@@ -40,7 +42,7 @@ impl<'a> Home<'a> {
             (theme::MEDIUM, theme::CONTROL_SMALL),
         );
         let top = row![
-            icons::logo(self.dark, 32.0),
+            icons::logo(self.dark, 28.0),
             space::horizontal(),
             settings.on_press(Message::OpenSettings),
         ]
@@ -63,7 +65,7 @@ impl<'a> Home<'a> {
                 .max_width(1020);
             scroll(container(content).padding(24).center_x(Fill))
         });
-        column![header(top), body].into()
+        column![bar(top), enter(1_u64, body)].into()
     }
 
     fn greeting(self) -> Element<'a, Message> {

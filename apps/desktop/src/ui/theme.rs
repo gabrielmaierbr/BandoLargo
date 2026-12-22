@@ -2,18 +2,17 @@
 //!
 //! Passar o mouse só muda cor e borda. Nenhum estado muda o tamanho de um controle.
 
-use iced::widget::{
-    button, checkbox, container, pick_list, progress_bar, radio, scrollable, slider, svg,
-};
+use super::motion::mix;
+use iced::widget::{checkbox, container, pick_list, progress_bar, radio, scrollable, slider, svg};
 use iced::widget::{overlay::menu, text, text_input, toggler};
-use iced::{Background, Border, Color, Shadow, Theme, border, theme};
+use iced::{Border, Color, Shadow, Theme, border, theme};
 
 /// Cantos de quase tudo.
 pub const RADIUS: f32 = 10.0;
 /// Peças internas ou menores que 32 px.
 pub const SMALL_RADIUS: f32 = 6.0;
 const CHECK_RADIUS: f32 = 4.0;
-const EDGE: f32 = 1.5;
+pub const EDGE: f32 = 1.5;
 const FADED: f32 = 0.42;
 
 /// Alturas dos controles.
@@ -179,55 +178,105 @@ pub enum Kind {
     Selected,
     /// Bloqueado por outro controle.
     Locked,
+    /// Controle da barra da chamada.
+    Media,
+    /// Tela no palco: só a borda acende.
+    Tile,
+    /// Minimizar e maximizar.
+    Frame,
+    /// Fechar a janela.
+    Close,
 }
 
-pub fn press(kind: Kind) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        let c = colors(theme);
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let pressed = status == button::Status::Pressed;
-        let neutral = if pressed {
-            c.pressed
-        } else if hovered {
-            c.hover
-        } else {
-            c.elevated
-        };
-        let (fill, edge, ink) = match kind {
-            Kind::Primary => {
-                let fill = if pressed {
-                    c.accent_pressed
-                } else if hovered {
-                    c.accent_hover
-                } else {
-                    c.accent
-                };
-                (fill, fill, c.on_accent)
-            }
-            Kind::Danger => {
-                let fill = if hovered { c.danger_hover } else { c.danger };
-                (fill, fill, c.on_danger)
-            }
-            Kind::Secondary => (neutral, if hovered { c.accent } else { c.strong_edge }, c.text),
-            Kind::Quiet => {
-                let fill = if hovered { neutral } else { Color::TRANSPARENT };
-                (fill, Color::TRANSPARENT, if hovered { c.text } else { c.secondary })
-            }
-            Kind::Muted => {
-                (c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 }), c.danger, c.danger_hover)
-            }
-            Kind::Locked => (c.inset, c.edge, c.muted),
-            Kind::Selected => (c.accent.scale_alpha(0.14), c.accent.scale_alpha(0.45), c.accent),
-        };
-        let alpha =
-            if status == button::Status::Disabled && kind != Kind::Locked { FADED } else { 1.0 };
-        button::Style {
-            background: Some(Background::Color(fill.scale_alpha(alpha))),
-            text_color: ink.scale_alpha(alpha),
-            border: frame(edge.scale_alpha(alpha)),
-            shadow: Shadow::default(),
-            snap: true,
+impl Kind {
+    pub const fn radius(self) -> f32 {
+        match self {
+            // Encostados na borda da janela.
+            Self::Frame | Self::Close => 0.0,
+            _ => RADIUS,
         }
+    }
+}
+
+/// O que o mouse está fazendo com um botão.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Touch {
+    Idle,
+    Hovered,
+    Pressed,
+    #[default]
+    Disabled,
+}
+
+/// Cores de um botão em um instante.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    pub fill: Color,
+    pub edge: Color,
+    pub ink: Color,
+    pub icon: Color,
+    /// Brilho em volta. Não ocupa espaço.
+    pub glow: Color,
+}
+
+/// Os mesmos valores de `ui.css`, na referência visual.
+pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
+    let pressed = touch == Touch::Pressed;
+    let hovered = pressed || touch == Touch::Hovered;
+    let none = Color::TRANSPARENT;
+    let tint = |base: Color, amount| mix(base, c.accent, amount);
+    let when = |on: bool, yes: Color, no: Color| if on { yes } else { no };
+    let (fill, edge, ink, icon, glow) = match kind {
+        Kind::Primary => {
+            let fill = when(pressed, c.accent_pressed, when(hovered, c.accent_hover, c.accent));
+            (fill, fill, c.on_accent, c.on_accent, c.accent.scale_alpha(0.32))
+        }
+        Kind::Danger => {
+            let fill = when(hovered, c.danger_hover, c.danger);
+            (fill, fill, c.on_danger, c.on_danger, c.danger.scale_alpha(0.30))
+        }
+        Kind::Secondary => {
+            let lit = when(pressed, tint(c.pressed, 0.16), tint(c.hover, 0.10));
+            let edge = when(hovered, c.accent.scale_alpha(0.45), c.strong_edge);
+            (when(hovered, lit, c.elevated), edge, c.text, c.text, none)
+        }
+        Kind::Media => {
+            let lit = tint(c.elevated, if pressed { 0.20 } else { 0.13 });
+            let edge = when(hovered, c.accent, c.strong_edge);
+            let icon = when(hovered, c.accent, c.text);
+            (when(hovered, lit, c.elevated), edge, c.text, icon, c.accent.scale_alpha(0.22))
+        }
+        Kind::Quiet => {
+            let ink = when(hovered, c.text, c.secondary);
+            (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink, none)
+        }
+        Kind::Tile => (c.surface, when(hovered, c.accent, c.edge), c.text, c.text, none),
+        Kind::Muted => {
+            let fill = c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 });
+            (fill, c.danger, c.danger_hover, c.danger_hover, c.danger.scale_alpha(0.18))
+        }
+        Kind::Locked => (c.inset, c.edge, c.muted, c.muted, none),
+        Kind::Selected => {
+            let fill = c.accent.scale_alpha(if hovered { 0.22 } else { 0.14 });
+            let edge = c.accent.scale_alpha(if hovered { 0.75 } else { 0.45 });
+            (fill, edge, c.accent, c.accent, none)
+        }
+        Kind::Frame => {
+            let ink = when(hovered, c.text, c.secondary);
+            (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink, none)
+        }
+        Kind::Close => {
+            let ink = when(hovered, c.on_danger, c.secondary);
+            (when(pressed, c.danger_hover, when(hovered, c.danger, none)), none, ink, ink, none)
+        }
+    };
+    let alpha = if touch == Touch::Disabled && kind != Kind::Locked { FADED } else { 1.0 };
+    Look {
+        fill: fill.scale_alpha(alpha),
+        edge: edge.scale_alpha(alpha),
+        ink: ink.scale_alpha(alpha),
+        icon: icon.scale_alpha(alpha),
+        glow: when(hovered, glow, none),
     }
 }
 
