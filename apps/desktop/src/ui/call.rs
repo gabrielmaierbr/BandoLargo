@@ -16,6 +16,7 @@ use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 use super::button::{Button, button, mark};
 use super::camera::{CameraMessage, CameraPage, CameraView};
 use super::chat::ChatView;
+use super::float::FloatMessage;
 use super::frame;
 use super::icons::{self, Icon};
 use super::motion::enter;
@@ -58,6 +59,8 @@ pub struct CallView<'a> {
     pub dark: bool,
     pub nickname: &'a str,
     pub snapshot: &'a Snapshot,
+    /// A janela flutuante está aberta.
+    pub floating: bool,
     /// Pessoas de outras chamadas.
     pub known: &'a [KnownPerson],
     /// Quem usa o nome de outra pessoa conhecida.
@@ -246,10 +249,17 @@ impl<'a> CallView<'a> {
             unread @ 1..=9 => format!("{} ({unread})", self.t.chat.button),
             _ => format!("{} (9+)", self.t.chat.button),
         };
+        let float = button(iced::widget::center(mark(Icon::Float, 15.0)))
+            .kind(if self.floating { Kind::Selected } else { Kind::Secondary })
+            .padding(0)
+            .width(theme::CONTROL_SMALL)
+            .height(theme::CONTROL_SMALL)
+            .on_press(Message::Float(FloatMessage::Toggle));
         let bar = row![
             icons::symbol(self.dark, 32.0),
             column![text(&self.snapshot.room).size(14).font(fonts::BOLD), caption(status)],
             space::horizontal(),
+            hinted(float, t.float),
             side(Icon::Chat, chat, Side::Chat),
             side(Icon::People, t.people_button.to_owned(), Side::People),
             copy.on_press(Message::CopyInvite),

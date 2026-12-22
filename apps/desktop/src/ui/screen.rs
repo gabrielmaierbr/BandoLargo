@@ -17,7 +17,13 @@ struct Look {
     fills: bool,
     /// Invertida, como em um espelho.
     mirrored: bool,
+    /// Na janela flutuante, que pode mostrar a mesma tela que a principal, em outro tamanho.
+    floating: bool,
 }
+
+/// Quadros sem uso até soltar as imagens de uma tela. As duas janelas dividem esta lista, e cada
+/// uma só desenha as suas.
+const PATIENCE: u8 = 120;
 
 pub struct View {
     screen: Arc<Screen>,
@@ -36,6 +42,11 @@ impl View {
 
     pub const fn mirrored(mut self) -> Self {
         self.look.mirrored = true;
+        self
+    }
+
+    pub const fn floating(mut self) -> Self {
+        self.look.floating = true;
         self
     }
 
@@ -74,7 +85,7 @@ impl shader::Primitive for Primitive {
         let Some(frame) = &self.frame else { return };
         let Pipeline { render, sampler, slots } = pipeline;
         let slot = slots.entry(self.id).or_insert_with(|| Slot::new(device));
-        slot.used = true;
+        slot.idle = 0;
         let scale = self.id.1.scale(frame.size, (bounds.width, bounds.height));
         let bytes: Vec<u8> = scale.iter().flat_map(|value| value.to_ne_bytes()).collect();
         queue.write_buffer(&slot.uniforms, 0, &bytes);
@@ -114,7 +125,7 @@ struct Slot {
     shown: usize,
     /// Mantém a textura reservada enquanto está à vista.
     current: Option<Arc<Frame>>,
-    used: bool,
+    idle: u8,
 }
 
 pub struct Pipeline {
@@ -163,7 +174,10 @@ impl shader::Pipeline for Pipeline {
     }
 
     fn trim(&mut self) {
-        self.slots.retain(|_, slot| std::mem::take(&mut slot.used));
+        self.slots.retain(|_, slot| {
+            slot.idle += 1;
+            slot.idle < PATIENCE
+        });
     }
 }
 
@@ -175,7 +189,7 @@ impl Slot {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { uniforms, images: Vec::new(), shown: 0, current: None, used: true }
+        Self { uniforms, images: Vec::new(), shown: 0, current: None, idle: 0 }
     }
 
     /// Deixa a imagem pronta para desenhar. `false` se a textura não puder ser aberta.
@@ -243,7 +257,7 @@ mod tests {
         assert_eq!(fit((1920, 1080), (1920.0, 1080.0)), [1.0, 1.0]);
         assert_eq!(fit((2000, 1000), (1000.0, 1000.0)), [1.0, 0.5]);
         assert_eq!(fit((1000, 2000), (1000.0, 1000.0)), [0.5, 1.0]);
-        let mirror = Look { fills: true, mirrored: true };
+        let mirror = Look { fills: true, mirrored: true, ..Look::default() };
         assert_eq!(mirror.scale((2000, 1000), (1000.0, 1000.0)), [-2.0, 1.0]);
         assert_eq!(mirror.scale((1000, 2000), (1000.0, 1000.0)), [-1.0, 2.0]);
     }

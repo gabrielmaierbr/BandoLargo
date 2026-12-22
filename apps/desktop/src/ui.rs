@@ -5,6 +5,7 @@ pub mod call;
 pub mod camera;
 pub mod chat;
 pub mod files;
+pub mod float;
 pub mod fonts;
 pub mod frame;
 pub mod home;

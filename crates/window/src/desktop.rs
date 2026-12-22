@@ -3,7 +3,7 @@
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
@@ -16,7 +16,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SystemParametersInfoW,
+    SetWindowDisplayAffinity, SystemParametersInfoW, WDA_EXCLUDEFROMCAPTURE,
 };
 use windows::core::BOOL;
 
@@ -104,4 +104,12 @@ pub fn wants_contrast() -> bool {
         )
     };
     read.is_ok() && state.dwFlags.contains(HCF_HIGHCONTRASTON)
+}
+
+/// Esta janela não aparece em nenhuma captura de tela, nem na nossa. Antes do Windows 10 de 2020
+/// não existe, e nada muda.
+pub fn hide_from_capture(window: u64) {
+    let Ok(handle) = usize::try_from(window) else { return };
+    // SAFETY: só muda uma propriedade. Com um identificador que não existe mais, devolve erro.
+    let _ = unsafe { SetWindowDisplayAffinity(HWND(handle as *mut _), WDA_EXCLUDEFROMCAPTURE) };
 }

@@ -98,6 +98,7 @@ pub(crate) static TEXTS: Texts = Texts {
         connected: "Conectado",
         connecting: "Conectando…",
         you: "Você",
+        float: "Janela flutuante, por cima de qualquer programa",
         host: "Anfitrião",
         owner: "Dono",
         room_name: "Nome da sala",

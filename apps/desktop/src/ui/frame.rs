@@ -71,16 +71,22 @@ pub fn around<'a>(maximized: bool) -> Element<'a, Message> {
     if maximized {
         return controls.into();
     }
+    let grips = grips(|to| Message::Frame(FrameMessage::Resize(to)));
+    iced::widget::stack![controls, grips].into()
+}
+
+/// Bordas que redimensionam uma janela sem moldura.
+pub fn grips<'a>(resize: impl Fn(Direction) -> Message) -> Element<'a, Message> {
     let grip = |width: iced::Length, height: iced::Length, interaction, direction| {
         mouse_area(space().width(width).height(height))
             .interaction(interaction)
-            .on_press(Message::Frame(FrameMessage::Resize(direction)))
+            .on_press(resize(direction))
     };
     let thin = iced::Length::Fixed(GRIP);
     let corner = |interaction, direction| grip(thin, thin, interaction, direction);
     let (falling, rising) =
         (Interaction::ResizingDiagonallyDown, Interaction::ResizingDiagonallyUp);
-    let grips = column![
+    column![
         row![
             corner(falling, Direction::NorthWest),
             grip(Fill, thin, Interaction::ResizingVertically, Direction::North),
@@ -99,6 +105,6 @@ pub fn around<'a>(maximized: bool) -> Element<'a, Message> {
             corner(falling, Direction::SouthEast),
         ]
         .align_y(Bottom),
-    ];
-    iced::widget::stack![controls, grips].into()
+    ]
+    .into()
 }

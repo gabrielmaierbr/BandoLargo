@@ -6,7 +6,9 @@
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
-pub use desktop::{downloads, local_time, primary, reveal, wants_animations, wants_contrast};
+pub use desktop::{
+    downloads, hide_from_capture, local_time, primary, reveal, wants_animations, wants_contrast,
+};
 
 /// Hora e minuto no relógio da pessoa.
 #[cfg(not(windows))]

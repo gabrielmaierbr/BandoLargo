@@ -19,6 +19,7 @@ use iced_test::Simulator;
 
 use super::call::{CallView, Side};
 use super::camera::{CameraMessage, CameraPage};
+use super::float::Float;
 use super::home::Home;
 use super::lobby::Lobby;
 use super::preferences::{Preferences, Tab};
@@ -179,6 +180,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         mute: MuteState::default(),
         shortcuts: shortcuts(),
         known: &[],
+        floating: false,
         doubted: doubted(),
         code: Some("K7QW-MRT4-XH2P"),
         is_owner: true,
@@ -844,6 +846,21 @@ fn photos() {
         ..call(pt, &busy, &speaking)
     };
     photo("painel", true, Size::new(1280.0, 1300.0), panel.view());
+    let mut quiet = MuteState::default();
+    quiet.toggle_mic();
+    let small = |hovered| Float {
+        nickname: "Gabriel",
+        snapshot: &some,
+        tiles: &[],
+        faces: &[],
+        shows: None,
+        speaking: &speaking,
+        am_speaking: false,
+        mute: quiet,
+        hovered,
+    };
+    photo("flutuante", true, super::float::USUAL, small(false).view());
+    photo("flutuante-mouse", true, super::float::SMALLEST, small(true).view());
     let owner = Snapshot { is_host: false, ..room(2) };
     let tall = CallView { side: Some(Side::People), ..call(pt, &owner, &speaking) };
     photo("painel-dono", true, Size::new(1000.0, 1000.0), tall.view());

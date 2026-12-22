@@ -190,6 +190,7 @@ pub struct RoomTexts {
     pub connected: &'static str,
     pub connecting: &'static str,
     pub you: &'static str,
+    pub float: &'static str,
     pub host: &'static str,
     pub owner: &'static str,
     pub room_name: &'static str,

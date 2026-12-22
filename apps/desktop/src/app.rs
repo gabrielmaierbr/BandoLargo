@@ -20,8 +20,12 @@ use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::operation;
-use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme::Mode, window};
+use iced::{
+    Element, Point, Size, Subscription, Task, Theme, clipboard, futures, system, theme::Mode,
+    window,
+};
 
+use crate::bootstrap::{float_settings, window_settings};
 use crate::call::Call;
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line};
 use crate::people::{Meeting, meet, set_volume_of, volume_of};
@@ -30,6 +34,7 @@ use crate::shortcuts::{Action, active, assign, listen};
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
 use crate::ui::chat::FIELD;
+use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
@@ -146,7 +151,11 @@ pub enum Message {
     /// Um atalho foi apertado ou solto, talvez com outro programa na frente.
     Shortcut(Action, bool),
     /// A nossa janela ganhou ou perdeu a vez.
-    Focused(bool),
+    Focused(window::Id, bool),
+    /// Onde uma janela está, e o tamanho dela.
+    Moved(window::Id, Point),
+    Resized(window::Id, Size),
+    Float(FloatMessage),
     /// Tab: vai ao próximo controle, ou ao anterior.
     Walk {
         back: bool,
@@ -237,6 +246,14 @@ pub struct App {
     /// Em tela cheia, desde a última vez que o mouse andou.
     full_screen: Option<Instant>,
     maximized: bool,
+    /// A janela principal. Só falta nos testes.
+    main: Option<window::Id>,
+    float: Option<window::Id>,
+    /// Onde a flutuante ficou.
+    float_place: Option<(Point, Size)>,
+    float_hovered: bool,
+    /// O que ela mostra, quando há mais de uma imagem.
+    float_shows: Option<Owner>,
     /// De quem o volume está aberto no cartão.
     volume_of: Option<PeerId>,
     /// A nossa janela está na frente.
@@ -272,16 +289,19 @@ impl App {
         let store = Store::beside_program().ok();
         let settings = store.as_ref().map(Store::load).unwrap_or_default();
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
+        let (main, opening) = window::open(window_settings());
         let start = [
+            opening.map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme().map(Message::SystemTheme),
-            Task::done(Message::Frame(FrameMessage::Resized)),
             if settings.interface.auto_update {
                 Task::done(Message::LookForUpdate)
             } else {
                 Task::none()
             },
         ];
-        (Self::new(settings, store, Some(cues)), Task::batch(start))
+        let mut app = Self::new(settings, store, Some(cues));
+        app.main = Some(main);
+        (app, Task::batch(start))
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
@@ -321,6 +341,11 @@ impl App {
             focus: None,
             full_screen: None,
             maximized: false,
+            main: None,
+            float: None,
+            float_place: None,
+            float_hovered: false,
+            float_shows: None,
             volume_of: None,
             focused: true,
             recording: None,
@@ -342,7 +367,7 @@ impl App {
         self.language.texts()
     }
 
-    pub fn title(&self) -> String {
+    pub fn title(&self, _: window::Id) -> String {
         match &self.stage {
             Stage::Call(call) if !call.snapshot.room.is_empty() => {
                 format!("{} · BandoLargo", call.snapshot.room)
@@ -362,7 +387,7 @@ impl App {
         }
     }
 
-    pub fn theme(&self) -> Theme {
+    pub fn theme(&self, _: window::Id) -> Theme {
         theme::new(self.tone())
     }
 
@@ -372,7 +397,13 @@ impl App {
             (std::mem::discriminant(&app.stage), app.tab.is_some(), app.page.is_some())
         };
         let before = screen(self);
-        let task = self.update(message);
+        let mut task = self.update(message);
+        // A flutuante só existe durante a chamada.
+        if !matches!(self.stage, Stage::Call(_))
+            && let Some(float) = self.float.take()
+        {
+            task = Task::batch([task, window::close(float)]);
+        }
         if before == screen(self) {
             return task;
         }
@@ -638,8 +669,24 @@ impl App {
                 self.persist();
             }
             Message::Shortcut(action, on) => return self.shortcut(action, on),
-            Message::Focused(on) => {
-                self.focused = on;
+            Message::Float(message) => return self.move_float(message),
+            Message::Moved(id, point) => {
+                if self.float == Some(id) {
+                    let size = self.float_place.map_or(float::USUAL, |(_, size)| size);
+                    self.float_place = Some((point, size));
+                }
+            }
+            Message::Resized(id, size) => {
+                if self.float == Some(id)
+                    && let Some(place) = &mut self.float_place
+                {
+                    place.1 = size;
+                }
+            }
+            Message::Focused(id, on) => {
+                if self.main == Some(id) {
+                    self.focused = on;
+                }
                 self.system_contrast = bandolargo_window::wants_contrast();
             }
             Message::Walk { back } => {
@@ -702,13 +749,16 @@ impl App {
                 self.update = Status::NotInstalled;
             }
             Message::Picture => {}
-            Message::CloseWindow(id) => {
+            Message::CloseWindow(id) if self.float == Some(id) => {
+                return self.move_float(FloatMessage::Toggle);
+            }
+            Message::CloseWindow(_) => {
                 self.persist();
                 self.remember_room(true);
                 if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
                     call.leave();
                 }
-                return window::close(id);
+                return iced::exit();
             }
         }
         Task::none()
@@ -831,7 +881,7 @@ impl App {
     }
 
     fn frame(&mut self, message: FrameMessage) -> Task<Message> {
-        let latest = window::latest();
+        let latest = Task::done(self.main);
         match message {
             FrameMessage::Drag => latest.and_then(window::drag),
             FrameMessage::Resize(to) => latest.and_then(move |id| window::drag_resize(id, to)),
@@ -916,7 +966,7 @@ impl App {
                 }
             }
             ChatMessage::Attach => {
-                let chosen = dialog(|dialog| dialog.pick_files());
+                let chosen = dialog(self.main, |dialog| dialog.pick_files());
                 return chosen.and_then(|files| {
                     let paths = files.iter().map(|file| file.path().to_owned()).collect();
                     Task::done(Message::Chat(ChatMessage::Picked(paths)))
@@ -954,7 +1004,7 @@ impl App {
                 let folder = last.filter(|folder| folder.is_dir());
                 let folder = folder.or_else(bandolargo_window::downloads);
                 let name = card.name.clone();
-                let chosen = dialog(move |dialog| {
+                let chosen = dialog(self.main, move |dialog| {
                     let dialog = dialog.set_file_name(&name);
                     match &folder {
                         Some(folder) => dialog.set_directory(folder),
@@ -1027,7 +1077,38 @@ impl App {
         }
         self.full_screen = on.then(Instant::now);
         let mode = if on { window::Mode::Fullscreen } else { window::Mode::Windowed };
-        window::latest().and_then(move |id| window::set_mode(id, mode))
+        Task::done(self.main).and_then(move |id| window::set_mode(id, mode))
+    }
+
+    fn move_float(&mut self, message: FloatMessage) -> Task<Message> {
+        match (message, self.float) {
+            (FloatMessage::Toggle, Some(id)) => {
+                self.float = None;
+                window::close(id)
+            }
+            (FloatMessage::Toggle, None) if matches!(self.stage, Stage::Call(_)) => {
+                let (id, opening) = window::open(float_settings(self.float_place));
+                (self.float, self.float_hovered) = (Some(id), false);
+                // Quem recebe a minha tela não vê a flutuante, que pode mostrar os outros.
+                opening.then(window::raw_id::<Message>).then(|window| {
+                    bandolargo_window::hide_from_capture(window);
+                    Task::none()
+                })
+            }
+            (FloatMessage::Drag, Some(id)) => window::drag(id),
+            (FloatMessage::Resize(to), Some(id)) => window::drag_resize(id, to),
+            (FloatMessage::Hover(on), _) => {
+                self.float_hovered = on;
+                Task::none()
+            }
+            (FloatMessage::Next, _) => {
+                self.float_shows = float::next(&self.tiles, &self.faces, self.float_shows);
+                Task::none()
+            }
+            (FloatMessage::Front, _) => Task::done(self.main)
+                .and_then(|main| window::minimize(main, false).chain(window::gain_focus(main))),
+            _ => Task::none(),
+        }
     }
 
     /// Telas à vista, na ordem de chegada das pessoas, e a minha por último.
@@ -1087,7 +1168,7 @@ impl App {
 
     fn escape(&mut self) -> Task<Message> {
         // Esc desiste da escolha das teclas, e quem percebe é ela.
-        if self.recording.is_some() {
+        if self.recording.is_some() || !self.focused {
             return Task::none();
         }
         if self.full_screen.is_some() {
@@ -1508,9 +1589,13 @@ impl App {
         let mut all = vec![
             keys,
             window::close_requests().map(Message::CloseWindow),
-            iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
-                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
+            iced::event::listen_with(|event, _, id| match event {
+                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(id, true)),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(id, false)),
+                iced::Event::Window(window::Event::Moved(point)) => Some(Message::Moved(id, point)),
+                iced::Event::Window(window::Event::Resized(size)) => {
+                    Some(Message::Resized(id, size))
+                }
                 iced::Event::Window(window::Event::FileHovered(_)) => Some(Message::Dragging(true)),
                 iced::Event::Window(window::Event::FilesHoveredLeft) => {
                     Some(Message::Dragging(false))
@@ -1577,6 +1662,27 @@ impl App {
             output_volume: self.settings.audio.output_volume,
             limit: self.settings.audio.limit(),
             internet: self.settings.network.internet,
+        }
+    }
+
+    /// O que cada janela mostra.
+    pub fn window(&self, id: window::Id) -> Element<'_, Message> {
+        match &self.stage {
+            Stage::Call(call) if self.float == Some(id) => Float {
+                nickname: &self.settings.interface.nickname,
+                snapshot: &call.snapshot,
+                tiles: &self.tiles,
+                faces: &self.faces,
+                shows: self.float_shows,
+                speaking: &self.speaking,
+                am_speaking: call.am_speaking(),
+                mute: call.mute(),
+                hovered: self.float_hovered,
+            }
+            .view(),
+            // Está fechando.
+            _ if self.float == Some(id) => iced::widget::space().into(),
+            _ => self.view(),
         }
     }
 
@@ -1647,6 +1753,7 @@ impl App {
                 dark: self.tone().is_dark(),
                 nickname: &self.settings.interface.nickname,
                 snapshot: &call.snapshot,
+                floating: self.float.is_some(),
                 known: &self.settings.people,
                 doubted: &self.doubted,
                 code: self.code.as_deref(),
@@ -1692,13 +1799,14 @@ fn attachment(path: PathBuf) -> Option<Attachment> {
 
 /// Janela do sistema para escolher arquivos, presa à nossa.
 fn dialog<T, F>(
+    parent: Option<window::Id>,
     open: impl Fn(rfd::AsyncFileDialog) -> F + Clone + Send + 'static,
 ) -> Task<Option<T>>
 where
     T: Send + 'static,
     F: Future<Output = Option<T>> + Send + 'static,
 {
-    window::latest().and_then(move |id| {
+    Task::done(parent).and_then(move |id| {
         let open = open.clone();
         // A janela nasce presa à nossa, para não ficar escondida atrás dela.
         window::run(id, move |parent| open(rfd::AsyncFileDialog::new().set_parent(&parent)))
@@ -1711,7 +1819,6 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs())
 }
 
-/// `None` quando o que foi guardado não dá para entender.
 /// A identidade guardada, ou uma nova. Sem onde guardar, vale só até fechar.
 fn identity(store: Option<&Store>) -> Option<Identity> {
     let hex: String = Identity::new_seed().ok()?.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -1720,6 +1827,7 @@ fn identity(store: Option<&Store>) -> Option<Identity> {
     Identity::from_seed(&hex.parse::<PublicKey>().ok()?.0)
 }
 
+/// `None` quando o que foi guardado não dá para entender.
 fn reopening(room: &SavedRoom) -> Option<Goal> {
     let key = room.key.parse().ok()?;
     let owner = room.owner.as_ref().and_then(|owner| owner.parse().ok());
@@ -1887,7 +1995,7 @@ mod tests {
         let photo = |app: &App, name: &str| {
             let size = iced::Size::new(1264.0, 761.0);
             let mut screen = Simulator::with_size(iced::Settings::default(), size, app.view());
-            let shot = screen.snapshot(&app.theme()).unwrap();
+            let shot = screen.snapshot(&app.theme(window::Id::unique())).unwrap();
             let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas-reais");
             let _ = std::fs::create_dir_all(folder);
             let path = std::path::Path::new(folder).join(name);
@@ -1966,7 +2074,7 @@ mod tests {
             let default_font = crate::ui::fonts::REGULAR;
             let settings = iced::Settings { fonts, default_font, ..iced::Settings::default() };
             let mut screen = Simulator::with_size(settings, size, app.view());
-            let shot = screen.snapshot(&app.theme()).unwrap();
+            let shot = screen.snapshot(&app.theme(window::Id::unique())).unwrap();
             let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas-reais");
             let _ = std::fs::create_dir_all(folder);
             let path = std::path::Path::new(folder).join(name);

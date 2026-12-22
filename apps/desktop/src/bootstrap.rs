@@ -1,9 +1,9 @@
 //! Abre a janela e liga as peças.
 
-use iced::window;
+use iced::{Point, Size, window};
 
 use crate::app::App;
-use crate::ui::{fonts, motion};
+use crate::ui::{float, fonts, motion};
 
 const ICON: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
 
@@ -12,19 +12,51 @@ pub fn run() -> iced::Result {
     motion::enable(bandolargo_window::wants_animations());
     #[cfg(not(windows))]
     motion::enable(true);
-    let mut application = iced::application(App::open, App::handle, App::view)
+    let mut application = iced::daemon(App::open, App::handle, App::window)
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
-        .default_font(fonts::REGULAR)
-        .window(window_settings());
+        .default_font(fonts::REGULAR);
     for file in fonts::FILES {
         application = application.font(file);
     }
     application.run()
 }
 
-fn window_settings() -> window::Settings {
+/// A janela flutuante, no canto da tela ou onde a pessoa a deixou da última vez.
+pub fn float_settings(place: Option<(Point, Size)>) -> window::Settings {
+    let size = place.map_or(float::USUAL, |(_, size)| size);
+    let mut settings = window::Settings {
+        icon: icon(),
+        size,
+        min_size: Some(float::SMALLEST),
+        decorations: false,
+        level: window::Level::AlwaysOnTop,
+        exit_on_close_request: false,
+        ..window::Settings::default()
+    };
+    #[cfg(windows)]
+    {
+        use iced::window::settings::platform::CornerPreference;
+
+        const MARGIN: f32 = 20.0;
+        settings.platform_specific.corner_preference = CornerPreference::Round;
+        settings.platform_specific.undecorated_shadow = true;
+        settings.platform_specific.skip_taskbar = true;
+        settings.platform_specific.drag_and_drop = false;
+        let corner = || {
+            let area = bandolargo_window::primary().ok()?;
+            let x = area.x + area.size.width - size.width - MARGIN;
+            Some(Point::new(x, area.y + area.size.height - size.height - MARGIN))
+        };
+        if let Some(point) = place.map(|(point, _)| point).or_else(corner) {
+            settings.position = window::Position::Specific(point);
+        }
+    }
+    settings
+}
+
+pub fn window_settings() -> window::Settings {
     let settings = window::Settings {
         icon: icon(),
         // A sala precisa se despedir antes de a janela sumir.
@@ -38,8 +70,6 @@ fn window_settings() -> window::Settings {
 #[cfg(windows)]
 fn placed(mut settings: window::Settings) -> window::Settings {
     use iced::window::settings::platform::CornerPreference;
-    use iced::{Point, Size};
-
     // A moldura é nossa. Do Windows ficam a sombra e os cantos.
     settings.decorations = false;
     settings.platform_specific.undecorated_shadow = true;
