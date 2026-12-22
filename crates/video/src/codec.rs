@@ -3,12 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Formato do vídeo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Codec {
-    H264,
-    Av1,
-}
+pub use bandolargo_protocol::Codec;
 
 /// Monitor ou janela, pelo identificador do sistema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,6 +39,46 @@ pub struct Region {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+}
+
+/// Quem codifica a tela.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Device {
+    /// A placa dedicada, se houver. Sem codificador na placa, o processador.
+    #[default]
+    Automatic,
+    /// A placa com este nome. Se ela não existir mais, vale o automático.
+    Card(String),
+    /// Só o processador, em H.264.
+    Processor,
+}
+
+/// Tudo que define uma transmissão.
+#[derive(Debug, Clone)]
+pub struct Broadcast {
+    pub source: Source,
+    pub region: Option<Region>,
+    pub quality: Quality,
+    /// Aceitos por quem assiste, do preferido ao reserva.
+    pub codecs: Vec<Codec>,
+    /// Em bits por segundo.
+    pub bitrate: u32,
+    pub device: Device,
+}
+
+impl Broadcast {
+    /// Tamanho do vídeo.
+    pub fn output(&self) -> (u32, u32) {
+        self.quality.output(region_size(self.region, self.source.size))
+    }
+}
+
+/// Tamanho da parte escolhida.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn region_size(region: Option<Region>, size: (u32, u32)) -> (u32, u32) {
+    let Some(region) = region else { return size };
+    let of = |fraction: f32, whole: u32| (fraction.clamp(0.0, 1.0) * whole as f32).round() as u32;
+    (of(region.width, size.0), of(region.height, size.1))
 }
 
 /// Tamanho e ritmo do vídeo.

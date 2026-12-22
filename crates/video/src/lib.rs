@@ -18,6 +18,8 @@ mod pace;
 #[cfg(windows)]
 mod publisher;
 #[cfg(windows)]
+mod software;
+#[cfg(windows)]
 mod sources;
 #[cfg(windows)]
 mod texture;
@@ -27,9 +29,9 @@ mod timer;
 mod viewer;
 
 #[cfg(windows)]
-pub use publisher::{Publisher, playable, preferred_adapter};
+pub use publisher::{Publisher, cards, playable, preferred_adapter};
 #[cfg(windows)]
-pub use sources::{list, preview};
+pub use sources::{list, measure, preview};
 #[cfg(windows)]
 pub use texture::{adapter, import};
 #[cfg(windows)]
@@ -39,10 +41,12 @@ pub use viewer::Viewer;
 mod unsupported;
 #[cfg(not(windows))]
 pub use unsupported::{
-    Publisher, Viewer, adapter, import, list, playable, preferred_adapter, preview,
+    Publisher, Viewer, adapter, cards, import, list, measure, playable, preferred_adapter, preview,
 };
 
-pub use codec::{Codec, Encoded, Packet, Preview, Quality, Region, Source, SourceId, Stats};
+pub use codec::{
+    Broadcast, Codec, Device, Encoded, Packet, Preview, Quality, Region, Source, SourceId, Stats,
+};
 pub use frame::{Frame, Screen, SharedTexture};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

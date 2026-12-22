@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bandolargo-protocol = { path = "../protocol" }
 # A mesma que o Iced usa: as texturas passam de um para o outro.
 wgpu = { version = "27", default-features = false, features = ["dx12"] }
 

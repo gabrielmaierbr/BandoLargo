@@ -17,6 +17,7 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface, PWSTR};
 
 use crate::nvenc::Nvenc;
+use crate::software::Software;
 use crate::{Codec, Result};
 
 /// Unidade de tempo do Media Foundation: 100 ns.
@@ -83,12 +84,65 @@ impl EventSource {
 pub enum Encoder {
     Nvidia(Box<Nvenc>),
     Windows(Box<Transform>),
+    /// Só o processador.
+    Software(Box<Software>),
 }
 
 /// Identificador da NVIDIA no barramento da placa.
 const NVIDIA: u32 = 0x10DE;
 
+/// Codificador que entrega cada quadro antes de aceitar o próximo.
+trait Direct {
+    fn encode(&mut self, texture: &ID3D11Texture2D) -> Result<Vec<u8>>;
+    fn request_keyframe(&mut self);
+    fn set_bitrate(&mut self, bitrate: u32) -> Result<()>;
+}
+
+impl Direct for Nvenc {
+    fn encode(&mut self, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
+        Ok(Self::encode(self, texture)?.0)
+    }
+
+    fn request_keyframe(&mut self) {
+        Self::request_keyframe(self);
+    }
+
+    fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
+        Self::set_bitrate(self, bitrate)
+    }
+}
+
+impl Direct for Software {
+    fn encode(&mut self, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
+        Self::encode(self, texture)
+    }
+
+    fn request_keyframe(&mut self) {
+        Self::request_keyframe(self);
+    }
+
+    fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
+        Self::set_bitrate(self, bitrate);
+        Ok(())
+    }
+}
+
+/// Liga o Media Foundation nesta thread. O programa o mantém até fechar.
+pub(crate) fn start_media_foundation() -> Result<()> {
+    // SAFETY: inicializações contadas pelo sistema.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+    }
+    Ok(())
+}
+
 impl Encoder {
+    /// Sem usar a placa para codificar.
+    pub fn software(device: &ID3D11Device, settings: &Settings) -> Result<Self> {
+        Ok(Self::Software(Box::new(Software::new(device, settings)?)))
+    }
+
     pub fn new(device: &ID3D11Device, settings: Settings) -> Result<Self> {
         // SAFETY: só consulta a descrição da placa.
         let vendor = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.VendorId };
@@ -115,7 +169,8 @@ impl Encoder {
     ) -> Result<()> {
         let inbox = Inbox { messages, returns, late: None, closed: false };
         match self {
-            Self::Nvidia(encoder) => run_nvidia(*encoder, inbox, on_output),
+            Self::Nvidia(encoder) => run_direct(*encoder, inbox, on_output),
+            Self::Software(encoder) => run_direct(*encoder, inbox, on_output),
             Self::Windows(encoder) => encoder.run(inbox, events, on_output),
         }
     }
@@ -177,8 +232,8 @@ impl Inbox<'_> {
 }
 
 /// Cada quadro sai antes de o próximo entrar. Nada fica preso.
-fn run_nvidia(
-    mut encoder: Nvenc,
+fn run_direct(
+    mut encoder: impl Direct,
     mut inbox: Inbox,
     on_output: &mut dyn FnMut(Output) -> Result<()>,
 ) -> Result<()> {
@@ -202,11 +257,13 @@ fn run_nvidia(
             Message::Failed(error) => return Err(error.into()),
             Message::Late(..) | Message::Event(_) => continue,
         };
-        let (data, _) = encoder.encode(&frame.texture)?;
+        let data = encoder.encode(&frame.texture)?;
         if let Some(previous) = last.replace(frame.texture) {
             inbox.give_back(previous);
         }
-        on_output(Output { data, arrived: frame.arrived })?;
+        if !data.is_empty() {
+            on_output(Output { data, arrived: frame.arrived })?;
+        }
     }
 }
 
@@ -220,11 +277,7 @@ pub struct Transform {
 
 impl Transform {
     fn new(device: &ID3D11Device, settings: Settings) -> Result<Self> {
-        // SAFETY: inicializações contadas pelo sistema. O programa as mantém até fechar.
-        unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-            MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
-        }
+        start_media_foundation()?;
         let (transform, name) = find_hardware(device, settings.codec)?;
         // SAFETY: chamadas na ordem exigida: liberar o modo assíncrono, ligar o dispositivo,
         // tipo de saída, tipo de entrada. Os ponteiros vivem durante cada chamada.
@@ -439,7 +492,7 @@ fn find_hardware(device: &ID3D11Device, codec: Codec) -> Result<(IMFTransform, S
     }
 }
 
-fn media_type(settings: &Settings, subtype: &GUID) -> Result<IMFMediaType> {
+pub(crate) fn media_type(settings: &Settings, subtype: &GUID) -> Result<IMFMediaType> {
     let pair = |high: u32, low: u32| (u64::from(high) << 32) | u64::from(low);
     // SAFETY: só grava valores em um objeto novo.
     unsafe {
@@ -462,7 +515,7 @@ fn media_type(settings: &Settings, subtype: &GUID) -> Result<IMFMediaType> {
     }
 }
 
-fn output_type(settings: &Settings) -> Result<IMFMediaType> {
+pub(crate) fn output_type(settings: &Settings) -> Result<IMFMediaType> {
     let kind = media_type(settings, &subtype(settings.codec))?;
     let profile = match settings.codec {
         Codec::H264 => eAVEncH264VProfile_High.0,

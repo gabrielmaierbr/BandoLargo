@@ -9,10 +9,10 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::Interface;
 
-use crate::encoder::subtype;
+use crate::encoder::{start_media_foundation, subtype};
 use crate::{Codec, Result};
 
 /// Imagem decodificada, válida até o próximo quadro.
@@ -45,16 +45,7 @@ pub fn supports(device: &ID3D11Device, codec: Codec) -> bool {
         unsafe { video.CheckVideoDecoderFormat(&raw const profile, DXGI_FORMAT_NV12) }
             .is_ok_and(|supported| supported.as_bool())
     });
-    in_hardware && start().and_then(|()| find(codec)).is_ok()
-}
-
-fn start() -> Result<()> {
-    // SAFETY: inicializações contadas pelo sistema. O programa as mantém até fechar.
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
-    }
-    Ok(())
+    in_hardware && start_media_foundation().and_then(|()| find(codec)).is_ok()
 }
 
 fn find(codec: Codec) -> Result<IMFTransform> {
@@ -82,7 +73,7 @@ fn find(codec: Codec) -> Result<IMFTransform> {
 
 impl Decoder {
     pub fn new(device: &ID3D11Device, codec: Codec) -> Result<Self> {
-        start()?;
+        start_media_foundation()?;
         let transform = find(codec)?;
         // SAFETY: chamadas na ordem exigida: dispositivo, baixo atraso, entrada e saída.
         unsafe {

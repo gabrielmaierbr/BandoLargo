@@ -3,7 +3,7 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
@@ -14,7 +14,10 @@ use windows::Win32::Graphics::Gdi::{
     StretchBlt,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
-use windows::Win32::UI::WindowsAndMessaging::{IsHungAppWindow, IsIconic};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GetClassNameW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
+};
+use windows::core::BOOL;
 use windows_capture::monitor::Monitor;
 use windows_capture::window::Window;
 
@@ -77,11 +80,58 @@ fn windows() -> Vec<Source> {
                     .monitor()
                     .and_then(|monitor| monitor.refresh_rate().ok())
                     .unwrap_or(0),
-                process: Some(process),
+                process: Some(owner(raw, process)),
                 is_primary: false,
             })
         })
         .collect()
+}
+
+/// Tamanho atual da fonte. `None` se ela não existe mais ou está minimizada.
+pub fn measure(id: SourceId) -> Option<(u32, u32)> {
+    match id {
+        SourceId::Monitor(id) => {
+            let monitor = Monitor::from_raw_hmonitor(id as *mut c_void);
+            Some((monitor.width().ok()?, monitor.height().ok()?))
+        }
+        SourceId::Window(id) => {
+            let window = HWND(id as *mut c_void);
+            // SAFETY: consulta sobre uma janela que pode até já ter fechado.
+            if unsafe { IsIconic(window) }.as_bool() {
+                return None;
+            }
+            size(frame(window)?)
+        }
+    }
+}
+
+/// Programa de verdade por trás da janela. Os da loja do Windows aparecem dentro de uma moldura
+/// de outro processo, e o som sai do de dentro.
+fn owner(window: HWND, process: u32) -> u32 {
+    unsafe extern "system" fn visit(child: HWND, found: LPARAM) -> BOOL {
+        let found = found.0 as *mut (u32, u32);
+        let mut process = 0;
+        // SAFETY: `found` é o par da função de fora, que espera a lista acabar.
+        unsafe {
+            GetWindowThreadProcessId(child, Some(&raw mut process));
+            if process != 0 && process != (*found).0 {
+                (*found).1 = process;
+            }
+            ((*found).1 == 0).into()
+        }
+    }
+    let mut class = [0_u16; 64];
+    // SAFETY: os destinos vivem durante as chamadas.
+    unsafe {
+        let len = GetClassNameW(window, &mut class);
+        let name = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or(0)]);
+        if name != "ApplicationFrameWindow" {
+            return process;
+        }
+        let mut found = (process, 0);
+        let _ = EnumChildWindows(Some(window), Some(visit), LPARAM((&raw mut found) as isize));
+        if found.1 == 0 { process } else { found.1 }
+    }
 }
 
 fn size(area: RECT) -> Option<(u32, u32)> {

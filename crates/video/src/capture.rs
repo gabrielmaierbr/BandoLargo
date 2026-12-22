@@ -137,7 +137,7 @@ struct Handler {
 
 /// Parte da imagem escolhida, em pixels.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn area_of(region: Option<Region>, size: (u32, u32)) -> Area {
+fn area_of(region: Option<Region>, size: (u32, u32)) -> Area {
     let Some(region) = region else { return Area::whole(size) };
     let at = |fraction: f32, whole: u32| (fraction.clamp(0.0, 1.0) * whole as f32).round() as u32;
     Area {

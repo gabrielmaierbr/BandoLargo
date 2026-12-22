@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{
-    Codec, Encoded, Packet, Preview, Quality, Region, Screen, SharedTexture, Source, Stats,
+    Broadcast, Codec, Encoded, Packet, Preview, Screen, SharedTexture, Source, SourceId, Stats,
 };
 
 pub fn list() -> Vec<Source> {
@@ -12,6 +12,14 @@ pub fn list() -> Vec<Source> {
 
 pub fn preview(_: &Source, _: (u32, u32)) -> Option<Preview> {
     None
+}
+
+pub fn measure(_: SourceId) -> Option<(u32, u32)> {
+    None
+}
+
+pub fn cards() -> Vec<String> {
+    Vec::new()
 }
 
 pub fn playable() -> Vec<Codec> {
@@ -33,14 +41,7 @@ pub fn import(_: &wgpu::Device, _: &SharedTexture, _: wgpu::Extent3d) -> Option<
 pub struct Publisher;
 
 impl Publisher {
-    pub fn start(
-        _: &Source,
-        _: Option<Region>,
-        _: Quality,
-        _: Vec<Codec>,
-        _: u32,
-        _: impl FnMut(Encoded) + Send + 'static,
-    ) -> Self {
+    pub fn start(_: Broadcast, _: impl FnMut(Encoded) + Send + 'static) -> Self {
         Self
     }
 

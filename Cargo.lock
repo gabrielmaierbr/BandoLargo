@@ -456,6 +456,7 @@ version = "0.0.0"
 dependencies = [
  "bandolargo-clock",
  "bandolargo-nvenc-sys",
+ "bandolargo-protocol",
  "libloading",
  "wgpu",
  "windows 0.58.0",

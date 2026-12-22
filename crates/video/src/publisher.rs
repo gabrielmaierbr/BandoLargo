@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
 
-use crate::capture::{Capture, Device, Request, area_of};
+use crate::capture::{Capture, Request};
 use crate::encoder::{Encoder, Message, Settings};
 use crate::gpu::{adapters, create_device, dedicated_beside_integrated};
 use crate::timer::PreciseTimer;
-use crate::{Codec, Encoded, Quality, Region, Result, Source, Stats, decoder};
+use crate::{Broadcast, Codec, Device, Encoded, Result, Stats, capture, decoder};
 
 /// Placa dedicada ao lado de uma integrada. A resposta não muda enquanto o programa roda.
 fn dedicated() -> Option<i64> {
@@ -23,7 +23,12 @@ fn dedicated() -> Option<i64> {
 
 /// Placa por onde passa todo o vídeo: a dedicada, se houver.
 pub fn preferred_adapter() -> Option<i64> {
-    dedicated().or_else(|| adapters().ok()?.into_iter().next())
+    dedicated().or_else(|| Some(adapters().ok()?.first()?.0))
+}
+
+/// Nomes das placas de vídeo, para escolher uma.
+pub fn cards() -> Vec<String> {
+    adapters().unwrap_or_default().into_iter().map(|(_, name)| name).collect()
 }
 
 /// Formatos que este computador consegue mostrar, do preferido ao reserva.
@@ -51,30 +56,15 @@ pub struct Publisher {
 }
 
 impl Publisher {
-    /// Começa no primeiro formato de `codecs` que a placa codificar.
+    /// Começa no primeiro formato pedido que a placa codificar.
     ///
-    /// `bitrate` em bits por segundo. `on_frame` roda na thread da transmissão.
-    pub fn start(
-        source: &Source,
-        region: Option<Region>,
-        quality: Quality,
-        codecs: Vec<Codec>,
-        bitrate: u32,
-        on_frame: impl FnMut(Encoded) + Send + 'static,
-    ) -> Self {
+    /// `on_frame` roda na thread da transmissão.
+    pub fn start(wanted: Broadcast, on_frame: impl FnMut(Encoded) + Send + 'static) -> Self {
         let (messages, received) = channel();
         let ended: Arc<Mutex<Option<Option<String>>>> = Arc::default();
         let stats = Arc::default();
         let stopping = Arc::new(AtomicBool::new(false));
-        let job = Job {
-            source: source.clone(),
-            region,
-            quality,
-            codecs,
-            bitrate,
-            messages: messages.clone(),
-            stats: Arc::clone(&stats),
-        };
+        let job = Job { wanted, messages: messages.clone(), stats: Arc::clone(&stats) };
         let (end, stop) = (Arc::clone(&ended), stopping.clone());
         let thread = thread::spawn(move || {
             let result = job.run(&received, on_frame);
@@ -118,11 +108,7 @@ impl Drop for Publisher {
 }
 
 struct Job {
-    source: Source,
-    region: Option<Region>,
-    quality: Quality,
-    codecs: Vec<Codec>,
-    bitrate: u32,
+    wanted: Broadcast,
     messages: Sender<Message>,
     stats: Arc<Mutex<Stats>>,
 }
@@ -130,8 +116,7 @@ struct Job {
 impl Job {
     fn run(self, received: &Receiver<Message>, mut on_frame: impl FnMut(Encoded)) -> Result<()> {
         let _timer = PreciseTimer::start();
-        let area = area_of(self.region, self.source.size);
-        let output = self.quality.output((area.width, area.height));
+        let output = self.wanted.output();
         let (capture, encoder, codec) = self.open(output)?;
         let mut meter = (Instant::now(), 0_u32, Duration::ZERO);
         let result = encoder.run(received, self.messages.clone(), &capture.returns, &mut |ready| {
@@ -153,9 +138,24 @@ impl Job {
         result
     }
 
-    /// Usa sempre a placa dedicada, se houver. A da tela só entra se a dedicada não codificar.
+    /// Placa em que codificar, quando não é a que comanda a tela.
+    fn other_card(&self) -> Option<i64> {
+        let all = adapters().ok()?;
+        let named = match &self.wanted.device {
+            Device::Processor => return None,
+            Device::Automatic => None,
+            Device::Card(name) => all.iter().find(|(_, other)| other == name),
+        };
+        match named {
+            // A primeira da lista comanda a tela.
+            Some((adapter, _)) => Some(*adapter).filter(|adapter| *adapter != all[0].0),
+            None => dedicated(),
+        }
+    }
+
+    /// A placa da tela só entra se a escolhida não codificar, e o processador, por último.
     fn open(&self, output: (u32, u32)) -> Result<(Capture, Encoder, Codec)> {
-        if let Some(adapter) = dedicated()
+        if let Some(adapter) = self.other_card()
             && let Ok(target) = create_device(Some(adapter))
             && let Ok((encoder, codec)) = self.choose(&target, output)
         {
@@ -163,7 +163,7 @@ impl Job {
         }
         let capture = self.capture(output, None)?;
         // O contexto não é usado: o codificador só precisa do dispositivo.
-        match self.choose_on(&capture.device, output) {
+        match self.choose_on(&capture.device, output, true) {
             Ok((encoder, codec)) => Ok((capture, encoder, codec)),
             Err(error) => {
                 capture.stop()?;
@@ -172,35 +172,46 @@ impl Job {
         }
     }
 
-    fn capture(&self, output: (u32, u32), target: Option<Device>) -> Result<Capture> {
+    fn capture(&self, output: (u32, u32), target: Option<capture::Device>) -> Result<Capture> {
         let request = Request {
-            source: self.source.id,
-            region: self.region,
+            source: self.wanted.source.id,
+            region: self.wanted.region,
             output,
-            fps: self.quality.fps,
-            hertz: self.source.hertz,
+            fps: self.wanted.quality.fps,
+            hertz: self.wanted.source.hertz,
             target,
         };
         Capture::start(request, self.messages.clone())
     }
 
-    fn choose(&self, target: &Device, output: (u32, u32)) -> Result<(Encoder, Codec)> {
-        self.choose_on(&target.0, output)
+    fn choose(&self, target: &capture::Device, output: (u32, u32)) -> Result<(Encoder, Codec)> {
+        self.choose_on(&target.0, output, false)
     }
 
     fn choose_on(
         &self,
         device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
         output: (u32, u32),
+        may_use_processor: bool,
     ) -> Result<(Encoder, Codec)> {
         let mut failure = "nenhum formato de vídeo em comum".into();
-        for &codec in &self.codecs {
-            let settings =
-                Settings { codec, size: output, fps: self.quality.fps, bitrate: self.bitrate };
+        let settings = |codec| Settings {
+            codec,
+            size: output,
+            fps: self.wanted.quality.fps,
+            bitrate: self.wanted.bitrate,
+        };
+        let only_processor = self.wanted.device == Device::Processor;
+        let codecs = if only_processor { &[] } else { self.wanted.codecs.as_slice() };
+        for &codec in codecs {
+            let settings = settings(codec);
             match Encoder::new(device, settings) {
                 Ok(encoder) => return Ok((encoder, codec)),
                 Err(error) => failure = error,
             }
+        }
+        if may_use_processor && self.wanted.codecs.contains(&Codec::H264) {
+            return Ok((Encoder::software(device, &settings(Codec::H264))?, Codec::H264));
         }
         Err(failure)
     }

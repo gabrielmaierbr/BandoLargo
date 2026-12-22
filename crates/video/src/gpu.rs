@@ -150,6 +150,51 @@ impl Bridge {
     }
 }
 
+/// Lê quadros NV12 da placa para a memória, em BGRA.
+///
+/// Passa por RGB pelo mesmo motivo de [`Bridge`].
+pub struct Reader {
+    context: ID3D11DeviceContext,
+    converter: Converter,
+    picture: ID3D11Texture2D,
+    readable: ID3D11Texture2D,
+    height: usize,
+}
+
+impl Reader {
+    pub fn new(device: &ID3D11Device, size: (u32, u32)) -> Result<Self> {
+        // SAFETY: consulta ao próprio dispositivo.
+        let context = unsafe { device.GetImmediateContext()? };
+        let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
+        let bind = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0).cast_unsigned();
+        let rgb = DXGI_FORMAT_B8G8R8A8_UNORM;
+        Ok(Self {
+            converter: Converter::to_rgb(device, &context, size, size)?,
+            picture: create_texture(device, size, rgb, (D3D11_USAGE_DEFAULT, bind, 0))?,
+            readable: create_texture(device, size, rgb, (D3D11_USAGE_STAGING, 0, read))?,
+            context,
+            height: size.1 as usize,
+        })
+    }
+
+    /// Entrega as linhas e quantos bytes separam uma da outra.
+    pub fn read(&self, nv12: &ID3D11Texture2D, use_it: impl FnOnce(&[u8], usize)) -> Result<()> {
+        self.converter.convert(nv12, 0, &self.picture)?;
+        // SAFETY: a memória mapeada tem `height` linhas de `RowPitch` bytes e só é lida até
+        // `Unmap`.
+        unsafe {
+            self.context.CopyResource(&self.readable, &self.picture);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&self.readable, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
+            let pitch = mapped.RowPitch as usize;
+            let bytes = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * self.height);
+            use_it(bytes, pitch);
+            self.context.Unmap(&self.readable, 0);
+        }
+        Ok(())
+    }
+}
+
 /// Se a placa divide a memória com o processador, como as integradas.
 fn is_integrated(device: &ID3D11Device) -> bool {
     let mut options = D3D11_FEATURE_DATA_D3D11_OPTIONS2::default();
@@ -171,7 +216,7 @@ pub fn dedicated_beside_integrated() -> Option<i64> {
     if !is_integrated(&main) {
         return None;
     }
-    adapters().ok()?.into_iter().find(|adapter| {
+    adapters().ok()?.into_iter().map(|(adapter, _)| adapter).find(|adapter| {
         create_device(Some(*adapter)).is_ok_and(|(device, _)| !is_integrated(&device))
     })
 }
@@ -381,8 +426,8 @@ impl Converter {
     }
 }
 
-/// Placas de vídeo do computador, sem as simuladas por programa.
-pub fn adapters() -> Result<Vec<i64>> {
+/// Placas de vídeo do computador, com o nome, sem as simuladas por programa.
+pub fn adapters() -> Result<Vec<(i64, String)>> {
     // SAFETY: percorre a lista até o Windows avisar que acabou.
     unsafe {
         let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
@@ -392,7 +437,9 @@ pub fn adapters() -> Result<Vec<i64>> {
             .filter(|adapter| adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0.cast_unsigned() == 0)
             .map(|adapter| {
                 let luid = adapter.AdapterLuid;
-                (i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart)
+                let end = adapter.Description.iter().position(|unit| *unit == 0).unwrap_or(128);
+                let name = String::from_utf16_lossy(&adapter.Description[..end]);
+                ((i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart), name.trim().to_owned())
             })
             .collect())
     }
