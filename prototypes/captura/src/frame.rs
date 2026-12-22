@@ -1,17 +1,29 @@
 //! Último quadro capturado e medições, compartilhados entre captura e janela.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use crate::gpu::SharedTexture;
+
 #[derive(Debug)]
 pub struct Frame {
-    pub sequence: u64,
     pub width: u32,
     pub height: u32,
-    pub row_pitch: u32,
-    /// Pixels BGRA de 8 bits, com o preenchimento de linha original.
-    pub pixels: Vec<u8>,
+    pub pixels: Pixels,
     pub arrived: Instant,
+}
+
+/// Pixels BGRA de 8 bits, no lugar onde a captura os deixou.
+#[derive(Debug)]
+pub enum Pixels {
+    /// Cópia na memória, com o preenchimento de linha original.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Memory { row_pitch: u32, bytes: Vec<u8> },
+    /// Textura na placa de vídeo. Enquanto este `Arc` existir, a captura não a reutiliza.
+    #[cfg(windows)]
+    Gpu(Arc<SharedTexture>),
 }
 
 /// Totais desde o início da captura.
@@ -57,6 +69,7 @@ impl Rates {
 pub struct Shared {
     latest: Mutex<Option<Arc<Frame>>>,
     totals: Mutex<Totals>,
+    gpu_rejected: AtomicBool,
 }
 
 impl Shared {
@@ -75,7 +88,22 @@ impl Shared {
         totals.captured += 1;
         totals.copy += copy;
         drop(totals);
-        previous.and_then(Arc::into_inner).map(|frame| frame.pixels)
+        match previous.and_then(Arc::into_inner)?.pixels {
+            Pixels::Memory { bytes, .. } => Some(bytes),
+            #[cfg(windows)]
+            Pixels::Gpu(_) => None,
+        }
+    }
+
+    /// A janela não conseguiu abrir a textura. A captura passa a copiar pela memória.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn reject_gpu(&self) {
+        self.gpu_rejected.store(true, Ordering::Relaxed);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn is_gpu_rejected(&self) -> bool {
+        self.gpu_rejected.load(Ordering::Relaxed)
     }
 
     pub fn record_display(&self, upload: Duration, total: Duration) {
@@ -94,15 +122,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
-    fn frame(sequence: u64) -> Frame {
-        Frame {
-            sequence,
-            width: 1,
-            height: 1,
-            row_pitch: 4,
-            pixels: vec![0; 4],
-            arrived: Instant::now(),
-        }
+    fn frame(width: u32) -> Frame {
+        let pixels = Pixels::Memory { row_pitch: 4, bytes: vec![0; 4] };
+        Frame { width, height: 1, pixels, arrived: Instant::now() }
     }
 
     #[test]
@@ -112,8 +134,8 @@ mod tests {
         assert!(shared.publish(frame(2), Duration::ZERO).is_some());
         let in_use = shared.latest();
         assert!(shared.publish(frame(3), Duration::ZERO).is_none());
-        assert_eq!(in_use.unwrap().sequence, 2);
-        assert_eq!(shared.latest().unwrap().sequence, 3);
+        assert_eq!(in_use.unwrap().width, 2);
+        assert_eq!(shared.latest().unwrap().width, 3);
     }
 
     #[test]

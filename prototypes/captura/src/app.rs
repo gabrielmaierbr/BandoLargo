@@ -5,8 +5,9 @@ use bandolargo_i18n::Language;
 use iced::widget::{button, center, column, container, pick_list, row, shader, space, text};
 use iced::{Center, Color, Element, Fill, Subscription, Task, Theme, theme, window};
 
-use crate::capture::{Capture, CaptureError};
-use crate::frame::{Rates, Shared, Totals};
+use crate::capture::{Capture, CaptureError, Path};
+use crate::fonts;
+use crate::frame::{Pixels, Rates, Shared, Totals};
 use crate::options::Options;
 use crate::screen::Screen;
 
@@ -22,6 +23,7 @@ pub struct App {
     last_refresh: Instant,
     started: Instant,
     run_for: Option<Duration>,
+    path: Path,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +46,7 @@ impl App {
             last_refresh: now,
             started: now,
             run_for: options.run_for,
+            path: options.path,
         };
         if app.run_for.is_some() {
             app.start();
@@ -71,7 +74,7 @@ impl App {
         self.last_totals = Totals::default();
         self.last_refresh = Instant::now();
         self.started = self.last_refresh;
-        match Capture::start(self.shared.clone()) {
+        match Capture::start(self.shared.clone(), self.path) {
             Ok(capture) => {
                 self.capture = Some(capture);
                 self.error = None;
@@ -109,7 +112,17 @@ impl App {
     fn report(&self, elapsed: Duration) {
         let rates = Rates::between(Totals::default(), self.shared.totals(), elapsed);
         let size = self.shared.latest().map(|frame| (frame.width, frame.height));
-        println!("tamanho={size:?} erro={:?} {rates:#?}", self.error);
+        println!("caminho={:?} tamanho={size:?} erro={:?}", self.current_path(), self.error);
+        println!("{rates:.2?}");
+    }
+
+    /// Caminho realmente usado pelo último quadro.
+    fn current_path(&self) -> Option<Path> {
+        self.shared.latest().map(|frame| match frame.pixels {
+            Pixels::Memory { .. } => Path::Memory,
+            #[cfg(windows)]
+            Pixels::Gpu(_) => Path::Gpu,
+        })
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -124,7 +137,9 @@ impl App {
         let t = &self.language.texts().capture;
         let label = if self.capture.is_some() { t.stop } else { t.start };
         let toolbar = row![
-            button(label).padding([8, 16]).on_press(Message::ToggleCapture),
+            button(text(label).font(fonts::SEMIBOLD))
+                .padding([8, 16])
+                .on_press(Message::ToggleCapture),
             space::horizontal(),
             text(self.language.texts().common.language).size(14),
             pick_list(Language::ALL, Some(self.language), Message::LanguageSelected),
@@ -159,6 +174,14 @@ impl App {
             .map_or_else(|| "–".to_owned(), |f| format!("{} × {}", f.width, f.height));
         row![
             statistic(t.resolution, size),
+            statistic(
+                t.path,
+                match self.current_path() {
+                    Some(Path::Gpu) => t.path_gpu.to_owned(),
+                    Some(Path::Memory) => t.path_memory.to_owned(),
+                    None => "–".to_owned(),
+                },
+            ),
             statistic(t.captured, number(self.rates.captured_fps, "FPS")),
             statistic(t.displayed, number(self.rates.displayed_fps, "FPS")),
             statistic(t.copy_time, number(self.rates.copy_ms, "ms")),
@@ -172,7 +195,10 @@ impl App {
 
 /// Largura igual para todos, para os números não empurrarem os vizinhos.
 fn statistic<'a>(label: &'a str, value: String) -> Element<'a, Message> {
-    column![text(label).size(12), text(value).size(16)].spacing(4).width(Fill).into()
+    column![text(label).size(12).font(fonts::MEDIUM), text(value).size(16).font(fonts::BOLD)]
+        .spacing(4)
+        .width(Fill)
+        .into()
 }
 
 /// Paleta escura do Gato Ninja.

@@ -10,6 +10,15 @@ mod platform;
 
 pub use platform::Capture;
 
+/// Por onde o quadro passa até a janela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Path {
+    /// Fica na placa de vídeo. Se não der, usa a memória.
+    #[default]
+    Gpu,
+    Memory,
+}
+
 #[derive(Debug, Clone)]
 pub enum CaptureError {
     #[cfg_attr(windows, allow(dead_code))]

@@ -2264,6 +2264,8 @@ dependencies = [
  "bandolargo-i18n",
  "bytemuck",
  "iced",
+ "windows 0.58.0",
+ "windows 0.62.2",
  "windows-capture",
 ]
 

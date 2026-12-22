@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use super::CaptureError;
+use super::{CaptureError, Path};
 use crate::frame::Shared;
 
 /// Linux usará o portal ScreenCast com PipeWire.
 pub struct Capture;
 
 impl Capture {
-    pub fn start(_shared: Arc<Shared>) -> Result<Self, CaptureError> {
+    pub fn start(_shared: Arc<Shared>, _path: Path) -> Result<Self, CaptureError> {
         Err(CaptureError::Unsupported)
     }
 
