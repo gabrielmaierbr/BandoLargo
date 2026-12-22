@@ -32,6 +32,7 @@ use crate::app::{Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::people::volume_of;
+use crate::ping::Pings;
 use crate::shortcuts::{Action as Shortcut, name};
 
 /// Abaixo desta largura o painel do lado passa por cima do palco.
@@ -65,6 +66,7 @@ pub struct CallView<'a> {
     pub known: &'a [KnownPerson],
     /// Quem usa o nome de outra pessoa conhecida.
     pub doubted: &'a HashSet<PeerId>,
+    pub pings: &'a Pings,
     /// O meu código.
     pub code: Option<&'a str>,
     /// Criei esta sala.
@@ -413,6 +415,7 @@ impl<'a> CallView<'a> {
             index: 0,
             speaking: self.am_speaking,
             badge: host,
+            ping: None,
             waiting: None,
             status,
             size,
@@ -428,6 +431,7 @@ impl<'a> CallView<'a> {
             index,
             speaking: person.connected && self.speaking.contains(&person.id),
             badge: person.is_host.then_some(self.t.room.host),
+            ping: self.pings.of(person.id).map(|ping| (ping, self.t.room.ping_hint)),
             waiting: (!person.connected).then_some(if person.returning {
                 self.t.room.returning
             } else {
@@ -617,7 +621,10 @@ impl<'a> CallView<'a> {
                 };
                 (t.quality)(
                     path,
-                    &person.round_trip.as_millis().to_string(),
+                    &self
+                        .pings
+                        .of(person.id)
+                        .map_or_else(|| "…".to_owned(), |ping| ping.to_string()),
                     &format!("{:.0}", person.loss()),
                 )
             }
@@ -739,6 +746,8 @@ struct Tile<'a> {
     index: usize,
     speaking: bool,
     badge: Option<&'a str>,
+    /// Latência em milissegundos, e o que ela quer dizer.
+    ping: Option<(u32, &'a str)>,
     waiting: Option<&'a str>,
     /// Microfone mudo e áudio total desligado.
     status: (bool, bool),
@@ -748,6 +757,10 @@ struct Tile<'a> {
     /// Câmera ligada, no lugar das iniciais.
     face: Option<&'a Face>,
 }
+
+/// Até aqui, conversar é como estar ao lado. Daqui ao segundo, dá para notar. Acima, atrapalha.
+const GOOD_PING: u32 = 80;
+const BAD_PING: u32 = 180;
 
 struct TileVolume {
     id: PeerId,
@@ -777,7 +790,19 @@ impl<'a> Tile<'a> {
             over(container(mark).padding(5).style(theme::badge(color)))
         };
         let (muted, deafened) = self.status;
+        let ping = self.ping.filter(|_| !tiny).map(|(ping, hint)| {
+            let color: Pick = match ping {
+                0..GOOD_PING => |c| c.success,
+                GOOD_PING..BAD_PING => |c| c.warning,
+                _ => |c| c.danger,
+            };
+            let words = caption(format!("{ping} ms")).style(theme::tinted(color));
+            let ping = over(container(words).padding([4, 7]).style(theme::badge(color)));
+            let hint = container(text(hint).size(12)).padding(8).max_width(260).style(theme::panel);
+            tooltip(ping, hint, tooltip::Position::Top).gap(8)
+        });
         let top = row![]
+            .push(ping)
             .push((!tiny).then(|| self.badge.map(|badge| label(badge, |c| c.secondary))).flatten())
             .push(space::horizontal())
             .push((!small).then(|| self.waiting.map(|text| label(text, |c| c.warning))).flatten())
@@ -798,7 +823,7 @@ impl<'a> Tile<'a> {
                 .height(28)
                 .on_press(Message::ShowVolume(volume.id))
             }))
-            .spacing(8);
+            .spacing(6);
         let slider = volume.filter(|volume| volume.open).map(|volume| {
             let id = volume.id;
             let bar = widgets::volume(volume.label, volume.percent, volume.limit, move |percent| {

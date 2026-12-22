@@ -99,6 +99,7 @@ pub(crate) static TEXTS: Texts = Texts {
         connecting: "Connecting…",
         you: "You",
         float: "Floating window, above any program",
+        ping_hint: "Latency: round trip over the connection to this person",
         host: "Host",
         owner: "Owner",
         room_name: "Room name",

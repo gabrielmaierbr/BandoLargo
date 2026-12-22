@@ -29,6 +29,7 @@ use crate::bootstrap::{float_settings, window_settings};
 use crate::call::Call;
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line};
 use crate::people::{Meeting, meet, set_volume_of, volume_of};
+use crate::ping::Pings;
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
 use crate::ui::call::{CallView, Side};
@@ -273,6 +274,7 @@ pub struct App {
     room_name: String,
     /// Quem já provou quem é nesta chamada.
     met: HashSet<PeerId>,
+    pings: Pings,
     /// Destes, os que usam o nome de outra pessoa conhecida.
     doubted: HashSet<PeerId>,
     /// O convite foi copiado: a sala vale ser guardada mesmo vazia.
@@ -356,6 +358,7 @@ impl App {
             identity,
             room_name: String::new(),
             met: HashSet::new(),
+            pings: Pings::default(),
             doubted: HashSet::new(),
             invited: false,
             update: Status::default(),
@@ -1397,6 +1400,7 @@ impl App {
         let muted = self.settings.audio.join_muted;
         (self.saved_as, self.invited) = (None, false);
         self.met.clear();
+        self.pings = Pings::default();
         self.doubted.clear();
         let room_name = clean_name(&std::mem::take(&mut self.room_name));
         let call = match *goal {
@@ -1470,6 +1474,7 @@ impl App {
         let camera_trouble = call.follow_camera(video.upload * 1_000_000, &share::device(video));
         self.speaking.clear();
         let people = &call.snapshot.people;
+        self.pings.follow(people, Instant::now());
         for person in people {
             if person.identity.is_none() || !self.met.insert(person.id) {
                 continue;
@@ -1767,6 +1772,7 @@ impl App {
                 floating: self.float.is_some(),
                 known: &self.settings.people,
                 doubted: &self.doubted,
+                pings: &self.pings,
                 code: self.code.as_deref(),
                 is_owner: call.snapshot.owner.is_some()
                     && call.snapshot.owner == self.identity.as_ref().map(|it| it.key()),

@@ -29,6 +29,7 @@ use super::theme::Tone;
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
+use crate::ping::Pings;
 use crate::shortcuts::Action;
 use crate::update::Status;
 
@@ -197,6 +198,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         known: &[],
         floating: false,
         doubted: doubted(),
+        pings: pings(),
         code: Some("K7QW-MRT4-XH2P"),
         is_owner: true,
         room_name: "Toca do bando",
@@ -283,6 +285,20 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
     ];
     add(None, 4, "gravação da partida de ontem à noite.mp4", 3_000_000, &mine);
     (chat, transfers)
+}
+
+fn pings() -> &'static Pings {
+    static PINGS: std::sync::OnceLock<Pings> = std::sync::OnceLock::new();
+    PINGS.get_or_init(|| {
+        let mut pings = Pings::default();
+        let trips = [14, 0, 96, 231, 45, 8, 120, 33, 61, 1];
+        let mut room = room(14);
+        for (person, trip) in room.people.iter_mut().zip(trips.iter().cycle()) {
+            person.round_trip = std::time::Duration::from_millis(*trip);
+        }
+        pings.follow(&room.people, std::time::Instant::now());
+        pings
+    })
 }
 
 fn doubted() -> &'static HashSet<PeerId> {

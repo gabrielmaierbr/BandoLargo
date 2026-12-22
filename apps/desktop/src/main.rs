@@ -9,6 +9,7 @@ mod chat;
 mod fit;
 mod graphics;
 mod people;
+mod ping;
 mod sharing;
 mod shortcuts;
 mod ui;
