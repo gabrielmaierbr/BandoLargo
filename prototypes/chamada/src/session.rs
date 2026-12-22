@@ -265,11 +265,26 @@ impl Session {
         });
     }
 
+    /// Quando a mídia foi captada, no relógio deste computador.
+    ///
+    /// Até o primeiro eco não se conhece o relógio do outro lado. Nesse instante inicial,
+    /// conta a partir da chegada.
+    fn captured_at(&self, media: &MediaData, now: u64, rate: u64) -> u64 {
+        if !self.offset.is_known() {
+            return now;
+        }
+        now.saturating_sub(clock::nanos(clock::age(
+            media.time.numer(),
+            self.offset.remote(now),
+            rate,
+        )))
+    }
+
     fn hear(&mut self, media: &MediaData) -> Result<()> {
         let now = clock::now();
-        let age = clock::age(media.time.numer(), self.offset.remote(now), VOICE_RATE);
         let first = **media.seq_range.start();
-        let lost = self.speaker.play(first, &media.data, now.saturating_sub(clock::nanos(age)))?;
+        let lost =
+            self.speaker.play(first, &media.data, self.captured_at(media, now, VOICE_RATE))?;
         self.state.voice_lost.fetch_add(lost, Ordering::Relaxed);
         self.state.voice_received.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -278,7 +293,6 @@ impl Session {
     fn see(&self, media: &MediaData) {
         let Some(codec) = ours(media.params.spec().codec) else { return };
         let now = clock::now();
-        let age = clock::age(media.time.numer(), self.offset.remote(now), VIDEO_RATE);
         self.state.video_frames.fetch_add(1, Ordering::Relaxed);
         self.state.video_bytes.fetch_add(media.data.len() as u64, Ordering::Relaxed);
         let _ = self.screen.send(Packet {
@@ -286,7 +300,7 @@ impl Session {
             data: media.data.clone(),
             is_keyframe: media.is_keyframe(),
             contiguous: media.contiguous,
-            captured_at: now.saturating_sub(clock::nanos(age)),
+            captured_at: self.captured_at(media, now, VIDEO_RATE),
         });
     }
 

@@ -11,6 +11,8 @@ use prototipo_captura::fonts;
 use prototipo_captura::frame::{Rates, Totals};
 use prototipo_captura::screen::Screen;
 
+use prototipo_voz::cues::{Cue, CuePlayer};
+
 use crate::call::{Attempt, Call, Config};
 use crate::invite::Invite;
 use crate::options::Options;
@@ -26,6 +28,8 @@ pub struct App {
     notice: Option<Notice>,
     numbers: Numbers,
     options: Options,
+    /// Sem saída de som, o programa funciona calado.
+    cues: Option<CuePlayer>,
 }
 
 enum Stage {
@@ -50,6 +54,8 @@ struct Numbers {
     connected: Option<Instant>,
     voice: Vec<u64>,
     voice_ms: f64,
+    is_host: bool,
+    remote_sharing: bool,
 }
 
 impl Numbers {
@@ -61,6 +67,8 @@ impl Numbers {
             connected: None,
             voice: Vec::new(),
             voice_ms: 0.0,
+            is_host: false,
+            remote_sharing: false,
         }
     }
 }
@@ -93,6 +101,9 @@ impl App {
             notice: None,
             numbers: Numbers::new(),
             options,
+            cues: CuePlayer::open(config.volume)
+                .inspect_err(|error| eprintln!("sons do programa indisponíveis: {error}"))
+                .ok(),
         };
         if app.options.host.is_some() {
             app.host();
@@ -121,21 +132,31 @@ impl App {
             Message::Cancel => self.stage = Stage::Home,
             Message::ToggleMute => {
                 if let Stage::InCall(call) = &self.stage {
-                    call.toggle_mute();
+                    let muted = call.toggle_mute();
+                    self.play(if muted { Cue::MicOff } else { Cue::MicOn });
                 }
             }
             Message::ToggleShare => {
-                if let Stage::InCall(call) = &mut self.stage {
-                    call.toggle_share();
+                if let Stage::InCall(call) = &mut self.stage
+                    && !call.toggle_share()
+                {
+                    self.play(Cue::ScreenStopSelf);
                 }
             }
             Message::Leave => {
                 self.report();
+                self.play(Cue::CallLeaveSelf);
                 self.finish(Notice::Ended);
             }
             Message::Tick(now) => return self.tick(now),
         }
         Task::none()
+    }
+
+    fn play(&mut self, cue: Cue) {
+        if let Some(cues) = &mut self.cues {
+            cues.play(cue);
+        }
     }
 
     fn host(&mut self) {
@@ -149,6 +170,7 @@ impl App {
                     eprintln!("convite não gravado: {error}");
                 }
                 self.stage = Stage::Hosting(Attempt::host(host, self.config), invite, false);
+                self.play(Cue::CallJoinSelf);
             }
             Err(error) => self.finish(Notice::Failed(error.to_string())),
         }
@@ -171,6 +193,7 @@ impl App {
     }
 
     fn tick(&mut self, now: Instant) -> Task<Message> {
+        let mut heard = None;
         match &mut self.stage {
             Stage::Home if self.options.run_for.is_some() => {
                 // No teste automático, voltar ao início significa que a chamada falhou.
@@ -184,6 +207,7 @@ impl App {
             Stage::Hosting(attempt, ..) | Stage::Joining(attempt) => match attempt.poll() {
                 Some(Ok(Some(call))) => {
                     self.numbers = Numbers::new();
+                    self.numbers.is_host = matches!(self.stage, Stage::Hosting(..));
                     self.stage = Stage::InCall(Box::new(call));
                 }
                 Some(Ok(None)) => self.stage = Stage::Home,
@@ -194,6 +218,7 @@ impl App {
                 if call.has_ended() {
                     let notice = call.state.details().error.map_or(Notice::Ended, Notice::Failed);
                     self.report();
+                    self.play(Cue::CallLeavePeer);
                     self.finish(notice);
                     return Task::none();
                 }
@@ -202,6 +227,16 @@ impl App {
                     if self.options.share {
                         call.toggle_share();
                     }
+                    // Quem criou já estava na sala. Quem chega ouve só a própria entrada.
+                    heard = Some(if self.numbers.is_host {
+                        Cue::CallJoinPeer
+                    } else {
+                        Cue::CallJoinSelf
+                    });
+                }
+                let sharing = call.state.remote_sharing.load(Ordering::Relaxed);
+                if sharing != std::mem::replace(&mut self.numbers.remote_sharing, sharing) {
+                    heard = Some(if sharing { Cue::ScreenStartPeer } else { Cue::ScreenStopPeer });
                 }
                 self.numbers.refresh(call, now);
                 let elapsed = self.numbers.connected.map(|at| now.saturating_duration_since(at));
@@ -213,6 +248,9 @@ impl App {
                     return iced::exit();
                 }
             }
+        }
+        if let Some(cue) = heard {
+            self.play(cue);
         }
         Task::none()
     }
@@ -255,7 +293,8 @@ impl App {
              tela: {} quadros recebidos, {} mostrados ({:.1} FPS), atraso médio {:.1} ms, \
              {:.1} Mbps, {} reparos\n\
              rede: ida e volta {:.2} ms, banda {:.1} Mbps, combinados {:?}, recebendo {:?}, \
-             enviando {:?}, erro {:?}",
+             enviando {:?}, erro {:?}\n\
+             própria tela: {} Hz, {} quadros enviados, {} perdidos, codificação média {:.1} ms",
             read(&call.state.voice_received),
             read(&call.state.voice_lost),
             at(50),
@@ -273,6 +312,10 @@ impl App {
             details.received,
             details.encoder,
             details.screen_error,
+            call.state.monitor_hertz(),
+            read(&call.state.frames_sent),
+            read(&call.state.frames_skipped),
+            call.state.encoding_time().as_secs_f64() * 1000.0,
         ))
     }
 

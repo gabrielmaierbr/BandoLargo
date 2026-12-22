@@ -18,6 +18,11 @@ pub struct State {
     pub video_bytes: AtomicU64,
     /// Vezes em que o vídeo recebido precisou de um quadro completo.
     pub video_repairs: AtomicU32,
+    /// Quadros da própria tela perdidos porque o codificador não acompanhou.
+    pub frames_skipped: AtomicU32,
+    pub frames_sent: AtomicU32,
+    encoding_nanos: AtomicU64,
+    monitor_hertz: AtomicU32,
     round_trip: AtomicU64,
     /// Banda estimada, em bits por segundo.
     bandwidth: AtomicU64,
@@ -43,6 +48,27 @@ impl State {
 
     pub fn update(&self, change: impl FnOnce(&mut Details)) {
         change(&mut self.details.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// Conta um quadro codificado e o tempo desde a captura.
+    pub fn sent_frame(&self, took: Duration) {
+        self.frames_sent.fetch_add(1, Ordering::Relaxed);
+        let nanos = u64::try_from(took.as_nanos()).unwrap_or(0);
+        self.encoding_nanos.fetch_add(nanos, Ordering::Relaxed);
+    }
+
+    /// Tempo médio da captura até o quadro codificado.
+    pub fn encoding_time(&self) -> Duration {
+        let frames = u64::from(self.frames_sent.load(Ordering::Relaxed)).max(1);
+        Duration::from_nanos(self.encoding_nanos.load(Ordering::Relaxed) / frames)
+    }
+
+    pub fn set_monitor_hertz(&self, hertz: u32) {
+        self.monitor_hertz.store(hertz, Ordering::Relaxed);
+    }
+
+    pub fn monitor_hertz(&self) -> u32 {
+        self.monitor_hertz.load(Ordering::Relaxed)
     }
 
     pub fn set_round_trip(&self, nanos: u64) {

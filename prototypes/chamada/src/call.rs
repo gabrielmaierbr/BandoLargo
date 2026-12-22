@@ -112,15 +112,20 @@ impl Call {
         Ok(Self { state, screen, voice, commands, share: None })
     }
 
-    pub fn toggle_mute(&self) {
-        self.state.muted.fetch_xor(true, Ordering::Relaxed);
+    /// Devolve se o microfone ficou mudo.
+    pub fn toggle_mute(&self) -> bool {
+        !self.state.muted.fetch_xor(true, Ordering::Relaxed)
     }
 
-    pub fn toggle_share(&mut self) {
-        if self.share.take().is_none() {
-            let codecs = self.state.details().codecs;
-            self.share = Some(share::start(codecs, self.commands.clone(), self.state.clone()));
+    /// Devolve se a tela passou a ser compartilhada.
+    pub fn toggle_share(&mut self) -> bool {
+        // Um compartilhamento que falhou não conta como ligado.
+        if self.share.take().is_some_and(|share| !share.is_over()) {
+            return false;
         }
+        let codecs = self.state.details().codecs;
+        self.share = Some(share::start(codecs, self.commands.clone(), self.state.clone()));
+        true
     }
 
     /// Falso também quando o compartilhamento acabou por falha.

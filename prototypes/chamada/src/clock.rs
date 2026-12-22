@@ -62,6 +62,10 @@ impl Offset {
         }
     }
 
+    pub fn is_known(&self) -> bool {
+        self.best.is_some()
+    }
+
     /// Que hora é lá, quando aqui é `local`.
     pub fn remote(&self, local: u64) -> u64 {
         local.wrapping_add_signed(self.best.map_or(0, |(_, offset)| offset))

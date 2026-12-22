@@ -71,6 +71,19 @@ pub fn start(
     Ok(Box::new(streams))
 }
 
+/// Abre só a saída, para os sons do programa.
+pub fn start_output(
+    on_output: OnOutput,
+    output_periods: u32,
+    health: &Arc<Health>,
+) -> Result<Box<dyn Streams>> {
+    let running = Arc::new(AtomicBool::new(true));
+    let run = running.clone();
+    let thread =
+        spawn(eRender, health, move |device| play(device, on_output, output_periods, &run))?;
+    Ok(Box::new(WasapiStreams { running, threads: vec![thread] }))
+}
+
 /// Períodos do motor de áudio, em amostras.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Periods {

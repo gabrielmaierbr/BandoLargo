@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Instant;
 
@@ -29,6 +29,8 @@ pub struct Frame {
 
 pub enum Message {
     Frame(Frame),
+    /// Quadro que só vale se nenhum outro chegar até o instante dado.
+    Late(Frame, Instant),
     /// Novo teto, em bits por segundo.
     Bitrate(u32),
     /// O próximo quadro deve ser completo.
@@ -133,9 +135,34 @@ impl Encoder {
         let mut encoding: VecDeque<Frame> = VecDeque::new();
         let mut last: Option<ID3D11Texture2D> = None;
         let (mut requests, mut sent, mut ending) = (0, 0_i64, false);
+        let mut late: Option<(Frame, Instant)> = None;
         loop {
-            match messages.recv()? {
-                Message::Frame(frame) => waiting.push_back(frame),
+            let message = match &late {
+                Some((_, until)) => {
+                    let wait = until.saturating_duration_since(Instant::now());
+                    match messages.recv_timeout(wait) {
+                        Ok(message) => message,
+                        Err(RecvTimeoutError::Timeout) => match late.take() {
+                            Some((frame, _)) => Message::Frame(frame),
+                            None => continue,
+                        },
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                None => messages.recv()?,
+            };
+            match message {
+                Message::Frame(frame) => {
+                    if let Some((old, _)) = late.take() {
+                        let _ = returns.send(old.texture);
+                    }
+                    waiting.push_back(frame);
+                }
+                Message::Late(frame, until) => {
+                    if let Some((old, _)) = late.replace((frame, until)) {
+                        let _ = returns.send(old.texture);
+                    }
+                }
                 Message::Bitrate(bitrate) => {
                     self.set(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
                     self.set(&CODECAPI_AVEncCommonMaxBitRate, bitrate);
