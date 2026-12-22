@@ -1,0 +1,22 @@
+//! Microfone, voz recebida e sons do programa.
+//!
+//! Não decide quem está mudo: obedece ao que [`Engine::set_sending`] e
+//! [`Engine::set_hearing`] mandarem.
+
+pub mod block;
+mod codec;
+mod cues;
+mod engine;
+mod keeper;
+mod level;
+mod platform;
+mod player;
+mod speaker;
+
+pub use cues::{Cue, Cues};
+pub use engine::{Engine, Speakers, Stats};
+pub use level::Level;
+pub use platform::{Device, Flow, devices};
+pub use speaker::Speaker;
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

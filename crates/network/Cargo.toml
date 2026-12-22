@@ -1,0 +1,15 @@
+[package]
+name = "bandolargo-network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+if-addrs = "0.15"
+bandolargo-clock = { path = "../clock" }
+bandolargo-protocol = { path = "../protocol" }
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+
+[lints]
+workspace = true

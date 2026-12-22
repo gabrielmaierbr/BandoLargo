@@ -1,0 +1,180 @@
+//! Preferências gravadas ao lado do programa, em `Data/Settings`.
+//!
+//! Não guarda convites, mensagens nem nada das chamadas.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+/// Versão do formato dos arquivos.
+const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Interface {
+    pub nickname: String,
+    /// `None` segue o idioma do sistema.
+    pub language: Option<String>,
+    pub theme: ThemeChoice,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Audio {
+    /// `None` segue o dispositivo padrão do sistema.
+    pub input: Option<String>,
+    pub output: Option<String>,
+    pub join_muted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sounds {
+    pub enabled: bool,
+    /// De 0 a 100.
+    pub volume: u8,
+}
+
+impl Default for Sounds {
+    fn default() -> Self {
+        Self { enabled: true, volume: 75 }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub interface: Interface,
+    pub audio: Audio,
+    pub sounds: Sounds,
+}
+
+/// Arquivo com a versão na frente.
+#[derive(Serialize, Deserialize)]
+struct Versioned<T> {
+    version: u32,
+    #[serde(flatten)]
+    content: T,
+}
+
+/// Pasta das preferências.
+#[derive(Debug, Clone)]
+pub struct Store(PathBuf);
+
+impl Store {
+    /// `Data/Settings` na pasta do programa.
+    pub fn beside_program() -> io::Result<Self> {
+        let program = std::env::current_exe()?;
+        let folder = program.parent().ok_or(io::ErrorKind::NotFound)?;
+        Ok(Self::at(&folder.join("Data")))
+    }
+
+    pub fn at(data: &Path) -> Self {
+        Self(data.join("Settings"))
+    }
+
+    /// Arquivo ausente vira o padrão. Um que não dá para ler é guardado com outro nome, para
+    /// não ser sobrescrito.
+    pub fn load(&self) -> Settings {
+        let mut settings = Settings {
+            interface: self.read("interface"),
+            audio: self.read("audio"),
+            sounds: self.read("sons"),
+        };
+        settings.sounds.volume = settings.sounds.volume.min(100);
+        settings
+    }
+
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        fs::create_dir_all(&self.0)?;
+        self.write("interface", &settings.interface)?;
+        self.write("audio", &settings.audio)?;
+        self.write("sons", &settings.sounds)
+    }
+
+    fn path(&self, name: &str, extension: &str) -> PathBuf {
+        self.0.join(name).with_extension(extension)
+    }
+
+    fn read<T: DeserializeOwned + Default>(&self, name: &str) -> T {
+        let path = self.path(name, "toml");
+        let Ok(text) = fs::read_to_string(&path) else { return T::default() };
+        match toml::from_str::<Versioned<T>>(&text) {
+            Ok(file) if file.version <= VERSION => file.content,
+            _ => {
+                let _ = fs::rename(&path, self.path(name, "invalido.toml"));
+                T::default()
+            }
+        }
+    }
+
+    /// Escreve ao lado e troca de uma vez: uma queda de energia não deixa meio arquivo.
+    fn write<T: Serialize>(&self, name: &str, content: &T) -> io::Result<()> {
+        let text =
+            toml::to_string(&Versioned { version: VERSION, content }).map_err(io::Error::other)?;
+        let path = self.path(name, "toml");
+        if fs::read_to_string(&path).is_ok_and(|current| current == text) {
+            return Ok(());
+        }
+        let temporary = self.path(name, "tmp");
+        fs::write(&temporary, text)?;
+        fs::rename(temporary, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("bandolargo-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        path
+    }
+
+    #[test]
+    fn settings_survive_a_restart() {
+        let data = folder("grava");
+        let store = Store::at(&data);
+        assert_eq!(store.load(), Settings::default());
+        let settings = Settings {
+            interface: Interface {
+                nickname: "Zé “Aspas” \\ 🐱".into(),
+                language: Some("es".into()),
+                theme: ThemeChoice::System,
+            },
+            audio: Audio { input: Some("{0.0.1}".into()), output: None, join_muted: true },
+            sounds: Sounds { enabled: false, volume: 30 },
+        };
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), settings);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn broken_or_newer_files_are_kept_aside() {
+        let data = folder("quebra");
+        let store = Store::at(&data);
+        store.save(&Settings::default()).unwrap();
+        fs::write(store.path("audio", "toml"), "isto não é toml").unwrap();
+        fs::write(store.path("sons", "toml"), "version = 99\nvolume = 3").unwrap();
+        assert_eq!(store.load(), Settings::default());
+        assert!(store.path("audio", "invalido.toml").exists());
+        assert!(store.path("sons", "invalido.toml").exists());
+        // Campo que falta usa o padrão, sem perder o resto.
+        fs::write(store.path("sons", "toml"), "version = 1\nvolume = 200").unwrap();
+        assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100 });
+        fs::remove_dir_all(data).unwrap();
+    }
+}

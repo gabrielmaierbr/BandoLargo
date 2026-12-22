@@ -1,0 +1,201 @@
+//! Liga microfone e fone às vozes da sala.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use rtrb::{Consumer, Producer, RingBuffer};
+
+use crate::Result;
+use crate::block::{Block, Framer};
+use crate::codec::VoiceEncoder;
+use crate::keeper::Keeper;
+use crate::level::Level;
+use crate::platform::{self, Flow};
+use crate::player::{Counters, Mixer, Player};
+use crate::speaker::Speaker;
+
+const BITRATE: i32 = 64_000;
+/// 10 ms em 48 kHz.
+pub(crate) const FRAME: usize = 480;
+/// Folga contra a variação da rede, em quadros de 10 ms.
+const MARGIN: usize = 2;
+
+/// Recebe a voz codificada e quando ela foi captada.
+type Send = Box<dyn Fn(u64, &[u8]) + std::marker::Send>;
+
+#[derive(Default)]
+struct Shared {
+    /// Só um aparelho aberto usa cada trava. A espera existe apenas na troca de aparelho.
+    mixer: Mutex<Mixer>,
+    destination: Mutex<Option<Send>>,
+    sending: AtomicBool,
+    hearing: AtomicBool,
+    closed: AtomicBool,
+    mic_level: Level,
+    counters: Arc<Counters>,
+}
+
+/// Medidas da voz recebida.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stats {
+    /// Da captação, no outro computador, até o fone.
+    pub latency: Duration,
+    pub underruns: u32,
+    pub dropped: u32,
+}
+
+/// Microfone e fone abertos. Fecha ao ser descartado.
+pub struct Engine {
+    shared: Arc<Shared>,
+    input: Keeper,
+    output: Keeper,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Engine {
+    /// Abre os aparelhos pedidos, ou os padrões do sistema. Nada é enviado até
+    /// [`Engine::send_to`].
+    ///
+    /// # Errors
+    /// Quando o codificador de voz não abre.
+    pub fn start(input: Option<String>, output: Option<String>) -> Result<Self> {
+        let shared = Arc::new(Shared::default());
+        shared.hearing.store(true, Ordering::Relaxed);
+        let (captured, to_encode) = RingBuffer::<Block>::new(32);
+        encode(VoiceEncoder::new(BITRATE)?, to_encode, shared.clone());
+
+        let microphone = Arc::new(Mutex::new((Framer::new(FRAME), captured)));
+        let input = Keeper::start(Flow::Input, input, move |device| {
+            let microphone = microphone.clone();
+            platform::record(
+                device,
+                Box::new(move |data, channels, at| {
+                    let (framer, captured) = &mut *lock(&microphone);
+                    push(framer, captured, data, channels, at);
+                }),
+            )
+        });
+        let voices = shared.clone();
+        let output = Keeper::start(Flow::Output, output, move |device| {
+            let voices = voices.clone();
+            platform::play(
+                device,
+                1,
+                Box::new(move |data, channels, at| {
+                    let audible = voices.hearing.load(Ordering::Relaxed);
+                    lock(&voices.mixer).fill(data, channels, at, audible);
+                }),
+            )
+        });
+        Ok(Self { shared, input, output })
+    }
+
+    /// Para onde vai a voz captada.
+    pub fn send_to(&self, send: impl Fn(u64, &[u8]) + std::marker::Send + 'static) {
+        *lock(&self.shared.destination) = Some(Box::new(send));
+    }
+
+    pub fn set_sending(&self, on: bool) {
+        self.shared.sending.store(on, Ordering::Relaxed);
+    }
+
+    pub fn set_hearing(&self, on: bool) {
+        self.shared.hearing.store(on, Ordering::Relaxed);
+    }
+
+    pub fn choose_input(&self, device: Option<String>) {
+        self.input.choose(device);
+    }
+
+    pub fn choose_output(&self, device: Option<String>) {
+        self.output.choose(device);
+    }
+
+    /// Falso enquanto não houver microfone. Volta sozinho quando um for ligado.
+    pub fn has_microphone(&self) -> bool {
+        self.input.is_working()
+    }
+
+    pub fn has_output(&self) -> bool {
+        self.output.is_working()
+    }
+
+    /// Volume do próprio microfone, mesmo mudo.
+    pub fn mic_level(&self) -> Level {
+        self.shared.mic_level.clone()
+    }
+
+    pub fn stats(&self) -> Stats {
+        let counters = &self.shared.counters;
+        Stats {
+            latency: Duration::from_nanos(counters.latency.load(Ordering::Relaxed)),
+            underruns: counters.underruns.load(Ordering::Relaxed),
+            dropped: counters.dropped.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Cria a voz de cada pessoa que chega, em qualquer thread.
+    pub fn speakers(&self) -> Speakers {
+        Speakers(self.shared.clone())
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shared.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone)]
+pub struct Speakers(Arc<Shared>);
+
+impl Speakers {
+    /// `level` acompanha o volume dessa pessoa.
+    ///
+    /// # Errors
+    /// Quando o decodificador de voz não abre.
+    pub fn add(&self, level: Level) -> Result<Speaker> {
+        let (ready, to_play) = RingBuffer::new(64);
+        let speaker = Speaker::new(ready, level)?;
+        lock(&self.0.mixer).add(Player::new(to_play, self.0.counters.clone(), MARGIN));
+        Ok(speaker)
+    }
+}
+
+fn push(
+    framer: &mut Framer,
+    captured: &mut Producer<Block>,
+    data: &[f32],
+    channels: usize,
+    at: u64,
+) {
+    framer.push(data, channels, at, |block| {
+        let _ = captured.push(block);
+    });
+}
+
+fn encode(mut encoder: VoiceEncoder, mut blocks: Consumer<Block>, shared: Arc<Shared>) {
+    thread::spawn(move || {
+        while !shared.closed.load(Ordering::Relaxed) {
+            let Ok(block) = blocks.pop() else {
+                thread::sleep(Duration::from_micros(500));
+                continue;
+            };
+            shared.mic_level.measure(block.samples());
+            // Mudo: nada do microfone sai deste computador.
+            if !shared.sending.load(Ordering::Relaxed) {
+                continue;
+            }
+            if let Some(send) = &*lock(&shared.destination)
+                && let Ok(packet) = encoder.encode(&block)
+            {
+                send(block.captured_at, packet);
+            }
+        }
+    });
+}
