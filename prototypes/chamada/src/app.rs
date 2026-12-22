@@ -315,7 +315,8 @@ impl App {
              rede: ida e volta {:.2} ms, banda {:.1} Mbps, combinados {:?}, recebendo {:?}, \
              enviando {:?}, erro {:?}\n\
              própria tela: {} Hz, {} quadros enviados, {} perdidos, codificação média {:.1} ms, \
-             dos quais {:.1} esperando",
+             dos quais {:.1} esperando, {:.1} presos no codificador\n\
+             codificador usado: {}",
             read(&call.state.voice_received),
             read(&call.state.voice_lost),
             at(50),
@@ -338,6 +339,8 @@ impl App {
             read(&call.state.frames_skipped),
             call.state.encoding_time().as_secs_f64() * 1000.0,
             call.state.waiting_time().as_secs_f64() * 1000.0,
+            call.state.held_frames(),
+            details.used.as_deref().unwrap_or("nenhum"),
         ))
     }
 
@@ -385,14 +388,14 @@ impl App {
                 .on_input(Message::Typed)
                 .on_submit(Message::Join)
                 .padding(8),
-            action(t.join, Message::Join).style(theme::secondary),
+            action(t.join, theme::SMALL, Message::Join).style(theme::secondary),
         ]
         .spacing(8);
-        let measure = action(t.measure, Message::Measure).style(theme::quiet);
+        let measure = action(t.measure, 360.0, Message::Measure).style(theme::quiet);
         let card = |content| container(content).style(theme::panel).padding(24).width(Fill);
         let form = column![
             text(t.intro).size(18).font(fonts::SEMIBOLD),
-            card(column![action(t.host, Message::Host)]),
+            card(column![action(t.host, theme::MEDIUM, Message::Host)]),
             card(column![join]),
             measure,
         ]
@@ -408,8 +411,8 @@ impl App {
             text(t.invite_label).size(12).font(fonts::MEDIUM).color(theme::SECONDARY_TEXT),
             text(invite.to_string()).size(18).font(fonts::SEMIBOLD),
             row![
-                action(if copied { t.copied } else { t.copy }, Message::CopyInvite),
-                action(t.cancel, Message::Cancel).style(theme::secondary),
+                action(if copied { t.copied } else { t.copy }, theme::LARGE, Message::CopyInvite),
+                action(t.cancel, theme::SMALL, Message::Cancel).style(theme::secondary),
             ]
             .spacing(8),
             text(t.waiting),
@@ -422,9 +425,11 @@ impl App {
 
     fn joining(&self) -> Element<'_, Message> {
         let t = &self.language.texts().call;
-        let form =
-            column![text(t.connecting), action(t.cancel, Message::Cancel).style(theme::secondary)]
-                .spacing(16);
+        let form = column![
+            text(t.connecting),
+            action(t.cancel, theme::SMALL, Message::Cancel).style(theme::secondary)
+        ]
+        .spacing(16);
         column![self.languages(), center(form)].into()
     }
 
@@ -459,7 +464,7 @@ impl App {
             media(share, Message::ToggleShare),
             text(status).size(14).color(theme::SECONDARY_TEXT),
             space::horizontal(),
-            media(t.leave, Message::Leave).style(theme::danger).width(108),
+            media(t.leave, Message::Leave).style(theme::danger).width(theme::SMALL),
         ]
         .spacing(8)
         .align_y(Center);
@@ -555,11 +560,12 @@ fn save(text: &str) {
     }
 }
 
-fn action(label: &str, message: Message) -> button::Button<'_, Message> {
-    button(text(label).size(14).font(fonts::BOLD).center().height(Fill))
+fn action(label: &str, width: f32, message: Message) -> button::Button<'_, Message> {
+    button(text(label).size(14).font(fonts::BOLD).center().width(Fill).height(Fill))
         .style(theme::primary)
-        .padding([0, 16])
+        .padding([0, theme::BUTTON_PADDING])
         .height(theme::CONTROL)
+        .width(width)
         .on_press(message)
 }
 
@@ -568,7 +574,7 @@ fn media(label: &str, message: Message) -> button::Button<'_, Message> {
     let (height, width) = theme::MEDIA;
     button(text(label).size(13).font(fonts::SEMIBOLD).center().width(Fill).height(Fill))
         .style(theme::primary)
-        .padding([0, 8])
+        .padding([0, theme::BUTTON_PADDING])
         .height(height)
         .width(width)
         .on_press(message)
@@ -583,4 +589,58 @@ fn statistic(label: &str, value: String) -> Element<'_, Message> {
     .spacing(4)
     .width(Fill)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Largura do texto desenhado com um dos arquivos da Figtree.
+    fn width(text: &str, size: f32, file: usize) -> f32 {
+        let face = ttf_parser::Face::parse(fonts::FILES[file], 0).unwrap();
+        let units: u32 = text
+            .chars()
+            .map(|letter| {
+                let glyph = face.glyph_index(letter).unwrap_or_else(|| panic!("sem {letter:?}"));
+                u32::from(face.glyph_hor_advance(glyph).unwrap())
+            })
+            .sum();
+        #[allow(clippy::cast_precision_loss)]
+        let units = units as f32;
+        units * size / f32::from(face.units_per_em())
+    }
+
+    #[test]
+    fn every_label_fits_its_fixed_button() {
+        const SEMIBOLD: usize = 2;
+        const BOLD: usize = 3;
+        for language in Language::ALL {
+            let t = &language.texts().call;
+            let actions = [
+                (t.join, theme::SMALL),
+                (t.cancel, theme::SMALL),
+                (t.host, theme::MEDIUM),
+                (t.copy, theme::LARGE),
+                (t.copied, theme::LARGE),
+                (t.measure, 360.0),
+            ];
+            let media = [t.mute, t.unmute, t.share, t.stop_sharing].map(|t| (t, theme::MEDIA.1));
+            let labels = actions
+                .iter()
+                .map(|(label, space)| (*label, *space, width(label, 14.0, BOLD)))
+                .chain(
+                    media
+                        .iter()
+                        .map(|(label, space)| (*label, *space, width(label, 13.0, SEMIBOLD))),
+                )
+                .chain([(t.leave, theme::SMALL, width(t.leave, 13.0, SEMIBOLD))]);
+            for (label, space, needed) in labels {
+                let space = space - f32::from(theme::BUTTON_PADDING) * 2.0;
+                assert!(
+                    needed <= space,
+                    "{language}: “{label}” precisa de {needed:.0}, há {space}"
+                );
+            }
+        }
+    }
 }

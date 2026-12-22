@@ -3181,6 +3181,7 @@ dependencies = [
  "prototipo-voz",
  "rtrb",
  "str0m",
+ "ttf-parser",
  "windows 0.62.2",
  "windows-capture",
 ]

@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use prototipo_video::encoder::{Encoder, Message, Settings, Tuning};
+use prototipo_video::encoder::{Encoder, Message, Rate, Settings, Tuning};
 use prototipo_video::gpu::{create_device, dedicated_beside_integrated};
 use prototipo_video::screen::Screen;
 use prototipo_video::{Codec, Result};
@@ -22,27 +22,29 @@ struct Case {
     dedicated: bool,
 }
 
+/// Havendo placa dedicada, mede os ajustes nela. A da tela entra só para comparação.
 fn cases(has_dedicated: bool) -> Vec<Case> {
-    let standard = Tuning { low_latency: None, quality: None };
-    let case = |name, tuning| Case { name, every_update: false, tuning, dedicated: false };
+    let standard = Tuning::default();
+    let case = |name, tuning| Case { name, every_update: false, tuning, dedicated: has_dedicated };
     let mut cases = vec![
         case("padrão do programa", standard),
-        Case { every_update: true, ..case("todas as atualizações do monitor", standard) },
-        case("com baixo atraso", Tuning { low_latency: Some(true), ..standard }),
         case("sem baixo atraso", Tuning { low_latency: Some(false), ..standard }),
+        case(
+            "baixo atraso e tempo real",
+            Tuning { low_latency: Some(true), real_time: Some(true), ..standard },
+        ),
         case("mais rápido", Tuning { quality: Some(0), ..standard }),
-        case("mais qualidade", Tuning { quality: Some(100), ..standard }),
+        case("variável sem guardar quadros", Tuning { rate: Rate::LowDelayVariable, ..standard }),
+        case("taxa constante", Tuning { rate: Rate::Constant, ..standard }),
+        case(
+            "taxa constante, mais rápido",
+            Tuning { rate: Rate::Constant, quality: Some(0), ..standard },
+        ),
     ];
     if has_dedicated {
-        let dedicated = |name, tuning| Case { dedicated: true, ..case(name, tuning) };
-        cases.extend([
-            dedicated("dedicada, padrão", standard),
-            dedicated(
-                "dedicada, sem baixo atraso",
-                Tuning { low_latency: Some(false), ..standard },
-            ),
-            dedicated("dedicada, mais rápido", Tuning { quality: Some(0), ..standard }),
-        ]);
+        cases.push(Case { dedicated: false, ..case("placa da tela, padrão", standard) });
+    } else {
+        cases.push(Case { every_update: true, ..case("todas as atualizações", standard) });
     }
     cases
 }
@@ -99,8 +101,11 @@ fn measure(case: &Case, adapter: Option<i64>) -> Result<String> {
         tuning: case.tuning,
     };
     let (mut total, mut waited, mut sent) = (Vec::new(), Vec::new(), Vec::new());
+    let mut held = 0;
     let result = Encoder::new(&screen.device, settings).and_then(|encoder| {
-        let name = encoder.name().to_owned();
+        let refused = encoder.refused().join(", ");
+        let refused = if refused.is_empty() { "nada".to_owned() } else { refused };
+        let name = format!("{}, recusou: {refused}", encoder.name());
         let ending = sender.clone();
         thread::spawn(move || {
             thread::sleep(EACH);
@@ -112,6 +117,7 @@ fn measure(case: &Case, adapter: Option<i64>) -> Result<String> {
             if started.elapsed() > Duration::from_secs(1) {
                 total.push(output.arrived.elapsed());
                 waited.push(output.waited);
+                held += output.held;
                 sent.push(Instant::now());
             }
             Ok(())
@@ -130,9 +136,11 @@ fn measure(case: &Case, adapter: Option<i64>) -> Result<String> {
         }
         _ => 0.0,
     };
+    #[allow(clippy::cast_precision_loss)]
+    let held = held as f64 / total.len().max(1) as f64;
     Ok(format!(
         "{fps:.1} FPS, total P50 {:.1} P95 {:.1} ms, espera P50 {:.1} P95 {:.1} ms, \
-         intervalo P95 {:.1} ms, {skipped} perdidos ({hertz} Hz, {name})",
+         {held:.1} presos, intervalo P95 {:.1} ms, {skipped} perdidos ({hertz} Hz, {name})",
         percentile(&mut total, 50),
         percentile(&mut total, 95),
         percentile(&mut waited, 50),
@@ -153,9 +161,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dedicated_card_adds_cases() {
+    fn dedicated_card_is_the_one_measured() {
         assert!(cases(false).iter().all(|case| !case.dedicated));
-        assert_eq!(cases(true).iter().filter(|case| case.dedicated).count(), 3);
+        assert_eq!(cases(true).iter().filter(|case| !case.dedicated).count(), 1);
         let mut values: Vec<_> = (1..=100).rev().map(Duration::from_millis).collect();
         assert!((percentile(&mut values, 95) - 95.0).abs() < 1e-9);
         assert!(percentile(&mut [], 50).abs() < 1e-9);

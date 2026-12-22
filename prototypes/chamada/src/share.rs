@@ -74,11 +74,17 @@ fn run(
     state.set_monitor_hertz(screen.hertz);
     state.update(|details| {
         details.encoder = Some(encoder.name().to_owned());
+        let refused = encoder.refused().join(", ");
+        details.used = Some(if refused.is_empty() {
+            encoder.name().to_owned()
+        } else {
+            format!("{}, recusou: {refused}", encoder.name())
+        });
         details.screen_error = None;
     });
     commands.send(Command::Sharing(Some(messages.clone())))?;
     let result = encoder.run(received, messages, &screen.returns, &mut |output| {
-        state.sent_frame(output.arrived.elapsed(), output.waited);
+        state.sent_frame(output.arrived.elapsed(), output.waited, output.held);
         Ok(commands.send(Command::Video(clock::at(output.arrived), codec, output.data))?)
     });
     state.frames_skipped.fetch_add(screen.skipped(), Ordering::Relaxed);
@@ -86,7 +92,7 @@ fn run(
     result
 }
 
-/// Prefere a placa dedicada quando a integrada comanda a tela. Se ela falhar, usa a da tela.
+/// Usa sempre a placa dedicada, se houver. A da tela só entra se a dedicada não codificar.
 fn open(
     codecs: &[Codec],
     messages: &Sender<Message>,

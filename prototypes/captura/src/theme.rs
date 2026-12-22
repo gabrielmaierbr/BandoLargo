@@ -23,8 +23,14 @@ const RADIUS: f32 = 8.0;
 const EDGE_WIDTH: f32 = 1.5;
 /// Altura dos botões comuns.
 pub const CONTROL: f32 = 38.0;
-/// Altura e largura fixas da barra da chamada, para os botões não andarem ao mudar de estado.
-pub const MEDIA: (f32, f32) = (44.0, 184.0);
+/// Larguras fixas dos botões. O texto muda com o idioma e o estado, o botão não.
+pub const SMALL: f32 = 108.0;
+pub const MEDIUM: f32 = 142.0;
+pub const LARGE: f32 = 198.0;
+/// Barra da chamada.
+pub const MEDIA: (f32, f32) = (44.0, LARGE);
+/// Espaço de cada lado do texto de um botão.
+pub const BUTTON_PADDING: u16 = 8;
 
 /// Paleta escura do Gato Ninja.
 pub fn dark() -> Theme {
@@ -51,7 +57,7 @@ pub fn primary(_: &Theme, status: button::Status) -> button::Style {
 
 /// Sair ou encerrar. Nunca rosa.
 pub fn danger(_: &Theme, status: button::Status) -> button::Style {
-    solid(status, Color::WHITE, [DANGER, DANGER_HOVER, DANGER])
+    solid(status, BACKGROUND, [DANGER, DANGER_HOVER, DANGER])
 }
 
 pub fn secondary(_: &Theme, status: button::Status) -> button::Style {
@@ -128,10 +134,10 @@ mod tests {
             (Color::WHITE, PRESSED),
             (SECONDARY_TEXT, SURFACE),
             (DANGER_HOVER, ELEVATED),
+            (BACKGROUND, DANGER),
+            (BACKGROUND, DANGER_HOVER),
         ] {
             assert!(contrast(text, fill) >= 4.5, "{text:?} em {fill:?}: {}", contrast(text, fill));
         }
-        println!("branco no vermelho: {}", contrast(Color::WHITE, DANGER));
-        println!("tinta no vermelho: {}", contrast(BACKGROUND, DANGER));
     }
 }

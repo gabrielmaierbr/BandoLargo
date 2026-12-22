@@ -55,6 +55,20 @@ pub struct Tuning {
     pub low_latency: Option<bool>,
     /// De 0, mais rápido, a 100, mais qualidade.
     pub quality: Option<u32>,
+    /// Aviso de que o vídeo é ao vivo.
+    pub real_time: Option<bool>,
+    pub rate: Rate,
+}
+
+/// Como a placa reparte a banda entre os quadros.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Rate {
+    /// Variável, com teto.
+    #[default]
+    Variable,
+    /// Variável, sem guardar quadros para decidir.
+    LowDelayVariable,
+    Constant,
 }
 
 /// Codificador e fila de eventos, livres para trocar de thread.
@@ -92,6 +106,7 @@ pub struct Encoder {
     _manager: IMFDXGIDeviceManager,
     name: String,
     settings: Settings,
+    refused: Vec<&'static str>,
 }
 
 impl Encoder {
@@ -104,7 +119,7 @@ impl Encoder {
         let (transform, name) = find_hardware(device, settings.codec)?;
         // SAFETY: chamadas na ordem exigida: liberar o modo assíncrono, ligar o dispositivo,
         // tipo de saída, tipo de entrada. Os ponteiros vivem durante cada chamada.
-        let manager = unsafe {
+        let (manager, refused) = unsafe {
             let attributes = transform.GetAttributes()?;
             attributes.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
             let (mut token, mut manager) = (0, None);
@@ -112,16 +127,27 @@ impl Encoder {
             let manager = manager.ok_or("o Windows não criou o gerente de dispositivo")?;
             manager.ResetDevice(device, token)?;
             transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+            if low_latency(&name, &settings) {
+                // Algumas placas leem o ajuste daqui, e não da interface de ajustes.
+                let _ = attributes.SetUINT32(&MF_LOW_LATENCY, 1);
+            }
             configure(&transform, &name, &settings);
             transform.SetOutputType(0, &output_type(&settings)?, 0)?;
             transform.SetInputType(0, &media_type(&settings, &MFVideoFormat_NV12)?, 0)?;
-            manager
+            // Parte das placas só aceita os ajustes, ou volta ao padrão, depois dos formatos.
+            let refused = configure(&transform, &name, &settings);
+            (manager, refused)
         };
-        Ok(Self { transform, _manager: manager, name, settings })
+        Ok(Self { transform, _manager: manager, name, settings, refused })
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Ajustes que a placa não aceitou.
+    pub fn refused(&self) -> &[&'static str] {
+        &self.refused
     }
 
     /// Codifica até receber [`Message::End`]. `messages` também recebe os eventos da placa.
@@ -210,7 +236,13 @@ impl Encoder {
                         let _ = returns.send(previous);
                     }
                     let waited = entered.saturating_duration_since(frame.arrived);
-                    on_output(Output { data, is_keyframe, arrived: frame.arrived, waited })?;
+                    on_output(Output {
+                        data,
+                        is_keyframe,
+                        arrived: frame.arrived,
+                        waited,
+                        held: encoding.len(),
+                    })?;
                 }
                 Message::Event(kind) if kind == METransformDrainComplete => break,
                 Message::Event(_) => {}
@@ -301,6 +333,8 @@ pub struct Output {
     pub arrived: Instant,
     /// Espera até o codificador aceitar o quadro.
     pub waited: Duration,
+    /// Quadros mais novos que já estavam lá dentro. Acima de zero, a placa está segurando.
+    pub held: usize,
 }
 
 pub(crate) const fn subtype(codec: Codec) -> GUID {
@@ -389,18 +423,23 @@ fn wants_low_latency_flag(encoder: &str) -> bool {
     !encoder.starts_with("AMD")
 }
 
+fn low_latency(encoder: &str, settings: &Settings) -> bool {
+    settings.tuning.low_latency.unwrap_or_else(|| wants_low_latency_flag(encoder))
+}
+
 /// Ajustes de chamada ao vivo. A placa pode recusar algum e continuar funcionando.
-fn configure(transform: &IMFTransform, name: &str, settings: &Settings) {
-    let Ok(api) = transform.cast::<ICodecAPI>() else {
-        eprintln!("o codificador não aceita ajustes");
-        return;
-    };
+fn configure(transform: &IMFTransform, encoder: &str, settings: &Settings) -> Vec<&'static str> {
+    let Ok(api) = transform.cast::<ICodecAPI>() else { return vec!["todos"] };
     let bitrate = settings.mbps * 1_000_000;
-    let low_latency = settings.tuning.low_latency.unwrap_or_else(|| wants_low_latency_flag(name));
-    let mode = eAVEncCommonRateControlMode_PeakConstrainedVBR.0.cast_unsigned();
-    let mut values: Vec<(&str, GUID, VARIANT)> = vec![
-        // Taxa constante enche os quadros fáceis com dados inúteis e gasta upload à toa.
-        ("taxa variável", CODECAPI_AVEncCommonRateControlMode, mode.into()),
+    let live = low_latency(encoder, settings);
+    // Taxa constante enche os quadros fáceis com dados inúteis e gasta upload à toa.
+    let mode = match settings.tuning.rate {
+        Rate::Variable => eAVEncCommonRateControlMode_PeakConstrainedVBR,
+        Rate::LowDelayVariable => eAVEncCommonRateControlMode_LowDelayVBR,
+        Rate::Constant => eAVEncCommonRateControlMode_CBR,
+    };
+    let mut values: Vec<(&'static str, GUID, VARIANT)> = vec![
+        ("controle da taxa", CODECAPI_AVEncCommonRateControlMode, mode.0.cast_unsigned().into()),
         ("taxa", CODECAPI_AVEncCommonMeanBitRate, bitrate.into()),
         ("teto", CODECAPI_AVEncCommonMaxBitRate, bitrate.into()),
         // Um décimo de segundo de reserva limita o tamanho dos quadros grandes.
@@ -408,17 +447,20 @@ fn configure(transform: &IMFTransform, name: &str, settings: &Settings) {
         // Quadro completo a cada dez segundos. Na chamada, será pedido quando alguém entrar.
         ("intervalo", CODECAPI_AVEncMPVGOPSize, (settings.fps * 10).into()),
         ("sem quadros B", CODECAPI_AVEncMPVDefaultBPictureCount, 0_u32.into()),
-        ("baixo atraso", CODECAPI_AVLowLatencyMode, low_latency.into()),
+        ("baixo atraso", CODECAPI_AVLowLatencyMode, live.into()),
     ];
+    if settings.tuning.real_time.unwrap_or(live) {
+        values.push(("tempo real", CODECAPI_AVEncCommonRealTime, true.into()));
+    }
     if let Some(quality) = settings.tuning.quality {
         values.push(("qualidade", CODECAPI_AVEncCommonQualityVsSpeed, quality.into()));
     }
-    for (name, key, value) in &values {
+    values
+        .iter()
         // SAFETY: chave e valor vivem durante a chamada.
-        if let Err(error) = unsafe { api.SetValue(key, value) } {
-            eprintln!("ajuste recusado pela placa ({name}): {error}");
-        }
-    }
+        .filter(|(_, key, value)| unsafe { api.SetValue(key, value) }.is_err())
+        .map(|(name, ..)| *name)
+        .collect()
 }
 
 #[cfg(test)]

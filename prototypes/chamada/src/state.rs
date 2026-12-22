@@ -23,6 +23,7 @@ pub struct State {
     pub frames_sent: AtomicU32,
     encoding_nanos: AtomicU64,
     waiting_nanos: AtomicU64,
+    held: AtomicU64,
     monitor_hertz: AtomicU32,
     round_trip: AtomicU64,
     /// Banda estimada, em bits por segundo.
@@ -35,7 +36,10 @@ pub struct Details {
     /// O que os dois lados aceitam, do preferido ao reserva.
     pub codecs: Vec<Codec>,
     pub received: Option<Codec>,
+    /// Codificador em uso agora.
     pub encoder: Option<String>,
+    /// Último codificador usado, com os ajustes que recusou. Fica para o resumo.
+    pub used: Option<String>,
     /// Falha ao compartilhar ou mostrar a tela. A voz continua.
     pub screen_error: Option<String>,
     /// Falha que encerrou a chamada.
@@ -52,11 +56,12 @@ impl State {
     }
 
     /// Conta um quadro codificado, o tempo desde a captura e a parte que foi só espera.
-    pub fn sent_frame(&self, took: Duration, waited: Duration) {
+    pub fn sent_frame(&self, took: Duration, waited: Duration, held: usize) {
         self.frames_sent.fetch_add(1, Ordering::Relaxed);
         let nanos = |time: Duration| u64::try_from(time.as_nanos()).unwrap_or(0);
         self.encoding_nanos.fetch_add(nanos(took), Ordering::Relaxed);
         self.waiting_nanos.fetch_add(nanos(waited), Ordering::Relaxed);
+        self.held.fetch_add(held as u64, Ordering::Relaxed);
     }
 
     /// Tempo médio da captura até o quadro codificado.
@@ -67,6 +72,13 @@ impl State {
     /// Quanto desse tempo foi esperando o codificador aceitar o quadro.
     pub fn waiting_time(&self) -> Duration {
         self.per_frame(&self.waiting_nanos)
+    }
+
+    /// Quantos quadros mais novos o codificador segurava, em média, ao entregar cada um.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn held_frames(&self) -> f64 {
+        let frames = self.frames_sent.load(Ordering::Relaxed).max(1);
+        self.held.load(Ordering::Relaxed) as f64 / f64::from(frames)
     }
 
     fn per_frame(&self, total: &AtomicU64) -> Duration {

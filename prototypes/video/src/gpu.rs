@@ -179,7 +179,8 @@ fn is_integrated(device: &ID3D11Device) -> bool {
     .is_ok_and(|()| options.UnifiedMemoryArchitecture.as_bool())
 }
 
-/// Placa dedicada livre para codificar, quando quem comanda a tela é uma integrada.
+/// Placa dedicada, quando quem comanda a tela é uma integrada. Todo o vídeo do programa passa
+/// por ela. `None` quando a placa da tela já é a certa.
 pub fn dedicated_beside_integrated() -> Option<i64> {
     let (main, _) = create_device(None).ok()?;
     if !is_integrated(&main) {

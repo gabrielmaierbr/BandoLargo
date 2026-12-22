@@ -9,7 +9,7 @@ use std::thread;
 use prototipo_captura::frame::Shared;
 use prototipo_video::Codec;
 use prototipo_video::decoder;
-use prototipo_video::gpu::{adapters, create_device};
+use prototipo_video::gpu::{create_device, dedicated_beside_integrated};
 use prototipo_voz::player::Event;
 
 use crate::Result;
@@ -86,17 +86,12 @@ impl Attempt {
 
 /// Formatos que este computador consegue mostrar.
 fn playable(config: Config) -> Vec<Codec> {
-    // Laptops podem ter duas placas, e ainda não se sabe qual desenha a janela.
-    // Só vale o formato que todas decodificam.
-    let devices: Vec<_> = adapters()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|adapter| create_device(Some(adapter)).ok())
-        .collect();
+    // A janela é desenhada pela placa mais forte, que é também a que decodifica.
+    let Ok((device, _)) = create_device(dedicated_beside_integrated()) else {
+        return vec![Codec::H264];
+    };
     let mut codecs = vec![Codec::Av1, Codec::H264];
-    codecs.retain(|codec| {
-        !devices.is_empty() && devices.iter().all(|(device, _)| decoder::supports(device, *codec))
-    });
+    codecs.retain(|codec| decoder::supports(&device, *codec));
     if config.only_h264 {
         codecs.retain(|codec| *codec == Codec::H264);
     }
