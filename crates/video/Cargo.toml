@@ -1,0 +1,43 @@
+[package]
+name = "bandolargo-video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# A mesma que o Iced usa: as texturas passam de um para o outro.
+wgpu = { version = "27", default-features = false, features = ["dx12"] }
+
+[target.'cfg(windows)'.dependencies]
+bandolargo-clock = { path = "../clock" }
+bandolargo-nvenc-sys = { path = "../nvenc-sys" }
+libloading = "0.8.9"
+windows-capture = "2.0.1"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Mesma versão do WGPU: lado Direct3D 12.
+windows-wgpu = { package = "windows", version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D12",
+] }
+
+[lints]
+workspace = true

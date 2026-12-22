@@ -1,0 +1,48 @@
+//! Captura, codificação e exibição da tela, do começo ao fim na placa de vídeo.
+
+mod codec;
+mod frame;
+
+#[cfg(windows)]
+mod capture;
+#[cfg(windows)]
+mod decoder;
+#[cfg(windows)]
+mod encoder;
+#[cfg(windows)]
+mod gpu;
+#[cfg(windows)]
+mod nvenc;
+#[cfg(windows)]
+mod pace;
+#[cfg(windows)]
+mod publisher;
+#[cfg(windows)]
+mod sources;
+#[cfg(windows)]
+mod texture;
+#[cfg(windows)]
+mod timer;
+#[cfg(windows)]
+mod viewer;
+
+#[cfg(windows)]
+pub use publisher::{Publisher, playable, preferred_adapter};
+#[cfg(windows)]
+pub use sources::{list, preview};
+#[cfg(windows)]
+pub use texture::{adapter, import};
+#[cfg(windows)]
+pub use viewer::Viewer;
+
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(not(windows))]
+pub use unsupported::{
+    Publisher, Viewer, adapter, import, list, playable, preferred_adapter, preview,
+};
+
+pub use codec::{Codec, Encoded, Packet, Preview, Quality, Region, Source, SourceId, Stats};
+pub use frame::{Frame, Screen, SharedTexture};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
