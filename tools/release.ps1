@@ -16,11 +16,26 @@ function Invoke-Step { & $args[0] @($args[1..($args.Count - 1)]); if ($LASTEXITC
 $env:PYTHONUTF8 = '1'
 Invoke-Step python tools\licenses.py --check
 Invoke-Step cargo test --workspace --quiet
+# Sem isto, os caminhos deste computador, com o nome de quem compila, vão dentro do programa.
+# A pasta é outra para não refazer as compilações do dia a dia.
+$cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+$env:CARGO_TARGET_DIR = Join-Path $root 'target\lancamento'
+$env:CARGO_ENCODED_RUSTFLAGS = @(
+    '-Ctarget-feature=+crt-static', "--remap-path-prefix=$env:USERPROFILE=", "--remap-path-prefix=$cargo=cargo",
+    "--remap-path-prefix=$root=bandolargo", '-Clink-arg=/PDBALTPATH:%_PDB%') -join [char]0x1f
+$env:CL = "/d1trimfile:$cargo\ /d1trimfile:$root\"
 Invoke-Step cargo build --release --locked -p bandolargo
+$program = Join-Path $env:CARGO_TARGET_DIR 'release\BandoLargo.exe'
+$text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($program))
+foreach ($private in @($env:USERPROFILE, $env:USERPROFILE.Replace('\', '/'), $root)) {
+    $at = $text.IndexOf($private, [StringComparison]::OrdinalIgnoreCase)
+    if ($at -ge 0) { throw "O programa ainda leva um caminho deste computador: $($text.Substring($at, 90))" }
+}
+Remove-Item Env:CARGO_ENCODED_RUSTFLAGS, Env:CL
 $out = Join-Path $root 'dist\release'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
-Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version target\release\BandoLargo.exe $out
+Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $program $out
 Copy-Item THIRD-PARTY-LICENSES.txt, LICENSE $out
 Write-Host "`nVersão $version pronta em $out"
 Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe todos os arquivos dessa pasta."
