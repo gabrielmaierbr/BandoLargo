@@ -290,7 +290,7 @@ pub struct SavedRoom {
 impl SavedRoom {
     /// Quantas salas, e quantas pessoas de cada uma.
     pub const MOST: usize = 12;
-    pub const MOST_PEOPLE: usize = 10;
+    pub const MOST_PEOPLE: usize = 14;
 }
 
 /// Alguém com quem esta pessoa já falou, em `people.toml`.

@@ -140,7 +140,22 @@ pub fn person(id: PeerId, name: &str) -> Person {
 }
 
 fn room(people: usize) -> Snapshot {
-    let names = ["Leo", "Bia", "Ana Clara", "Mateus", "Zé", "Rafa", "Duda", "Nina", "Caio"];
+    let names = [
+        "Leo",
+        "Bia",
+        "Ana Clara",
+        "Mateus",
+        "Zé",
+        "Rafa",
+        "Duda",
+        "Nina",
+        "Caio",
+        "Lia",
+        "Téo",
+        "Bruno",
+        "Isa",
+        "Max",
+    ];
     let person = |(index, name): (usize, &&str)| Person {
         connected: index != 1,
         returning: index == 1,
@@ -452,7 +467,7 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
 /// Um teste por idioma, para rodarem ao mesmo tempo.
 fn main_buttons_are_reachable(language: Language) {
     let devices = choices();
-    let (alone, full) = (room(0), room(9));
+    let (alone, full) = (room(0), room(14));
     let t = language.texts();
     for size in [SMALLEST, USUAL] {
         let sent = click(home(t).view(), size, t.home.create);
@@ -678,7 +693,7 @@ fn photos() {
     let _ = std::fs::remove_dir_all(&folder);
     let devices = choices();
     let sounds = Sounds::default();
-    let (alone, some, full) = (room(0), room(4), room(9));
+    let (alone, some, full) = (room(0), room(4), room(14));
     let speaking = [PeerId(0)];
     let net = Network::default();
     let (pt, en, es) =
@@ -861,6 +876,8 @@ fn photos() {
         hovered,
     };
     photo("flutuante", true, super::float::USUAL, small(false).view());
+    let crowd = Float { snapshot: &room(14), ..small(false) };
+    photo("flutuante-cheia", true, super::float::SMALLEST, crowd.view());
     photo("flutuante-mouse", true, super::float::SMALLEST, small(true).view());
     let owner = Snapshot { is_host: false, ..room(2) };
     let tall = CallView { side: Some(Side::People), ..call(pt, &owner, &speaking) };

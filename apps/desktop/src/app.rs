@@ -2071,6 +2071,69 @@ mod tests {
         until([&mut ana, &mut leo], "fim", |ana, leo| ana.tiles.is_empty() && leo.tiles.is_empty());
     }
 
+    /// Compartilha para uma sala cheia. Antes, abrir o jogo simulado, em 1440p, e compilar as
+    /// pessoas de mentira: `cargo build --release -p prototipo-carga`. Quantas, em
+    /// `BANDO_PEOPLE`. O envio, em Mbps, em `BANDO_UPLOAD`.
+    #[test]
+    #[ignore = "usa a tela, a placa de vídeo, o microfone e a internet deste computador"]
+    fn a_full_room_watches_my_screen() {
+        let number = |name, usual| {
+            std::env::var(name).ok().and_then(|text| text.parse::<u32>().ok()).unwrap_or(usual)
+        };
+        let (people, upload) = (number("BANDO_PEOPLE", 9), number("BANDO_UPLOAD", 40));
+        crate::graphics::prefer_direct3d12();
+        let mut ana = app("Ana");
+        ana.settings.video.upload = upload;
+        ana.settings.video.height = 1440;
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        let run = |app: &mut App, time: Duration, done: &dyn Fn(&App) -> bool| {
+            let start = Instant::now();
+            while start.elapsed() < time && !done(app) {
+                std::thread::sleep(TICK);
+                let _ = app.update(Message::Tick);
+            }
+            assert!(done(app), "não aconteceu em {time:?}");
+        };
+        let limit = Duration::from_secs(20);
+        run(&mut ana, limit, &|ana| call(ana).snapshot.key.is_some());
+        let _ = ana.update(Message::ToggleDeafen);
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let load = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/prototipo-carga.exe");
+        let mut robots = std::process::Command::new(load)
+            .args(["entrar", &people.to_string(), "36", &invite])
+            .spawn()
+            .unwrap();
+        run(&mut ana, limit, &|ana| {
+            let there = &call(ana).snapshot.people;
+            there.len() == people as usize && there.iter().all(|person| person.connected)
+        });
+        let _ = ana.update(Message::ToggleDeafen);
+        let found = share::find();
+        let game = found.sources.iter().find(|it| it.source.name.contains("simulado"));
+        let game = game.expect("abra o jogo simulado antes").source.clone();
+        for message in [
+            ShareMessage::Open,
+            ShareMessage::Found(found.clone()),
+            ShareMessage::Pick(game.id),
+            ShareMessage::Start,
+        ] {
+            let _ = ana.update(Message::Share(message));
+        }
+        for _ in 0..5 {
+            let start = Instant::now();
+            run(&mut ana, limit, &|_| start.elapsed() > Duration::from_secs(4));
+            let sharing = call(&ana).sharing().unwrap();
+            let (stream, limit) = (sharing.actual().unwrap().0, call(&ana).snapshot.video_limit);
+            println!("saindo {stream:?}, {:?}, conexão {limit:?}", sharing.stats());
+        }
+        // Continua na sala até as contas saírem.
+        while robots.try_wait().unwrap().is_none() {
+            std::thread::sleep(TICK);
+            let _ = ana.update(Message::Tick);
+        }
+    }
+
     /// Um liga a câmera, o outro vê no cartão, destaca, oculta e mostra de novo. Os vídeos vêm de
     /// `tools/camera-test.ps1 -App`. As fotos ficam em `target/telas-reais`.
     #[test]

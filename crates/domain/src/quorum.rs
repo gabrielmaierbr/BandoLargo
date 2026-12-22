@@ -11,7 +11,7 @@ mod tests {
 
     #[test]
     fn two_sides_never_both_win() {
-        for before in 1..=10 {
+        for before in 1..=15 {
             for side in 0..=before {
                 assert!(!(has_majority(side, before) && has_majority(before - side, before)));
             }

@@ -7,4 +7,4 @@ pub use permission::{Action, Role};
 pub use quorum::has_majority;
 
 /// Contando com o anfitrião.
-pub const MAX_PEOPLE: usize = 10;
+pub const MAX_PEOPLE: usize = 15;

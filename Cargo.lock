@@ -3815,6 +3815,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prototipo-carga"
+version = "0.0.0"
+dependencies = [
+ "bandolargo-clock",
+ "bandolargo-network",
+ "bandolargo-storage",
+ "opus",
+]
+
+[[package]]
 name = "prototipo-chamada"
 version = "0.0.0"
 dependencies = [

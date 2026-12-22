@@ -822,19 +822,24 @@ impl<'a> Tile<'a> {
             .spacing(6)
             .align_y(Bottom);
         let initials = self.face.is_none().then(|| {
-            container(avatar(
+            let face = avatar(
                 self.name,
                 self.index,
                 if tiny {
-                    30.0
+                    26.0
                 } else if small {
                     40.0
                 } else {
                     68.0
                 },
                 self.speaking,
-            ))
-            .center(Fill)
+            );
+            // No menor cartão, o apelido precisa da parte de baixo só para ele.
+            if tiny {
+                container(face).center_x(Fill).height(Fill)
+            } else {
+                container(face).center(Fill)
+            }
         });
         // O painel já diz de quem é o volume, por isso fica no lugar do apelido.
         let bottom: Element<'_, Message> = slider.map_or_else(|| name.into(), Into::into);
@@ -873,7 +878,7 @@ impl<'a> Tile<'a> {
 #[allow(clippy::cast_precision_loss)]
 fn tile_size(count: usize, area: Size) -> Size {
     const LARGEST: f32 = 320.0;
-    const SMALLEST: f32 = 100.0;
+    const SMALLEST: f32 = 80.0;
     const SHAPE: f32 = 0.65;
     let (width, height) = (area.width - 32.0, area.height - 32.0);
     let fit = |columns: usize| {
@@ -899,7 +904,7 @@ mod tests {
             Size::new(1092.0, 390.0),
             Size::new(1280.0, 620.0),
         ] {
-            for count in 1..=10_usize {
+            for count in 1..=15_usize {
                 let tile = tile_size(count, area);
                 let columns = ((area.width - 32.0 + GAP) / (tile.width + GAP)).floor();
                 #[allow(clippy::cast_precision_loss)]

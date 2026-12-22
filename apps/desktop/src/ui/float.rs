@@ -22,8 +22,6 @@ use crate::app::Message;
 pub const USUAL: Size = Size::new(360.0, 203.0);
 pub const SMALLEST: Size = Size::new(220.0, 124.0);
 const CONTROL: f32 = 30.0;
-/// Pessoas à vista quando não há imagem.
-const MOST: usize = 10;
 
 #[derive(Debug, Clone, Copy)]
 pub enum FloatMessage {
@@ -104,9 +102,11 @@ impl<'a> Float<'a> {
         let me = (self.nickname, self.am_speaking);
         let others = self.snapshot.people.iter();
         let others = others.map(|person| (&*person.name, self.speaking.contains(&person.id)));
-        let faces = std::iter::once(me).chain(others).take(MOST).enumerate();
-        let faces = faces.map(|(index, (name, speaking))| avatar(name, index, 44.0, speaking));
-        container(row(faces).spacing(10).wrap().vertical_spacing(10).align_x(Center))
+        // Uma sala cheia cabe até na menor janela.
+        let (size, gap) = if self.snapshot.people.len() < 10 { (44.0, 10) } else { (28.0, 6) };
+        let faces = std::iter::once(me).chain(others).enumerate();
+        let faces = faces.map(|(index, (name, speaking))| avatar(name, index, size, speaking));
+        container(row(faces).spacing(gap).wrap().vertical_spacing(gap).align_x(Center))
             .center(Fill)
             .padding(12)
             .into()

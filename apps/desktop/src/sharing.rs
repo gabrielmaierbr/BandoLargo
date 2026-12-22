@@ -174,7 +174,8 @@ impl Sharing {
         // Ainda medindo a conexão, não há o que concluir.
         if self.publisher.is_some() {
             let (chosen, size) = (self.choice.quality, self.choice.size());
-            self.fit.follow(chosen, size, used, available, Instant::now());
+            let now = Instant::now();
+            self.fit.follow(chosen, size, used, (available, watching.len()), now);
         }
         let quality = self.quality();
         if quality != before {

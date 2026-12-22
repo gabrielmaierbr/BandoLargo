@@ -1,0 +1,15 @@
+[package]
+name = "prototipo-carga"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bandolargo-clock = { path = "../../crates/clock" }
+bandolargo-network = { path = "../../crates/network" }
+bandolargo-storage = { path = "../../crates/storage" }
+opus = "0.4.0"
+
+[lints]
+workspace = true
