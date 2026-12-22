@@ -58,6 +58,11 @@ impl Continuity {
         self.orphan.is_some()
     }
 
+    /// A sala está sendo passada a outra pessoa.
+    pub const fn is_handing_over(&self) -> bool {
+        self.successor.is_some() || self.leaving.is_some()
+    }
+
     pub fn forget(&mut self, id: PeerId) {
         self.missing.remove(&id);
         self.witnesses.remove(&id);
@@ -109,7 +114,7 @@ impl Node {
     }
 
     /// Eu e quem está ligado a mim.
-    fn present(&self) -> usize {
+    pub(super) fn present(&self) -> usize {
         1 + self.members.iter().filter(|member| self.is_connected(member.id)).count()
     }
 
@@ -179,7 +184,10 @@ impl Node {
     fn take_over(&mut self) {
         // Sem porta de entrada não dá para receber ninguém: outra pessoa tentará.
         let server = self.server.clone();
-        let Ok(hosting) = Hosting::open(&self.sockets, &self.network, server, &self.commands)
+        // O convite continua o mesmo, para quem o guardou.
+        let secret = self.secret.clone();
+        let Ok(hosting) =
+            Hosting::open(&self.sockets, &self.network, server, secret, &self.commands)
         else {
             return;
         };
@@ -200,7 +208,7 @@ impl Node {
     }
 
     /// Fecha a porta e esquece quem ainda estava entrando por ela.
-    fn stop_hosting(&mut self) {
+    pub(super) fn stop_hosting(&mut self) {
         if let Some(hosting) = self.hosting.take() {
             self.peers.retain(|peer| peer.connected);
             // O roteador pode demorar a fechar a porta. A voz não espera por ele.

@@ -1,6 +1,8 @@
 //! Retrato da sala para a tela, e o que aconteceu para os sons.
 
+use std::fmt;
 use std::net::SocketAddr;
+use std::str::FromStr;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -98,6 +100,34 @@ pub enum Reach {
     MeetingLost,
 }
 
+/// O que é preciso para voltar a uma sala, ou abri-la de novo com o mesmo convite.
+///
+/// Só quem já esteve nela tem a senha. Ela prova ao ponto de encontro que o convite pode voltar
+/// a valer, o que ninguém consegue só com ele.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    /// Sempre por um ponto de encontro: um endereço muda, e a sala não seria achada.
+    pub invite: Invite,
+    pub pass: String,
+}
+
+impl fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.invite, self.pass)
+    }
+}
+
+impl FromStr for Key {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, ()> {
+        let (invite, pass) = text.rsplit_once(' ').ok_or(())?;
+        let invite: Invite = invite.parse()?;
+        let is_whole = invite.server.is_some() && !pass.is_empty();
+        is_whole.then(|| Self { invite, pass: pass.to_owned() }).ok_or(())
+    }
+}
+
 /// As outras pessoas ficam em `people`, na ordem de chegada.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -105,6 +135,8 @@ pub struct Snapshot {
     pub room: String,
     pub is_host: bool,
     pub invite: Option<Invite>,
+    /// Para voltar outro dia. Só em salas com ponto de encontro.
+    pub key: Option<Key>,
     pub reach: Reach,
     /// Quem chega precisa ser aceito.
     pub approval: bool,

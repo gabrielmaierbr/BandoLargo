@@ -1,20 +1,25 @@
 //! Criar uma sala, entrar em uma e conversar com ela a partir da tela.
 
 use std::io::ErrorKind;
+use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bandolargo_protocol::{
-    Codec, Invite, Member, PeerId, Refusal, Request, Stream, clean_name, random_secret,
+    Codec, Invite, Member, PeerId, Refusal, Reply, Request, Stream, clean_name, random_secret,
 };
 
 use crate::meeting::{self, clean_server};
 use crate::node::{Command, Continuity, Hosting, MyScreen, Node};
 use crate::peer::Peer;
-use crate::snapshot::{self, Board, End, Event, Phase, Snapshot, View};
+use crate::snapshot::{self, Board, End, Event, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
 use crate::{Network, Result, Sink, Sinks, entrance};
+
+/// Depois de tantos conflitos seguidos, a sala reabre com outro convite.
+const MAX_CONFLICTS: u8 = 2;
 
 /// Sala em que esta pessoa está. Descartar sai dela.
 pub struct Room {
@@ -61,48 +66,16 @@ impl Room {
         network: Network,
         sinks: Sinks,
     ) -> Result<Self> {
-        let sockets = Sockets::open()?;
         let (commands, received) = channel();
-        let server = network.meeting.as_deref().and_then(clean_server);
-        let hosting = Hosting::open(&sockets, &network, server.clone(), &commands)?;
-        let addresses = hosting.invite.addresses.clone();
-        let me = Member { id: PeerId::random()?, name: clean_name(name), addresses };
         let (board, view) = snapshot::board();
-        let mut node = Node {
-            host: me.id,
-            epoch: 0,
-            members: vec![me.clone()],
-            me,
-            room: clean_name(room),
-            pass: random_secret()?,
-            server,
-            sockets,
-            board: board.clone(),
-            sinks,
-            network,
-            commands: commands.clone(),
-            hosting: Some(hosting),
-            continuity: Continuity::default(),
-            peers: Vec::new(),
-            muted,
-            attempts: 0,
-            entered: true,
-            screen: MyScreen::default(),
-        };
-        board.tell(Event::Entered);
         let sender = commands.clone();
-        let thread = thread::spawn(move || {
-            node.meet();
-            node.publish();
-            // Sala só da rede local não fala com ninguém de fora.
-            if node.network.internet || node.network.turn.is_some() || node.server.is_some() {
-                node.sockets.explore(&node.network);
-            }
-            match node.sockets.listen(&sender) {
-                Ok(()) => node.run(&received),
-                Err(error) => node.board.finish(End::Failed(error.to_string())),
-            }
-        });
+        let visitor = Visitor::new(name, muted, network, sinks, board, commands.clone());
+        let server = visitor.network.meeting.as_deref().and_then(clean_server);
+        let secret = random_secret()?;
+        let invite = Invite { addresses: Vec::new(), secret, server };
+        let key = Key { invite, pass: random_secret()? };
+        let node = visitor.open(clean_name(room), key, 0)?;
+        let thread = thread::spawn(move || stay(node, &sender, &received));
         Ok(Self { commands, view, thread: Some(thread) })
     }
 
@@ -117,13 +90,34 @@ impl Room {
         let (commands, received) = channel();
         let (board, view) = snapshot::board();
         board.update(|snapshot| snapshot.invite = Some(invite.clone()));
-        let (name, sender) = (clean_name(name), commands.clone());
-        let thread = thread::spawn(move || {
-            match enter(&invite, name, muted, network, sinks, &board, &sender) {
-                // O que a pessoa fez enquanto entrava está na fila, inclusive desistir.
-                Ok(node) => node.run(&received),
-                Err(end) => board.finish(end),
-            }
+        let sender = commands.clone();
+        let visitor = Visitor::new(name, muted, network, sinks, board.clone(), commands.clone());
+        let thread = thread::spawn(move || match visitor.ask(&invite) {
+            // O que a pessoa fez enquanto entrava está na fila, inclusive desistir.
+            Ok(entry) => stay(visitor.enter(entry, &invite), &sender, &received),
+            Err(door) => board.finish(door.into()),
+        });
+        Self { commands, view, thread: Some(thread) }
+    }
+
+    /// Volta a uma sala em que esta pessoa já esteve. Entra se houver alguém nela. Se não, a
+    /// abre de novo, com o mesmo convite.
+    pub fn reopen(
+        key: Key,
+        room: &str,
+        name: &str,
+        muted: (bool, bool),
+        network: Network,
+        sinks: Sinks,
+    ) -> Self {
+        let (commands, received) = channel();
+        let (board, view) = snapshot::board();
+        board.update(|snapshot| snapshot.invite = Some(key.invite.clone()));
+        let (room, sender) = (clean_name(room), commands.clone());
+        let visitor = Visitor::new(name, muted, network, sinks, board.clone(), commands.clone());
+        let thread = thread::spawn(move || match visitor.find(room, key) {
+            Ok(node) => stay(node, &sender, &received),
+            Err(end) => board.finish(end),
         });
         Self { commands, view, thread: Some(thread) }
     }
@@ -225,77 +219,215 @@ impl Drop for Room {
     }
 }
 
-/// Apresenta o convite e prepara a conexão com o anfitrião.
-fn enter(
-    invite: &Invite,
-    name: String,
-    muted: (bool, bool),
-    network: Network,
-    sinks: Sinks,
-    board: &Board,
-    commands: &Sender<Command>,
-) -> std::result::Result<Node, End> {
-    let failed = |error: &dyn std::fmt::Display| End::Failed(error.to_string());
-    let mut sockets = Sockets::open().map_err(|error| failed(&error))?;
-    // Convite só da rede local não fala com ninguém de fora.
-    if !invite.is_local() || network.turn.is_some() {
-        sockets.explore(&network);
+/// Vive na sala até sair dela.
+fn stay(mut node: Node, commands: &Sender<Command>, received: &Receiver<Command>) {
+    let board = node.board.clone();
+    loop {
+        if node.is_host() {
+            node.meet();
+            node.publish();
+            // Sala só da rede local não fala com ninguém de fora.
+            if node.network.internet || node.network.turn.is_some() || node.server.is_some() {
+                node.sockets.explore(&node.network);
+            }
+            if let Err(error) = node.sockets.listen(commands) {
+                return board.finish(End::Failed(error.to_string()));
+            }
+        }
+        let Some((visitor, room, key)) = node.run(received) else { return };
+        match visitor.find(room, key) {
+            Ok(next) => node = next,
+            Err(end) => return board.finish(end),
+        }
     }
-    // O anfitrião só diz quem é na resposta. Até lá, um lugar vazio.
-    let nobody = Member { id: PeerId(0), name: String::new(), addresses: Vec::new() };
-    let (offer, mut peer) =
-        Peer::offer(nobody, Box::new(LateSink), &sockets).map_err(|error| failed(&error))?;
-    let request = Request {
-        secret: invite.secret.clone(),
-        returning: None,
-        name: name.clone(),
-        addresses: if network.only_meeting { Vec::new() } else { sockets.doors() },
-        offer,
-    };
-    let waiting = || board.update(|snapshot| snapshot.phase = Phase::Waiting);
-    let answer = match &invite.server {
-        Some(server) => meeting::knock(server, &invite.secret, &request, waiting),
-        None => entrance::knock(&invite.addresses, &request, waiting),
-    };
-    let reply = match answer {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(refusal)) => return Err(End::Refused(refusal)),
-        // O ponto de encontro não conhece esta sala: fechou, ou o convite mudou.
-        Err(error) if invite.server.is_some() && error.kind() == ErrorKind::NotFound => {
-            return Err(End::Refused(Refusal::WrongInvite));
+}
+
+/// O que a pessoa leva com ela até estar em uma sala.
+pub struct Visitor {
+    pub name: String,
+    pub muted: (bool, bool),
+    pub network: Network,
+    pub sinks: Sinks,
+    pub board: Board,
+    pub commands: Sender<Command>,
+    pub screen: MyScreen,
+    /// Quantas vezes seguidas o ponto de encontro disse que a sala já tem outro anfitrião.
+    pub conflicts: u8,
+}
+
+/// Resposta do anfitrião que deixou entrar.
+struct Entry {
+    sockets: Sockets,
+    peer: Peer,
+    reply: Reply,
+    addresses: Vec<SocketAddr>,
+}
+
+/// Por que não deu para entrar.
+enum Door {
+    /// O ponto de encontro não conhece esta sala: fechou, ou o convite mudou.
+    Empty,
+    /// O ponto de encontro acha que há um anfitrião, mas ele não responde.
+    Silent,
+    Shut(End),
+}
+
+impl From<Door> for End {
+    fn from(door: Door) -> Self {
+        match door {
+            Door::Empty => Self::Refused(Refusal::WrongInvite),
+            Door::Silent => Self::Unreachable,
+            Door::Shut(end) => end,
         }
-        // Atendeu, mas não fala a nossa língua.
-        Err(error) if error.kind() == ErrorKind::InvalidData => {
-            return Err(End::Refused(Refusal::Version));
+    }
+}
+
+fn failed(error: impl std::fmt::Display) -> End {
+    End::Failed(error.to_string())
+}
+
+/// Maior que a geração de qualquer sala aberta antes de agora.
+fn newest_epoch() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs())
+}
+
+impl Visitor {
+    fn new(
+        name: &str,
+        muted: (bool, bool),
+        network: Network,
+        sinks: Sinks,
+        board: Board,
+        commands: Sender<Command>,
+    ) -> Self {
+        let (name, screen) = (clean_name(name), MyScreen::default());
+        Self { name, muted, network, sinks, board, commands, screen, conflicts: 0 }
+    }
+
+    /// Entra na sala se houver alguém nela, ou a abre de novo.
+    fn find(self, room: String, mut key: Key) -> std::result::Result<Node, End> {
+        let epoch = match self.ask(&key.invite) {
+            Ok(entry) => return Ok(self.enter(entry, &key.invite)),
+            // Se duas pessoas abrirem juntas, a segunda fica e a primeira entra nela.
+            Err(Door::Empty) => 0,
+            // O computador do anfitrião sumiu sem avisar. Quem chega assume o lugar.
+            Err(Door::Silent) => newest_epoch(),
+            Err(Door::Shut(end)) => return Err(end),
+        };
+        if self.conflicts > MAX_CONFLICTS {
+            // O convite antigo está preso a outra pessoa. Melhor uma sala com um novo que nenhuma.
+            key.invite.secret = random_secret().map_err(failed)?;
         }
-        Err(_) => return Err(End::Unreachable),
-    };
-    peer.accept(&reply.answer).map_err(|error| failed(&error))?;
-    peer.member = reply.host.clone();
-    peer.replace_sink(sinks(reply.host.id));
-    sockets.listen(commands).map_err(|error| failed(&error))?;
-    let me = Member { id: reply.you, name, addresses: request.addresses };
-    Ok(Node {
-        host: reply.host.id,
-        epoch: reply.epoch,
-        members: vec![reply.host, me.clone()],
-        me,
-        room: reply.room,
-        pass: reply.pass,
-        server: invite.server.clone().or_else(|| clean_server(network.meeting.as_deref()?)),
-        sockets,
-        board: board.clone(),
-        sinks,
-        network,
-        commands: commands.clone(),
-        hosting: None,
-        continuity: Continuity::default(),
-        peers: vec![peer],
-        muted,
-        attempts: 0,
-        entered: false,
-        screen: MyScreen::default(),
-    })
+        self.open(room, key, epoch).map_err(failed)
+    }
+
+    /// Abre a sala neste computador.
+    fn open(self, room: String, key: Key, epoch: u64) -> Result<Node> {
+        let sockets = Sockets::open()?;
+        let Key { invite, pass } = key;
+        let (server, secret) = (invite.server, invite.secret);
+        let hosting =
+            Hosting::open(&sockets, &self.network, server.clone(), secret.clone(), &self.commands)?;
+        let addresses = hosting.invite.addresses.clone();
+        let me = Member { id: PeerId::random()?, name: self.name, addresses };
+        self.board.tell(Event::Entered);
+        Ok(Node {
+            host: me.id,
+            epoch,
+            members: vec![me.clone()],
+            me,
+            room,
+            pass,
+            secret,
+            server,
+            sockets,
+            board: self.board,
+            sinks: self.sinks,
+            network: self.network,
+            commands: self.commands,
+            hosting: Some(hosting),
+            continuity: Continuity::default(),
+            peers: Vec::new(),
+            muted: self.muted,
+            attempts: 0,
+            entered: true,
+            screen: self.screen,
+            conflicts: self.conflicts,
+        })
+    }
+
+    /// Apresenta o convite e prepara a conexão com o anfitrião.
+    fn ask(&self, invite: &Invite) -> std::result::Result<Entry, Door> {
+        let failed = |error: &dyn std::fmt::Display| Door::Shut(failed(error));
+        let mut sockets = Sockets::open().map_err(|error| failed(&error))?;
+        // Convite só da rede local não fala com ninguém de fora.
+        if !invite.is_local() || self.network.turn.is_some() {
+            sockets.explore(&self.network);
+        }
+        // O anfitrião só diz quem é na resposta. Até lá, um lugar vazio.
+        let nobody = Member { id: PeerId(0), name: String::new(), addresses: Vec::new() };
+        let (offer, mut peer) =
+            Peer::offer(nobody, Box::new(LateSink), &sockets).map_err(|error| failed(&error))?;
+        let request = Request {
+            secret: invite.secret.clone(),
+            returning: None,
+            name: self.name.clone(),
+            addresses: if self.network.only_meeting { Vec::new() } else { sockets.doors() },
+            offer,
+        };
+        let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);
+        let answer = match &invite.server {
+            Some(server) => meeting::knock(server, &invite.secret, &request, waiting),
+            None => entrance::knock(&invite.addresses, &request, waiting),
+        };
+        let reply = match answer {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(refusal)) => return Err(Door::Shut(End::Refused(refusal))),
+            Err(error) => {
+                return Err(match error.kind() {
+                    ErrorKind::NotFound if invite.server.is_some() => Door::Empty,
+                    ErrorKind::TimedOut if invite.server.is_some() => Door::Silent,
+                    // Atendeu, mas não fala a nossa língua.
+                    ErrorKind::InvalidData => Door::Shut(End::Refused(Refusal::Version)),
+                    _ => Door::Shut(End::Unreachable),
+                });
+            }
+        };
+        peer.accept(&reply.answer).map_err(|error| failed(&error))?;
+        peer.member = reply.host.clone();
+        peer.replace_sink((self.sinks)(reply.host.id));
+        sockets.listen(&self.commands).map_err(|error| failed(&error))?;
+        Ok(Entry { sockets, peer, reply, addresses: request.addresses })
+    }
+
+    fn enter(self, entry: Entry, invite: &Invite) -> Node {
+        let Entry { sockets, peer, reply, addresses } = entry;
+        let me = Member { id: reply.you, name: self.name, addresses };
+        let server = invite.server.clone();
+        Node {
+            host: reply.host.id,
+            epoch: reply.epoch,
+            members: vec![reply.host, me.clone()],
+            me,
+            room: reply.room,
+            pass: reply.pass,
+            secret: invite.secret.clone(),
+            server: server.or_else(|| clean_server(self.network.meeting.as_deref()?)),
+            sockets,
+            board: self.board,
+            sinks: self.sinks,
+            network: self.network,
+            commands: self.commands,
+            hosting: None,
+            continuity: Continuity::default(),
+            peers: vec![peer],
+            muted: self.muted,
+            attempts: 0,
+            entered: false,
+            screen: self.screen,
+            conflicts: 0,
+        }
+    }
 }
 
 /// Lugar da saída de voz enquanto não se sabe de quem ela é.

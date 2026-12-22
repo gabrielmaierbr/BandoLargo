@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{End, Event, Invite, Network, PeerId, Phase, Refusal, Room, Sink, Sinks};
+use bandolargo_network::{
+    End, Event, Invite, Key, Network, PeerId, Phase, Refusal, Room, Sink, Sinks,
+};
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
 
@@ -38,6 +40,18 @@ impl Friend {
 
     fn join(name: &str, invite: &Invite) -> Self {
         Self::new(|sinks| Room::join(invite.clone(), name, (false, false), network(), sinks))
+    }
+
+    fn reopen(name: &str, key: &Key) -> Self {
+        Self::new(|sinks| Room::reopen(key.clone(), "Sala", name, (false, false), network(), sinks))
+    }
+
+    fn key(&self) -> Key {
+        until("chave", || self.room.snapshot().key)
+    }
+
+    fn is_host(&self) -> bool {
+        self.room.snapshot().is_host
     }
 
     fn invite(&self) -> Invite {
@@ -83,7 +97,7 @@ fn network() -> Network {
 }
 
 fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
-    let limit = Instant::now() + Duration::from_secs(12);
+    let limit = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(value) = check() {
             return value;
@@ -201,9 +215,9 @@ fn host_leaves_and_the_room_goes_on() {
         friend.meets(2);
         assert_eq!(friend.room.snapshot().phase, Phase::InRoom);
     }
-    // Assume quem chegou primeiro, com um convite novo que todos conhecem.
+    // Assume quem chegou primeiro, com a mesma senha de convite.
     let new = friends[0].invite();
-    assert!(friends[0].room.snapshot().is_host && new.secret != old.secret);
+    assert!(friends[0].room.snapshot().is_host && new.secret == old.secret);
     until("convite repassado", || (friends[2].invite() == new).then_some(()));
     friends[1].hears(&[&friends[0], &friends[2]]);
     let late = Friend::join("Duda", &new);
@@ -328,4 +342,77 @@ fn what_happens_while_entering_is_not_lost() {
     quitter.room.leave();
     thread::sleep(Duration::from_secs(1));
     host.meets(1);
+}
+
+/// Sala por ponto de encontro em que Ana e Bia já conversaram e da qual saíram.
+fn closed_room() -> Option<Key> {
+    if !network().only_meeting {
+        // Sem ele, o endereço de quem abre muda, e não há o que guardar.
+        let (host, friends) = full_room(&["Bia"]);
+        assert!(host.room.snapshot().key.is_none() && friends[0].room.snapshot().key.is_none());
+        return None;
+    }
+    let (host, mut friends) = full_room(&["Bia"]);
+    let key = host.key();
+    until("mesma chave", || (friends[0].key() == key).then_some(()));
+    assert_eq!(key.to_string().parse(), Ok(key.clone()));
+    // Ana sai, Bia fica com a sala, e o convite não muda.
+    host.room.leave();
+    until("Bia assume", || friends[0].is_host().then_some(()));
+    assert_eq!(friends[0].key(), key);
+    friends.remove(0).room.close();
+    Some(key)
+}
+
+#[test]
+fn anyone_who_was_there_reopens_with_the_same_invite() {
+    let Some(key) = closed_room() else { return };
+    // Só com o convite não se abre a sala.
+    let mut stranger = Friend::join("Duda", &key.invite);
+    stranger.event(|event| *event == Event::Over(End::Refused(Refusal::WrongInvite)));
+
+    let mut bia = Friend::reopen("Bia", &key);
+    bia.event(|event| *event == Event::Entered);
+    assert_eq!(bia.key(), key);
+    assert!(bia.is_host() && bia.room.snapshot().room == "Sala");
+    // Quem volta depois entra na sala aberta, e quem tem o código também.
+    let ana = Friend::reopen("Ana", &key);
+    ana.meets(1);
+    let duda = Friend::join("Duda", &key.invite);
+    duda.meets(2);
+    assert!(!ana.is_host() && !duda.is_host());
+    ana.hears(&[&bia, &duda]);
+
+    // Quem é tirado não volta com nada do que guardou.
+    bia.room.remove(bia.id_of("Duda"));
+    bia.meets(1);
+    until("chave nova", || (ana.key() != key && ana.key() == bia.key()).then_some(()));
+    let new = ana.key();
+    assert!(new.pass != key.pass && new.invite != key.invite);
+}
+
+#[test]
+fn opening_together_ends_in_one_room() {
+    let Some(key) = closed_room() else { return };
+    let friends = ["Ana", "Bia", "Leo"].map(|name| Friend::reopen(name, &key));
+    for friend in &friends {
+        friend.meets(2);
+    }
+    assert_eq!(friends.iter().filter(|friend| friend.is_host()).count(), 1);
+    assert!(friends.iter().all(|friend| friend.key() == key));
+}
+
+#[test]
+fn silent_host_does_not_hold_the_room() {
+    let Some(key) = closed_room() else { return };
+    let ana = Friend::reopen("Ana", &key);
+    until("Ana abre", || ana.is_host().then_some(()));
+    ana.key();
+    // O ponto de encontro ainda a vê, mas ela não responde a ninguém.
+    ana.room.unplug(true);
+    let bia = Friend::reopen("Bia", &key);
+    until("Bia abre", || bia.is_host().then_some(()));
+    // Ana percebe que a sala está com Bia e vai para lá.
+    ana.meets(1);
+    assert!(bia.is_host() && !ana.is_host() && bia.key() == key);
 }

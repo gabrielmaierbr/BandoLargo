@@ -21,7 +21,8 @@ pub use screen::MyScreen;
 use crate::entrance::Knock;
 use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
-use crate::snapshot::{Arrival, Blocked, Board, End, Event, Path, Person, Phase};
+use crate::room::Visitor;
+use crate::snapshot::{Arrival, Blocked, Board, End, Event, Key, Path, Person, Phase};
 use crate::sockets::Sockets;
 use crate::{Network, Sinks};
 
@@ -84,6 +85,8 @@ pub struct Node {
     pub room: String,
     /// Senha para voltar depois de uma queda.
     pub pass: String,
+    /// Senha do convite. A mesma enquanto ninguém a trocar, seja quem for o anfitrião.
+    pub secret: String,
     /// Ponto de encontro da sala, para mim ou para quem assumir.
     pub server: Option<String>,
     pub sockets: Sockets,
@@ -102,53 +105,95 @@ pub struct Node {
     /// Já recebi a primeira lista de pessoas.
     pub entered: bool,
     pub screen: MyScreen,
+    /// Ver [`Visitor::conflicts`].
+    pub conflicts: u8,
+}
+
+/// Por que esta pessoa deixou de estar na sala.
+enum Stop {
+    Over(End),
+    /// Some sem despedida.
+    Crash,
+    /// A sala foi aberta em outro computador, e aqui não há ninguém.
+    Elsewhere,
 }
 
 impl Node {
-    pub fn run(mut self, commands: &Receiver<Command>) {
+    /// Quando a sala está em outro computador, devolve o que é preciso para ir até ela.
+    pub fn run(mut self, commands: &Receiver<Command>) -> Option<(Visitor, String, Key)> {
         self.publish();
-        let Some(end) = self.serve(commands) else { return };
-        self.board.finish(end);
-        self.say_goodbye(commands);
+        match self.serve(commands) {
+            Stop::Over(end) => {
+                self.board.finish(end);
+                self.say_goodbye(commands);
+                None
+            }
+            Stop::Crash => None,
+            Stop::Elsewhere => Some(self.pack_up()),
+        }
     }
 
-    /// `None` some sem despedida.
-    fn serve(&mut self, commands: &Receiver<Command>) -> Option<End> {
+    fn pack_up(mut self) -> (Visitor, String, Key) {
+        self.stop_hosting();
+        self.sockets.close();
+        self.board.update(|snapshot| {
+            snapshot.phase = Phase::Entering;
+            snapshot.is_host = false;
+            snapshot.arrivals.clear();
+        });
+        let invite = Invite { addresses: Vec::new(), secret: self.secret, server: self.server };
+        let visitor = Visitor {
+            name: self.me.name,
+            muted: self.muted,
+            network: self.network,
+            sinks: self.sinks,
+            board: self.board,
+            commands: self.commands,
+            screen: self.screen,
+            conflicts: self.conflicts.saturating_add(1),
+        };
+        (visitor, self.room, Key { invite, pass: self.pass })
+    }
+
+    fn serve(&mut self, commands: &Receiver<Command>) -> Stop {
         let mut next_tick = Instant::now();
         loop {
             let now = Instant::now();
             if now >= next_tick {
                 next_tick = now + TICK;
                 if let Some(end) = self.tick(now) {
-                    return Some(end);
+                    return Stop::Over(end);
+                }
+                if self.review_conflict(now) {
+                    return Stop::Elsewhere;
                 }
             }
             let (wake, end) = self.poll(now);
-            if end.is_some() {
-                return end;
+            if let Some(end) = end {
+                return Stop::Over(end);
             }
             let wait = wake.min(next_tick).saturating_duration_since(Instant::now());
             match commands.recv_timeout(wait) {
-                Ok(Command::Crash) => return None,
+                Ok(Command::Crash) => return Stop::Crash,
                 Ok(Command::Leave) => {
                     if !self.start_leaving() {
-                        return Some(End::Mine);
+                        return Stop::Over(End::Mine);
                     }
                 }
                 Ok(Command::Close) => {
                     if self.is_host() {
                         self.broadcast(&Control::Closed);
                     }
-                    return Some(End::Mine);
+                    return Stop::Over(End::Mine);
                 }
-                Err(RecvTimeoutError::Disconnected) => return Some(End::Mine),
+                Err(RecvTimeoutError::Disconnected) => return Stop::Over(End::Mine),
                 Ok(command) => self.handle(command),
                 Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
 
-    const fn is_host(&self) -> bool {
+    pub const fn is_host(&self) -> bool {
         self.hosting.is_some()
     }
 
@@ -317,6 +362,7 @@ impl Node {
                     if invite.server.is_some() {
                         self.server.clone_from(&invite.server);
                     }
+                    self.secret.clone_from(&invite.secret);
                     self.board.update(|snapshot| snapshot.invite = Some(invite));
                 }
             }
@@ -492,6 +538,9 @@ impl Node {
                 };
                 snapshot.arrivals = hosting.waiting().map(arrival).collect();
             }
+            let lasting = snapshot.invite.as_ref().filter(|it| self.entered && it.server.is_some());
+            snapshot.key =
+                lasting.map(|invite| Key { invite: invite.clone(), pass: self.pass.clone() });
         });
     }
 

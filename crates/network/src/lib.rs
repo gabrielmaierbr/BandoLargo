@@ -22,7 +22,7 @@ pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream, clean_name};
 pub use meeting::{check as check_meeting, clean_server};
 pub use room::{MediaSender, Room};
-pub use snapshot::{Arrival, Blocked, End, Event, Path, Person, Phase, Reach, Snapshot};
+pub use snapshot::{Arrival, Blocked, End, Event, Key, Path, Person, Phase, Reach, Snapshot};
 pub use traversal::{Outcome, check_stun};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

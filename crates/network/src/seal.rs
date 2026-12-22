@@ -59,7 +59,7 @@ impl Seal {
     }
 
     /// Prova de dono que todos os que têm a senha sabem calcular.
-    pub fn shared_owner(&self) -> Option<String> {
+    pub fn owner(&self) -> Option<String> {
         derive(&self.root, b"dono").map(|owner| hex(&owner))
     }
 
@@ -104,7 +104,7 @@ mod tests {
         let stranger = Seal::new("K7QWMRT5").unwrap();
         assert_eq!(ana.room(), leo.room());
         assert_ne!(ana.room(), stranger.room());
-        assert_ne!(ana.room(), ana.shared_owner());
+        assert_ne!(ana.room(), ana.owner());
         assert_eq!(ana.room().unwrap().len(), 64);
 
         let (request, mark) = leo.close(b"posso entrar?", None).unwrap();

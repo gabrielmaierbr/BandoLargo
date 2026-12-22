@@ -46,6 +46,8 @@ pub enum Status {
     Connecting,
     Online,
     Down,
+    /// Outra pessoa atende por esta sala.
+    Taken,
 }
 
 /// Endereço como a pessoa digita ou cola. `None` se não parece um servidor.
@@ -186,17 +188,21 @@ impl Drop for Meeting {
 }
 
 impl Meeting {
-    /// Recebe com esta senha. Com `shared`, qualquer um que a tenha pode assumir a sala, desde
-    /// que em uma geração mais nova.
+    /// Recebe com `secret`. Quem conhece `pass`, a senha de quem já entrou, pode assumir a sala
+    /// em uma geração igual ou mais nova. `shared` é a porta de quem volta com ela.
     pub fn open(
         server: String,
         secret: String,
+        pass: &str,
         shared: bool,
         epoch: u64,
         commands: Sender<Command>,
     ) -> Option<Self> {
         let seal = Seal::new(&secret)?;
-        let owner = if shared { seal.shared_owner() } else { random_owner() }?;
+        // Só com o convite ninguém se passa pelo anfitrião. As duas provas são diferentes, para o
+        // servidor não ligar uma porta à outra.
+        let proof = if shared { pass.to_owned() } else { format!("{pass}{secret}") };
+        let owner = Seal::new(&proof)?.owner()?;
         let closed = Arc::new(AtomicBool::new(false));
         let attendant =
             Attendant { server, room: seal.room()?, owner, epoch, seal, commands, shared };
@@ -220,22 +226,25 @@ impl Attendant {
     fn run(&self, closed: &AtomicBool) {
         let mut failures = 0;
         while !closed.load(Ordering::Relaxed) {
-            if let Ok(mut socket) =
-                connect(&self.server, &self.room, Some((&self.owner, self.epoch)))
-            {
-                failures = 0;
-                self.report(Status::Online);
-                let replaced = self.attend(&mut socket, closed);
-                let _ = socket.close(None);
-                let _ = socket.flush();
-                if replaced {
-                    return;
+            let mut trouble = Status::Down;
+            match connect(&self.server, &self.room, Some((&self.owner, self.epoch))) {
+                Ok(mut socket) => {
+                    failures = 0;
+                    self.report(Status::Online);
+                    let replaced = self.attend(&mut socket, closed);
+                    let _ = socket.close(None);
+                    let _ = socket.flush();
+                    if replaced {
+                        return self.report(Status::Taken);
+                    }
                 }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => trouble = Status::Taken,
+                Err(_) => {}
             }
             if closed.load(Ordering::Relaxed) {
                 return;
             }
-            self.report(Status::Down);
+            self.report(trouble);
             let wait = Duration::from_secs(RETRY[failures.min(RETRY.len() - 1)]);
             failures += 1;
             let until = Instant::now() + wait;
@@ -343,7 +352,12 @@ pub fn knock(
     let mut content = Vec::new();
     request.write(&mut content)?;
     let (sealed, mark) = seal.close(&content, None).ok_or(ErrorKind::InvalidInput)?;
-    let mut socket = connect(server, &room, None)?;
+    let mut socket = connect(server, &room, None).map_err(|error| match error.kind() {
+        // Só quem está na sala pode demorar. O servidor sem resposta é outra coisa.
+        ErrorKind::TimedOut => ErrorKind::ConnectionRefused.into(),
+        _ => error,
+    })?;
+    let mut is_waiting = false;
     socket.send(Message::binary(sealed)).map_err(failed)?;
     let mut limit = Instant::now() + 2 * TIMEOUT;
     while Instant::now() < limit {
@@ -360,6 +374,7 @@ pub fn knock(
         let answer = match Response::read(&mut content.as_slice())? {
             Response::Wait => {
                 waiting();
+                is_waiting = true;
                 limit = Instant::now() + DECISION + TIMEOUT;
                 continue;
             }
@@ -370,7 +385,8 @@ pub fn knock(
         let _ = socket.flush();
         return Ok(answer);
     }
-    Err(ErrorKind::TimedOut.into())
+    // Quem pediu para esperar existe, só não decidiu.
+    Err(if is_waiting { ErrorKind::ConnectionAborted } else { ErrorKind::TimedOut }.into())
 }
 
 /// Confere se o servidor existe e é um ponto de encontro. Demora até alguns segundos.

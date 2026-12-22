@@ -2,9 +2,9 @@
 
 use std::net::SocketAddr;
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use bandolargo_domain::MAX_PEOPLE;
+use bandolargo_domain::{MAX_PEOPLE, has_majority};
 use bandolargo_protocol::{
     Control, Invite, Member, PeerId, Refusal, Reply, random_secret, same_secret,
 };
@@ -18,6 +18,9 @@ use crate::snapshot::{Event, Reach};
 use crate::sockets::Sockets;
 use crate::{Network, Result};
 
+/// Tempo para uma troca de anfitrião em andamento terminar.
+const CONFLICT_LIMIT: Duration = Duration::from_secs(5);
+
 /// Existe enquanto esta pessoa for a anfitriã.
 pub struct Hosting {
     pub invite: Invite,
@@ -28,6 +31,8 @@ pub struct Hosting {
     status: Status,
     /// O ponto de encontro já atendeu. Daí em diante o convite é por ele.
     met: bool,
+    /// Desde quando outra pessoa atende por este convite.
+    conflict: Option<Instant>,
     /// Para quem tem o convite, e para quem caiu e volta com a senha da sala.
     meetings: [Option<Meeting>; 2],
     /// Quem chega precisa ser aceito.
@@ -45,17 +50,19 @@ impl Hosting {
         sockets: &Sockets,
         network: &Network,
         server: Option<String>,
+        secret: String,
         commands: &Sender<Command>,
     ) -> Result<Self> {
         let entrance = Entrance::open(sockets.main().port(), commands)?;
         let main = sockets.main();
         let mut hosting = Self {
-            invite: Invite::new(Vec::new())?,
+            invite: Invite { addresses: Vec::new(), secret, server: None },
             mapping: if network.internet { Reach::Checking } else { Reach::LocalOnly },
             server,
             only_meeting: network.only_meeting,
             status: Status::Connecting,
             met: false,
+            conflict: None,
             meetings: [None, None],
             approval: false,
             waiting: Vec::new(),
@@ -96,9 +103,10 @@ impl Hosting {
                 if !shared {
                     // O convite novo só vale quando a sala dele abrir.
                     self.status = Status::Connecting;
+                    self.conflict = None;
                 }
                 let (server, secret) = (server.clone(), secret.to_owned());
-                *meeting = Meeting::open(server, secret, shared, epoch, commands.clone());
+                *meeting = Meeting::open(server, secret, pass, shared, epoch, commands.clone());
             }
         }
     }
@@ -108,8 +116,8 @@ impl Hosting {
             (None, _) => self.mapping,
             (_, Status::Connecting) => Reach::Checking,
             (_, Status::Online) => Reach::Meeting,
-            (_, Status::Down) if self.met => Reach::MeetingLost,
-            (_, Status::Down) => Reach::MeetingDown,
+            (_, Status::Down | Status::Taken) if self.met => Reach::MeetingLost,
+            (_, Status::Down | Status::Taken) => Reach::MeetingDown,
         }
     }
 
@@ -158,9 +166,40 @@ impl Node {
     fn met(&mut self, status: Status) {
         let Some(hosting) = &mut self.hosting else { return };
         hosting.status = status;
-        hosting.met |= status == Status::Online;
+        match status {
+            Status::Online => {
+                (hosting.met, hosting.conflict) = (true, None);
+                self.conflicts = 0;
+            }
+            Status::Taken => {
+                hosting.conflict.get_or_insert_with(Instant::now);
+                // Logo se resolve: nada a contar aos outros ainda.
+                return;
+            }
+            Status::Connecting | Status::Down => {}
+        }
         self.share_invite();
         self.publish();
+    }
+
+    /// Outra pessoa atende por este convite. Sem ninguém aqui, a sala é a dela: devolve que é
+    /// hora de ir para lá. Com gente, a conversa segue com um convite novo.
+    pub(super) fn review_conflict(&mut self, now: Instant) -> bool {
+        let Some(since) = self.hosting.as_ref().and_then(|hosting| hosting.conflict) else {
+            return false;
+        };
+        if self.members.len() == 1 {
+            return true;
+        }
+        // Um anfitrião isolado também vê isto, até perceber que ficou sozinho.
+        let settled = now.duration_since(since) > CONFLICT_LIMIT
+            && !self.continuity.is_handing_over()
+            && has_majority(self.present(), self.members.len());
+        if settled {
+            self.renew_invite();
+            self.publish();
+        }
+        false
     }
 
     /// Atende no ponto de encontro com o convite e a senha de agora.
@@ -188,7 +227,8 @@ impl Node {
         if let Some(hosting) = &mut self.hosting
             && let Ok(secret) = random_secret()
         {
-            hosting.invite.secret = secret;
+            hosting.invite.secret.clone_from(&secret);
+            self.secret = secret;
         }
         self.meet();
         self.share_invite();
