@@ -23,7 +23,9 @@ $env:CARGO_TARGET_DIR = Join-Path $root 'target\lancamento'
 $env:CARGO_ENCODED_RUSTFLAGS = @(
     '-Ctarget-feature=+crt-static', "--remap-path-prefix=$env:USERPROFILE=", "--remap-path-prefix=$cargo=cargo",
     "--remap-path-prefix=$root=bandolargo", '-Clink-arg=/PDBALTPATH:%_PDB%') -join [char]0x1f
-$env:CL = "/d1trimfile:$cargo\ /d1trimfile:$root\"
+# Alguns componentes em C são compilados pelo caminho abreviado do Windows.
+$short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cargo).ShortPath
+$env:CL = "/d1trimfile:$cargo\ /d1trimfile:$short\ /d1trimfile:$root\"
 Invoke-Step cargo build --release --locked -p bandolargo
 $program = Join-Path $env:CARGO_TARGET_DIR 'release\BandoLargo.exe'
 $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($program))
