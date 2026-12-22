@@ -1,0 +1,3 @@
+Figtree, de Erik Kennedy. Licença OFL 1.1, em OFL.txt.
+Origem: https://github.com/erikdkennedy/figtree
+Commit: 032dfa7fe219ef3a02890d6d3add84eacc9aebfe
