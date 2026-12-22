@@ -314,6 +314,7 @@ pub struct ShareTexts {
     pub button: &'static str,
     pub sharing: &'static str,
     pub title: &'static str,
+    pub reduced: fn(&str) -> String,
     pub subtitle: &'static str,
     pub window: &'static str,
     pub monitor: &'static str,

@@ -260,6 +260,13 @@ impl Call {
         self.follow_share();
     }
 
+    /// Novo limite de envio, em bits por segundo.
+    pub fn set_upload(&mut self, limit: u32) {
+        if let Some(sharing) = &mut self.sharing {
+            sharing.choice.upload = limit;
+        }
+    }
+
     pub fn stop_sharing(&mut self) {
         if self.sharing.take().is_some() {
             self.room.share(Feed::Screen, None, 0);

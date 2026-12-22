@@ -1,0 +1,151 @@
+//! Qualidade da minha tela conforme a conexão.
+//!
+//! Com pouca banda, uma imagem menor e nítida é melhor que uma grande e borrada. Desce logo, para
+//! não travar, e só volta a subir quando a folga dura.
+
+use std::time::{Duration, Instant};
+
+use bandolargo_network::Codec;
+use bandolargo_video::Quality;
+
+/// Tamanhos por que passa, em linhas.
+const HEIGHTS: [u32; 5] = [2160, 1440, 1080, 720, 480];
+/// Ritmo da última saída, já no menor tamanho.
+const SLOWEST: u32 = 30;
+/// Da taxa ideal, em porcentagem. Abaixo da primeira, desce. Para subir, ou para escolher onde
+/// parar, exige mais, senão ficaria indo e voltando.
+const TOO_LITTLE: u64 = 50;
+const ENOUGH: u64 = 65;
+const PLENTY: u64 = 85;
+/// Quanto a falta e a sobra precisam durar.
+const PATIENCE_DOWN: Duration = Duration::from_secs(2);
+const PATIENCE_UP: Duration = Duration::from_secs(10);
+
+/// Quantos degraus abaixo da qualidade escolhida.
+#[derive(Debug, Default)]
+pub struct Fit {
+    step: usize,
+    /// Desde quando a banda pede outro degrau, e se é para baixo.
+    wants: Option<(bool, Instant)>,
+}
+
+/// Da escolhida à menor.
+fn steps(chosen: Quality, source: (u32, u32)) -> Vec<Quality> {
+    let top = chosen.output(source).1;
+    let smaller = HEIGHTS.into_iter().filter(|height| *height < top);
+    let mut steps = vec![chosen];
+    steps.extend(smaller.map(|height| Quality { height: Some(height), fps: chosen.fps }));
+    if chosen.fps > SLOWEST {
+        let height = steps.last().and_then(|last| last.height);
+        steps.push(Quality { height, fps: SLOWEST });
+    }
+    steps
+}
+
+impl Fit {
+    /// A qualidade que cabe agora.
+    pub fn quality(&self, chosen: Quality, source: (u32, u32)) -> Quality {
+        let steps = steps(chosen, source);
+        steps[self.step.min(steps.len() - 1)]
+    }
+
+    pub const fn is_reduced(&self) -> bool {
+        self.step > 0
+    }
+
+    /// Acompanha a taxa disponível, em bits por segundo.
+    pub fn follow(
+        &mut self,
+        chosen: Quality,
+        source: (u32, u32),
+        codec: Codec,
+        available: u32,
+        now: Instant,
+    ) {
+        let steps = steps(chosen, source);
+        self.step = self.step.min(steps.len() - 1);
+        let covers = |quality: &Quality, percent: u64| {
+            u64::from(available) * 100 >= u64::from(quality.bitrate(source, codec)) * percent
+        };
+        let down = !covers(&steps[self.step], TOO_LITTLE) && self.step + 1 < steps.len();
+        let up = self.step > 0 && covers(&steps[self.step - 1], PLENTY);
+        if !down && !up {
+            self.wants = None;
+            return;
+        }
+        let since = match self.wants {
+            Some((before, since)) if before == down => since,
+            _ => now,
+        };
+        self.wants = Some((down, since));
+        let patience = if down { PATIENCE_DOWN } else { PATIENCE_UP };
+        if now.duration_since(since) < patience {
+            return;
+        }
+        self.wants = None;
+        if down {
+            // Vai direto ao que cabe: cada troca pisca.
+            let fitting = steps.iter().skip(self.step + 1).position(|it| covers(it, ENOUGH));
+            self.step = fitting.map_or(steps.len() - 1, |skipped| self.step + 1 + skipped);
+        } else {
+            self.step -= 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: (u32, u32) = (3840, 2160);
+    const CHOSEN: Quality = Quality { height: None, fps: 60 };
+
+    /// Deixa a taxa valer por este tempo.
+    fn hold(fit: &mut Fit, now: &mut Instant, available: u32, seconds: u64) -> Quality {
+        for _ in 0..seconds * 10 {
+            *now += Duration::from_millis(100);
+            fit.follow(CHOSEN, SOURCE, Codec::Av1, available, *now);
+        }
+        fit.quality(CHOSEN, SOURCE)
+    }
+
+    #[test]
+    fn shrinks_quickly_and_grows_with_care() {
+        let (mut fit, mut now) = (Fit::default(), Instant::now());
+        assert_eq!(hold(&mut fit, &mut now, 16_000_000, 30), CHOSEN);
+        // Uma falta passageira não muda nada.
+        assert_eq!(hold(&mut fit, &mut now, 3_000_000, 1), CHOSEN);
+        assert_eq!(hold(&mut fit, &mut now, 16_000_000, 1), CHOSEN);
+        // Pula direto para a que cabe.
+        let small = Quality { height: Some(720), fps: 60 };
+        assert_eq!(hold(&mut fit, &mut now, 2_000_000, 3), small);
+        assert!(fit.is_reduced());
+        // Com a mesma taxa, fica onde está, sem ir e voltar.
+        assert_eq!(hold(&mut fit, &mut now, 2_000_000, 60), small);
+        assert_eq!(hold(&mut fit, &mut now, 16_000_000, 8), small);
+        assert_eq!(hold(&mut fit, &mut now, 16_000_000, 4).height, Some(1080));
+        assert_eq!(hold(&mut fit, &mut now, 16_000_000, 30), CHOSEN);
+        // Quase nada: menor tamanho e metade dos quadros.
+        assert_eq!(hold(&mut fit, &mut now, 300_000, 3), Quality { height: Some(480), fps: 30 });
+    }
+
+    #[test]
+    fn no_rate_makes_it_go_back_and_forth() {
+        for available in (300_000..20_000_000).step_by(100_000) {
+            let (mut fit, mut now) = (Fit::default(), Instant::now());
+            hold(&mut fit, &mut now, available, 5);
+            let settled = hold(&mut fit, &mut now, available, 120);
+            for _ in 0..30 {
+                assert_eq!(hold(&mut fit, &mut now, available, 1), settled, "{available}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_and_slow_choices_have_fewer_steps() {
+        let chosen = Quality { height: Some(720), fps: 30 };
+        assert_eq!(steps(chosen, SOURCE), [chosen, Quality { height: Some(480), fps: 30 }]);
+        let tiny = Quality { height: None, fps: 15 };
+        assert_eq!(steps(tiny, (640, 400)), [tiny]);
+    }
+}

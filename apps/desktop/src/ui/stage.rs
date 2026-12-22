@@ -80,6 +80,8 @@ pub struct Tile {
     pub picture: Option<Handle>,
     /// Quantas pessoas assistem à minha.
     pub viewers: usize,
+    /// A minha saiu menor que o escolhido, para a conexão acompanhar.
+    pub reduced: bool,
     pub volume: f32,
 }
 
@@ -89,6 +91,8 @@ impl Tile {
         let lines = self.stream.size.1;
         match stats.filter(|stats| stats.fps > 0.0) {
             Some(stats) => {
+                // Pode estar chegando menor que o anunciado, conforme a conexão.
+                let lines = stats.size.1;
                 let delay = stats.delay.as_millis();
                 format!("{lines}p · {:.0} FPS · {delay} ms", stats.fps)
             }
@@ -224,6 +228,7 @@ impl<'a> Stage<'a> {
         let name = self.title(tile);
         let detail = if is_mine {
             match tile.viewers {
+                _ if tile.reduced && tile.viewers > 0 => (t.reduced)(&tile.quality(None)),
                 0 => tile.quality(None),
                 1 => t.one_watching.to_owned(),
                 viewers => (t.watching)(&viewers.to_string()),

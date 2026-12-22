@@ -6,6 +6,7 @@ mod bootstrap;
 mod call;
 mod camera;
 mod chat;
+mod fit;
 mod graphics;
 mod people;
 mod sharing;

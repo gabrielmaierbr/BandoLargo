@@ -388,6 +388,7 @@ fn tiles() -> Vec<Tile> {
         screen,
         picture: (owner == Owner::Me).then(|| picture((480, 270))),
         viewers: 0,
+        reduced: false,
         volume: 0.8,
     };
     vec![

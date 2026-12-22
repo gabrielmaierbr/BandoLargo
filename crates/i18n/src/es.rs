@@ -208,6 +208,7 @@ pub(crate) static TEXTS: Texts = Texts {
         button: "Compartir",
         sharing: "Compartiendo",
         title: "Compartir pantalla",
+        reduced: |a0| format!("{a0} por la conexión"),
         subtitle: "Solo la ventana de BandoLargo muestra que estás compartiendo.",
         window: "Ventana",
         monitor: "Monitor completo",

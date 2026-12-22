@@ -16,6 +16,7 @@ use bandolargo_video::{
 use iced::widget::image::Handle;
 
 use crate::camera::budgets;
+use crate::fit::Fit;
 
 /// Intervalo para conferir se a janela mudou de tamanho.
 const MEASURE_EVERY: Duration = Duration::from_secs(1);
@@ -91,6 +92,8 @@ pub struct Sharing {
     announced: Option<(Stream, u32)>,
     /// Última taxa pedida ao codificador.
     bitrate: u32,
+    /// Quanto a qualidade foi reduzida para a conexão acompanhar.
+    fit: Fit,
     measured: (Instant, (u32, u32)),
 }
 
@@ -104,6 +107,7 @@ impl Sharing {
             muted: false,
             announced: None,
             bitrate: 0,
+            fit: Fit::default(),
             measured,
         }
     }
@@ -111,6 +115,17 @@ impl Sharing {
     /// O que os outros sabem dela.
     pub fn stream(&self) -> Option<Stream> {
         self.announced.map(|(stream, _)| stream)
+    }
+
+    /// O que está saindo de verdade, e se foi reduzido por causa da conexão.
+    pub fn actual(&self) -> Option<(Stream, bool)> {
+        let quality = self.quality();
+        let size = quality.output(self.choice.size());
+        Some((Stream { size, fps: quality.fps, ..self.stream()? }, self.fit.is_reduced()))
+    }
+
+    fn quality(&self) -> Quality {
+        self.fit.quality(self.choice.quality, self.choice.size())
     }
 
     pub fn has_sound(&self) -> bool {
@@ -154,7 +169,18 @@ impl Sharing {
             return None;
         }
         let upload = budgets(self.choice.upload, true, camera).screen;
-        let bitrate = share(target, upload, watching.len(), snapshot.video_limit.screen);
+        let available = share(target, upload, watching.len(), snapshot.video_limit.screen);
+        let before = self.quality();
+        // Ainda medindo a conexão, não há o que concluir.
+        if self.publisher.is_some() {
+            let (chosen, size) = (self.choice.quality, self.choice.size());
+            self.fit.follow(chosen, size, used, available, Instant::now());
+        }
+        let quality = self.quality();
+        if quality != before {
+            self.publisher = None;
+        }
+        let bitrate = available.min(quality.bitrate(self.choice.size(), used));
         match &self.publisher {
             Some((publisher, current)) if *current == codecs => {
                 if is_noticeable(self.bitrate, bitrate) {
@@ -174,7 +200,7 @@ impl Sharing {
         let wanted = Broadcast {
             source: self.choice.source.clone(),
             region: self.choice.region,
-            quality: self.choice.quality,
+            quality: self.quality(),
             codecs: codecs.clone(),
             bitrate,
             device: self.choice.device.clone(),
@@ -195,7 +221,8 @@ impl Sharing {
         let Some(now) = measure(self.choice.source.id) else { return };
         self.measured = (Instant::now(), now);
         if now == before && now != self.choice.source.size {
-            let output = |size| self.choice.quality.output(region_size(self.choice.region, size));
+            let quality = self.quality();
+            let output = |size| quality.output(region_size(self.choice.region, size));
             let changed = output(now) != output(self.choice.source.size);
             self.choice.source.size = now;
             if changed {

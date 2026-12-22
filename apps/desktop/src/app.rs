@@ -783,7 +783,13 @@ impl App {
             ShareMessage::Rate(rate) => video.fps = rate,
             ShareMessage::Encoder(encoder) => video.encoder = encoder,
             ShareMessage::Format(format) => video.format = format,
-            ShareMessage::Upload(limit) => video.upload = limit,
+            ShareMessage::Upload(limit) => {
+                video.upload = limit;
+                // Vale já para o que está no ar.
+                if let Stage::Call(call) = &mut self.stage {
+                    call.set_upload(limit * 1_000_000);
+                }
+            }
             ShareMessage::Start => {
                 let choice = self.page.as_ref().and_then(|page| page.choice(video));
                 if let Stage::Call(call) = &mut self.stage
@@ -1131,10 +1137,13 @@ impl App {
                 screen: call.screen(Feed::Screen, person.id),
                 picture: None,
                 viewers: 0,
+                reduced: false,
                 volume: call.screen_volume(person.id).get(),
             })
         }));
-        if let Some((sharing, stream)) = call.sharing().and_then(|it| Some((it, it.stream()?))) {
+        if let Some((sharing, (stream, reduced))) =
+            call.sharing().and_then(|it| Some((it, it.actual()?)))
+        {
             self.tiles.push(Tile {
                 owner: Owner::Me,
                 name: String::new(),
@@ -1142,6 +1151,7 @@ impl App {
                 screen: None,
                 picture: sharing.choice.picture.clone(),
                 viewers: people.iter().filter(|person| person.watches_me.screen).count(),
+                reduced,
                 volume: 1.0,
             });
         }
@@ -1158,6 +1168,7 @@ impl App {
                 screen: Some(face.screen.clone()),
                 picture: None,
                 viewers: 0,
+                reduced: false,
                 volume: 1.0,
             });
         }
@@ -1872,7 +1883,7 @@ mod tests {
 
     /// Anda com os dois até acontecer.
     fn until(apps: [&mut App; 2], what: &str, done: impl Fn(&App, &App) -> bool) {
-        let limit = Instant::now() + Duration::from_secs(12);
+        let limit = Instant::now() + Duration::from_secs(14);
         let [a, b] = apps;
         while !done(a, b) {
             assert!(Instant::now() < limit, "não aconteceu: {what}");
@@ -2002,7 +2013,7 @@ mod tests {
             let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wgpu.png")));
             assert!(shot.matches_image(path).unwrap());
         };
-        for (height, fps) in [(1080, 60), (720, 30)] {
+        for (height, fps) in [(1080, 60), (720, 30), (1440, 60), (2160, 60)] {
             let _ = ana.update(Message::Share(ShareMessage::Open));
             send(&mut ana, ShareMessage::Found(found.clone()));
             send(&mut ana, ShareMessage::Pick(game.id));
@@ -2029,6 +2040,21 @@ mod tests {
             photo(&leo, &format!("visto-{height}p{fps}"));
         }
         photo(&ana, "enviando");
+
+        // Com pouco envio, a imagem diminui em vez de borrar. Com folga, volta.
+        let seen = |leo: &App| leo.tiles[0].screen.as_ref().unwrap().stats().size.1;
+        let full = seen(&leo);
+        let _ = ana.update(Message::Share(ShareMessage::Upload(5)));
+        until([&mut ana, &mut leo], "menor", |_, leo| seen(leo) < full);
+        println!("com 5 Mbps, de {full} para {} linhas", seen(&leo));
+        assert!(ana.tiles[0].reduced && seen(&leo) >= 480);
+        photo(&ana, "reduzida");
+        let _ = ana.update(Message::Share(ShareMessage::Upload(200)));
+        while seen(&leo) < full {
+            let before = seen(&leo);
+            until([&mut ana, &mut leo], "maior", |_, leo| seen(leo) > before);
+        }
+        assert!(!ana.tiles[0].reduced);
 
         // Sem ninguém assistindo, para de codificar. Voltando, recomeça.
         let owner = call(&leo).snapshot.people[0].id;
