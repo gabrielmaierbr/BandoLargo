@@ -43,6 +43,12 @@ impl shader::Primitive for ScreenPrimitive {
         bounds: &Rectangle,
         _viewport: &shader::Viewport,
     ) {
+        #[cfg(windows)]
+        if self.shared.adapter().is_none()
+            && let Some(luid) = gpu::adapter(device)
+        {
+            self.shared.set_adapter(luid);
+        }
         let Some(frame) = &self.frame else { return };
         let scale = fit(frame.width, frame.height, bounds.width, bounds.height);
         queue.write_buffer(&pipeline.uniforms, 0, bytemuck::cast_slice(&scale));

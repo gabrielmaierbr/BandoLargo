@@ -77,6 +77,20 @@ impl TextureRing {
         source: &ID3D11Texture2D,
         size: (u32, u32),
     ) -> Result<Option<Arc<SharedTexture>>> {
+        let context = self.context.clone();
+        // SAFETY: as duas texturas são do mesmo dispositivo, com tamanho e formato iguais.
+        self.write(size, |target| {
+            unsafe { context.CopyResource(target, source) };
+            Ok(())
+        })
+    }
+
+    /// Entrega uma textura livre para `draw` preencher e espera a placa terminar.
+    pub fn write(
+        &mut self,
+        size: (u32, u32),
+        draw: impl FnOnce(&ID3D11Texture2D) -> Result<()>,
+    ) -> Result<Option<Arc<SharedTexture>>> {
         if self.size != size {
             self.slots.clear();
             self.size = size;
@@ -91,8 +105,7 @@ impl TextureRing {
             }
             None => return Ok(None),
         };
-        // SAFETY: as duas texturas são do mesmo dispositivo, com tamanho e formato iguais.
-        unsafe { self.context.CopyResource(&self.slots[index].texture, source) };
+        draw(&self.slots[index].texture)?;
         self.wait_for_gpu()?;
         Ok(Some(self.slots[index].shared.clone()))
     }
@@ -179,6 +192,13 @@ pub fn import(
             },
         ))
     }
+}
+
+/// Identifica a placa usada pela janela, se ela usa Direct3D 12.
+pub fn adapter(device: &wgpu::Device) -> Option<i64> {
+    // SAFETY: consulta sem guardar o dispositivo.
+    let luid = unsafe { device.as_hal::<wgpu::hal::api::Dx12>()?.raw_device().GetAdapterLuid() };
+    Some((i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart))
 }
 
 /// Faz o WGPU usar Direct3D 12, exigido por [`import`], se nada foi escolhido por fora.

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bandolargo_i18n::Language;
 
-use crate::capture::Path;
+use prototipo_captura::capture::Path;
 
 /// Opções de linha de comando, usadas para medir sem interação.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

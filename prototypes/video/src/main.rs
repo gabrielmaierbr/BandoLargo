@@ -6,20 +6,14 @@
 #[cfg(windows)]
 mod container;
 #[cfg(windows)]
-mod encoder;
-#[cfg(windows)]
-mod gpu;
-#[cfg(windows)]
 mod options;
 #[cfg(windows)]
 mod report;
 #[cfg(windows)]
 mod source;
-#[cfg(windows)]
-mod timer;
 
 #[cfg(windows)]
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+use prototipo_video::{Result, timer};
 
 #[cfg(windows)]
 fn main() -> Result<()> {

@@ -4,19 +4,24 @@
 use std::mem::ManuallyDrop;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use windows::Win32::Foundation::{HMODULE, LUID, RECT};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+    D3D11_BIND_RENDER_TARGET, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_SDK_VERSION, D3D11_TEX2D_VPIV, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
     D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
-    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device,
-    ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, ID3D11VideoContext1,
-    ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_STREAM,
+    D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
+    D3D11_VPOV_DIMENSION_TEXTURE2D, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
+    ID3D11Multithread, ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoDevice,
+    ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
-    DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_TYPE,
+    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
 use windows::core::{Error, Interface, Result};
 
 /// Permite usar o mesmo dispositivo na captura e no codificador.
@@ -91,7 +96,7 @@ pub const fn nv12_len(size: (u32, u32)) -> usize {
     size.0 as usize * size.1 as usize * 3 / 2
 }
 
-/// Converte a tela (RGB) para o formato do codificador (NV12, BT.709).
+/// Converte cor e formato na placa, em BT.709.
 pub struct Converter {
     device: ID3D11VideoDevice,
     context: ID3D11VideoContext1,
@@ -100,10 +105,51 @@ pub struct Converter {
 }
 
 impl Converter {
-    pub fn new(
+    /// Da tela (RGB) para o codificador (NV12).
+    pub fn to_nv12(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         size: (u32, u32),
+    ) -> Result<Self> {
+        let rgb = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        let yuv = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+        Self::new(device, context, (size, rgb), (size, yuv))
+    }
+
+    /// Do decodificador (NV12) para a janela (RGB). `coded` pode ter sobras nas bordas de
+    /// `visible`, que são cortadas.
+    pub fn to_rgb(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        coded: (u32, u32),
+        visible: (u32, u32),
+    ) -> Result<Self> {
+        let rgb = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        let yuv = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+        let converter = Self::new(device, context, (coded, yuv), (visible, rgb))?;
+        let area = RECT {
+            left: 0,
+            top: 0,
+            right: visible.0.cast_signed(),
+            bottom: visible.1.cast_signed(),
+        };
+        // SAFETY: a área vive durante a chamada e cabe na textura decodificada.
+        unsafe {
+            converter.context.VideoProcessorSetStreamSourceRect(
+                &converter.processor,
+                0,
+                true,
+                Some(&raw const area),
+            );
+        }
+        Ok(converter)
+    }
+
+    fn new(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        (input, input_color): ((u32, u32), DXGI_COLOR_SPACE_TYPE),
+        (output, output_color): ((u32, u32), DXGI_COLOR_SPACE_TYPE),
     ) -> Result<Self> {
         let device: ID3D11VideoDevice = device.cast()?;
         let context: ID3D11VideoContext1 = context.cast()?;
@@ -111,35 +157,37 @@ impl Converter {
         let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             InputFrameRate: rate,
-            InputWidth: size.0,
-            InputHeight: size.1,
+            InputWidth: input.0,
+            InputHeight: input.1,
             OutputFrameRate: rate,
-            OutputWidth: size.0,
-            OutputHeight: size.1,
+            OutputWidth: output.0,
+            OutputHeight: output.1,
             Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
         };
         // SAFETY: a descrição vive durante a chamada. Os objetos são do mesmo dispositivo.
         unsafe {
             let layout = device.CreateVideoProcessorEnumerator(&raw const content)?;
             let processor = device.CreateVideoProcessor(&layout, 0)?;
-            context.VideoProcessorSetStreamColorSpace1(
-                &processor,
-                0,
-                DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
-            );
-            context.VideoProcessorSetOutputColorSpace1(
-                &processor,
-                DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
-            );
+            context.VideoProcessorSetStreamColorSpace1(&processor, 0, input_color);
+            context.VideoProcessorSetOutputColorSpace1(&processor, output_color);
             // Sem os “melhoramentos” automáticos da placa.
             context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             Ok(Self { device, context, layout, processor })
         }
     }
 
-    pub fn convert(&self, source: &ID3D11Texture2D, target: &ID3D11Texture2D) -> Result<()> {
+    /// `slice` escolhe a imagem quando `source` guarda várias.
+    pub fn convert(
+        &self,
+        source: &ID3D11Texture2D,
+        slice: u32,
+        target: &ID3D11Texture2D,
+    ) -> Result<()> {
         let input = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
+                Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: slice },
+            },
             ..Default::default()
         };
         let output = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
@@ -177,4 +225,37 @@ impl Converter {
             result
         }
     }
+}
+
+/// Dispositivo de vídeo na placa pedida, ou na principal.
+pub fn create_device(adapter: Option<i64>) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let (mut device, mut context) = (None, None);
+    // SAFETY: os resultados são conferidos. Com uma placa escolhida, o tipo deve ser desconhecido.
+    unsafe {
+        let adapter = match adapter {
+            Some(luid) => {
+                let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
+                let luid =
+                    LUID { LowPart: (luid & 0xFFFF_FFFF) as u32, HighPart: (luid >> 32) as i32 };
+                Some(factory.EnumAdapterByLuid::<IDXGIAdapter>(luid)?)
+            }
+            None => None,
+        };
+        let kind =
+            if adapter.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { D3D_DRIVER_TYPE_HARDWARE };
+        D3D11CreateDevice(
+            adapter.as_ref(),
+            kind,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&raw mut device),
+            None,
+            Some(&raw mut context),
+        )?;
+    }
+    let context = context.ok_or_else(Error::empty)?;
+    share_between_threads(&context)?;
+    Ok((device.ok_or_else(Error::empty)?, context))
 }

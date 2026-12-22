@@ -3,13 +3,13 @@ use std::time::{Duration, Instant};
 
 use bandolargo_i18n::Language;
 use iced::widget::{button, center, column, container, pick_list, row, shader, space, text};
-use iced::{Center, Color, Element, Fill, Subscription, Task, Theme, theme, window};
+use iced::{Center, Element, Fill, Subscription, Task, window};
 
-use crate::capture::{Capture, CaptureError, Path};
-use crate::fonts;
-use crate::frame::{Pixels, Rates, Shared, Totals};
 use crate::options::Options;
-use crate::screen::Screen;
+use prototipo_captura::capture::{Capture, CaptureError, Path};
+use prototipo_captura::fonts;
+use prototipo_captura::frame::{Pixels, Rates, Shared, Totals};
+use prototipo_captura::screen::Screen;
 
 const REFRESH: Duration = Duration::from_millis(500);
 
@@ -199,19 +199,6 @@ fn statistic<'a>(label: &'a str, value: String) -> Element<'a, Message> {
         .spacing(4)
         .width(Fill)
         .into()
-}
-
-/// Paleta escura do Gato Ninja.
-pub fn theme(_app: &App) -> Theme {
-    Theme::custom(
-        "Gato Ninja",
-        theme::Palette {
-            background: Color::from_rgb8(0x0D, 0x0D, 0x12),
-            text: Color::WHITE,
-            primary: Color::from_rgb8(0xFF, 0x38, 0x9D),
-            ..theme::Palette::DARK
-        },
-    )
 }
 
 #[cfg(test)]

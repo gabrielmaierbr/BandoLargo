@@ -1,16 +1,13 @@
 //! Protótipo da etapa 0: captura o monitor principal e mostra na janela.
 
 mod app;
-mod capture;
-mod fonts;
-mod frame;
-#[cfg(windows)]
-mod gpu;
 mod options;
-mod screen;
 
 use app::App;
 use options::Options;
+#[cfg(windows)]
+use prototipo_captura::gpu;
+use prototipo_captura::{fonts, theme};
 
 fn main() -> iced::Result {
     #[cfg(windows)]
@@ -21,7 +18,7 @@ fn main() -> iced::Result {
     });
     let mut application = iced::application(move || App::new(options), App::update, App::view)
         .title(App::title)
-        .theme(app::theme)
+        .theme(|_: &App| theme::dark())
         .subscription(App::subscription)
         .default_font(fonts::REGULAR)
         .window_size((1120.0, 720.0));

@@ -2,11 +2,7 @@
 //!
 //! Nada é gravado em arquivo nem enviado pela rede.
 
-mod backend;
-mod block;
-mod codec;
 mod options;
-mod player;
 mod report;
 
 use std::sync::Arc;
@@ -14,11 +10,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use backend::{Health, OnInput, OnOutput, Result, Streams};
-use block::{Block, Framer, SAMPLE_RATE, samples_to_nanos};
-use codec::Codec;
 use options::{Backend, Options};
-use player::{Event, Player};
+use prototipo_voz::backend;
+use prototipo_voz::backend::{Health, OnInput, OnOutput, Result, Streams};
+use prototipo_voz::block::{Block, Framer, SAMPLE_RATE, samples_to_nanos};
+use prototipo_voz::codec::Codec;
+use prototipo_voz::player::{Event, Player};
 use report::{Report, percentile};
 use rtrb::{Consumer, Producer, RingBuffer};
 

@@ -1,7 +1,7 @@
 //! Último quadro capturado e medições, compartilhados entre captura e janela.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -70,6 +70,7 @@ pub struct Shared {
     latest: Mutex<Option<Arc<Frame>>>,
     totals: Mutex<Totals>,
     gpu_rejected: AtomicBool,
+    adapter: OnceLock<i64>,
 }
 
 impl Shared {
@@ -104,6 +105,16 @@ impl Shared {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn is_gpu_rejected(&self) -> bool {
         self.gpu_rejected.load(Ordering::Relaxed)
+    }
+
+    /// Placa que desenha a janela. Quem produz quadros deve usar a mesma.
+    pub fn adapter(&self) -> Option<i64> {
+        self.adapter.get().copied()
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn set_adapter(&self, luid: i64) {
+        let _ = self.adapter.set(luid);
     }
 
     pub fn record_display(&self, upload: Duration, total: Duration) {

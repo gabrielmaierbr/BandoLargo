@@ -16,10 +16,7 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMe
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface, PWSTR};
 
-use crate::Result;
-use crate::container::Writer;
-use crate::options::Codec;
-use crate::report::Report;
+use crate::{Codec, Result};
 
 /// Unidade de tempo do Media Foundation: 100 ns.
 const TICKS_PER_SECOND: i64 = 10_000_000;
@@ -32,6 +29,10 @@ pub struct Frame {
 
 pub enum Message {
     Frame(Frame),
+    /// Novo teto, em bits por segundo.
+    Bitrate(u32),
+    /// O próximo quadro deve ser completo.
+    Keyframe,
     /// Não haverá mais quadros.
     End,
     Event(MF_EVENT_TYPE),
@@ -108,20 +109,18 @@ impl Encoder {
         Ok(Self { transform, _manager: manager, name, settings })
     }
 
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Codifica até receber [`Message::End`]. `messages` também recebe os eventos da placa.
     pub fn run(
         self,
         messages: &Receiver<Message>,
         events: Sender<Message>,
         returns: &Sender<ID3D11Texture2D>,
-        mut writer: Option<Writer<std::io::BufWriter<std::fs::File>>>,
-    ) -> Result<Report> {
-        let mut report = Report {
-            encoder: self.name.clone(),
-            size: self.settings.size,
-            fps: self.settings.fps,
-            ..Report::default()
-        };
+        on_output: &mut dyn FnMut(Output) -> Result<()>,
+    ) -> Result<()> {
         let source = EventSource(self.transform.cast()?);
         let forwarder = thread::spawn(move || source.forward(&events));
         // SAFETY: aviso de início, depois dos tipos definidos.
@@ -133,26 +132,22 @@ impl Encoder {
         let mut waiting: VecDeque<Frame> = VecDeque::new();
         let mut encoding: VecDeque<Frame> = VecDeque::new();
         let (mut requests, mut sent, mut ending) = (0, 0_i64, false);
-        let mut started = None;
         loop {
             match messages.recv()? {
-                Message::Frame(frame) => {
-                    started.get_or_insert(frame.arrived);
-                    waiting.push_back(frame);
+                Message::Frame(frame) => waiting.push_back(frame),
+                Message::Bitrate(bitrate) => {
+                    self.set(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
+                    self.set(&CODECAPI_AVEncCommonMaxBitRate, bitrate);
                 }
+                Message::Keyframe => self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1),
                 Message::End => ending = true,
                 Message::Failed(error) => return Err(error.into()),
                 Message::Event(kind) if kind == METransformNeedInput => requests += 1,
                 Message::Event(kind) if kind == METransformHaveOutput => {
-                    let Some(output) = self.take_output()? else { continue };
+                    let Some((data, is_keyframe)) = self.take_output()? else { continue };
                     let frame = encoding.pop_front().ok_or("saída sem quadro correspondente")?;
-                    report.times.push(frame.arrived.elapsed());
-                    report.bytes.push(output.data.len());
-                    report.keyframes += u32::from(output.is_keyframe);
                     let _ = returns.send(frame.texture);
-                    if let Some(writer) = &mut writer {
-                        writer.write(&output.data)?;
-                    }
+                    on_output(Output { data, is_keyframe, arrived: frame.arrived })?;
                 }
                 Message::Event(kind) if kind == METransformDrainComplete => break,
                 Message::Event(_) => {}
@@ -174,14 +169,18 @@ impl Encoder {
                 }
             }
         }
-        report.elapsed = started.map(|started| started.elapsed()).unwrap_or_default();
         // SAFETY: desliga o codificador, o que também encerra a thread de eventos.
         unsafe { self.transform.cast::<IMFShutdown>()?.Shutdown()? };
         forwarder.join().map_err(|_| "a thread de eventos parou")?;
-        if let Some(writer) = writer {
-            writer.finish()?;
+        Ok(())
+    }
+
+    /// Ajuste durante a transmissão. A placa pode recusar e continuar funcionando.
+    fn set(&self, key: &GUID, value: u32) {
+        if let Ok(api) = self.transform.cast::<ICodecAPI>() {
+            // SAFETY: chave e valor vivem durante a chamada.
+            let _ = unsafe { api.SetValue(key, &VARIANT::from(value)) };
         }
-        Ok(report)
     }
 
     fn send(&self, texture: &ID3D11Texture2D, index: i64) -> Result<()> {
@@ -200,7 +199,7 @@ impl Encoder {
     }
 
     /// `None` quando o codificador só avisou que mudou o formato de saída.
-    fn take_output(&self) -> Result<Option<Output>> {
+    fn take_output(&self) -> Result<Option<(Vec<u8>, bool)>> {
         // SAFETY: o codificador de placa fornece a amostra. Ela sai de `ManuallyDrop` uma vez,
         // e a memória do pacote só é lida entre `Lock` e `Unlock`.
         unsafe {
@@ -225,17 +224,20 @@ impl Encoder {
             packet.Lock(&raw mut data, None, Some(&raw mut len))?;
             let bytes = std::slice::from_raw_parts(data, len as usize).to_vec();
             packet.Unlock()?;
-            Ok(Some(Output { data: bytes, is_keyframe }))
+            Ok(Some((bytes, is_keyframe)))
         }
     }
 }
 
-struct Output {
-    data: Vec<u8>,
-    is_keyframe: bool,
+/// Quadro codificado, pronto para enviar.
+pub struct Output {
+    pub data: Vec<u8>,
+    pub is_keyframe: bool,
+    /// Quando o quadro original chegou.
+    pub arrived: Instant,
 }
 
-const fn subtype(codec: Codec) -> GUID {
+pub(crate) const fn subtype(codec: Codec) -> GUID {
     match codec {
         Codec::H264 => MFVideoFormat_H264,
         Codec::Av1 => MFVideoFormat_AV1,

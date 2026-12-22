@@ -17,12 +17,12 @@ use windows_capture::settings::{
     MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings as CaptureSettings,
 };
 
-use crate::Result;
 use crate::container::Writer;
-use crate::encoder::{Encoder, Frame, Message, Settings};
-use crate::gpu::{Converter, Pool, nv12_len, share_between_threads, upload};
 use crate::options::{Input, Options};
 use crate::report::Report;
+use prototipo_video::Result;
+use prototipo_video::encoder::{Encoder, Frame, Message, Settings};
+use prototipo_video::gpu::{Converter, Pool, nv12_len, share_between_threads, upload};
 
 /// Um sendo codificado, um na fila e dois de folga.
 const TEXTURES: usize = 4;
@@ -44,12 +44,27 @@ fn encode(
     (sender, receiver): (Sender<Message>, &Receiver<Message>),
 ) -> Result<Report> {
     let settings = Settings { codec: options.codec, size, fps: options.fps, mbps: options.mbps };
-    let writer = options
+    let mut writer = options
         .save
         .as_ref()
         .map(|path| Writer::create(path, options.codec, size, options.fps))
         .transpose()?;
-    Encoder::new(device, settings)?.run(receiver, sender, returns, writer)
+    let encoder = Encoder::new(device, settings)?;
+    let mut report =
+        Report { encoder: encoder.name().to_owned(), size, fps: options.fps, ..Report::default() };
+    let mut started = None;
+    encoder.run(receiver, sender, returns, &mut |output| {
+        started.get_or_insert(output.arrived);
+        report.times.push(output.arrived.elapsed());
+        report.bytes.push(output.data.len());
+        report.keyframes += u32::from(output.is_keyframe);
+        writer.as_mut().map_or(Ok(()), |writer| Ok(writer.write(&output.data)?))
+    })?;
+    report.elapsed = started.map(|started| started.elapsed()).unwrap_or_default();
+    if let Some(writer) = writer {
+        writer.finish()?;
+    }
+    Ok(report)
 }
 
 fn from_stdin(options: &Options, size: (u32, u32)) -> Result<Report> {
@@ -123,7 +138,7 @@ impl GraphicsCaptureApiHandler for Handler {
         let (device, context) = (context.device, context.device_context);
         share_between_threads(&context)?;
         let pool = Pool::new(&device, size, TEXTURES)?;
-        let converter = Converter::new(&device, &context, size)?;
+        let converter = Converter::to_nv12(&device, &context, size)?;
         opened.send((device, pool.returns()))?;
         Ok(Self { frames, pool, converter, dropped: 0 })
     }
@@ -138,7 +153,7 @@ impl GraphicsCaptureApiHandler for Handler {
             self.dropped += 1;
             return Ok(());
         };
-        self.converter.convert(raw.as_raw_texture(), &texture)?;
+        self.converter.convert(raw.as_raw_texture(), 0, &texture)?;
         let _ = self.frames.send(Message::Frame(Frame { texture, arrived }));
         Ok(())
     }

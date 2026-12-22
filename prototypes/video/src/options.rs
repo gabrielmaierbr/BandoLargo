@@ -1,11 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Codec {
-    H264,
-    Av1,
-}
+use prototipo_video::Codec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {

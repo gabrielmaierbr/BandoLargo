@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use crate::options::Codec;
+use prototipo_video::Codec;
 
 pub struct Writer<W: Write + Seek> {
     file: W,
