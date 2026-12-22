@@ -4,7 +4,7 @@ O BandoLargo não tem conta, propaganda nem coleta de uso. Este texto diz o que 
 
 ## Quem está na sua chamada
 
-Voz, tela e mensagens do chat vão direto entre os computadores, cifradas. Para isso, as pessoas da sala recebem o endereço de rede (IP) umas das outras. Entre apenas em salas de gente em quem você confia, ou use um retransmissor (TURN).
+Voz, tela, câmera e mensagens do chat vão direto entre os computadores, cifradas. Para isso, as pessoas da sala recebem o endereço de rede (IP) umas das outras. Entre apenas em salas de gente em quem você confia, ou use um retransmissor (TURN).
 
 ## Ponto de encontro
 
@@ -26,4 +26,4 @@ O programa procura versões novas no GitHub ao abrir e a cada seis horas. O GitH
 
 ## No seu computador
 
-As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada pelo Windows. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados pelo Windows, e “Esquecer” apaga tudo. O volume escolhido para cada pessoa é gravado pelo apelido. Voz, tela e mensagens não são gravadas.
+As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada pelo Windows. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados pelo Windows, e “Esquecer” apaga tudo. O volume escolhido para cada pessoa é gravado pelo apelido. Voz, tela, câmera e mensagens não são gravadas. A câmera só liga quando você clica, e a prévia só você vê.

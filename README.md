@@ -9,6 +9,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Chamada de voz de até 10 pessoas, com convite para colar
 - Compartilhamento de janela, monitor ou região, até 4K e 60 quadros por segundo, com o áudio só do programa escolhido
 - A sala continua quando quem a criou sai ou cai, e qualquer um que esteve nela a reabre com o mesmo convite
+- Webcam, com prévia antes de aparecer para os outros
 - Chat de grupo e privado, que não passa por servidor nem é gravado
 - Ganho automático no microfone e volume de até 200% para cada pessoa
 - Português, inglês e espanhol, em tema escuro e claro
