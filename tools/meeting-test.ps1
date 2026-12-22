@@ -1,6 +1,7 @@
 ﻿# Testa as salas passando só pelo ponto de encontro, com ele rodando neste computador.
-# Uso: powershell -File tools/meeting-test.ps1 [-Rounds 3]
-param([int]$Rounds = 1)
+# Uso: powershell -File tools/meeting-test.ps1 [-Rounds 3] [-App]
+# Com -App, também dois programas completos, com o microfone deste computador.
+param([int]$Rounds = 1, [switch]$App)
 $root = Split-Path $PSScriptRoot
 $state = Join-Path $env:TEMP "bando-encontro-$PID"
 $wrangler = Join-Path $root 'meeting-point\node_modules\wrangler\bin\wrangler.js'
@@ -17,6 +18,10 @@ try {
     $env:BANDO_MEETING = '127.0.0.1:8787'
     foreach ($round in 1..$Rounds) {
         cargo test -q -p bandolargo-network --no-fail-fast --test meeting --test room -- --include-ignored
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+    }
+    if ($App) {
+        cargo test -q -p bandolargo reopens -- --ignored
         if ($LASTEXITCODE -ne 0) { $failed = $true }
     }
 } finally {

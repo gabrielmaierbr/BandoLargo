@@ -1,6 +1,7 @@
 //! Tela inicial: quem é a pessoa, e se ela cria uma sala ou entra em uma.
 
 use bandolargo_i18n::Texts;
+use bandolargo_storage::SavedRoom;
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Bottom, Center, Element, Fill};
 
@@ -30,6 +31,11 @@ pub struct Home<'a> {
     pub notice: Option<&'a str>,
     pub welcome: bool,
     pub update: &'a Status,
+    pub rooms: &'a [SavedRoom],
+    /// Segundos desde 1970.
+    pub now: u64,
+    /// Sala que a pessoa talvez queira esquecer.
+    pub forgetting: Option<usize>,
 }
 
 impl<'a> Home<'a> {
@@ -65,6 +71,7 @@ impl<'a> Home<'a> {
                 })
                 .push(self.welcome.then(|| self.greeting()))
                 .push(self.start(size.width >= TWO_COLUMNS))
+                .push((!self.rooms.is_empty()).then(|| self.saved()))
                 .spacing(16)
                 .max_width(920);
             scroll(container(content).padding(24).center_x(Fill))
@@ -103,6 +110,66 @@ impl<'a> Home<'a> {
             column![self.create(false), divider(), self.join(false)].spacing(20).into()
         };
         card(column![who, divider(), choices].spacing(20)).width(Fill).into()
+    }
+
+    /// Salas em que a pessoa já esteve, para voltar sem convite.
+    fn saved(self) -> Element<'a, Message> {
+        let t = &self.t.home;
+        let head = column![Self::heading(Icon::People, t.rooms), widgets::quiet(t.rooms_text)];
+        let rooms = self.rooms.iter().enumerate();
+        let list = rooms.fold(column![].spacing(12), |list, (index, room)| {
+            list.push(divider()).push(self.room(index, room))
+        });
+        card(column![head.spacing(4), list].spacing(16)).width(Fill).into()
+    }
+
+    fn room(self, index: usize, room: &'a SavedRoom) -> Element<'a, Message> {
+        let t = &self.t.home;
+        let small = |label, kind| widgets::small(label, kind, theme::SMALL);
+        let asking = self.forgetting == Some(index);
+        let detail = if asking {
+            t.forget_text.to_owned()
+        } else {
+            format!("{} · {}", self.people(room), self.ago(room))
+        };
+        let (other, main) = if asking {
+            (
+                small(self.t.actions.cancel, Kind::Secondary).on_press(Message::AskForget(None)),
+                small(t.forget, Kind::Danger).on_press(Message::Forget(index)),
+            )
+        } else {
+            let reopen = self.has_name().then_some(Message::Reopen(index));
+            (
+                small(t.forget, Kind::Quiet).on_press(Message::AskForget(Some(index))),
+                small(t.reopen, Kind::Secondary).on_press_maybe(reopen),
+            )
+        };
+        let name = text(widgets::shorten(&room.name, 40)).size(14).font(fonts::BOLD);
+        let words = column![name, widgets::caption(detail)].spacing(2).width(Fill);
+        row![words, other, main].spacing(8).align_y(Center).into()
+    }
+
+    /// Os últimos que estiveram nela.
+    fn people(self, room: &SavedRoom) -> String {
+        const SHOWN: usize = 3;
+        let t = &self.t.home;
+        let names: Vec<_> = room.people.iter().map(|name| widgets::shorten(name, 16)).collect();
+        match names.len() {
+            0 => t.nobody.to_owned(),
+            1..=SHOWN => names.join(", "),
+            count => (t.and_more)(&names[..SHOWN].join(", "), &(count - SHOWN).to_string()),
+        }
+    }
+
+    fn ago(self, room: &SavedRoom) -> String {
+        let t = &self.t.home;
+        let hours = self.now.saturating_sub(room.last) / 3600;
+        match (hours, hours / 24) {
+            (0, _) => t.just_now.to_owned(),
+            (hours, 0) => (t.hours_ago)(&hours.to_string()),
+            (_, 1) => t.day_ago.to_owned(),
+            (_, days) => (t.days_ago)(&days.to_string()),
+        }
     }
 
     fn has_name(self) -> bool {

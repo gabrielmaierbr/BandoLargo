@@ -1,16 +1,16 @@
 //! Estado do aplicativo e o que cada comando faz.
 
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    End, Event, Invite, Network, Outcome, PeerId, Refusal, Turn, check_meeting, check_stun,
-    clean_name,
+    End, Event, Invite, Key as RoomKey, Network, Outcome, PeerId, Refusal, Turn, check_meeting,
+    check_stun, clean_name,
 };
 use bandolargo_session::Change;
-use bandolargo_storage::{Settings, SharedSound, Store, ThemeChoice};
+use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
 use iced::keyboard::{self, Key, key};
 use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme::Mode, window};
 
@@ -57,6 +57,11 @@ pub enum Message {
     Pasted(Option<String>),
     PrepareRoom,
     PrepareJoin,
+    /// Volta à sala guardada nesta posição.
+    Reopen(usize),
+    /// Pergunta antes de esquecer uma sala, ou desiste.
+    AskForget(Option<usize>),
+    Forget(usize),
     DismissNotice,
     Back,
     JoinMuted(bool),
@@ -129,10 +134,16 @@ pub enum Question {
     Remove(PeerId),
 }
 
+/// O que a pessoa vai fazer depois de conferir o microfone.
+enum Goal {
+    Create,
+    Join(Invite),
+    Reopen(RoomKey, String),
+}
+
 enum Stage {
     Home,
-    /// Com convite, para entrar. Sem ele, para criar.
-    Lobby(Option<Invite>, Option<Engine>),
+    Lobby(Goal, Option<Engine>),
     Call(Box<Call>),
 }
 
@@ -174,6 +185,12 @@ pub struct App {
     maximized: bool,
     /// De quem o volume está aberto no cartão.
     volume_of: Option<PeerId>,
+    /// Sala guardada que a pessoa talvez queira esquecer.
+    forgetting: Option<usize>,
+    /// A sala desta chamada em `settings.rooms`, pela chave.
+    saved_as: Option<String>,
+    /// O convite foi copiado: a sala vale ser guardada mesmo vazia.
+    invited: bool,
     update: Status,
     /// Alguém na sala tem outra versão: vale procurar já.
     outdated: bool,
@@ -230,6 +247,9 @@ impl App {
             full_screen: None,
             maximized: false,
             volume_of: None,
+            forgetting: None,
+            saved_as: None,
+            invited: false,
             update: Status::default(),
             outdated: false,
         }
@@ -271,11 +291,28 @@ impl App {
                     self.bad_invite = self.invite.parse::<Invite>().is_err();
                 }
             }
-            Message::PrepareRoom => self.prepare(None),
+            Message::PrepareRoom => self.prepare(Goal::Create),
             Message::PrepareJoin => match self.invite.parse() {
-                Ok(invite) => self.prepare(Some(invite)),
+                Ok(invite) => {
+                    // De uma sala guardada, o mesmo convite serve também para abri-la.
+                    let goal = self.saved_goal(&invite).unwrap_or(Goal::Join(invite));
+                    self.prepare(goal);
+                }
                 Err(()) => self.bad_invite = true,
             },
+            Message::Reopen(index) => {
+                if let Some(goal) = self.settings.rooms.get(index).and_then(reopening) {
+                    self.prepare(goal);
+                }
+            }
+            Message::AskForget(index) => self.forgetting = index,
+            Message::Forget(index) => {
+                self.forgetting = None;
+                if index < self.settings.rooms.len() {
+                    self.settings.rooms.remove(index);
+                    self.persist();
+                }
+            }
             Message::DismissNotice => (self.notice, self.news) = (None, None),
             Message::Back => self.stage = Stage::Home,
             Message::JoinMuted(muted) => {
@@ -342,6 +379,7 @@ impl App {
                     && let Some(invite) = &call.snapshot.invite
                 {
                     self.copied = Some(Instant::now());
+                    self.invited = true;
                     return clipboard::write(invite.to_string());
                 }
             }
@@ -464,6 +502,7 @@ impl App {
             Message::Picture => {}
             Message::CloseWindow(id) => {
                 self.persist();
+                self.remember_room(true);
                 if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
                     call.leave();
                 }
@@ -728,17 +767,57 @@ impl App {
         self.tab = Some(tab);
     }
 
-    fn prepare(&mut self, invite: Option<Invite>) {
+    /// A sala guardada com este convite.
+    fn saved_goal(&self, invite: &Invite) -> Option<Goal> {
+        let same = |goal: &Goal| matches!(goal, Goal::Reopen(key, _) if key.invite == *invite);
+        self.settings.rooms.iter().filter_map(reopening).find(same)
+    }
+
+    /// Guarda a sala desta chamada, para voltar outro dia. `leaving` marca a hora da saída.
+    fn remember_room(&mut self, leaving: bool) {
+        let Stage::Call(call) = &self.stage else { return };
+        let snapshot = &call.snapshot;
+        let Some(key) = snapshot.key.as_ref().map(ToString::to_string) else { return };
+        let rooms = &mut self.settings.rooms;
+        let known = |room: &SavedRoom| room.key == key || self.saved_as.as_ref() == Some(&room.key);
+        let position = rooms.iter().position(known);
+        // Uma sala para a qual ninguém foi chamado não faz falta.
+        if position.is_none() && snapshot.people.is_empty() && !self.invited {
+            return;
+        }
+        let old = position.map(|index| rooms[index].clone()).unwrap_or_default();
+        let mut people = old.people.clone();
+        for person in snapshot.people.iter().filter(|person| !old.people.contains(&person.name)) {
+            people.insert(0, person.name.clone());
+        }
+        people.truncate(SavedRoom::MOST_PEOPLE);
+        let is_first = self.saved_as.is_none();
+        let last = if is_first || leaving { now() } else { old.last };
+        let room = SavedRoom { name: snapshot.room.clone(), people, last, key };
+        self.saved_as = Some(room.key.clone());
+        if room == old && position == Some(0) {
+            return;
+        }
+        if let Some(index) = position {
+            rooms.remove(index);
+        }
+        rooms.insert(0, room);
+        rooms.truncate(SavedRoom::MOST);
+        self.persist();
+    }
+
+    fn prepare(&mut self, goal: Goal) {
         self.settings.interface.nickname = clean_name(&self.settings.interface.nickname);
         if self.settings.interface.nickname.is_empty() {
             return;
         }
         self.persist();
         self.notice = None;
+        self.forgetting = None;
         self.list_devices();
         let audio = &self.settings.audio;
         match Engine::start(audio.input.clone(), audio.output.clone()) {
-            Ok(engine) => self.stage = Stage::Lobby(invite, Some(engine)),
+            Ok(engine) => self.stage = Stage::Lobby(goal, Some(engine)),
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
         }
         self.apply_volumes();
@@ -752,14 +831,18 @@ impl App {
         }
         self.persist();
         self.welcome = false;
-        let Stage::Lobby(invite, Some(engine)) = std::mem::replace(&mut self.stage, Stage::Home)
+        let Stage::Lobby(goal, Some(engine)) = std::mem::replace(&mut self.stage, Stage::Home)
         else {
             return;
         };
         let muted = self.settings.audio.join_muted;
-        let call = match invite {
-            Some(invite) => Ok(Call::join(engine, invite, &name, muted, self.network())),
-            None => {
+        (self.saved_as, self.invited) = (None, false);
+        let call = match goal {
+            Goal::Join(invite) => Ok(Call::join(engine, invite, &name, muted, self.network())),
+            Goal::Reopen(key, room) => {
+                Ok(Call::reopen(engine, (key, &room), &name, muted, self.network()))
+            }
+            Goal::Create => {
                 let room = (self.t().room.name)(&name);
                 Call::host(engine, &name, &room, muted, self.network())
             }
@@ -772,6 +855,7 @@ impl App {
 
     /// Volta ao início. `for_all` encerra a sala dos outros também.
     fn close_call(&mut self, for_all: bool) {
+        self.remember_room(true);
         self.copied = None;
         self.question = None;
         self.leave_menu = false;
@@ -790,6 +874,7 @@ impl App {
 
     fn tick(&mut self) -> Task<Message> {
         self.follow_call();
+        self.remember_room(false);
         self.refresh_tiles();
         if std::mem::take(&mut self.outdated) {
             return self.look_for_update();
@@ -839,6 +924,15 @@ impl App {
                 Event::Joined(_) => self.play(Cue::CallJoinPeer),
                 Event::Left(_) => self.play(Cue::CallLeavePeer),
                 Event::Over(end) => {
+                    if end == End::Removed {
+                        // O que está guardado não abre mais nada.
+                        let gone = self.saved_as.take();
+                        self.settings.rooms.retain(|room| Some(&room.key) != gone.as_ref());
+                        if let Stage::Call(call) = &mut self.stage {
+                            call.snapshot.key = None;
+                        }
+                        self.persist();
+                    }
                     self.play(Cue::CallEnded);
                     self.notice = self.explain(&end);
                     // Pode ser que a versão antiga seja a minha.
@@ -919,11 +1013,18 @@ impl App {
     }
 
     fn lobby(&self) -> Lobby<'_> {
-        let creating = matches!(self.stage, Stage::Lobby(None, _));
+        let goal = match &self.stage {
+            Stage::Lobby(goal, _) => Some(goal),
+            _ => None,
+        };
         Lobby {
             t: self.t(),
             nickname: &self.settings.interface.nickname,
-            creating,
+            creating: matches!(goal, Some(Goal::Create)),
+            back_to: match goal {
+                Some(Goal::Reopen(_, room)) => Some(room),
+                _ => None,
+            },
             inputs: &self.inputs,
             outputs: &self.outputs,
             input: self.settings.audio.input.as_deref(),
@@ -991,6 +1092,9 @@ impl App {
                 notice: self.notice.as_deref(),
                 welcome: self.welcome,
                 update: &self.update,
+                rooms: &self.settings.rooms,
+                now: now(),
+                forgetting: self.forgetting,
             }
             .view(),
             Stage::Lobby(..) => self.lobby().view(),
@@ -1019,6 +1123,16 @@ impl App {
             .view(),
         }
     }
+}
+
+/// Segundos desde 1970.
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs())
+}
+
+/// `None` quando o que foi guardado não dá para entender.
+fn reopening(room: &SavedRoom) -> Option<Goal> {
+    room.key.parse().ok().map(|key| Goal::Reopen(key, room.name.clone()))
 }
 
 /// Faz algo demorado sem travar a tela.
@@ -1077,6 +1191,57 @@ mod tests {
         assert!(app.bad_invite);
         let _ = app.update(Message::PrepareJoin);
         assert!(app.bad_invite && matches!(app.stage, Stage::Home));
+    }
+
+    /// Um programa cria, o outro entra, os dois saem, e o convidado abre a sala outra vez.
+    /// O outro volta colando o mesmo convite.
+    #[test]
+    #[ignore = "usa o microfone deste computador e o ponto de encontro em BANDO_MEETING"]
+    fn guest_reopens_a_saved_room() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let server = std::env::var("BANDO_MEETING").expect("defina BANDO_MEETING");
+        for app in [&mut ana, &mut leo] {
+            app.settings.network.meeting.clone_from(&server);
+        }
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.key.is_some());
+        // Sala para a qual ninguém foi chamado não é guardada.
+        assert!(ana.settings.rooms.is_empty());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let join = |app: &mut App| {
+            let _ = app.update(Message::Pasted(Some(invite.clone())));
+            let _ = app.update(Message::PrepareJoin);
+            let _ = app.update(Message::Enter);
+            let _ = app.update(Message::ToggleDeafen);
+        };
+        let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+        join(&mut leo);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| met(ana) && met(leo));
+        until([&mut ana, &mut leo], "guardada", |ana, leo| {
+            ana.settings.rooms.len() == 1 && leo.settings.rooms.len() == 1
+        });
+        assert_eq!(ana.settings.rooms[0].people, ["Leo"]);
+        assert_eq!(leo.settings.rooms[0].name, call(&ana).snapshot.room);
+        let _ = ana.update(Message::Leave);
+        let _ = leo.update(Message::Leave);
+        std::thread::sleep(Duration::from_secs(4));
+
+        let _ = leo.update(Message::Reopen(0));
+        let _ = leo.update(Message::Enter);
+        let _ = leo.update(Message::ToggleDeafen);
+        until([&mut leo, &mut ana], "reabriu", |leo, _| call(leo).snapshot.key.is_some());
+        assert!(call(&leo).snapshot.is_host);
+        assert_eq!(call(&leo).snapshot.invite.as_ref().unwrap().to_string(), invite);
+        join(&mut ana);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| met(ana) && met(leo));
+        assert_eq!((ana.settings.rooms.len(), leo.settings.rooms.len()), (1, 1));
+
+        // Quem é tirado esquece a sala.
+        let id = call(&leo).snapshot.people[0].id;
+        call(&leo).room().remove(id);
+        until([&mut ana, &mut leo], "aviso", |ana, _| ana.notice.is_some());
+        assert!(ana.settings.rooms.is_empty() && leo.settings.rooms.len() == 1);
     }
 
     /// Dois programas completos: um compartilha uma janela com som, o outro a vê desenhada.

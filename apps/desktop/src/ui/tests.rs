@@ -7,7 +7,7 @@ use bandolargo_network::{
     Arrival, Blocked, Invite, Path, PeerId, Person, Phase, Reach, Snapshot, Stream,
 };
 use bandolargo_session::MuteState;
-use bandolargo_storage::{Audio, Network, SharedSound, Sounds, ThemeChoice, Video};
+use bandolargo_storage::{Audio, Network, SavedRoom, SharedSound, Sounds, ThemeChoice, Video};
 use bandolargo_video::{Region, Source, SourceId};
 use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
@@ -53,7 +53,24 @@ fn home(t: &'static Texts) -> Home<'static> {
         notice: None,
         welcome: false,
         update: &Status::Unknown,
+        rooms: &[],
+        now: 1_800_000_000,
+        forgetting: None,
     }
+}
+
+fn saved_rooms() -> Vec<SavedRoom> {
+    let room = |name: &str, people: &[&str], hours: u64| SavedRoom {
+        name: name.to_owned(),
+        people: people.iter().map(|name| (*name).to_owned()).collect(),
+        last: 1_800_000_000 - hours * 3600,
+        key: String::new(),
+    };
+    vec![
+        room("Sala de Gabriel", &["Leo", "Bia"], 0),
+        room("Sala de Ana Clara", &["Ana Clara", "Leo", "Mateus", "Duda", "Zé"], 5),
+        room("Sala de Bia", &[], 24 * 3),
+    ]
 }
 
 fn choices() -> Vec<DeviceChoice> {
@@ -68,6 +85,7 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         t,
         nickname: "Gabriel",
         creating: true,
+        back_to: None,
         inputs: devices,
         outputs: devices,
         input: None,
@@ -115,6 +133,7 @@ fn room(people: usize) -> Snapshot {
         arrivals: Vec::new(),
         people: names.iter().enumerate().take(people).map(person).collect(),
         video_limit: None,
+        key: None,
     }
 }
 
@@ -311,6 +330,15 @@ fn main_buttons_are_reachable_in_every_language_and_size() {
             assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
             let sent = click(home(t).view(), size, t.home.join);
             assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
+            let saved = saved_rooms();
+            let view = |forgetting| Home { rooms: &saved[..1], forgetting, ..home(t) }.view();
+            let tall = Size::new(size.width, 900.0);
+            let sent = click(view(None), tall, t.home.reopen);
+            assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
+            let sent = click(view(None), tall, t.home.forget);
+            assert!(matches!(sent[..], [Message::AskForget(Some(0))]), "{sent:?}");
+            let sent = click(view(Some(0)), tall, t.home.forget);
+            assert!(matches!(sent[..], [Message::Forget(0)]), "{sent:?}");
             // Sem convite, só dá para criar.
             let uninvited = || Home { invite: "", ..home(t) }.view();
             assert!(click(uninvited(), size, t.home.join).is_empty());
@@ -421,7 +449,7 @@ fn every_label_fits_its_fixed_button() {
         labels.push((r.remove, 96.0, 12.0, BOLD, 0.0));
         labels.push((r.make_host, 132.0, 12.0, BOLD, 0.0));
         labels.extend(
-            [a.dismiss, s.listen, r.accept, r.refuse]
+            [a.dismiss, a.cancel, s.listen, r.accept, r.refuse, h.reopen, h.forget]
                 .map(|label| (label, theme::SMALL, 12.0, BOLD, 0.0)),
         );
         // Com ícone: tamanho do texto mais 4, e o espaço entre os dois.
@@ -463,6 +491,11 @@ fn photos() {
         assert!(shot.matches_image(folder.join(name)).unwrap());
     };
     photo("inicio-sem-convite", true, USUAL, Home { invite: "", ..home(pt) }.view());
+    let saved = saved_rooms();
+    let returning = Home { invite: "", rooms: &saved, forgetting: Some(2), ..home(pt) };
+    photo("inicio-salas", true, USUAL, returning.view());
+    let back = Lobby { creating: false, back_to: Some("Sala de Bia"), ..lobby(es, &devices) };
+    photo("lobby-volta", false, USUAL, back.view());
     photo("inicio", true, USUAL, Home { welcome: true, ..home(pt) }.view());
     let ready = Status::Ready("0.3.0".into());
     photo("inicio-versao", true, USUAL, Home { update: &ready, ..home(pt) }.view());

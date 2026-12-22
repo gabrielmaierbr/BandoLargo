@@ -25,6 +25,8 @@ pub struct Lobby<'a> {
     pub t: &'a Texts,
     pub nickname: &'a str,
     pub creating: bool,
+    /// Nome da sala guardada para a qual a pessoa volta.
+    pub back_to: Option<&'a str>,
     pub inputs: &'a [DeviceChoice],
     pub outputs: &'a [DeviceChoice],
     pub input: Option<&'a str>,
@@ -78,7 +80,11 @@ pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool) -> Element<'a, Message> {
 impl<'a> Lobby<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let t = &self.t.lobby;
-        let subtitle = if self.creating { t.new_room } else { t.their_room };
+        let subtitle = match self.back_to {
+            Some(room) => (t.saved_room)(room),
+            None if self.creating => t.new_room.to_owned(),
+            None => t.their_room.to_owned(),
+        };
         let top = row![
             back(self.t.settings.back).on_press(Message::Back),
             column![title(t.title), caption(subtitle)].spacing(2),

@@ -1,6 +1,6 @@
 //! Preferências gravadas ao lado do programa, em `Data/Settings`.
 //!
-//! Não guarda convites, mensagens nem nada das chamadas.
+//! Das chamadas, guarda só o que é preciso para voltar às salas, com as senhas cifradas.
 
 mod secret;
 
@@ -224,6 +224,32 @@ impl Default for Video {
     }
 }
 
+/// Sala em que esta pessoa esteve e à qual pode voltar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedRoom {
+    pub name: String,
+    /// Apelidos de quem já esteve nela, os últimos primeiro.
+    pub people: Vec<String>,
+    /// Última vez, em segundos desde 1970.
+    pub last: u64,
+    /// Convite e senha. Em memória, o texto. No arquivo, cifrado.
+    pub key: String,
+}
+
+impl SavedRoom {
+    /// Quantas salas, e quantas pessoas de cada uma.
+    pub const MOST: usize = 12;
+    pub const MOST_PEOPLE: usize = 10;
+}
+
+/// `rooms.toml`, a mais recente primeiro.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct RoomsFile {
+    rooms: Vec<SavedRoom>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub interface: Interface,
@@ -231,6 +257,7 @@ pub struct Settings {
     pub sounds: Sounds,
     pub network: Network,
     pub video: Video,
+    pub rooms: Vec<SavedRoom>,
 }
 
 /// `audio.toml`: aparelhos e avisos sonoros juntos.
@@ -279,6 +306,7 @@ impl Store {
             sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
             network: self.read_network(),
             video: self.read::<Video>("video").checked(),
+            rooms: self.read_rooms(),
         };
         let password = &mut settings.network.turn_password;
         *password = secret::unprotect(password);
@@ -302,7 +330,35 @@ impl Store {
         } else {
             secret::protect(password)
         };
-        self.write("network", &Network { turn_password, ..settings.network.clone() })
+        self.write("network", &Network { turn_password, ..settings.network.clone() })?;
+        self.write_rooms(&settings.rooms)
+    }
+
+    /// Sem as que vieram de outro computador, que aqui não abrem.
+    fn read_rooms(&self) -> Vec<SavedRoom> {
+        let RoomsFile { mut rooms } = self.read("rooms");
+        for room in &mut rooms {
+            room.key = secret::unprotect(&room.key);
+        }
+        rooms.retain(|room| !room.key.is_empty());
+        rooms
+    }
+
+    fn write_rooms(&self, rooms: &[SavedRoom]) -> io::Result<()> {
+        // Como a senha acima: a cifra só muda quando a sala muda.
+        let saved = self.read::<RoomsFile>("rooms").rooms.into_iter().map(|room| room.key);
+        let saved: Vec<_> = saved.map(|hidden| (secret::unprotect(&hidden), hidden)).collect();
+        let hide = |key: &str| {
+            let known = saved.iter().find(|(open, _)| open == key);
+            known.map_or_else(|| secret::protect(key), |(_, hidden)| hidden.clone())
+        };
+        let hidden = rooms.iter().map(|room| SavedRoom { key: hide(&room.key), ..room.clone() });
+        // Sem um cofre do sistema, a sala não é guardada.
+        let rooms: Vec<_> = hidden.filter(|room| !room.key.is_empty()).collect();
+        if rooms.is_empty() && !self.path("rooms", "toml").exists() {
+            return Ok(());
+        }
+        self.write("rooms", &RoomsFile { rooms })
     }
 
     fn path(&self, name: &str, extension: &str) -> PathBuf {
@@ -397,10 +453,27 @@ mod tests {
                 upload: 5,
                 sound: SharedSound::Computer,
             },
+            rooms: if cfg!(windows) {
+                vec![SavedRoom {
+                    name: "Sala “X”".into(),
+                    people: vec!["Bia".into()],
+                    last: 1_790_000_000,
+                    key: "BANDO-SEGREDO SENHA".into(),
+                }]
+            } else {
+                Vec::new()
+            },
         };
         store.save(&settings).unwrap();
         let file = fs::read_to_string(store.path("network", "toml")).unwrap();
         assert!(!file.contains("ninja"), "{file}");
+        if cfg!(windows) {
+            let rooms = || fs::read_to_string(store.path("rooms", "toml")).unwrap();
+            let first = rooms();
+            assert!(first.contains("Bia") && !first.contains("SEGREDO"), "{first}");
+            store.save(&settings).unwrap();
+            assert_eq!(rooms(), first, "regravou sem mudar");
+        }
         assert_eq!(store.load(), settings);
         fs::remove_dir_all(data).unwrap();
     }
