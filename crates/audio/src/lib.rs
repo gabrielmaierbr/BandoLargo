@@ -9,6 +9,7 @@ mod cues;
 mod engine;
 mod keeper;
 mod level;
+mod microphone;
 mod platform;
 mod player;
 mod sound;
@@ -18,7 +19,7 @@ pub use cues::{Cue, Cues};
 pub use engine::{Engine, Speakers, Stats};
 pub use level::Level;
 pub use platform::{Device, Flow, Heard, devices};
-pub use player::Volume;
+pub use player::{MAX_VOLUME, Volume};
 pub use sound::ScreenSound;
 pub use speaker::Speaker;
 

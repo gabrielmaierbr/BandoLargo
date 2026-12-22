@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use rtrb::Consumer;
 
 use crate::block::{Block, samples_to_nanos};
+use crate::microphone::soften;
 
 /// Quadros acumulados além da folga antes de descartar os mais velhos.
 const MAX_EXCESS: usize = 3;
@@ -19,6 +20,11 @@ pub(crate) struct Counters {
     pub dropped: AtomicU32,
 }
 
+/// O maior volume que se pode escolher, em porcentagem.
+pub const MAX_VOLUME: u16 = 200;
+/// Reforço em 200%, em decibéis.
+const BOOST: f32 = 12.0;
+
 /// Volume de 0 a 1, ou mais para reforçar. Clonar compartilha o mesmo valor.
 #[derive(Debug, Clone)]
 pub struct Volume(Arc<AtomicU32>);
@@ -31,7 +37,13 @@ impl Default for Volume {
 
 impl Volume {
     pub fn set(&self, volume: f32) {
-        self.0.store(volume.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
+        self.0.store(volume.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// De 0 a 200. Até 100 é proporcional. Acima, cada passo reforça o mesmo tanto ao ouvido.
+    pub fn set_percent(&self, percent: u16) {
+        let part = f32::from(percent.min(MAX_VOLUME)) / 100.0;
+        self.set(if part <= 1.0 { part } else { 10.0_f32.powf((part - 1.0) * BOOST / 20.0) });
     }
 
     pub fn get(&self) -> f32 {
@@ -65,6 +77,11 @@ impl Player {
             channels: 1,
             volume: Volume::default(),
         }
+    }
+
+    /// Voz com volume próprio.
+    pub fn with_volume(self, volume: Volume) -> Self {
+        Self { volume, ..self }
     }
 
     /// Som da tela, com os dois lados e volume próprio.
@@ -125,22 +142,27 @@ impl Player {
 
 /// Todas as vozes da sala.
 #[derive(Default)]
-pub(crate) struct Mixer(Vec<Player>);
+pub(crate) struct Mixer {
+    players: Vec<Player>,
+    /// De tudo que vem da chamada.
+    pub volume: Volume,
+}
 
 impl Mixer {
     pub fn add(&mut self, player: Player) {
-        self.0.push(player);
+        self.players.push(player);
     }
 
     /// Com `audible` falso as vozes andam em silêncio, para voltarem no ponto certo.
     pub fn fill(&mut self, output: &mut [f32], channels: usize, plays_at: u64, audible: bool) {
         output.fill(0.0);
-        for player in &mut self.0 {
+        for player in &mut self.players {
             player.mix(output, channels, plays_at, audible);
         }
-        self.0.retain(|player| !player.is_over());
+        self.players.retain(|player| !player.is_over());
+        let volume = self.volume.get();
         for sample in output {
-            *sample = sample.clamp(-1.0, 1.0);
+            *sample = soften(*sample * volume);
         }
     }
 }
@@ -164,7 +186,7 @@ mod tests {
     #[test]
     fn waits_for_margin_then_counts_latency_and_underrun() {
         let (mut blocks, counters, player) = voice(1);
-        let mut mixer = Mixer(vec![player]);
+        let mut mixer = Mixer { players: vec![player], ..Mixer::default() };
         let mut output = [1.0; 960];
         blocks.push(block(0)).unwrap();
         mixer.fill(&mut output, 2, 20_000_000, true);
@@ -192,7 +214,7 @@ mod tests {
         }
         blocks.push(stereo).unwrap();
         blocks.push(stereo).unwrap();
-        let mut mixer = Mixer(vec![player.stereo(volume)]);
+        let mut mixer = Mixer { players: vec![player.stereo(volume)], ..Mixer::default() };
         let mut output = [0.0; 960];
         mixer.fill(&mut output, 2, 0, true);
         assert_eq!(output[..2], [0.4, 0.1]);
@@ -208,7 +230,7 @@ mod tests {
         for index in 0..6 {
             blocks.push(block(index)).unwrap();
         }
-        Mixer(vec![player]).fill(&mut [0.0; 2], 2, 10, true);
+        Mixer { players: vec![player], ..Mixer::default() }.fill(&mut [0.0; 2], 2, 10, true);
         assert_eq!(counters.dropped.load(Ordering::Relaxed), 2);
         assert_eq!(counters.latency.load(Ordering::Relaxed), 8);
     }
@@ -226,12 +248,35 @@ mod tests {
         }
         let mut output = [0.0; 480];
         mixer.fill(&mut output, 1, 0, true);
-        assert_eq!(output, [1.0; 480]);
+        assert!(output.iter().all(|sample| (0.95..=1.0).contains(sample)));
         drop(senders);
         // Desligado, as vozes continuam andando.
         mixer.fill(&mut output, 1, 0, false);
         assert_eq!(output, [0.0; 480]);
         mixer.fill(&mut output, 1, 0, true);
-        assert!(mixer.0.is_empty());
+        assert!(mixer.players.is_empty());
+    }
+
+    #[test]
+    fn each_person_and_the_whole_call_have_a_volume() {
+        let (mut blocks, _, player) = voice(0);
+        let own = Volume::default();
+        let mut mixer =
+            Mixer { players: vec![player.with_volume(own.clone())], ..Mixer::default() };
+        let mut quiet = block(0);
+        quiet.samples.fill(0.1);
+        blocks.push(quiet).unwrap();
+        let mut hear = |person, call| {
+            blocks.push(quiet).unwrap();
+            own.set_percent(person);
+            mixer.volume.set_percent(call);
+            let mut output = [0.0; 480];
+            mixer.fill(&mut output, 1, 0, true);
+            output[100]
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+        assert!(near(hear(100, 100), 0.1) && near(hear(50, 100), 0.05));
+        // 200% são 12 dB, quase quatro vezes.
+        assert!(near(hear(200, 100), 0.398) && near(hear(200, 50), 0.199));
     }
 }

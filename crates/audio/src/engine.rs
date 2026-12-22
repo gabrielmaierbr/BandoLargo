@@ -12,6 +12,7 @@ use crate::block::{Block, Framer};
 use crate::codec::VoiceEncoder;
 use crate::keeper::Keeper;
 use crate::level::Level;
+use crate::microphone::{Leveler, Settings};
 use crate::platform::{self, Flow};
 use crate::player::{Counters, Mixer, Player, Volume};
 use crate::speaker::Speaker;
@@ -36,6 +37,7 @@ struct Shared {
     hearing: AtomicBool,
     closed: AtomicBool,
     mic_level: Level,
+    microphone: Settings,
     counters: Arc<Counters>,
 }
 
@@ -110,6 +112,17 @@ impl Engine {
         self.shared.hearing.store(on, Ordering::Relaxed);
     }
 
+    /// De 0 a 200. Com o ganho automático, 100 é o volume ideal.
+    pub fn set_microphone(&self, percent: u16, automatic: bool) {
+        self.shared.microphone.volume.set_percent(percent);
+        self.shared.microphone.automatic.store(automatic, Ordering::Relaxed);
+    }
+
+    /// De 0 a 200, para tudo que vem da chamada.
+    pub fn set_output_volume(&self, percent: u16) {
+        lock(&self.shared.mixer).volume.set_percent(percent);
+    }
+
     pub fn choose_input(&self, device: Option<String>) {
         self.input.choose(device);
     }
@@ -127,7 +140,7 @@ impl Engine {
         self.output.is_working()
     }
 
-    /// Volume do próprio microfone, mesmo mudo.
+    /// Volume do próprio microfone como os outros o ouvem, mesmo mudo.
     pub fn mic_level(&self) -> Level {
         self.shared.mic_level.clone()
     }
@@ -157,14 +170,15 @@ impl Drop for Engine {
 pub struct Speakers(Arc<Shared>);
 
 impl Speakers {
-    /// `level` acompanha o volume dessa pessoa.
+    /// `level` acompanha o quanto essa pessoa fala, e `volume` é o que se escolhe para ela.
     ///
     /// # Errors
     /// Quando o decodificador de voz não abre.
-    pub fn add(&self, level: Level) -> Result<Speaker> {
+    pub fn add(&self, level: Level, volume: Volume) -> Result<Speaker> {
         let (ready, to_play) = RingBuffer::new(64);
         let speaker = Speaker::new(ready, level, 1)?;
-        lock(&self.0.mixer).add(Player::new(to_play, self.0.counters.clone(), MARGIN));
+        let player = Player::new(to_play, self.0.counters.clone(), MARGIN);
+        lock(&self.0.mixer).add(player.with_volume(volume));
         Ok(speaker)
     }
 
@@ -196,11 +210,13 @@ fn push(
 
 fn encode(mut encoder: VoiceEncoder, mut blocks: Consumer<Block>, shared: Arc<Shared>) {
     thread::spawn(move || {
+        let mut leveler = Leveler::new(shared.microphone.clone());
         while !shared.closed.load(Ordering::Relaxed) {
-            let Ok(block) = blocks.pop() else {
+            let Ok(mut block) = blocks.pop() else {
                 thread::sleep(Duration::from_micros(500));
                 continue;
             };
+            leveler.process(&mut block);
             shared.mic_level.measure(block.samples());
             // Mudo: nada do microfone sai deste computador.
             if !shared.sending.load(Ordering::Relaxed) {
