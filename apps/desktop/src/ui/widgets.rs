@@ -44,7 +44,7 @@ pub fn level<'a, Message: 'a>(label: Text<'a, Theme>) -> Element<'a, Message> {
 /// Botão com ícone. A cor do ícone acompanha a do texto.
 pub fn with_icon<'a, Message: 'a>(
     icon: Icon,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     (size, gap): (f32, f32),
     kind: Kind,
     (width, height): (f32, f32),

@@ -129,6 +129,8 @@ impl<'a> Preferences<'a> {
             (Cue::ScreenStopSelf, c.unshare_self),
             (Cue::ScreenAudioOffSelf, c.sound_off),
             (Cue::ScreenAudioOnSelf, c.sound_on),
+            (Cue::MessageGroup, c.message_all),
+            (Cue::MessagePrivate, c.message_private),
         ];
         let cues = cues.into_iter().map(|(cue, name)| {
             let listen = super::widgets::small(t.listen, Kind::Secondary, theme::SMALL)

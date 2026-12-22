@@ -11,6 +11,7 @@ pub struct Texts {
     pub update: UpdateTexts,
     pub actions: ActionTexts,
     pub share: ShareTexts,
+    pub chat: ChatTexts,
     pub cues: CueTexts,
     pub common: CommonTexts,
     pub capture: CaptureTexts,
@@ -351,6 +352,24 @@ pub struct ShareTexts {
     pub settings_hint: &'static str,
 }
 
+/// Conversa escrita da chamada.
+#[derive(Debug)]
+pub struct ChatTexts {
+    pub button: &'static str,
+    pub title: &'static str,
+    pub not_saved: &'static str,
+    pub empty: &'static str,
+    pub to: &'static str,
+    pub everyone: &'static str,
+    pub hint: &'static str,
+    pub you: &'static str,
+    pub private_to: fn(&str) -> String,
+    pub private_from: fn(&str) -> String,
+    pub not_delivered: fn(&str) -> String,
+    pub recipient_left: fn(&str) -> String,
+    pub alone: &'static str,
+}
+
 /// Nome de cada som, em Preferências.
 #[derive(Debug)]
 pub struct CueTexts {
@@ -368,4 +387,6 @@ pub struct CueTexts {
     pub unshare_self: &'static str,
     pub sound_off: &'static str,
     pub sound_on: &'static str,
+    pub message_all: &'static str,
+    pub message_private: &'static str,
 }

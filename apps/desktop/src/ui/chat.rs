@@ -1,0 +1,123 @@
+//! Painel do chat, ao lado do palco.
+
+use bandolargo_i18n::Texts;
+use bandolargo_network::Snapshot;
+use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
+use iced::{Center, Element, Fill, Padding, mouse};
+
+use super::button::{button, mark};
+use super::icons::Icon;
+use super::theme::{self, Kind};
+use super::widgets::{caption, input, quiet, select, title};
+use super::{fonts, widgets};
+use crate::app::Message;
+use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
+
+/// Para o cursor já estar no campo quando o painel abre.
+pub const FIELD: &str = "mensagem";
+
+#[derive(Clone, Copy)]
+pub struct ChatView<'a> {
+    pub t: &'a Texts,
+    pub chat: &'a Chat,
+    pub snapshot: &'a Snapshot,
+}
+
+fn send(message: ChatMessage) -> Message {
+    Message::Chat(message)
+}
+
+impl<'a> ChatView<'a> {
+    pub fn view(self) -> Element<'a, Message> {
+        let t = &self.t.chat;
+        let head = column![title(t.title), caption(t.not_saved)].spacing(4);
+        let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
+        column![container(head).padding(16), self.lines(), edge, self.compose()].into()
+    }
+
+    fn lines(self) -> Element<'a, Message> {
+        if self.chat.lines.is_empty() {
+            let words = quiet(self.t.chat.empty).center();
+            return container(words).padding(24).center(Fill).into();
+        }
+        let lines = self.chat.lines.iter().enumerate();
+        let lines = column(lines.map(|(index, line)| self.line(index, line))).spacing(8);
+        // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
+        scrollable(container(lines).padding(Padding::from([0, 16]).bottom(12)))
+            .anchor_bottom()
+            .style(theme::scroll)
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+
+    fn line(self, index: usize, line: &'a Line) -> Element<'a, Message> {
+        let t = &self.t.chat;
+        let name = widgets::shorten(&line.name, 16);
+        let who = match (line.author, line.private) {
+            (Author::Me(_), false) => t.you.to_owned(),
+            (Author::Me(_), true) => (t.private_to)(&name),
+            (Author::Peer(_), false) => name,
+            (Author::Peer(_), true) => (t.private_from)(&name),
+        };
+        let who = text(who).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None);
+        let who = if line.private { who.style(theme::tinted(|c| c.info)) } else { who };
+        let when = if self.chat.is_copied(line) {
+            self.t.room.copied.to_owned()
+        } else {
+            line.time.map(|(hour, minute)| format!("{hour:02}:{minute:02}")).unwrap_or_default()
+        };
+        let head = row![who, space::horizontal(), caption(when)].align_y(Center);
+        let missing = self.chat.missing(line, self.snapshot);
+        let late = (!missing.is_empty()).then(|| {
+            caption((t.not_delivered)(&missing.join(", "))).style(theme::tinted(|c| c.warning))
+        });
+        let words = text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
+        let bubble = container(column![head, words].push(late).spacing(3))
+            .padding([8, 10])
+            .width(Fill)
+            .style(move |theme| {
+                if line.private { theme::alert(|c| c.info)(theme) } else { theme::panel(theme) }
+            });
+        mouse_area(bubble)
+            .on_press(send(ChatMessage::Copy(index)))
+            .interaction(mouse::Interaction::Pointer)
+            .into()
+    }
+
+    fn compose(self) -> Element<'a, Message> {
+        let t = &self.t.chat;
+        let everyone = Recipient { id: None, name: t.everyone.to_owned() };
+        let people = self.snapshot.people.iter();
+        let people =
+            people.map(|person| Recipient { id: Some(person.id), name: person.name.clone() });
+        let options: Vec<_> = std::iter::once(everyone.clone()).chain(people).collect();
+        let chosen = self.chat.to.clone().unwrap_or(everyone);
+        let to = select(options, Some(chosen), |recipient| send(ChatMessage::To(recipient)));
+
+        let ready = self.chat.ready(self.snapshot).map(|_| send(ChatMessage::Send));
+        let field = input(t.hint, &self.chat.draft, |draft| send(ChatMessage::Draft(draft)))
+            .id(FIELD)
+            .on_submit_maybe(ready.clone());
+        let go = button(iced::widget::center(mark(Icon::Send, 16.0)))
+            .kind(Kind::Primary)
+            .padding(0)
+            .width(theme::CONTROL)
+            .height(theme::CONTROL)
+            .on_press_maybe(ready);
+        let warning = match self.chat.lost_recipient(self.snapshot) {
+            Some(name) => Some((t.recipient_left)(name)),
+            None if self.snapshot.people.is_empty() => Some(t.alone.to_owned()),
+            None => None,
+        };
+        let warning = warning.map(|words| caption(words).style(theme::tinted(|c| c.warning)));
+        column![
+            row![caption(t.to), to].spacing(8).align_y(Center),
+            row![field, go].spacing(8).align_y(Center),
+        ]
+        .push(warning)
+        .spacing(8)
+        .padding(12)
+        .into()
+    }
+}

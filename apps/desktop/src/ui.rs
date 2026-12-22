@@ -2,6 +2,7 @@
 
 pub mod button;
 pub mod call;
+pub mod chat;
 pub mod fonts;
 pub mod frame;
 pub mod home;

@@ -10,6 +10,7 @@ use iced::widget::{
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 
 use super::button::{Button, button, mark};
+use super::chat::ChatView;
 use super::frame;
 use super::icons::{self, Icon};
 use super::motion::enter;
@@ -21,6 +22,7 @@ use super::widgets::{
 };
 use super::{fonts, widgets};
 use crate::app::{Message, Question};
+use crate::chat::Chat;
 
 /// Abaixo desta largura os botões da barra estreitam, sem perder o texto.
 const NARROW: f32 = 960.0;
@@ -29,8 +31,15 @@ const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
 /// Botão do menu ao lado de Sair.
 const CHEVRON: f32 = 36.0;
-/// Painel de pessoas.
+/// Painel de pessoas ou do chat.
 const PANEL: f32 = 300.0;
+
+/// O que está aberto ao lado do palco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    People,
+    Chat,
+}
 
 #[derive(Clone, Copy)]
 pub struct CallView<'a> {
@@ -46,7 +55,8 @@ pub struct CallView<'a> {
     pub copied: bool,
     pub question: Option<Question>,
     pub leave_menu: bool,
-    pub people_open: bool,
+    pub side: Option<Side>,
+    pub chat: &'a Chat,
     pub news: Option<&'a str>,
     pub audio: &'a Audio,
     /// De quem o volume está aberto no cartão.
@@ -86,13 +96,14 @@ impl<'a> CallView<'a> {
                 _ if self.focus.is_some() => 22,
                 _ => 23,
             };
-            let middle = container(enter(mode, stage)).height(Fill);
+            let middle = stack![container(enter(mode, stage)).height(Fill)]
+                .push(self.chat.preview().map(preview));
             // Sem espaço ao lado, o painel passa por cima do palco.
-            let middle: Element<'_, Message> = match (self.people_open, size.width < NARROW) {
-                (false, _) => middle.into(),
-                (true, false) => row![middle, self.panel()].height(Fill).into(),
-                (true, true) => {
-                    stack![middle, container(opaque(self.panel())).align_right(Fill)].into()
+            let middle: Element<'_, Message> = match (self.side, size.width < NARROW) {
+                (None, _) => middle.into(),
+                (Some(side), false) => row![middle, self.panel(side)].height(Fill).into(),
+                (Some(side), true) => {
+                    stack![middle, container(opaque(self.panel(side))).align_right(Fill)].into()
                 }
             };
             let page = column![self.top(), self.notices(), middle, self.dock(size)];
@@ -173,19 +184,22 @@ impl<'a> CallView<'a> {
             Kind::Secondary,
             (theme::SMALL, theme::CONTROL_SMALL),
         );
-        let kind = if self.people_open { Kind::Selected } else { Kind::Secondary };
-        let people = with_icon(
-            Icon::People,
-            t.people_button,
-            (12.0, 6.0),
-            kind,
-            (theme::SMALL, theme::CONTROL_SMALL),
-        );
+        let side = |icon, label: String, side| {
+            let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
+            with_icon(icon, label, (12.0, 6.0), kind, (theme::SMALL, theme::CONTROL_SMALL))
+                .on_press(Message::ToggleSide(side))
+        };
+        let chat = match self.chat.unread {
+            0 => self.t.chat.button.to_owned(),
+            unread @ 1..=9 => format!("{} ({unread})", self.t.chat.button),
+            _ => format!("{} (9+)", self.t.chat.button),
+        };
         let bar = row![
             icons::symbol(self.dark, 32.0),
             column![text(&self.snapshot.room).size(14).font(fonts::BOLD), caption(status)],
             space::horizontal(),
-            people.on_press(Message::TogglePeople),
+            side(Icon::Chat, chat, Side::Chat),
+            side(Icon::People, t.people_button.to_owned(), Side::People),
             copy.on_press(Message::CopyInvite),
         ]
         .spacing(10)
@@ -445,8 +459,16 @@ impl<'a> CallView<'a> {
         mouse_area(place).on_press(Message::LeaveMenu).into()
     }
 
+    fn panel(self, side: Side) -> Element<'a, Message> {
+        let content = match side {
+            Side::People => self.list(),
+            Side::Chat => ChatView { t: self.t, chat: self.chat, snapshot: self.snapshot }.view(),
+        };
+        container(content).width(PANEL).height(Fill).style(theme::plain(|c| c.subtle)).into()
+    }
+
     /// Quem está na sala, como está a conexão e o que o anfitrião pode fazer.
-    fn panel(self) -> Element<'a, Message> {
+    fn list(self) -> Element<'a, Message> {
         let t = &self.t.room;
         let role = self.snapshot.role();
         let approval = role.can(Action::ReviewArrivals).then(|| {
@@ -464,11 +486,7 @@ impl<'a> CallView<'a> {
             .push(column(people).spacing(8))
             .push(approval.map(|option| container(option).padding(Padding::default().top(12))))
             .push(renew.map(|button| container(button).padding(Padding::default().top(12))));
-        container(scroll(container(content).padding(16)))
-            .width(PANEL)
-            .height(Fill)
-            .style(theme::plain(|c| c.subtle))
-            .into()
+        scroll(container(content).padding(16))
     }
 
     fn entry(self, index: usize, person: &'a Person) -> Element<'a, Message> {
@@ -558,6 +576,22 @@ impl<'a> CallView<'a> {
                 .on_press(Message::Never),
         )
     }
+}
+
+/// Mensagem que acabou de chegar, no canto, sem empurrar nada. Clicar abre o chat.
+fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
+    let who = row![
+        icons::icon(Icon::Chat, 14.0, |c| c.info),
+        text(who).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None)
+    ]
+    .spacing(6)
+    .align_y(Center);
+    let words = text(words).size(13).wrapping(text::Wrapping::WordOrGlyph);
+    let note = container(column![who, words].spacing(3)).padding([10, 12]).width(PANEL).clip(true);
+    let note = mouse_area(note.style(theme::panel))
+        .on_press(Message::ToggleSide(Side::Chat))
+        .interaction(iced::mouse::Interaction::Pointer);
+    container(opaque(note)).padding(16).align_right(Fill).align_bottom(Fill).into()
 }
 
 /// Botão com explicação ao passar o mouse.

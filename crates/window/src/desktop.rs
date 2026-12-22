@@ -15,6 +15,13 @@ use windows::core::BOOL;
 
 use crate::{Size, WorkArea};
 
+/// Hora e minuto no relógio da pessoa.
+pub fn local_time() -> Option<(u16, u16)> {
+    // SAFETY: sem parâmetros. Devolve uma cópia.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    Some((now.wHour, now.wMinute))
+}
+
 /// Área livre da tela principal.
 /// Chamar antes de criar qualquer janela.
 pub fn primary() -> windows::core::Result<WorkArea> {

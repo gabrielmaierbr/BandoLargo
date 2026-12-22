@@ -6,7 +6,13 @@
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
-pub use desktop::{primary, wants_animations};
+pub use desktop::{local_time, primary, wants_animations};
+
+/// Hora e minuto no relógio da pessoa.
+#[cfg(not(windows))]
+pub const fn local_time() -> Option<(u16, u16)> {
+    None
+}
 
 /// Tamanho da janela quando a tela permite.
 pub const IDEAL: Size = Size { width: 1280.0, height: 800.0 };

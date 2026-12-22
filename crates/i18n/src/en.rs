@@ -1,6 +1,6 @@
 use crate::{
-    ActionTexts, CallTexts, CaptureTexts, CommonTexts, CueTexts, EndTexts, HomeTexts, LobbyTexts,
-    RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    ActionTexts, CallTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts, HomeTexts,
+    LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -243,6 +243,21 @@ pub(crate) static TEXTS: Texts = Texts {
         settings: "Streaming",
         settings_hint: "Applies the next time you share.",
     },
+    chat: ChatTexts {
+        button: "Chat",
+        title: "Room chat",
+        not_saved: "Gone when you leave. Nothing is saved.",
+        empty: "Messages show up here. Click one to copy it.",
+        to: "To",
+        everyone: "Everyone",
+        hint: "Write a message",
+        you: "You",
+        private_to: |a0| format!("Private to {a0}"),
+        private_from: |a0| format!("Private from {a0}"),
+        not_delivered: |a0| format!("Not delivered to {a0} yet"),
+        recipient_left: |a0| format!("{a0} left. Choose who to send to."),
+        alone: "No one in the room to read it yet.",
+    },
     cues: CueTexts {
         mic_on: "Microphone unmuted",
         mic_off: "Microphone muted",
@@ -258,6 +273,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unshare_self: "You stopped sharing",
         sound_off: "Screen audio muted",
         sound_on: "Screen audio unmuted",
+        message_all: "Chat message",
+        message_private: "Private message or request to join",
     },
     // Protótipos.
     common: CommonTexts { language: "Language" },

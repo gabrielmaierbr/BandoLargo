@@ -26,6 +26,7 @@ macro_rules! icons {
 
 icons! {
     Back => r#"<path d="M19 12H5M12 19l-7-7 7-7"/>"#,
+    Chat => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
     Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
     ChevronUp => r#"<path d="M18 15l-6-6-6 6"/>"#,
     Close => r#"<path d="M3 3l18 18M21 3 3 21"/>"#,
@@ -45,6 +46,7 @@ icons! {
     Pulse => r#"<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>"#,
     Restore => r#"<rect x="2" y="7" width="15" height="15" rx="2"/><path d="M7 7V4a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3"/>"#,
     Screen => r#"<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>"#,
+    Send => r#"<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>"#,
     Sound => r#"<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>"#,
     SoundOff => r#"<path d="M11 5 6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6"/>"#,
     Warning => r#"<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01"/>"#,

@@ -1,0 +1,205 @@
+//! Conversa escrita da chamada. Só existe em memória: some ao sair da sala.
+
+use std::fmt;
+use std::time::{Duration, Instant};
+
+use crate::ui::widgets::shorten;
+use bandolargo_network::{MAX_TEXT_LETTERS, PeerId, Snapshot, clean_text};
+
+/// Mensagens guardadas. As mais antigas saem.
+const MOST: usize = 500;
+/// Uma entrega normal leva bem menos. Antes disto não vale avisar.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// Quanto tempo a mensagem mostra “Copiado”.
+const COPIED: Duration = Duration::from_secs(2);
+
+/// Letras e tempo da mensagem no aviso.
+const PREVIEW: usize = 80;
+const SHOWN: Duration = Duration::from_secs(6);
+
+/// Para quem vai a próxima mensagem. Sem `id`, para todos.
+#[derive(Debug, Clone)]
+pub struct Recipient {
+    pub id: Option<PeerId>,
+    pub name: String,
+}
+
+impl PartialEq for Recipient {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl fmt::Display for Recipient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Author {
+    /// Com o número da mensagem, para acompanhar a entrega.
+    Me(u32),
+    Peer(PeerId),
+}
+
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub author: Author,
+    /// Quem mandou ou, em uma privada minha, quem recebe.
+    pub name: String,
+    pub private: bool,
+    pub text: String,
+    /// Hora e minuto.
+    pub time: Option<(u16, u16)>,
+    pub at: Instant,
+}
+
+#[derive(Debug, Default)]
+pub struct Chat {
+    pub draft: String,
+    /// Pessoa escolhida. `None` é a sala toda.
+    pub to: Option<Recipient>,
+    pub lines: Vec<Line>,
+    pub unread: usize,
+    /// Mensagem que chegou com o painel fechado: quem mandou e o começo do texto.
+    preview: Option<(String, String, Instant)>,
+    copied: Option<(Instant, Instant)>,
+}
+
+#[derive(Debug, Clone)]
+pub enum ChatMessage {
+    Draft(String),
+    To(Recipient),
+    Send,
+    /// Copia a mensagem nesta posição.
+    Copy(usize),
+}
+
+impl Chat {
+    pub fn write(&mut self, text: &str) {
+        self.draft = text.chars().take(MAX_TEXT_LETTERS).collect();
+    }
+
+    pub fn choose(&mut self, recipient: Recipient) {
+        self.to = Some(recipient).filter(|recipient| recipient.id.is_some());
+    }
+
+    /// Quem ia receber em particular saiu. A mensagem não pode ir para todos por engano.
+    pub fn lost_recipient(&self, snapshot: &Snapshot) -> Option<&str> {
+        let to = self.to.as_ref()?;
+        let is_here = snapshot.people.iter().any(|person| Some(person.id) == to.id);
+        (!is_here).then_some(&to.name)
+    }
+
+    /// O texto a mandar agora, se der para mandar.
+    pub fn ready(&self, snapshot: &Snapshot) -> Option<String> {
+        let text = clean_text(&self.draft);
+        let can = !snapshot.people.is_empty() && self.lost_recipient(snapshot).is_none();
+        (can && !text.is_empty()).then_some(text)
+    }
+
+    pub fn add(&mut self, line: Line) {
+        self.lines.push(line);
+        let extra = self.lines.len().saturating_sub(MOST);
+        self.lines.drain(..extra);
+    }
+
+    /// Chegou com o painel fechado.
+    pub fn announce(&mut self, who: String, text: &str) {
+        self.unread += 1;
+        self.preview = Some((who, shorten(&text.replace('\n', " "), PREVIEW), Instant::now()));
+    }
+
+    /// Quem mandou e o começo do texto, por alguns segundos.
+    pub fn preview(&self) -> Option<(&str, &str)> {
+        let (who, text, at) = self.preview.as_ref()?;
+        (at.elapsed() < SHOWN).then_some((who, text))
+    }
+
+    /// O painel abriu.
+    pub fn read(&mut self) {
+        (self.unread, self.preview) = (0, None);
+    }
+
+    /// Texto da mensagem, que passa a mostrar “Copiado”.
+    pub fn copy(&mut self, index: usize) -> Option<String> {
+        let line = self.lines.get(index)?;
+        self.copied = Some((line.at, Instant::now()));
+        Some(line.text.clone())
+    }
+
+    pub fn is_copied(&self, line: &Line) -> bool {
+        self.copied.is_some_and(|(at, when)| at == line.at && when.elapsed() < COPIED)
+    }
+
+    /// Nomes de quem ainda não recebeu, quando já deveria.
+    pub fn missing<'a>(&self, line: &Line, snapshot: &'a Snapshot) -> Vec<&'a str> {
+        let Author::Me(number) = line.author else { return Vec::new() };
+        if line.at.elapsed() < PATIENCE {
+            return Vec::new();
+        }
+        let late = snapshot.undelivered.iter().filter(|(late, _)| *late == number);
+        late.filter_map(|(_, id)| snapshot.people.iter().find(|person| person.id == *id))
+            .map(|person| person.name.as_str())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_text_never_goes_to_everyone_by_mistake() {
+        let person = |id, name: &str| bandolargo_network::Person {
+            id: PeerId(id),
+            name: name.into(),
+            is_host: false,
+            connected: true,
+            returning: false,
+            mic_muted: false,
+            deafened: false,
+            round_trip: Duration::ZERO,
+            path: None,
+            voice_received: 0,
+            voice_lost: 0,
+            stream: None,
+            watched: false,
+            watches_me: false,
+            plays: Vec::new(),
+        };
+        let mut room =
+            Snapshot { people: vec![person(1, "Leo"), person(2, "Bia")], ..Snapshot::default() };
+        let mut chat = Chat::default();
+        chat.write("  segredo ");
+        chat.choose(Recipient { id: Some(PeerId(1)), name: "Leo".into() });
+        assert_eq!(chat.ready(&room).as_deref(), Some("segredo"));
+        room.people.remove(0);
+        assert_eq!((chat.ready(&room), chat.lost_recipient(&room)), (None, Some("Leo")));
+        chat.choose(Recipient { id: None, name: "Todos".into() });
+        assert!(chat.ready(&room).is_some());
+        // Sozinho, ninguém leria.
+        room.people.clear();
+        assert!(chat.ready(&room).is_none());
+        chat.write(&"a".repeat(MAX_TEXT_LETTERS + 5));
+        assert_eq!(chat.draft.len(), MAX_TEXT_LETTERS);
+    }
+
+    #[test]
+    fn old_lines_make_room_for_new_ones() {
+        let mut chat = Chat::default();
+        for number in 0..=u32::try_from(MOST).unwrap() {
+            let (name, text) = (String::new(), number.to_string());
+            let author = Author::Me(number);
+            chat.add(Line { author, name, private: false, text, time: None, at: Instant::now() });
+        }
+        assert_eq!((chat.lines.len(), chat.lines[0].text.as_str()), (MOST, "1"));
+        assert_eq!(chat.copy(0).as_deref(), Some("1"));
+        chat.announce("Leo".into(), "oi\nbando");
+        assert_eq!((chat.unread, chat.preview()), (1, Some(("Leo", "oi bando"))));
+        chat.read();
+        assert_eq!((chat.unread, chat.preview()), (0, None));
+        assert!(chat.is_copied(&chat.lines[0].clone()) && chat.copy(MOST).is_none());
+    }
+}

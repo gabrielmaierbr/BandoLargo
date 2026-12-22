@@ -12,11 +12,14 @@ use bandolargo_network::{
 use bandolargo_session::Change;
 use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
 use iced::keyboard::{self, Key, key};
+use iced::widget::operation;
 use iced::{Element, Subscription, Task, Theme, clipboard, futures, system, theme::Mode, window};
 
 use crate::call::Call;
+use crate::chat::{Author, Chat, ChatMessage, Line};
 use crate::sharing::Trouble;
-use crate::ui::call::CallView;
+use crate::ui::call::{CallView, Side};
+use crate::ui::chat::FIELD;
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
@@ -24,6 +27,7 @@ use crate::ui::preferences::{Preferences, Tab};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Owner, StageMessage, Tile};
 use crate::ui::theme;
+
 use crate::update::{self, Status};
 use crate::watching::next_picture;
 
@@ -33,6 +37,7 @@ const TICK: Duration = Duration::from_millis(50);
 const COPIED: Duration = Duration::from_secs(2);
 /// Quanto tempo uma novidade da chamada fica à vista.
 const NEWS: Duration = Duration::from_secs(8);
+
 /// Quanto tempo os controles da tela cheia ficam depois que o mouse para.
 const CONTROLS: Duration = Duration::from_secs(2);
 
@@ -89,7 +94,9 @@ pub enum Message {
     Never,
     /// Confirma a pergunta.
     Confirm,
-    TogglePeople,
+    /// Abre ou fecha o painel ao lado.
+    ToggleSide(Side),
+    Chat(ChatMessage),
     Approval(bool),
     Decide(PeerId, bool),
     MakeHost(PeerId),
@@ -165,8 +172,9 @@ pub struct App {
     copied: Option<Instant>,
     question: Option<Question>,
     leave_menu: bool,
-    /// Painel de pessoas à vista.
-    people_open: bool,
+    /// Painel à vista ao lado do palco.
+    side: Option<Side>,
+    chat: Chat,
     /// Novidade da chamada, como a troca de anfitrião.
     news: Option<(String, Instant)>,
     /// Resultado do teste de conexão.
@@ -235,7 +243,8 @@ impl App {
             copied: None,
             question: None,
             leave_menu: false,
-            people_open: false,
+            side: None,
+            chat: Chat::default(),
             news: None,
             test: None,
             meeting_test: None,
@@ -413,7 +422,14 @@ impl App {
                 Some(Question::Remove(id)) => self.with_room(|room| room.remove(id)),
                 None => {}
             },
-            Message::TogglePeople => self.people_open = !self.people_open,
+            Message::ToggleSide(side) => {
+                self.side = Some(side).filter(|side| self.side != Some(*side));
+                if self.side == Some(Side::Chat) {
+                    self.chat.read();
+                    return operation::focus(FIELD);
+                }
+            }
+            Message::Chat(message) => return self.write(message),
             Message::Approval(on) => self.with_room(|room| room.set_approval(on)),
             Message::Decide(id, yes) => self.with_room(|room| room.decide(id, yes)),
             Message::MakeHost(id) => self.with_room(|room| room.make_host(id)),
@@ -631,6 +647,60 @@ impl App {
         Task::none()
     }
 
+    fn write(&mut self, message: ChatMessage) -> Task<Message> {
+        match message {
+            ChatMessage::Draft(draft) => self.chat.write(&draft),
+            ChatMessage::To(recipient) => {
+                self.chat.choose(recipient);
+                return operation::focus(FIELD);
+            }
+            ChatMessage::Send => {
+                let Stage::Call(call) = &self.stage else { return Task::none() };
+                if let Some(text) = self.chat.ready(&call.snapshot) {
+                    let to = self.chat.to.clone();
+                    let number = call.room().say(to.as_ref().and_then(|to| to.id), text.clone());
+                    self.chat.draft.clear();
+                    self.chat.add(Line {
+                        author: Author::Me(number),
+                        private: to.is_some(),
+                        name: to.map(|to| to.name).unwrap_or_default(),
+                        text,
+                        time: bandolargo_window::local_time(),
+                        at: Instant::now(),
+                    });
+                }
+                return operation::focus(FIELD);
+            }
+            ChatMessage::Copy(index) => {
+                if let Some(text) = self.chat.copy(index) {
+                    return clipboard::write(text);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn hear_message(&mut self, from: PeerId, text: String, private: bool) {
+        let Stage::Call(call) = &self.stage else { return };
+        let person = call.snapshot.people.iter().find(|person| person.id == from);
+        let name = person.map(|person| person.name.clone()).unwrap_or_default();
+        if self.side != Some(Side::Chat) {
+            let t = &self.t().chat;
+            let who = if private { (t.private_from)(&name) } else { name.clone() };
+            self.chat.announce(who, &text);
+        }
+        let (author, at) = (Author::Peer(from), Instant::now());
+        self.chat.add(Line {
+            author,
+            name,
+            private,
+            text,
+            time: bandolargo_window::local_time(),
+            at,
+        });
+        self.play(if private { Cue::MessagePrivate } else { Cue::MessageGroup });
+    }
+
     fn set_full_screen(&mut self, on: bool) -> Task<Message> {
         if self.full_screen.is_some() == on {
             return Task::none();
@@ -679,6 +749,7 @@ impl App {
         if self.question.take().is_some()
             || std::mem::take(&mut self.leave_menu)
             || self.volume_of.take().is_some()
+            || self.side.take().is_some()
         {
             return Task::none();
         }
@@ -865,7 +936,8 @@ impl App {
         self.copied = None;
         self.question = None;
         self.leave_menu = false;
-        self.people_open = false;
+        self.side = None;
+        self.chat = Chat::default();
         self.news = None;
         self.speaking.clear();
         self.volume_of = None;
@@ -947,6 +1019,7 @@ impl App {
                     self.close_call(false);
                     return;
                 }
+                Event::Said { from, text, private } => self.hear_message(from, text, private),
                 Event::Arrived => self.play(Cue::MessagePrivate),
                 Event::HostChanged(id) => {
                     self.play(Cue::MessageGroup);
@@ -1118,7 +1191,8 @@ impl App {
                 copied: self.copied.is_some(),
                 question: self.question,
                 leave_menu: self.leave_menu,
-                people_open: self.people_open,
+                side: self.side,
+                chat: &self.chat,
                 news: self.news.as_ref().map(|(text, _)| text.as_str()),
                 audio: &self.settings.audio,
                 volume_of: self.volume_of,
@@ -1163,6 +1237,7 @@ const fn cue_of(change: Change) -> Cue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::Recipient;
 
     fn app(name: &str) -> App {
         let mut settings = Settings::default();
@@ -1361,6 +1436,27 @@ mod tests {
         assert!(stats.latency < Duration::from_millis(120), "{stats:?}");
         assert_eq!(call(&ana).snapshot.people[0].voice_received, 0, "mudo não pode enviar");
 
+        // Leo escreve em particular. Ana vê o aviso, abre o chat e responde a todos.
+        let write = |app: &mut App, text: &str| {
+            let _ = app.update(Message::Chat(ChatMessage::Draft(text.into())));
+            let _ = app.update(Message::Chat(ChatMessage::Send));
+        };
+        let id = call(&leo).snapshot.people[0].id;
+        let to = Recipient { id: Some(id), name: "Ana".into() };
+        let _ = leo.update(Message::Chat(ChatMessage::To(to)));
+        write(&mut leo, " oi, Ana ");
+        assert!(leo.chat.draft.is_empty());
+        until([&mut ana, &mut leo], "mensagem", |ana, _| ana.chat.unread == 1);
+        assert!(ana.chat.lines[0].private && ana.chat.lines[0].text == "oi, Ana");
+        assert!(ana.chat.preview().unwrap().0.contains("Leo"));
+        let _ = ana.update(Message::ToggleSide(Side::Chat));
+        assert!(ana.chat.unread == 0 && ana.chat.preview().is_none());
+        write(&mut ana, "oi, bando");
+        until([&mut ana, &mut leo], "resposta", |ana, leo| {
+            leo.chat.lines.len() == 2 && call(ana).snapshot.undelivered.is_empty()
+        });
+        assert!(!leo.chat.lines[1].private && leo.chat.lines[1].name == "Ana");
+
         // Encerrar para todos pede confirmação.
         let _ = ana.update(Message::Ask(Question::EndRoom));
         assert!(matches!(ana.stage, Stage::Call(_)));
@@ -1368,5 +1464,6 @@ mod tests {
         until([&mut ana, &mut leo], "aviso", |_, leo| leo.notice.is_some());
         assert_eq!(leo.notice.as_deref(), Some(leo.t().end.closed));
         assert!(matches!(leo.stage, Stage::Home));
+        assert!(ana.chat.lines.is_empty() && leo.chat.lines.is_empty());
     }
 }

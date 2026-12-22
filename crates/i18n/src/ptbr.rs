@@ -1,6 +1,6 @@
 use crate::{
-    ActionTexts, CallTexts, CaptureTexts, CommonTexts, CueTexts, EndTexts, HomeTexts, LobbyTexts,
-    RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    ActionTexts, CallTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts, HomeTexts,
+    LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -247,6 +247,21 @@ pub(crate) static TEXTS: Texts = Texts {
         settings: "Transmissão",
         settings_hint: "Vale para a próxima vez que você compartilhar.",
     },
+    chat: ChatTexts {
+        button: "Chat",
+        title: "Chat da sala",
+        not_saved: "Some quando você sai. Nada é gravado.",
+        empty: "As mensagens aparecem aqui. Clique em uma para copiar.",
+        to: "Para",
+        everyone: "Todos",
+        hint: "Escreva uma mensagem",
+        you: "Você",
+        private_to: |a0| format!("Privada para {a0}"),
+        private_from: |a0| format!("Privada de {a0}"),
+        not_delivered: |a0| format!("Ainda não chegou a {a0}"),
+        recipient_left: |a0| format!("{a0} saiu. Escolha para quem mandar."),
+        alone: "Ninguém na sala para ler ainda.",
+    },
     cues: CueTexts {
         mic_on: "Microfone reativado",
         mic_off: "Microfone silenciado",
@@ -262,6 +277,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unshare_self: "Você parou de compartilhar",
         sound_off: "Áudio da tela silenciado",
         sound_on: "Áudio da tela reativado",
+        message_all: "Mensagem no chat",
+        message_private: "Mensagem privada ou pedido para entrar",
     },
     // Protótipos.
     common: CommonTexts { language: "Idioma" },

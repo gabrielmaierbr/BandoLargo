@@ -13,7 +13,7 @@ use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
 use iced_test::Simulator;
 
-use super::call::CallView;
+use super::call::{CallView, Side};
 use super::home::Home;
 use super::lobby::Lobby;
 use super::preferences::{Preferences, Tab};
@@ -21,6 +21,7 @@ use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoi
 use super::stage::{Owner, StageMessage, Tile};
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
+use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
 use crate::update::Status;
 
 /// A menor janela.
@@ -135,6 +136,7 @@ fn room(people: usize) -> Snapshot {
         people: names.iter().enumerate().take(people).map(person).collect(),
         video_limit: None,
         key: None,
+        undelivered: Vec::new(),
     }
 }
 
@@ -152,7 +154,8 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         copied: false,
         question: None,
         leave_menu: false,
-        people_open: false,
+        side: None,
+        chat: silent_chat(),
         news: None,
         audio: audio(),
         volume_of: None,
@@ -161,6 +164,32 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         sharing: None,
         full_screen: None,
     }
+}
+
+fn silent_chat() -> &'static Chat {
+    static CHAT: std::sync::OnceLock<Chat> = std::sync::OnceLock::new();
+    CHAT.get_or_init(Chat::default)
+}
+
+/// Com mensagens de todo tipo. A terceira não chegou a Bia.
+fn busy_chat() -> Chat {
+    let mut chat = Chat::default();
+    let long_ago = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(60));
+    let mut say = |author, name: &str, private, text: &str| {
+        let (name, text) = (name.to_owned(), text.to_owned());
+        let time = Some((21, 4));
+        chat.add(Line { author, name, private, text, time, at: long_ago.unwrap() });
+    };
+    say(Author::Peer(PeerId(0)), "Leo", false, "Olha o FPS liso, zero travamento! 🐱🔥");
+    say(Author::Peer(PeerId(2)), "Ana Clara", true, "Já volto pro microfone.");
+    say(
+        Author::Me(1),
+        "",
+        false,
+        "https://exemplo.com.br/um-endereco-comprido/que-nao-cabe-em-uma-linha",
+    );
+    say(Author::Me(2), "Leo", true, "Bora depois?");
+    chat
 }
 
 fn audio() -> &'static Audio {
@@ -320,78 +349,93 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
     }
 }
 
-#[test]
-fn main_buttons_are_reachable_in_every_language_and_size() {
+/// Um teste por idioma, para rodarem ao mesmo tempo.
+fn main_buttons_are_reachable(language: Language) {
     let devices = choices();
     let (alone, full) = (room(0), room(9));
-    for language in Language::ALL {
-        let t = language.texts();
-        for size in [SMALLEST, USUAL] {
-            let sent = click(home(t).view(), size, t.home.create);
-            assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
-            let sent = click(home(t).view(), size, t.home.join);
-            assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
-            let saved = saved_rooms();
-            let view = |forgetting| Home { rooms: &saved[..1], forgetting, ..home(t) }.view();
-            let tall = Size::new(size.width, 900.0);
-            let sent = click(view(None), tall, t.home.reopen);
-            assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
-            let sent = click(view(None), tall, t.home.forget);
-            assert!(matches!(sent[..], [Message::AskForget(Some(0))]), "{sent:?}");
-            let sent = click(view(Some(0)), tall, t.home.forget);
-            assert!(matches!(sent[..], [Message::Forget(0)]), "{sent:?}");
-            // Sem convite, só dá para criar.
-            let uninvited = || Home { invite: "", ..home(t) }.view();
-            assert!(click(uninvited(), size, t.home.join).is_empty());
-            assert!(matches!(click(uninvited(), size, t.home.create)[..], [Message::PrepareRoom]));
-            for snapshot in [&alone, &full] {
-                let view = || call(t, snapshot, &[]).view();
-                let sent = click(view(), size, t.room.leave);
-                assert!(matches!(sent[..], [Message::Leave]), "{sent:?}");
-                for label in [t.room.mic, t.room.all, t.room.settings, t.room.invite] {
-                    assert_eq!(click(view(), size, label).len(), 1, "{label}");
-                }
-            }
-            let menu = CallView { leave_menu: true, ..call(t, &full, &[]) };
-            let sent = click(menu.view(), size, t.room.end);
-            assert!(matches!(sent[..], [Message::Ask(Question::EndRoom), ..]), "{sent:?}");
-            let asking = CallView { question: Some(Question::EndRoom), ..call(t, &full, &[]) };
-            assert!(matches!(click(asking.view(), size, t.room.end)[..], [Message::Confirm]));
-            assert!(matches!(
-                click(asking.view(), size, t.actions.cancel)[..],
-                [Message::Never, ..]
-            ));
-            let mut knocking = room(3);
-            knocking.arrivals = vec![Arrival { id: PeerId(9), name: "Duda".into() }];
-            let view = || call(t, &knocking, &[]).view();
-            let sent = click(view(), size, t.room.accept);
-            assert!(matches!(sent[..], [Message::Decide(PeerId(9), true)]), "{sent:?}");
-            let sent = click(view(), size, t.room.refuse);
-            assert!(matches!(sent[..], [Message::Decide(PeerId(9), false)]), "{sent:?}");
-            let one = room(1);
-            let open = || CallView { people_open: true, ..call(t, &one, &[]) }.view();
-            let sent = click(open(), size, t.room.remove);
-            assert!(matches!(sent[..], [Message::Ask(Question::Remove(_))]), "{sent:?}");
-            assert!(matches!(
-                click(call(t, &one, &[]).view(), USUAL, "160%")[..],
-                [Message::ShowVolume(PeerId(0))]
-            ));
-            let sent = click(open(), size, t.room.make_host);
-            assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
-            for tab in
-                [Tab::Voice, Tab::Sounds, Tab::Stream, Tab::Look, Tab::Connection, Tab::About]
-            {
-                let sounds = Sounds::default();
-                let net = Network::default();
-                let view = preferences(t, tab, &net, &sounds, &devices).view();
-                assert!(matches!(click(view, size, t.settings.back)[..], [Message::CloseSettings]));
+    let t = language.texts();
+    for size in [SMALLEST, USUAL] {
+        let sent = click(home(t).view(), size, t.home.create);
+        assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
+        let sent = click(home(t).view(), size, t.home.join);
+        assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
+        let saved = saved_rooms();
+        let view = |forgetting| Home { rooms: &saved[..1], forgetting, ..home(t) }.view();
+        let tall = Size::new(size.width, 900.0);
+        let sent = click(view(None), tall, t.home.reopen);
+        assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
+        let sent = click(view(None), tall, t.home.forget);
+        assert!(matches!(sent[..], [Message::AskForget(Some(0))]), "{sent:?}");
+        let sent = click(view(Some(0)), tall, t.home.forget);
+        assert!(matches!(sent[..], [Message::Forget(0)]), "{sent:?}");
+        // Sem convite, só dá para criar.
+        let uninvited = || Home { invite: "", ..home(t) }.view();
+        assert!(click(uninvited(), size, t.home.join).is_empty());
+        assert!(matches!(click(uninvited(), size, t.home.create)[..], [Message::PrepareRoom]));
+        for snapshot in [&alone, &full] {
+            let view = || call(t, snapshot, &[]).view();
+            let sent = click(view(), size, t.room.leave);
+            assert!(matches!(sent[..], [Message::Leave]), "{sent:?}");
+            for label in [t.room.mic, t.room.all, t.room.settings, t.room.invite] {
+                assert_eq!(click(view(), size, label).len(), 1, "{label}");
             }
         }
-        for size in [SMALLEST, USUAL] {
-            let sent = click(lobby(t, &devices).view(), size, t.lobby.enter);
-            assert!(matches!(sent[..], [Message::Enter]), "{sent:?}");
+        let menu = CallView { leave_menu: true, ..call(t, &full, &[]) };
+        let sent = click(menu.view(), size, t.room.end);
+        assert!(matches!(sent[..], [Message::Ask(Question::EndRoom), ..]), "{sent:?}");
+        let asking = CallView { question: Some(Question::EndRoom), ..call(t, &full, &[]) };
+        assert!(matches!(click(asking.view(), size, t.room.end)[..], [Message::Confirm]));
+        assert!(matches!(click(asking.view(), size, t.actions.cancel)[..], [Message::Never, ..]));
+        let mut chat = busy_chat();
+        chat.write("oi");
+        let open = |chat| CallView { side: Some(Side::Chat), chat, ..call(t, &full, &[]) };
+        let sent = click(open(&chat).view(), USUAL, "Bora depois?");
+        assert!(matches!(sent[..], [Message::Chat(ChatMessage::Copy(3))]), "{sent:?}");
+        let sent = click(call(t, &full, &[]).view(), size, t.chat.button);
+        assert!(matches!(sent[..], [Message::ToggleSide(Side::Chat)]), "{sent:?}");
+        let mut knocking = room(3);
+        knocking.arrivals = vec![Arrival { id: PeerId(9), name: "Duda".into() }];
+        let view = || call(t, &knocking, &[]).view();
+        let sent = click(view(), size, t.room.accept);
+        assert!(matches!(sent[..], [Message::Decide(PeerId(9), true)]), "{sent:?}");
+        let sent = click(view(), size, t.room.refuse);
+        assert!(matches!(sent[..], [Message::Decide(PeerId(9), false)]), "{sent:?}");
+        let one = room(1);
+        let open = || CallView { side: Some(Side::People), ..call(t, &one, &[]) }.view();
+        let sent = click(open(), size, t.room.remove);
+        assert!(matches!(sent[..], [Message::Ask(Question::Remove(_))]), "{sent:?}");
+        assert!(matches!(
+            click(call(t, &one, &[]).view(), USUAL, "160%")[..],
+            [Message::ShowVolume(PeerId(0))]
+        ));
+        let sent = click(open(), size, t.room.make_host);
+        assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
+        for tab in [Tab::Voice, Tab::Sounds, Tab::Stream, Tab::Look, Tab::Connection, Tab::About] {
+            let sounds = Sounds::default();
+            let net = Network::default();
+            let view = preferences(t, tab, &net, &sounds, &devices).view();
+            assert!(matches!(click(view, size, t.settings.back)[..], [Message::CloseSettings]));
         }
     }
+    for size in [SMALLEST, USUAL] {
+        let sent = click(lobby(t, &devices).view(), size, t.lobby.enter);
+        assert!(matches!(sent[..], [Message::Enter]), "{sent:?}");
+    }
+}
+
+#[test]
+fn main_buttons_are_reachable_in_portuguese() {
+    main_buttons_are_reachable(Language::PortugueseBrazil);
+}
+
+#[test]
+fn main_buttons_are_reachable_in_english() {
+    main_buttons_are_reachable(Language::English);
+}
+
+#[test]
+fn main_buttons_are_reachable_in_spanish() {
+    main_buttons_are_reachable(Language::Spanish);
 }
 
 #[test]
@@ -518,6 +562,27 @@ fn photos() {
     photo("chamada", true, USUAL, call(pt, &some, &speaking).view());
     let louder = CallView { volume_of: Some(PeerId(0)), ..call(pt, &some, &speaking) };
     photo("chamada-volume", true, USUAL, louder.view());
+    let mut chat = busy_chat();
+    chat.write("Mensagem que estou escrevendo");
+    let late = Snapshot { undelivered: vec![(1, PeerId(1))], ..room(4) };
+    let talking = CallView { side: Some(Side::Chat), chat: &chat, ..call(pt, &late, &speaking) };
+    photo("chat", true, USUAL, talking.view());
+    let mut unread = Chat::default();
+    for _ in 0..12 {
+        unread.announce("Privada de Ana Clara".into(), "Já volto pro microfone.");
+    }
+
+    let closed = CallView { chat: &unread, ..call(pt, &some, &speaking) };
+    photo("chat-aviso", true, USUAL, closed.view());
+    unread.read();
+    unread.choose(Recipient { id: Some(PeerId(9)), name: "Duda".into() });
+    let lost = CallView {
+        dark: false,
+        side: Some(Side::Chat),
+        chat: &unread,
+        ..call(es, &some, &speaking)
+    };
+    photo("chat-min-es", false, SMALLEST, lost.view());
     let mut mute = MuteState::default();
     mute.toggle_deafen();
     let missing =
@@ -586,7 +651,7 @@ fn photos() {
     busy.arrivals = vec![Arrival { id: PeerId(9), name: "Duda".into() }];
     let news = (pt.room.new_host)("Leo");
     let panel = CallView {
-        people_open: true,
+        side: Some(Side::People),
         leave_menu: true,
         news: Some(&news),
         ..call(pt, &busy, &speaking)
@@ -594,7 +659,7 @@ fn photos() {
     photo("painel", true, USUAL, panel.view());
     busy.phase = Phase::Reconnecting;
     busy.is_host = false;
-    let small = CallView { dark: false, people_open: true, ..call(es, &busy, &speaking) };
+    let small = CallView { dark: false, side: Some(Side::People), ..call(es, &busy, &speaking) };
     photo("painel-min-es", false, SMALLEST, small.view());
     let mut wide = room(0);
     wide.reach = Reach::Open("200.1.2.3:47800".parse().unwrap());
