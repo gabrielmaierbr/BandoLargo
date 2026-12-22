@@ -1,4 +1,4 @@
-//! Senhas cifradas pelo Windows: só este usuário, neste computador, consegue ler.
+//! Senhas cifradas: só este usuário, neste computador, consegue ler.
 #![allow(unsafe_code)] // Chamadas à proteção de dados do Windows.
 
 #[cfg(windows)]
@@ -50,15 +50,59 @@ mod system {
     }
 }
 
-/// Sem um cofre do sistema, a senha não é gravada.
+/// No Linux, com uma chave que fica na pasta da pessoa, só para ela, longe dos dados. Levar a
+/// pasta do programa a outro computador não leva as senhas junto.
 #[cfg(not(windows))]
 mod system {
-    pub fn protect(_: &[u8]) -> Option<Vec<u8>> {
-        None
+    use std::fs::{self, OpenOptions, Permissions};
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::path::PathBuf;
+
+    use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
+
+    const KEY: usize = 32;
+
+    fn place() -> Option<PathBuf> {
+        let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+        let config = variable("XDG_CONFIG_HOME").map(PathBuf::from).filter(|it| it.is_absolute());
+        let config = config.or_else(|| Some(PathBuf::from(variable("HOME")?).join(".config")))?;
+        Some(config.join("BandoLargo").join("key"))
     }
 
-    pub fn unprotect(_: &[u8]) -> Option<Vec<u8>> {
-        None
+    /// A chave deste usuário. `create` faz uma, se ainda não houver.
+    fn key(create: bool) -> Option<RandomizedNonceKey> {
+        let place = place()?;
+        let mut bytes = fs::read(&place).unwrap_or_default();
+        if bytes.is_empty() && create {
+            bytes = vec![0; KEY];
+            aws_lc_rs::rand::fill(&mut bytes).ok()?;
+            let folder = place.parent()?;
+            fs::create_dir_all(folder).ok()?;
+            let _ = fs::set_permissions(folder, Permissions::from_mode(0o700));
+            // Só o dono lê. Se outro programa aberto a criou agora mesmo, vale a dele.
+            let made = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&place);
+            match made {
+                Ok(mut file) => file.write_all(&bytes).and_then(|()| file.sync_all()).ok()?,
+                Err(_) => bytes = fs::read(&place).ok()?,
+            }
+        }
+        RandomizedNonceKey::new(&AES_256_GCM, bytes.get(..KEY)?).ok()
+    }
+
+    pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
+        let mut sealed = data.to_vec();
+        let nonce = key(true)?.seal_in_place_append_tag(Aad::empty(), &mut sealed).ok()?;
+        Some([&nonce.as_ref()[..], &sealed].concat())
+    }
+
+    pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+        let (nonce, sealed) = data.split_at_checked(NONCE_LEN)?;
+        let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
+        let mut open = sealed.to_vec();
+        let len = key(false)?.open_in_place(nonce, Aad::empty(), &mut open).ok()?.len();
+        open.truncate(len);
+        Some(open)
     }
 }
 
@@ -84,7 +128,7 @@ pub fn unprotect(hex: &str) -> String {
         .unwrap_or_default()
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

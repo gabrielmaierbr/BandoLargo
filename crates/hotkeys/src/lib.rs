@@ -7,6 +7,9 @@
 mod combo;
 #[cfg(windows)]
 mod keys;
+#[cfg(not(windows))]
+#[path = "x11.rs"]
+mod keys;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,18 +22,6 @@ pub use combo::Combo;
 const POLL: Duration = Duration::from_millis(8);
 /// Desistência de quem começou a escolher um atalho.
 const RECORDING_LIMIT: Duration = Duration::from_secs(10);
-
-#[cfg(not(windows))]
-mod keys {
-    //! Provisório até a etapa do Linux.
-    pub fn is_down(_: u16) -> bool {
-        false
-    }
-
-    pub fn name(_: u16) -> Option<String> {
-        None
-    }
-}
 
 /// Acompanha os atalhos. Descartar encerra.
 pub struct Listener(Arc<AtomicBool>);

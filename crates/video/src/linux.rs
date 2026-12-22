@@ -78,9 +78,11 @@ mod tests {
         assert_eq!(source.size, (1280, 720));
 
         let half = Region { x: 0.5, y: 0.0, width: 0.5, height: 1.0 };
-        for (region, height, size) in
-            [(None, None, (1280, 720)), (None, Some(480), (852, 480)), (Some(half), None, (640, 720))]
-        {
+        for (region, height, size) in [
+            (None, None, (1280, 720)),
+            (None, Some(480), (852, 480)),
+            (Some(half), None, (640, 720)),
+        ] {
             let quality = Quality { height, fps: 60 };
             let screen = Arc::new(Screen::default());
             let sent = Arc::new(AtomicU32::new(0));

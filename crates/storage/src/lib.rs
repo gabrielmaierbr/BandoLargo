@@ -579,7 +579,7 @@ mod tests {
                 stun: String::new(),
                 turn_server: "casa.exemplo:3478".into(),
                 turn_user: "gato".into(),
-                turn_password: if cfg!(windows) { "ninja".into() } else { String::new() },
+                turn_password: "ninja".into(),
             },
             video: Video {
                 height: 0,
@@ -598,18 +598,14 @@ mod tests {
                 toggle_mic: Some("ctrl+4D".into()),
                 toggle_deafen: None,
             },
-            rooms: if cfg!(windows) {
-                vec![SavedRoom {
-                    name: "Sala “X”".into(),
-                    people: vec!["Bia".into()],
-                    last: 1_790_000_000,
-                    key: "BANDO-SEGREDO SENHA".into(),
-                    favorite: true,
-                    owner: Some("aa".into()),
-                }]
-            } else {
-                Vec::new()
-            },
+            rooms: vec![SavedRoom {
+                name: "Sala “X”".into(),
+                people: vec!["Bia".into()],
+                last: 1_790_000_000,
+                key: "BANDO-SEGREDO SENHA".into(),
+                favorite: true,
+                owner: Some("aa".into()),
+            }],
             people: vec![KnownPerson {
                 key: "aa".into(),
                 name: "Bia".into(),
@@ -620,19 +616,16 @@ mod tests {
         store.save(&settings).unwrap();
         let file = fs::read_to_string(store.path("network", "toml")).unwrap();
         assert!(!file.contains("ninja"), "{file}");
-        if cfg!(windows) {
-            let rooms = || fs::read_to_string(store.path("rooms", "toml")).unwrap();
-            let first = rooms();
-            assert!(first.contains("Bia") && !first.contains("SEGREDO"), "{first}");
-            store.save(&settings).unwrap();
-            assert_eq!(rooms(), first, "regravou sem mudar");
-        }
+        let rooms = || fs::read_to_string(store.path("rooms", "toml")).unwrap();
+        let first = rooms();
+        assert!(first.contains("Bia") && !first.contains("SEGREDO"), "{first}");
+        store.save(&settings).unwrap();
+        assert_eq!(rooms(), first, "regravou sem mudar");
         assert_eq!(store.load(), settings);
         fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
-    #[cfg(windows)]
     fn identity_is_kept_and_hidden() {
         let data = folder("identidade");
         let store = Store::at(&data);

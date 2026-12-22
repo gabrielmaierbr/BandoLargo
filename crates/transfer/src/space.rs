@@ -1,5 +1,5 @@
 //! Espaço livre no disco.
-#![allow(unsafe_code)] // Consulta ao Windows.
+#![allow(unsafe_code)] // Consulta ao sistema.
 
 use std::path::Path;
 
@@ -16,6 +16,15 @@ pub fn free(folder: &Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-pub fn free(_: &Path) -> Option<u64> {
-    None
+pub fn free(folder: &Path) -> Option<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let folder = CString::new(folder.as_os_str().as_bytes()).ok()?;
+    // SAFETY: o texto termina em zero, e a estrutura vive durante a chamada.
+    let about = unsafe {
+        let mut about = std::mem::zeroed::<libc::statvfs>();
+        (libc::statvfs(folder.as_ptr(), &raw mut about) == 0).then_some(about)
+    }?;
+    Some(about.f_bavail * about.f_frsize)
 }

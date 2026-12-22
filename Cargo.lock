@@ -466,6 +466,7 @@ name = "bandolargo-hotkeys"
 version = "0.0.0"
 dependencies = [
  "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -518,6 +519,7 @@ version = "0.0.0"
 name = "bandolargo-storage"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "serde",
  "toml",
  "windows 0.62.2",
@@ -528,6 +530,7 @@ name = "bandolargo-transfer"
 version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
+ "libc",
  "windows 0.62.2",
 ]
 
