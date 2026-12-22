@@ -7,5 +7,5 @@ mod greeting;
 mod invite;
 
 pub use control::{Control, Member, PeerId};
-pub use greeting::{Refusal, Reply, Request, clean_name};
-pub use invite::Invite;
+pub use greeting::{Refusal, Reply, Request, Response, clean_name};
+pub use invite::{Invite, is_local, random_secret, same_secret};

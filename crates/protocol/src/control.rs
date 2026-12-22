@@ -1,5 +1,7 @@
 //! Avisos entre programas já conectados, pelo canal de dados.
 
+use std::net::SocketAddr;
+
 use serde::{Deserialize, Serialize};
 
 /// Nenhuma mensagem legítima chega perto disto.
@@ -21,6 +23,9 @@ impl PeerId {
 pub struct Member {
     pub id: PeerId,
     pub name: String,
+    /// Onde esta pessoa atenderia a porta se virasse anfitriã.
+    #[serde(default)]
+    pub addresses: Vec<SocketAddr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,21 +39,45 @@ pub enum Control {
         mic: bool,
         all: bool,
     },
-    /// Quem está na sala. Só vale vindo do anfitrião.
+    /// Quem está na sala, na ordem de chegada. Só vale vindo do anfitrião.
     Members(Vec<Member>),
-    /// Proposta de conexão direta entre dois convidados, levada pelo anfitrião.
+    /// Proposta de conexão direta entre dois convidados, levada pelo anfitrião. A resposta repete
+    /// o número da proposta, para uma atrasada não se confundir com outra.
     Offer {
         from: PeerId,
         to: PeerId,
+        attempt: u32,
         sdp: String,
     },
     Answer {
         from: PeerId,
         to: PeerId,
+        attempt: u32,
         sdp: String,
     },
     /// O anfitrião encerrou a sala para todos.
     Closed,
+    /// Saí por vontade própria.
+    Bye,
+    /// O anfitrião tirou você da sala.
+    Removed,
+    /// Senha para voltar à sala depois de uma queda. Só vale vinda do anfitrião.
+    Pass(String),
+    /// Convite atual, para qualquer um poder chamar mais gente. Só vale vindo do anfitrião.
+    Invite(String),
+    /// O anfitrião vai passar a sala para `to`.
+    Handover {
+        to: PeerId,
+    },
+    /// Perdi o anfitrião desta geração.
+    HostLost {
+        epoch: u64,
+    },
+    /// Assumi a sala. Cada troca aumenta a geração.
+    NewHost {
+        epoch: u64,
+        addresses: Vec<SocketAddr>,
+    },
 }
 
 impl Control {
@@ -72,13 +101,14 @@ mod tests {
 
     #[test]
     fn round_trips_and_ignores_garbage() {
-        let member = Member { id: PeerId(7), name: "Zé \"1\"".into() };
+        let member = Member { id: PeerId(7), name: "Zé \"1\"".into(), addresses: Vec::new() };
         for message in [
             Control::Pong(u64::MAX, 9),
             Control::Muted { mic: true, all: false },
             Control::Members(vec![member]),
-            Control::Offer { from: PeerId(1), to: PeerId(2), sdp: "v=0\r\n".into() },
+            Control::Offer { from: PeerId(1), to: PeerId(2), attempt: 3, sdp: "v=0\r\n".into() },
             Control::Closed,
+            Control::NewHost { epoch: 3, addresses: vec!["[::1]:5".parse().unwrap()] },
         ] {
             assert_eq!(Control::decode(&message.encode()), Some(message));
         }

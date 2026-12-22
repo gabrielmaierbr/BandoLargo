@@ -9,17 +9,20 @@ use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::ChannelId;
 use str0m::media::{Direction, Frequency, MediaData, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
-use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::offset::{self, Offset};
+use crate::snapshot::Path;
 use crate::sockets::Sockets;
 use crate::{Result, VoiceSink};
 
 const VOICE_RATE: u64 = 48_000;
 /// Silêncio total por este tempo significa que a pessoa sumiu. Os ecos são bem mais frequentes.
-const SILENCE_LIMIT: Duration = Duration::from_secs(5);
+const SILENCE_LIMIT: Duration = Duration::from_secs(3);
 /// Espera pela conexão direta.
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
+/// Uma proposta se perde quando a outra pessoa também está voltando.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
 pub struct Peer {
     pub member: Member,
@@ -30,8 +33,11 @@ pub struct Peer {
     pub round_trip: Duration,
     pub voice_received: u32,
     pub voice_lost: u32,
+    pub path: Option<Path>,
     rtc: Rtc,
     offer: Option<SdpPendingOffer>,
+    /// Número da proposta que fiz.
+    pub attempt: u32,
     audio: Option<Mid>,
     channel: Option<ChannelId>,
     offset: Offset,
@@ -45,7 +51,7 @@ pub struct Peer {
 pub enum Notice {
     Connected,
     Said(Control),
-    /// Fechou, caiu ou não chegou a se formar.
+    /// Caiu, ou não chegou a se formar.
     Gone,
 }
 
@@ -57,8 +63,8 @@ impl Peer {
             .enable_opus(true, false)
             .set_reordering_timeout_audio(Some(Duration::from_millis(30)))
             .build(now);
-        for address in sockets.addresses() {
-            rtc.add_local_candidate(Candidate::host(address, "udp")?);
+        for candidate in sockets.candidates()? {
+            rtc.add_local_candidate(candidate);
         }
         Ok(Self {
             member,
@@ -68,8 +74,10 @@ impl Peer {
             round_trip: Duration::ZERO,
             voice_received: 0,
             voice_lost: 0,
+            path: None,
             rtc,
             offer: None,
+            attempt: 0,
             audio: None,
             channel: None,
             offset: Offset::default(),
@@ -108,13 +116,25 @@ impl Peer {
         Ok((answer.to_sdp_string(), peer))
     }
 
+    /// Fiz uma proposta e ninguém respondeu a tempo.
+    pub fn is_ignored(&self, now: Instant) -> bool {
+        self.offer.is_some() && now.duration_since(self.created) > ANSWER_LIMIT
+    }
+
     pub fn accept(&mut self, answer: &str) -> Result<()> {
+        // O anfitrião pode ter demorado a decidir. O prazo da conexão conta daqui.
+        self.created = Instant::now();
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
         Ok(self.rtc.sdp_api().accept_answer(offer, SdpAnswer::from_sdp_string(answer)?)?)
     }
 
     /// Envia e entrega o que estiver pronto. Devolve quando precisa ser chamado de novo.
-    pub fn poll(&mut self, sockets: &Sockets, now: Instant, notices: &mut Vec<Notice>) -> Instant {
+    pub fn poll(
+        &mut self,
+        sockets: &mut Sockets,
+        now: Instant,
+        notices: &mut Vec<Notice>,
+    ) -> Instant {
         if self.advance(sockets, now, notices).is_err() || self.is_silent(now) {
             notices.push(Notice::Gone);
         }
@@ -131,7 +151,7 @@ impl Peer {
 
     fn advance(
         &mut self,
-        sockets: &Sockets,
+        sockets: &mut Sockets,
         now: Instant,
         notices: &mut Vec<Notice>,
     ) -> Result<()> {
@@ -203,7 +223,13 @@ impl Peer {
     }
 
     /// Entrega um datagrama, se for desta conexão.
-    pub fn receive(&mut self, from: SocketAddr, to: SocketAddr, data: &[u8], now: Instant) -> bool {
+    pub fn receive(
+        &mut self,
+        (from, to): (SocketAddr, SocketAddr),
+        path: Path,
+        data: &[u8],
+        now: Instant,
+    ) -> bool {
         // O que não for da chamada é ignorado, não derruba a conexão.
         let Ok(contents) = data.try_into() else { return false };
         let packet = Receive { proto: Protocol::Udp, source: from, destination: to, contents };
@@ -212,6 +238,7 @@ impl Peer {
             return false;
         }
         self.last_heard = now;
+        self.path = Some(path);
         // Um erro aqui aparece como conexão encerrada na próxima volta.
         let _ = self.rtc.handle_input(input);
         true
@@ -221,6 +248,11 @@ impl Peer {
         if let Some(mut channel) = self.channel.and_then(|id| self.rtc.channel(id)) {
             let _ = channel.write(true, &message.encode());
         }
+    }
+
+    /// Troca a saída de voz, quando só depois da proposta se sabe quem é a pessoa.
+    pub fn replace_sink(&mut self, sink: Box<dyn VoiceSink>) {
+        self.sink = sink;
     }
 
     pub fn ping(&mut self) {
@@ -240,7 +272,7 @@ impl Peer {
     }
 
     /// Despede-se, para a outra pessoa não esperar pelo silêncio.
-    pub fn close(&mut self, sockets: &Sockets) {
+    pub fn close(&mut self, sockets: &mut Sockets) {
         let _ = self.rtc.close();
         let _ = self.advance(sockets, Instant::now(), &mut Vec::new());
     }

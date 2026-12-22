@@ -2,20 +2,20 @@
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{Invite, Refusal, Reply, Request};
+use bandolargo_protocol::{Refusal, Reply, Request, Response};
 
 use crate::node::Command;
 
-/// Porta preferida. Ocupada, o sistema escolhe outra.
-const PORT: u16 = 47800;
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// Quanto o anfitrião tem para decidir sobre quem chega.
+pub const DECISION: Duration = Duration::from_secs(120);
 /// Conversas de entrada ao mesmo tempo. As demais esperam.
 const MAX_GREETINGS: usize = 8;
 
@@ -27,8 +27,26 @@ pub struct Knock {
 }
 
 impl Knock {
-    pub fn answer(mut self, answer: Result<&Reply, Refusal>) -> io::Result<()> {
-        Reply::write(answer, &mut self.stream)
+    /// Avisa que o anfitrião está decidindo.
+    pub fn ask_to_wait(&mut self) -> io::Result<()> {
+        Response::Wait.write(&mut self.stream)
+    }
+
+    pub fn answer(mut self, answer: Result<Reply, Refusal>) -> io::Result<()> {
+        match answer {
+            Ok(reply) => Response::Accepted(Box::new(reply)),
+            Err(refusal) => Response::Refused(refusal),
+        }
+        .write(&mut self.stream)
+    }
+
+    /// A pessoa desistiu e fechou o programa.
+    pub fn is_gone(&self) -> bool {
+        let mut byte = [0];
+        let _ = self.stream.set_nonblocking(true);
+        let closed = matches!(self.stream.peek(&mut byte), Ok(0));
+        let _ = self.stream.set_nonblocking(false);
+        closed
     }
 }
 
@@ -45,14 +63,20 @@ impl Drop for Entrance {
 }
 
 impl Entrance {
-    pub fn open(commands: Sender<Command>) -> io::Result<Self> {
+    /// Abre em `port`. Ocupada, o sistema escolhe outra.
+    pub fn open(port: u16, commands: &Sender<Command>) -> io::Result<Self> {
         let any = Ipv4Addr::UNSPECIFIED;
-        let listener = TcpListener::bind((any, PORT)).or_else(|_| TcpListener::bind((any, 0)))?;
-        listener.set_nonblocking(true)?;
+        let listener = TcpListener::bind((any, port)).or_else(|_| TcpListener::bind((any, 0)))?;
         let port = listener.local_addr()?.port();
         let closed = Arc::new(AtomicBool::new(false));
-        let flag = closed.clone();
-        thread::spawn(move || wait(&listener, &commands, &flag));
+        let mut listeners = vec![listener];
+        // Sem IPv6 neste computador, o IPv4 basta.
+        listeners.extend(TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)));
+        for listener in listeners {
+            listener.set_nonblocking(true)?;
+            let (commands, closed) = (commands.clone(), closed.clone());
+            thread::spawn(move || wait(&listener, &commands, &closed));
+        }
         Ok(Self { port, closed })
     }
 }
@@ -81,30 +105,63 @@ fn wait(listener: &TcpListener, commands: &Sender<Command>, closed: &AtomicBool)
 
 fn greet(mut stream: TcpStream, from: IpAddr, commands: &Sender<Command>) -> io::Result<()> {
     stream.set_nonblocking(false)?;
-    limit(&stream)?;
+    limit(&stream, TIMEOUT)?;
     match Request::read(&mut stream)? {
-        Ok(request) => {
+        Some(request) => {
             let _ = commands.send(Command::Knock(Knock { request, from, stream }));
             Ok(())
         }
-        Err(refusal) => Reply::write(Err(refusal), &mut stream),
+        None => Response::Refused(Refusal::Version).write(&mut stream),
     }
 }
 
-fn limit(stream: &TcpStream) -> io::Result<()> {
-    stream.set_read_timeout(Some(TIMEOUT))?;
+fn limit(stream: &TcpStream, time: Duration) -> io::Result<()> {
+    stream.set_read_timeout(Some(time))?;
     stream.set_write_timeout(Some(TIMEOUT))
 }
 
-/// Apresenta o convite ao anfitrião.
-pub fn knock(address: SocketAddr, request: &Request) -> io::Result<Result<Reply, Refusal>> {
-    let mut stream = TcpStream::connect_timeout(&address, TIMEOUT)?;
-    limit(&stream)?;
-    request.write(&mut stream)?;
-    Reply::read(&mut stream)
+/// Liga para todos os endereços de uma vez e fica com o primeiro que atender.
+fn reach(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
+    let (sender, answers) = channel();
+    for address in addresses {
+        let (address, sender) = (*address, sender.clone());
+        thread::spawn(move || {
+            let _ = sender.send(TcpStream::connect_timeout(&address, TIMEOUT));
+        });
+    }
+    drop(sender);
+    let mut failure = ErrorKind::AddrNotAvailable.into();
+    for answer in answers {
+        match answer {
+            Ok(stream) => return Ok(stream),
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
 }
 
-/// Convites errados por endereço. Quem insiste espera.
+/// Apresenta o pedido ao anfitrião. `waiting` avisa que ele está decidindo.
+pub fn knock(
+    addresses: &[SocketAddr],
+    request: &Request,
+    waiting: impl Fn(),
+) -> io::Result<Result<Reply, Refusal>> {
+    let mut stream = reach(addresses)?;
+    limit(&stream, TIMEOUT)?;
+    request.write(&mut stream)?;
+    loop {
+        match Response::read(&mut stream)? {
+            Response::Wait => {
+                waiting();
+                limit(&stream, DECISION + TIMEOUT)?;
+            }
+            Response::Refused(refusal) => return Ok(Err(refusal)),
+            Response::Accepted(reply) => return Ok(Ok(*reply)),
+        }
+    }
+}
+
+/// Senhas erradas por endereço. Quem insiste espera.
 #[derive(Default)]
 pub struct Attempts(HashMap<IpAddr, (u32, Instant)>);
 
@@ -112,11 +169,11 @@ impl Attempts {
     const LIMIT: u32 = 5;
     const PAUSE: Duration = Duration::from_secs(60);
 
-    /// Confere o convite, sem nem olhar para quem errou demais.
-    pub fn check(&mut self, from: IpAddr, invite: &Invite, secret: &str, now: Instant) -> bool {
+    /// `is_right` só vale para quem ainda não errou demais.
+    pub fn check(&mut self, from: IpAddr, is_right: bool, now: Instant) -> bool {
         self.0.retain(|_, (_, last)| now.duration_since(*last) < Self::PAUSE);
         let blocked = self.0.get(&from).is_some_and(|(count, _)| *count >= Self::LIMIT);
-        if !blocked && invite.accepts(secret) {
+        if !blocked && is_right {
             self.0.remove(&from);
             return true;
         }
@@ -132,15 +189,24 @@ mod tests {
 
     #[test]
     fn guessing_gets_blocked_for_a_while() {
-        let invite = Invite::new("10.0.0.1:1".parse().unwrap()).unwrap();
         let (guesser, friend) = ([10, 0, 0, 2].into(), [10, 0, 0, 3].into());
         let mut attempts = Attempts::default();
         let start = Instant::now();
         for _ in 0..Attempts::LIMIT {
-            assert!(!attempts.check(guesser, &invite, "errado", start));
+            assert!(!attempts.check(guesser, false, start));
         }
-        assert!(!attempts.check(guesser, &invite, &invite.secret, start));
-        assert!(attempts.check(friend, &invite, &invite.secret, start));
-        assert!(attempts.check(guesser, &invite, &invite.secret, start + Attempts::PAUSE));
+        assert!(!attempts.check(guesser, true, start));
+        assert!(attempts.check(friend, true, start));
+        assert!(attempts.check(guesser, true, start + Attempts::PAUSE));
+    }
+
+    #[test]
+    fn first_door_to_answer_wins() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = listener.local_addr().unwrap();
+        let closed = SocketAddr::new(open.ip(), 9);
+        assert_eq!(reach(&[closed, open]).unwrap().peer_addr().unwrap(), open);
+        assert!(reach(&[closed]).is_err());
+        assert!(reach(&[]).is_err());
     }
 }

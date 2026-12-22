@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{End, Event, Invite, PeerId, Phase, Refusal, Room, Sinks, VoiceSink};
+use bandolargo_network::{
+    End, Event, Invite, Network, PeerId, Phase, Refusal, Room, Sinks, VoiceSink,
+};
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
 
@@ -33,11 +35,15 @@ impl Friend {
     }
 
     fn host() -> Self {
-        Self::new(|sinks| Room::host("Ana", "Sala", (false, false), sinks).unwrap())
+        Self::new(|sinks| {
+            Room::host("Ana", "Sala", (false, false), Network::default(), sinks).unwrap()
+        })
     }
 
     fn join(name: &str, invite: &Invite) -> Self {
-        Self::new(|sinks| Room::join(invite.clone(), name, (false, false), sinks))
+        Self::new(|sinks| {
+            Room::join(invite.clone(), name, (false, false), Network::default(), sinks)
+        })
     }
 
     fn invite(&self) -> Invite {
@@ -48,6 +54,22 @@ impl Friend {
         until("evento", || {
             self.events.extend(std::iter::from_fn(|| self.room.poll()));
             self.events.iter().position(&wanted).map(|index| self.events.remove(index))
+        })
+    }
+
+    fn hears(&self, others: &[&Self]) {
+        self.heard.lock().unwrap().clear();
+        until("vozes", || {
+            for other in others {
+                other.room.voice().send(bandolargo_clock::now(), &[7; 40]);
+            }
+            (self.heard.lock().unwrap().len() == others.len()).then_some(())
+        });
+    }
+
+    fn id_of(&self, name: &str) -> PeerId {
+        until("pessoa", || {
+            self.room.snapshot().people.iter().find(|p| p.name == name).map(|p| p.id)
         })
     }
 
@@ -106,7 +128,7 @@ fn everyone_hears_everyone_and_sees_who_leaves() {
     friends[0].meets(2);
 
     // O anfitrião fecha a sala: todos são avisados, em vez de parecer queda.
-    host.room.leave();
+    host.room.close();
     for friend in &mut friends {
         friend.event(|event| *event == Event::Over(End::Closed));
         assert_eq!(friend.room.snapshot().phase, Phase::Over);
@@ -133,7 +155,7 @@ fn room_survives_empty_and_changes_invite() {
 #[test]
 fn nobody_at_the_address() {
     let mut invite = Friend::host().invite();
-    invite.address.set_port(9);
+    invite.addresses[0].set_port(9);
     let mut lost = Friend::join("Bia", &invite);
     lost.event(|event| *event == Event::Over(End::Unreachable));
 }
@@ -141,7 +163,148 @@ fn nobody_at_the_address() {
 #[test]
 fn leaving_frees_the_port() {
     let host = Friend::host();
-    let port = host.invite().address.port();
+    let port = host.invite().addresses[0].port();
     host.room.leave();
     until("porta livre", || std::net::TcpListener::bind(("0.0.0.0", port)).ok());
+}
+
+fn full_room(names: &[&str]) -> (Friend, Vec<Friend>) {
+    let host = Friend::host();
+    let invite = host.invite();
+    let mut friends = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        friends.push(Friend::join(name, &invite));
+        // Um de cada vez, para a ordem de chegada ser conhecida.
+        host.meets(index + 1);
+    }
+    for friend in &friends {
+        friend.meets(names.len());
+    }
+    (host, friends)
+}
+
+#[test]
+fn host_leaves_and_the_room_goes_on() {
+    let (host, mut friends) = full_room(&["Bia", "Leo", "Mateus"]);
+    let old = host.invite();
+    let start = Instant::now();
+    host.room.leave();
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    for friend in &mut friends {
+        friend.event(|event| matches!(event, Event::HostChanged(_)));
+        friend.meets(2);
+        assert_eq!(friend.room.snapshot().phase, Phase::InRoom);
+    }
+    // Assume quem chegou primeiro, com um convite novo que todos conhecem.
+    let new = friends[0].invite();
+    assert!(friends[0].room.snapshot().is_host && new.secret != old.secret);
+    until("convite repassado", || (friends[2].invite() == new).then_some(()));
+    friends[1].hears(&[&friends[0], &friends[2]]);
+    let late = Friend::join("Duda", &new);
+    late.meets(3);
+}
+
+#[test]
+fn host_crashes_and_the_majority_elects_another() {
+    let (host, mut friends) = full_room(&["Bia", "Leo", "Mateus"]);
+    let start = Instant::now();
+    host.room.crash();
+    for friend in &mut friends {
+        friend.event(|event| matches!(event, Event::HostChanged(_)));
+    }
+    println!("nova anfitriã em {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(6));
+    assert!(friends[0].room.snapshot().is_host);
+    assert!(friends[1..].iter().all(|friend| !friend.room.snapshot().is_host));
+    friends[1].hears(&[&friends[0], &friends[2]]);
+    // O lugar de quem caiu fica guardado, à vista de todos.
+    let people = friends[1].room.snapshot().people;
+    assert!(people.iter().any(|person| person.name == "Ana" && !person.connected));
+}
+
+#[test]
+fn guest_without_network_returns_to_the_same_place() {
+    let (host, mut friends) = full_room(&["Bia", "Leo"]);
+    let id = host.id_of("Leo");
+    let leo = friends.pop().unwrap();
+    leo.room.unplug(true);
+    until("queda", || (leo.room.snapshot().phase == Phase::Reconnecting).then_some(()));
+    until("aviso", || {
+        host.room.snapshot().people.iter().any(|p| p.id == id && p.returning).then_some(())
+    });
+    leo.room.unplug(false);
+    leo.meets(2);
+    host.meets(2);
+    friends[0].meets(2);
+    assert_eq!(host.id_of("Leo"), id);
+    assert!(host.room.poll().is_none_or(|event| !matches!(event, Event::Left(_))));
+    leo.hears(&[&host, &friends[0]]);
+}
+
+#[test]
+fn old_host_returns_as_a_guest() {
+    let (host, friends) = full_room(&["Bia", "Leo"]);
+    host.room.unplug(true);
+    until("eleição", || friends[0].room.snapshot().is_host.then_some(()));
+    host.room.unplug(false);
+    until("volta", || {
+        let snapshot = host.room.snapshot();
+        (!snapshot.is_host && snapshot.phase == Phase::InRoom).then_some(())
+    });
+    let everyone = [&host, &friends[0], &friends[1]];
+    let met = || {
+        everyone.iter().all(|friend| {
+            let people = friend.room.snapshot().people;
+            people.len() == 2 && people.iter().all(|person| person.connected)
+        })
+    };
+    let limit = Instant::now() + Duration::from_secs(12);
+    while !met() {
+        let states = everyone.map(|friend| friend.room.snapshot());
+        assert!(Instant::now() < limit, "{states:#?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let hosts = [&host, &friends[0], &friends[1]];
+    assert_eq!(hosts.iter().filter(|friend| friend.room.snapshot().is_host).count(), 1);
+}
+
+#[test]
+fn host_reviews_removes_and_hands_over() {
+    let (mut host, mut friends) = full_room(&["Bia"]);
+    host.room.set_approval(true);
+    until("aprovação ligada", || host.room.snapshot().approval.then_some(()));
+    let invite = host.invite();
+
+    let mut stranger = Friend::join("Estranho", &invite);
+    host.event(|event| *event == Event::Arrived);
+    until("espera", || (stranger.room.snapshot().phase == Phase::Waiting).then_some(()));
+    let arrival = host.room.snapshot().arrivals[0].clone();
+    assert_eq!(arrival.name, "Estranho");
+    host.room.decide(arrival.id, false);
+    stranger.event(|event| *event == Event::Over(End::Refused(Refusal::Denied)));
+
+    let mut leo = Friend::join("Leo", &invite);
+    host.event(|event| *event == Event::Arrived);
+    host.room.decide(host.room.snapshot().arrivals[0].id, true);
+    host.meets(2);
+    leo.meets(2);
+
+    host.room.remove(host.id_of("Leo"));
+    leo.event(|event| *event == Event::Over(End::Removed));
+    host.meets(1);
+    friends[0].meets(1);
+    // O convite que ele conhecia deixou de valer.
+    let mut again = Friend::join("Leo", &invite);
+    again.event(|event| *event == Event::Over(End::Refused(Refusal::WrongInvite)));
+
+    host.room.make_host(host.id_of("Bia"));
+    friends[0].event(|event| matches!(event, Event::HostChanged(_)));
+    until("nova anfitriã", || {
+        (friends[0].room.snapshot().is_host && !host.room.snapshot().is_host).then_some(())
+    });
+    host.meets(1);
+    // Quem deixou de ser anfitrião não manda mais.
+    host.room.remove(host.id_of("Bia"));
+    thread::sleep(Duration::from_millis(300));
+    host.meets(1);
 }

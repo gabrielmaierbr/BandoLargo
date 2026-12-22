@@ -1,20 +1,27 @@
-//! Uma pessoa dentro da sala: junta a entrada, as conexões e o retrato para a tela.
+//! Uma pessoa dentro da sala: junta as conexões, a entrada e o retrato para a tela.
+//!
+//! [`hosting`] é o que só o anfitrião faz. [`continuity`] mantém a sala viva quando alguém cai.
+
+mod continuity;
+mod hosting;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{Control, Invite, Member, PeerId, Refusal, Reply, clean_name};
+use bandolargo_domain::MAX_PEOPLE;
+use bandolargo_protocol::{Control, Member, PeerId, clean_name};
 
-use crate::entrance::{Attempts, Entrance, Knock};
+pub use continuity::{Continuity, Returned};
+pub use hosting::Hosting;
+
+use crate::entrance::Knock;
 use crate::peer::{Notice, Peer};
-use crate::snapshot::{Board, End, Event, Person, Phase};
+use crate::snapshot::{Arrival, Blocked, Board, End, Event, Path, Person, Phase};
 use crate::sockets::Sockets;
-use crate::{Result, Sinks};
+use crate::{Network, Sinks};
 
-/// Contando com o anfitrião.
-const MAX_PEOPLE: usize = 10;
 const TICK: Duration = Duration::from_millis(500);
 /// Tempo para a despedida chegar a todos.
 const FAREWELL: Duration = Duration::from_millis(250);
@@ -34,31 +41,48 @@ pub enum Command {
     },
     /// Troca o convite. O anterior deixa de valer.
     NewInvite,
+    SetApproval(bool),
+    /// Resposta a quem está na porta.
+    Decide(PeerId, bool),
+    Remove(PeerId),
+    MakeHost(PeerId),
+    /// O roteador abriu a entrada e a voz nestes endereços, ou não abriu.
+    Mapped(Result<[SocketAddr; 2], Blocked>),
+    /// Resultado de uma tentativa de voltar à sala.
+    Returned(Box<Returned>),
+    /// Sai. Com gente na sala, o anfitrião a passa adiante.
     Leave,
+    /// Encerra para todos.
+    Close,
     /// Só acorda a thread.
     Nothing,
-}
-
-/// Só o anfitrião tem.
-pub struct Hosting {
-    /// Aberta enquanto a sala existir.
-    pub _entrance: Entrance,
-    pub invite: Invite,
-    pub attempts: Attempts,
+    /// Para testes: some sem avisar.
+    Crash,
+    /// Para testes: tira e põe o cabo de rede.
+    Unplug(bool),
 }
 
 pub struct Node {
     pub me: Member,
     pub host: PeerId,
+    /// Quantas vezes a sala trocou de anfitrião.
+    pub epoch: u64,
     pub room: String,
+    /// Senha para voltar depois de uma queda.
+    pub pass: String,
     pub sockets: Sockets,
     pub board: Board,
     pub sinks: Sinks,
+    pub network: Network,
+    pub commands: Sender<Command>,
     pub hosting: Option<Hosting>,
-    /// Todos na sala, inclusive eu, na ordem de chegada.
+    pub continuity: Continuity,
+    /// Todos na sala, inclusive eu, na ordem de chegada. Quem caiu continua por um tempo.
     pub members: Vec<Member>,
     pub peers: Vec<Peer>,
     pub muted: (bool, bool),
+    /// Quantas conexões já propus.
+    pub attempts: u32,
     /// Já recebi a primeira lista de pessoas.
     pub entered: bool,
 }
@@ -66,26 +90,41 @@ pub struct Node {
 impl Node {
     pub fn run(mut self, commands: &Receiver<Command>) {
         self.publish();
-        let end = self.serve(commands);
+        let Some(end) = self.serve(commands) else { return };
         self.board.finish(end);
         self.say_goodbye(commands);
     }
 
-    fn serve(&mut self, commands: &Receiver<Command>) -> End {
+    /// `None` some sem despedida.
+    fn serve(&mut self, commands: &Receiver<Command>) -> Option<End> {
         let mut next_tick = Instant::now();
         loop {
             let now = Instant::now();
             if now >= next_tick {
                 next_tick = now + TICK;
-                self.tick();
+                if let Some(end) = self.tick(now) {
+                    return Some(end);
+                }
             }
             let (wake, end) = self.poll(now);
-            if let Some(end) = end {
+            if end.is_some() {
                 return end;
             }
             let wait = wake.min(next_tick).saturating_duration_since(Instant::now());
             match commands.recv_timeout(wait) {
-                Ok(Command::Leave) | Err(RecvTimeoutError::Disconnected) => return End::Mine,
+                Ok(Command::Crash) => return None,
+                Ok(Command::Leave) => {
+                    if !self.start_leaving() {
+                        return Some(End::Mine);
+                    }
+                }
+                Ok(Command::Close) => {
+                    if self.is_host() {
+                        self.broadcast(&Control::Closed);
+                    }
+                    return Some(End::Mine);
+                }
+                Err(RecvTimeoutError::Disconnected) => return Some(End::Mine),
                 Ok(command) => self.handle(command),
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -96,35 +135,56 @@ impl Node {
         self.hosting.is_some()
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self, now: Instant) -> Option<End> {
         for peer in &mut self.peers {
             peer.ping();
         }
-        // De cada dupla de convidados, um só propõe. Repete enquanto a conexão não existir.
+        self.introduce_myself();
+        if self.is_host() {
+            self.review_arrivals(now);
+        }
+        let end = self.keep_alive(now);
+        self.publish();
+        end
+    }
+
+    /// De cada dupla de convidados, um só propõe. Repete enquanto a conexão não existir.
+    fn introduce_myself(&mut self) {
+        if self.is_host() || !self.is_connected(self.host) {
+            return;
+        }
+        let (now, host) = (Instant::now(), self.host);
+        self.peers.retain(|peer| peer.member.id == host || !peer.is_ignored(now));
         let missing: Vec<_> = self
             .members
             .iter()
-            .filter(|member| member.id < self.me.id && member.id != self.host && !self.is_host())
+            .filter(|member| member.id < self.me.id && member.id != self.host)
             .filter(|member| self.peers.iter().all(|peer| peer.member.id != member.id))
             .cloned()
             .collect();
         for member in missing {
             let to = member.id;
-            if let Ok((sdp, peer)) = Peer::offer(member, (self.sinks)(to), &self.sockets) {
+            if let Ok((sdp, mut peer)) = Peer::offer(member, (self.sinks)(to), &self.sockets) {
+                self.attempts = self.attempts.wrapping_add(1);
+                peer.attempt = self.attempts;
                 self.peers.push(peer);
-                self.send(self.host, &Control::Offer { from: self.me.id, to, sdp });
+                let (from, attempt) = (self.me.id, self.attempts);
+                self.send(self.host, &Control::Offer { from, to, attempt, sdp });
             }
         }
-        self.publish();
     }
 
     /// Dá a vez a cada conexão. Devolve quando a próxima precisa de atenção.
     fn poll(&mut self, now: Instant) -> (Instant, Option<End>) {
-        let mut wake = now + TICK;
+        let (arrived, outside) = self.sockets.poll(now);
+        for (from, to, data) in arrived {
+            self.deliver(from, to, &data);
+        }
+        let mut wake = outside.unwrap_or(now + TICK).min(now + TICK);
         let mut notices = Vec::new();
         for peer in &mut self.peers {
             let mut said = Vec::new();
-            wake = wake.min(peer.poll(&self.sockets, now, &mut said));
+            wake = wake.min(peer.poll(&mut self.sockets, now, &mut said));
             notices.extend(said.into_iter().map(|notice| (peer.member.id, notice)));
         }
         if notices.is_empty() {
@@ -132,7 +192,10 @@ impl Node {
         }
         for (from, notice) in notices {
             let end = match notice {
-                Notice::Connected => self.connected(from),
+                Notice::Connected => {
+                    self.connected(from);
+                    None
+                }
                 Notice::Said(message) => self.listen(from, message),
                 Notice::Gone => self.gone(from),
             };
@@ -145,28 +208,27 @@ impl Node {
         (now, None)
     }
 
-    fn connected(&mut self, id: PeerId) -> Option<End> {
+    fn connected(&mut self, id: PeerId) {
         let (mic, all) = self.muted;
         self.send(id, &Control::Muted { mic, all });
-        if self.is_host()
-            && let Some(peer) = self.peers.iter().find(|peer| peer.member.id == id)
-        {
-            self.members.push(peer.member.clone());
-            self.announce();
-            self.board.tell(Event::Joined(id));
+        if self.is_host() {
+            self.welcome(id);
+        } else if id == self.host {
+            self.back_with_host();
         }
-        None
     }
 
+    /// A conexão caiu ou não se formou. Quem saiu de propósito se despede antes.
     fn gone(&mut self, id: PeerId) -> Option<End> {
         let position = self.peers.iter().position(|peer| peer.member.id == id)?;
         let peer = self.peers.remove(position);
         if self.is_host() {
-            if self.remove_member(id) {
-                self.announce();
-            }
+            self.missed(id);
         } else if id == self.host {
-            return Some(if peer.connected { End::Lost } else { End::NoDirectPath });
+            if !self.entered {
+                return Some(if peer.connected { End::Lost } else { End::NoDirectPath });
+            }
+            self.lost_host();
         }
         None
     }
@@ -174,6 +236,8 @@ impl Node {
     fn remove_member(&mut self, id: PeerId) -> bool {
         let before = self.members.len();
         self.members.retain(|member| member.id != id);
+        self.peers.retain(|peer| peer.member.id != id);
+        self.continuity.forget(id);
         let removed = self.members.len() != before;
         if removed {
             self.board.tell(Event::Left(id));
@@ -182,31 +246,55 @@ impl Node {
     }
 
     fn listen(&mut self, from: PeerId, message: Control) -> Option<End> {
-        let trusted = from == self.host;
+        let trusted = from == self.host && !self.is_host();
         match message {
             Control::Muted { mic, all } => {
                 if let Some(peer) = self.peer(from) {
                     (peer.mic_muted, peer.deafened) = (mic, all);
                 }
             }
-            Control::Members(members) if trusted => self.update_members(members),
-            Control::Closed if trusted => return Some(End::Closed),
-            Control::Offer { from: origin, to, sdp } if self.is_host() && origin == from => {
-                self.relay(to, &Control::Offer { from, to, sdp });
+            Control::Bye => self.said_goodbye(from),
+            Control::HostLost { epoch } => self.heard_host_lost(from, epoch),
+            Control::NewHost { epoch, addresses } => self.new_host(from, epoch, addresses),
+            Control::Offer { from: origin, to, attempt, sdp }
+                if self.is_host() && origin == from =>
+            {
+                self.relay(to, &Control::Offer { from, to, attempt, sdp });
             }
-            Control::Answer { from: origin, to, sdp } if self.is_host() && origin == from => {
-                self.relay(to, &Control::Answer { from, to, sdp });
+            Control::Answer { from: origin, to, attempt, sdp }
+                if self.is_host() && origin == from =>
+            {
+                self.relay(to, &Control::Answer { from, to, attempt, sdp });
             }
-            Control::Offer { from: origin, to, sdp } if trusted && to == self.me.id => {
-                self.answer(origin, &sdp);
+            message if trusted => return self.obey(message),
+            // Fora de lugar ou de quem não pode mandar.
+            _ => {}
+        }
+        None
+    }
+
+    /// Mensagens que só valem vindas do anfitrião.
+    fn obey(&mut self, message: Control) -> Option<End> {
+        match message {
+            Control::Members(members) => self.update_members(members),
+            Control::Pass(pass) => self.pass = pass,
+            Control::Invite(invite) => {
+                if let Ok(invite) = invite.parse() {
+                    self.board.update(|snapshot| snapshot.invite = Some(invite));
+                }
             }
-            Control::Answer { from: origin, to, sdp } if trusted && to == self.me.id => {
-                if let Some(peer) = self.peer(origin) {
+            Control::Closed => return Some(End::Closed),
+            Control::Removed => return Some(End::Removed),
+            Control::Handover { to } => self.handed_over(to),
+            Control::Offer { from: origin, to, attempt, sdp } if to == self.me.id => {
+                self.answer(origin, attempt, &sdp);
+            }
+            Control::Answer { from: origin, to, attempt, sdp } if to == self.me.id => {
+                if let Some(peer) = self.peer(origin).filter(|peer| peer.attempt == attempt) {
                     // Uma resposta estragada vira nova tentativa quando o prazo acabar.
                     let _ = peer.accept(&sdp);
                 }
             }
-            // Fora de lugar ou de quem não pode mandar.
             _ => {}
         }
         None
@@ -218,7 +306,7 @@ impl Node {
         }
     }
 
-    fn answer(&mut self, origin: PeerId, offer: &str) {
+    fn answer(&mut self, origin: PeerId, attempt: u32, offer: &str) {
         let Some(member) = self.members.iter().find(|member| member.id == origin).cloned() else {
             return;
         };
@@ -226,7 +314,8 @@ impl Node {
             // Uma proposta nova quer dizer que a conexão anterior morreu do outro lado.
             self.peers.retain(|peer| peer.member.id != origin);
             self.peers.push(peer);
-            self.send(self.host, &Control::Answer { from: self.me.id, to: origin, sdp });
+            let (from, to) = (self.me.id, origin);
+            self.send(self.host, &Control::Answer { from, to, attempt, sdp });
         }
     }
 
@@ -234,6 +323,7 @@ impl Node {
         members.truncate(MAX_PEOPLE);
         for member in &mut members {
             member.name = clean_name(&member.name);
+            member.addresses.truncate(8);
         }
         let new = |ids: &[Member], id| ids.iter().all(|member| member.id != id);
         if self.entered {
@@ -251,19 +341,18 @@ impl Node {
         self.members = members;
     }
 
-    /// Manda a lista de pessoas a todos.
-    fn announce(&mut self) {
-        let message = Control::Members(self.members.clone());
-        for member in self.members.clone() {
-            self.send(member.id, &message);
+    fn broadcast(&mut self, message: &Control) {
+        for peer in &mut self.peers {
+            peer.send(message);
         }
     }
 
     fn handle(&mut self, command: Command) {
         match command {
             Command::Datagram { from, to, data } => {
-                let now = Instant::now();
-                let _ = self.peers.iter_mut().any(|peer| peer.receive(from, to, &data, now));
+                if !self.sockets.unplugged && !self.sockets.takes(from, to, &data) {
+                    self.deliver(from, to, &data);
+                }
             }
             Command::Voice(at, packet) => {
                 for peer in &mut self.peers {
@@ -272,53 +361,34 @@ impl Node {
             }
             Command::Muted { mic, all } => {
                 self.muted = (mic, all);
-                for peer in &mut self.peers {
-                    peer.send(&Control::Muted { mic, all });
-                }
+                self.broadcast(&Control::Muted { mic, all });
             }
-            Command::Knock(knock) => self.greet(knock),
-            Command::NewInvite => {
-                if let Some(hosting) = &mut self.hosting
-                    && let Ok(invite) = Invite::new(hosting.invite.address)
-                {
-                    hosting.invite = invite;
-                    self.publish();
-                }
-            }
-            Command::Leave | Command::Nothing => {}
+            Command::Returned(returned) => self.returned(*returned),
+            Command::Unplug(out) => self.sockets.unplugged = out,
+            Command::Knock(_) if self.sockets.unplugged => {}
+            command if self.is_host() => self.manage(command),
+            _ => {}
         }
     }
 
-    fn greet(&mut self, knock: Knock) {
-        let secret = &knock.request.secret;
-        let allowed = self.hosting.as_mut().is_some_and(|hosting| {
-            hosting.attempts.check(knock.from, &hosting.invite, secret, Instant::now())
-        });
-        let answer = if !allowed {
-            Err(Refusal::WrongInvite)
-        } else if self.peers.len() + 1 >= MAX_PEOPLE {
-            Err(Refusal::Full)
+    fn deliver(&mut self, from: SocketAddr, to: SocketAddr, data: &[u8]) {
+        let now = Instant::now();
+        let path = if self.sockets.is_relayed(to) {
+            Path::Relayed
+        } else if self.sockets.is_near(from.ip()) {
+            Path::Local
         } else {
-            match self.admit(&knock) {
-                Ok(reply) => Ok(reply),
-                // Proposta que não dá para entender: some sem resposta.
-                Err(_) => return,
-            }
+            Path::Internet
         };
-        let _ = knock.answer(answer.as_ref().map_err(|refusal| *refusal));
-    }
-
-    fn admit(&mut self, knock: &Knock) -> Result<Reply> {
-        let id = PeerId::random()?;
-        let member = Member { id, name: knock.request.name.clone() };
-        let offer = &knock.request.offer;
-        let (answer, peer) = Peer::answer(member, (self.sinks)(id), &self.sockets, offer)?;
-        self.peers.push(peer);
-        Ok(Reply { room: self.room.clone(), host: self.me.clone(), you: id, answer })
+        let _ = self.peers.iter_mut().any(|peer| peer.receive((from, to), path, data, now));
     }
 
     fn peer(&mut self, id: PeerId) -> Option<&mut Peer> {
         self.peers.iter_mut().find(|peer| peer.member.id == id)
+    }
+
+    fn is_connected(&self, id: PeerId) -> bool {
+        self.peers.iter().any(|peer| peer.member.id == id && peer.connected)
     }
 
     fn send(&mut self, to: PeerId, message: &Control) {
@@ -335,9 +405,11 @@ impl Node {
                 name: member.name.clone(),
                 is_host: member.id == self.host,
                 connected: peer.is_some_and(|peer| peer.connected),
+                returning: self.continuity.is_missing(member.id),
                 mic_muted: peer.is_some_and(|peer| peer.mic_muted),
                 deafened: peer.is_some_and(|peer| peer.deafened),
                 round_trip: peer.map_or(Duration::ZERO, |peer| peer.round_trip),
+                path: peer.and_then(|peer| peer.path),
                 voice_received: peer.map_or(0, |peer| peer.voice_received),
                 voice_lost: peer.map_or(0, |peer| peer.voice_lost),
             }
@@ -345,38 +417,48 @@ impl Node {
         let others = self.members.iter().filter(|member| member.id != self.me.id);
         let people = others.map(person).collect();
         self.board.update(|snapshot| {
-            snapshot.phase = if self.entered { Phase::InRoom } else { Phase::Entering };
+            snapshot.phase = match (self.entered, self.continuity.is_orphan()) {
+                (false, _) => Phase::Entering,
+                (true, false) => Phase::InRoom,
+                (true, true) => Phase::Reconnecting,
+            };
             snapshot.room.clone_from(&self.room);
             snapshot.is_host = self.is_host();
+            snapshot.people = people;
+            snapshot.arrivals.clear();
             if let Some(hosting) = &self.hosting {
                 snapshot.invite = Some(hosting.invite.clone());
+                snapshot.reach = hosting.reach;
+                snapshot.approval = hosting.approval;
+                let arrival = |(id, knock): (PeerId, &Knock)| Arrival {
+                    id,
+                    name: knock.request.name.clone(),
+                };
+                snapshot.arrivals = hosting.waiting().map(arrival).collect();
             }
-            snapshot.people = people;
         });
     }
 
-    /// Avisa que a sala fechou, espera o aviso sair e desliga.
+    /// Avisa que saiu, espera o aviso chegar e desliga.
     fn say_goodbye(mut self, commands: &Receiver<Command>) {
-        if let Some(hosting) = self.hosting.take() {
-            drop(hosting);
+        // Fecha a porta de entrada e a do roteador.
+        self.hosting = None;
+        self.broadcast(&Control::Bye);
+        let until = Instant::now() + FAREWELL;
+        while !self.peers.is_empty() && Instant::now() < until {
+            let now = Instant::now();
             for peer in &mut self.peers {
-                peer.send(&Control::Closed);
+                peer.poll(&mut self.sockets, now, &mut Vec::new());
             }
-            let until = Instant::now() + FAREWELL;
-            while Instant::now() < until {
-                let now = Instant::now();
-                for peer in &mut self.peers {
-                    peer.poll(&self.sockets, now, &mut Vec::new());
-                }
-                if let Ok(command @ Command::Datagram { .. }) =
-                    commands.recv_timeout(Duration::from_millis(10))
-                {
-                    self.handle(command);
-                }
+            if let Ok(command @ Command::Datagram { .. }) =
+                commands.recv_timeout(Duration::from_millis(10))
+            {
+                self.handle(command);
             }
         }
         for peer in &mut self.peers {
-            peer.close(&self.sockets);
+            peer.close(&mut self.sockets);
         }
+        self.sockets.close();
     }
 }

@@ -1,17 +1,32 @@
 //! Retrato da sala para a tela, e o que aconteceu para os sons.
 
+use std::net::SocketAddr;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bandolargo_domain::Role;
 use bandolargo_protocol::{Invite, PeerId, Refusal};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Phase {
     #[default]
     Entering,
+    /// O anfitrião está decidindo se deixa entrar.
+    Waiting,
     InRoom,
+    /// A conexão com o anfitrião caiu. A sala tenta voltar sozinha.
+    Reconnecting,
     Over,
+}
+
+/// Por onde a voz desta pessoa passa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Path {
+    Local,
+    Internet,
+    /// Pelo retransmissor.
+    Relayed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,12 +36,52 @@ pub struct Person {
     pub is_host: bool,
     /// A conexão direta com esta pessoa está pronta.
     pub connected: bool,
+    /// Já esteve ligada e caiu.
+    pub returning: bool,
     pub mic_muted: bool,
     pub deafened: bool,
     /// Ida e volta até ela.
     pub round_trip: Duration,
+    pub path: Option<Path>,
     pub voice_received: u32,
     pub voice_lost: u32,
+}
+
+impl Person {
+    /// Voz perdida no caminho, em porcentagem.
+    pub fn loss(&self) -> f64 {
+        let total = f64::from(self.voice_received) + f64::from(self.voice_lost);
+        if total > 0.0 { 100.0 * f64::from(self.voice_lost) / total } else { 0.0 }
+    }
+}
+
+/// Quem está na porta, à espera do anfitrião.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrival {
+    pub id: PeerId,
+    pub name: String,
+}
+
+/// Por que gente de fora da rede local não consegue entrar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    /// O roteador não respondeu ao pedido.
+    NoRouter,
+    /// O roteador respondeu e recusou.
+    Refused,
+    /// O provedor divide o mesmo endereço entre vários clientes.
+    SharedAddress,
+}
+
+/// Até onde o convite alcança.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Reach {
+    #[default]
+    LocalOnly,
+    Checking,
+    /// O roteador abriu a porta neste endereço.
+    Open(SocketAddr),
+    Blocked(Blocked),
 }
 
 /// As outras pessoas ficam em `people`, na ordem de chegada.
@@ -36,7 +91,17 @@ pub struct Snapshot {
     pub room: String,
     pub is_host: bool,
     pub invite: Option<Invite>,
+    pub reach: Reach,
+    /// Quem chega precisa ser aceito.
+    pub approval: bool,
+    pub arrivals: Vec<Arrival>,
     pub people: Vec<Person>,
+}
+
+impl Snapshot {
+    pub const fn role(&self) -> Role {
+        if self.is_host { Role::Host } else { Role::Guest }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +110,10 @@ pub enum Event {
     Entered,
     Joined(PeerId),
     Left(PeerId),
+    /// Alguém pediu para entrar.
+    Arrived,
+    /// Outra pessoa passou a ser a anfitriã. Pode ser eu.
+    HostChanged(PeerId),
     Over(End),
 }
 
@@ -55,10 +124,12 @@ pub enum End {
     Mine,
     /// O anfitrião encerrou a sala.
     Closed,
-    /// A conexão com o anfitrião caiu.
+    /// O anfitrião me tirou.
+    Removed,
+    /// A conexão com a sala caiu e não voltou.
     Lost,
     Refused(Refusal),
-    /// Ninguém respondeu no endereço do convite.
+    /// Ninguém respondeu nos endereços do convite.
     Unreachable,
     /// O anfitrião respondeu, mas a conexão direta não se formou.
     NoDirectPath,

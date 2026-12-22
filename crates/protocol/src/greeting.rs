@@ -1,42 +1,64 @@
 //! Pedido de entrada e resposta do anfitrião, em textos com tamanho na frente.
 
 use std::io::{self, ErrorKind, Read, Write};
+use std::net::SocketAddr;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::control::{Member, PeerId};
 
 /// Muda quando dois programas deixam de se entender.
-const VERSION: &str = "BandoLargo/1";
+const VERSION: &str = "BandoLargo/2";
 /// Nenhum texto legítimo chega perto disto.
 const MAX_TEXT: u32 = 64 * 1024;
 /// Letras de um apelido ou nome de sala.
 const MAX_NAME: usize = 32;
 
 /// O que o convidado manda ao chegar.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
+    /// Do convite, ou a senha da sala para quem está voltando.
     pub secret: String,
+    /// Lugar de quem caiu e quer voltar.
+    pub returning: Option<PeerId>,
     pub name: String,
+    pub addresses: Vec<SocketAddr>,
     /// Proposta de conexão direta.
     pub offer: String,
 }
 
 /// Por que o anfitrião não deixou entrar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
     WrongInvite,
     Full,
+    /// O anfitrião viu o pedido e recusou, ou não respondeu a tempo.
+    Denied,
     /// Os dois programas são de versões diferentes.
     Version,
 }
 
 /// Resposta de quem aceitou.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
     pub room: String,
     pub host: Member,
     /// Quem o convidado passa a ser na sala.
     pub you: PeerId,
+    /// Geração do anfitrião.
+    pub epoch: u64,
+    /// Senha para voltar depois de uma queda.
+    pub pass: String,
     pub answer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Response {
+    /// O anfitrião está decidindo. Outra resposta virá.
+    Wait,
+    Refused(Refusal),
+    Accepted(Box<Reply>),
 }
 
 /// Tira espaços sobrando e caracteres invisíveis, e limita o tamanho.
@@ -47,72 +69,50 @@ pub fn clean_name(name: &str) -> String {
 
 impl Request {
     pub fn write(&self, stream: &mut impl Write) -> io::Result<()> {
-        for text in [VERSION, &self.secret, &self.name, &self.offer] {
-            write_text(stream, text)?;
-        }
-        stream.flush()
+        write_text(stream, VERSION)?;
+        write_json(stream, self)
     }
 
-    pub fn read(stream: &mut impl Read) -> io::Result<Result<Self, Refusal>> {
+    /// `None` quando o outro programa é de outra versão.
+    pub fn read(stream: &mut impl Read) -> io::Result<Option<Self>> {
         if read_text(stream)? != VERSION {
-            return Ok(Err(Refusal::Version));
+            return Ok(None);
         }
-        let (secret, name, offer) = (read_text(stream)?, read_text(stream)?, read_text(stream)?);
-        Ok(Ok(Self { secret, name: clean_name(&name), offer }))
+        let mut request: Self = read_json(stream)?;
+        request.name = clean_name(&request.name);
+        request.addresses.truncate(8);
+        Ok(Some(request))
     }
 }
 
-impl Refusal {
-    const ALL: [Self; 3] = [Self::WrongInvite, Self::Full, Self::Version];
+impl Response {
+    pub fn write(&self, stream: &mut impl Write) -> io::Result<()> {
+        write_json(stream, self)
+    }
 
-    const fn code(self) -> &'static str {
-        match self {
-            Self::WrongInvite => "convite",
-            Self::Full => "cheia",
-            Self::Version => "versao",
+    pub fn read(stream: &mut impl Read) -> io::Result<Self> {
+        let mut response = read_json(stream)?;
+        if let Self::Accepted(reply) = &mut response {
+            reply.room = clean_name(&reply.room);
+            reply.host.name = clean_name(&reply.host.name);
         }
+        Ok(response)
     }
 }
 
-const ACCEPTED: &str = "ok";
+fn write_json(stream: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
+    write_text(stream, &serde_json::to_string(value)?)?;
+    stream.flush()
+}
 
-impl Reply {
-    pub fn write(answer: Result<&Self, Refusal>, stream: &mut impl Write) -> io::Result<()> {
-        match answer {
-            Ok(reply) => {
-                let (host, you) = (reply.host.id.0.to_string(), reply.you.0.to_string());
-                for text in [ACCEPTED, &reply.room, &reply.host.name, &host, &you, &reply.answer] {
-                    write_text(stream, text)?;
-                }
-            }
-            Err(refusal) => write_text(stream, refusal.code())?,
-        }
-        stream.flush()
-    }
-
-    pub fn read(stream: &mut impl Read) -> io::Result<Result<Self, Refusal>> {
-        let code = read_text(stream)?;
-        if let Some(refusal) = Refusal::ALL.into_iter().find(|refusal| refusal.code() == code) {
-            return Ok(Err(refusal));
-        }
-        if code != ACCEPTED {
-            return Err(ErrorKind::InvalidData.into());
-        }
-        let (room, name) = (read_text(stream)?, read_text(stream)?);
-        let (id, you) = (read_id(stream)?, read_id(stream)?);
-        let host = Member { id, name: clean_name(&name) };
-        Ok(Ok(Self { room: clean_name(&room), host, you, answer: read_text(stream)? }))
-    }
+fn read_json<T: DeserializeOwned>(stream: &mut impl Read) -> io::Result<T> {
+    serde_json::from_str(&read_text(stream)?).map_err(|_| ErrorKind::InvalidData.into())
 }
 
 fn write_text(stream: &mut impl Write, text: &str) -> io::Result<()> {
     let len = u32::try_from(text.len()).map_err(|_| ErrorKind::InvalidInput)?;
     stream.write_all(&len.to_be_bytes())?;
     stream.write_all(text.as_bytes())
-}
-
-fn read_id(stream: &mut impl Read) -> io::Result<PeerId> {
-    read_text(stream)?.parse().map(PeerId).map_err(|_| ErrorKind::InvalidData.into())
 }
 
 fn read_text(stream: &mut impl Read) -> io::Result<String> {
@@ -133,20 +133,33 @@ mod tests {
 
     #[test]
     fn greeting_round_trips() {
-        let request =
-            Request { secret: "S".into(), name: "Zé  da\u{7} Bia ".into(), offer: "o".into() };
+        let request = Request {
+            secret: "S".into(),
+            returning: Some(PeerId(4)),
+            name: "Zé  da\u{7} Bia ".into(),
+            addresses: vec!["10.0.0.1:5".parse().unwrap()],
+            offer: "o".into(),
+        };
         let mut data = Vec::new();
         request.write(&mut data).unwrap();
         let read = Request::read(&mut data.as_slice()).unwrap().unwrap();
-        assert_eq!(read.name, "Zé da Bia");
-        assert_eq!((read.secret, read.offer), (request.secret, request.offer));
+        assert_eq!(read, Request { name: "Zé da Bia".into(), ..request });
 
-        let host = Member { id: PeerId(1), name: "Ana".into() };
-        let reply = Reply { room: "Sala".into(), host, you: PeerId(9), answer: "r".into() };
-        for answer in [Ok(&reply), Err(Refusal::Full), Err(Refusal::WrongInvite)] {
+        let host = Member { id: PeerId(1), name: "Ana".into(), addresses: Vec::new() };
+        let reply = Reply {
+            room: "Sala".into(),
+            host,
+            you: PeerId(9),
+            epoch: 2,
+            pass: "P".into(),
+            answer: "r".into(),
+        };
+        for response in
+            [Response::Wait, Response::Refused(Refusal::Full), Response::Accepted(Box::new(reply))]
+        {
             let mut data = Vec::new();
-            Reply::write(answer, &mut data).unwrap();
-            assert_eq!(Reply::read(&mut data.as_slice()).unwrap(), answer.cloned());
+            response.write(&mut data).unwrap();
+            assert_eq!(Response::read(&mut data.as_slice()).unwrap(), response);
         }
     }
 
@@ -155,7 +168,11 @@ mod tests {
         assert!(Request::read(&mut &[0xFF, 0xFF, 0xFF, 0xFF, 1][..]).is_err());
         let mut data = Vec::new();
         write_text(&mut data, "OutroPrograma/9").unwrap();
-        assert_eq!(Request::read(&mut data.as_slice()).unwrap(), Err(Refusal::Version));
+        assert_eq!(Request::read(&mut data.as_slice()).unwrap(), None);
+        let mut data = Vec::new();
+        write_text(&mut data, VERSION).unwrap();
+        write_text(&mut data, "{\"secret\":1}").unwrap();
+        assert!(Request::read(&mut data.as_slice()).is_err());
         assert_eq!(clean_name(&"a".repeat(500)).len(), MAX_NAME);
         assert_eq!(clean_name(" \n\t "), "");
     }
