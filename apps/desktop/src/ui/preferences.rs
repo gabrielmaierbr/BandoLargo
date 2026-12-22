@@ -16,6 +16,7 @@ use super::widgets::{
     action, alert, caption, card, field, input, option, scroll, segmented, select, title,
 };
 use crate::app::Message;
+use crate::update::{Status, version};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -24,6 +25,7 @@ pub enum Tab {
     Stream,
     Look,
     Connection,
+    About,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +41,10 @@ pub struct Preferences<'a> {
     pub video: &'a Video,
     /// Nomes das placas de vídeo.
     pub cards: &'a [String],
+    pub auto_update: bool,
+    pub update: &'a Status,
+    /// Com uma sala aberta não se troca o programa.
+    pub in_call: bool,
     /// Resultado do último teste.
     pub test: Option<&'a str>,
     pub meeting_test: Option<&'a str>,
@@ -58,6 +64,7 @@ impl<'a> Preferences<'a> {
             (Tab::Stream, Icon::Screen, self.t.share.settings),
             (Tab::Look, Icon::Gear, t.look),
             (Tab::Connection, Icon::Pulse, t.connection),
+            (Tab::About, Icon::Heart, self.t.update.tab),
         ];
         let tabs = tabs.into_iter().map(|(tab, icon, label)| {
             super::widgets::tab(icon, label, tab == self.tab).on_press(Message::Tab(tab)).into()
@@ -72,6 +79,7 @@ impl<'a> Preferences<'a> {
             Tab::Stream => self.stream(),
             Tab::Look => self.look(),
             Tab::Connection => self.connection(),
+            Tab::About => self.about(),
         };
         let page = column![]
             .push(self.not_saved.then(|| alert(|c| c.warning, "", t.not_saved, None)))
@@ -200,6 +208,38 @@ impl<'a> Preferences<'a> {
         ]
         .spacing(16)
         .into()
+    }
+
+    fn about(self) -> Element<'a, Message> {
+        let t = &self.t.update;
+        let status = match self.update {
+            Status::Unknown => None,
+            Status::Unavailable => Some(t.unavailable.to_owned()),
+            Status::Checking => Some(t.checking.to_owned()),
+            Status::Latest => Some(t.latest.to_owned()),
+            Status::Failed => Some(t.failed.to_owned()),
+            Status::Ready(version) => Some((t.ready)(version)),
+            Status::NotInstalled => Some(t.not_installed.to_owned()),
+        };
+        // O mesmo botão, no mesmo lugar e do mesmo tamanho.
+        let button = match self.update {
+            Status::Ready(_) => action(t.install, Kind::Primary, theme::LARGE)
+                .on_press_maybe((!self.in_call).then_some(Message::InstallUpdate)),
+            status => action(t.check, Kind::Secondary, theme::LARGE)
+                .on_press_maybe((*status != Status::Checking).then_some(Message::LookForUpdate)),
+        };
+        let version = row![
+            text((t.version)(version())).size(14).font(super::fonts::BOLD).width(Fill),
+            button
+        ]
+        .align_y(Center);
+        let updates = column![version]
+            .push(status.map(|status| text(status).size(14)))
+            .push(option(t.auto, t.auto_hint, self.auto_update, Message::AutoUpdate))
+            .spacing(16);
+        column![title(t.tab), card(updates), caption(t.privacy), caption(t.license)]
+            .spacing(16)
+            .into()
     }
 
     fn look(self) -> Element<'a, Message> {

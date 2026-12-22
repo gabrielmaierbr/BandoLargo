@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// Versão do formato dos arquivos.
-const VERSION: u32 = 1;
+/// Versão do formato dos arquivos. Na 2, o ponto de encontro passou a vir preenchido.
+const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -23,13 +23,22 @@ pub enum ThemeChoice {
     System,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Interface {
     pub nickname: String,
     /// `None` segue o idioma do sistema.
     pub language: Option<String>,
     pub theme: ThemeChoice,
+    /// Baixa versões novas sem perguntar.
+    pub auto_update: bool,
+}
+
+impl Default for Interface {
+    fn default() -> Self {
+        let (nickname, language, theme) = Default::default();
+        Self { nickname, language, theme, auto_update: true }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +64,10 @@ impl Default for Sounds {
     }
 }
 
+/// Apresenta quem tem o convite a quem criou a sala. Trocável em Preferências, e quem quiser pode
+/// publicar o seu: o código está em `meeting-point`.
+const DEFAULT_MEETING: &str = "bandolargo-servidor.gmaier.com.br";
+
 /// Servidor público que só conta qual é o nosso endereço. Trocável em Preferências.
 const DEFAULT_STUN: &str = "stun.cloudflare.com:3478";
 
@@ -77,7 +90,7 @@ impl Default for Network {
     fn default() -> Self {
         Self {
             internet: false,
-            meeting: String::new(),
+            meeting: DEFAULT_MEETING.to_owned(),
             stun: DEFAULT_STUN.to_owned(),
             turn_server: String::new(),
             turn_user: String::new(),
@@ -215,7 +228,7 @@ impl Store {
             interface: self.read("interface"),
             audio,
             sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
-            network: self.read("network"),
+            network: self.read_network(),
             video: self.read::<Video>("video").checked(),
         };
         let password = &mut settings.network.turn_password;
@@ -247,14 +260,28 @@ impl Store {
         self.0.join(name).with_extension(extension)
     }
 
+    fn read_network(&self) -> Network {
+        let (version, mut network): (_, Network) = self.read_versioned("network");
+        // Antes da versão 2, vazio só queria dizer que ainda não havia um servidor.
+        if version < 2 && network.meeting.is_empty() {
+            DEFAULT_MEETING.clone_into(&mut network.meeting);
+        }
+        network
+    }
+
     fn read<T: DeserializeOwned + Default>(&self, name: &str) -> T {
+        self.read_versioned(name).1
+    }
+
+    /// O conteúdo e a versão do formato em que estava.
+    fn read_versioned<T: DeserializeOwned + Default>(&self, name: &str) -> (u32, T) {
         let path = self.path(name, "toml");
-        let Ok(text) = fs::read_to_string(&path) else { return T::default() };
+        let Ok(text) = fs::read_to_string(&path) else { return (VERSION, T::default()) };
         match toml::from_str::<Versioned<T>>(&text) {
-            Ok(file) if file.version <= VERSION => file.content,
+            Ok(file) if file.version <= VERSION => (file.version, file.content),
             _ => {
                 let _ = fs::rename(&path, self.path(name, "invalid.toml"));
-                T::default()
+                (VERSION, T::default())
             }
         }
     }
@@ -293,6 +320,7 @@ mod tests {
                 nickname: "Zé “Aspas” \\ 🐱".into(),
                 language: Some("es".into()),
                 theme: ThemeChoice::System,
+                auto_update: false,
             },
             audio: Audio { input: Some("{0.0.1}".into()), output: None, join_muted: true },
             sounds: Sounds { enabled: false, volume: 30 },
@@ -337,6 +365,20 @@ mod tests {
             .unwrap();
         let video = Video { fps: 30, upload: 5, ..Video::default() };
         assert_eq!(store.load().video, video);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn meeting_point_is_filled_once_and_can_be_emptied() {
+        let data = folder("encontro");
+        let store = Store::at(&data);
+        fs::create_dir_all(&store.0).unwrap();
+        fs::write(store.path("network", "toml"), "version = 1\nmeeting = \"\"").unwrap();
+        let mut settings = store.load();
+        assert_eq!(settings.network.meeting, DEFAULT_MEETING);
+        settings.network.meeting.clear();
+        store.save(&settings).unwrap();
+        assert_eq!(store.load().network.meeting, "");
         fs::remove_dir_all(data).unwrap();
     }
 

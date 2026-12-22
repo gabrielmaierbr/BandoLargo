@@ -11,6 +11,7 @@ use super::theme::{self, Kind};
 use super::widgets::{action, alert, card, field, footer, input, scroll, title, with_icon};
 use super::{fonts, widgets};
 use crate::app::Message;
+use crate::update::Status;
 
 /// Abaixo desta largura os dois cartões ficam um sobre o outro.
 const TWO_COLUMNS: f32 = 760.0;
@@ -25,6 +26,7 @@ pub struct Home<'a> {
     /// Por que a última chamada acabou.
     pub notice: Option<&'a str>,
     pub welcome: bool,
+    pub update: &'a Status,
 }
 
 /// Lado a lado, os dois cartões têm a mesma altura.
@@ -59,6 +61,15 @@ impl<'a> Home<'a> {
                         .on_press(Message::DismissNotice);
                     alert(|c| c.warning, "", notice, Some(ok))
                 }))
+                .push(match self.update {
+                    Status::Ready(version) => {
+                        let install = action(self.t.update.install, Kind::Secondary, theme::LARGE)
+                            .on_press(Message::InstallUpdate);
+                        let words = (self.t.update.ready)(version);
+                        Some(alert(|c| c.info, "", words, Some(install)))
+                    }
+                    _ => None,
+                })
                 .push(self.welcome.then(|| self.greeting()))
                 .push(cards)
                 .spacing(16)

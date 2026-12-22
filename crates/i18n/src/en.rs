@@ -1,6 +1,6 @@
 use crate::{
     ActionTexts, CallTexts, CaptureTexts, CommonTexts, CueTexts, EndTexts, HomeTexts, LobbyTexts,
-    RoomTexts, SettingsTexts, ShareTexts, Texts,
+    RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -145,6 +145,22 @@ pub(crate) static TEXTS: Texts = Texts {
         system: "System",
         language: "Language",
         not_saved: "Settings could not be saved in this folder. They last until you close the program.",
+    },
+    update: UpdateTexts {
+        tab: "About and updates",
+        version: |a0| format!("Version {a0}"),
+        auto: "Update automatically",
+        auto_hint: "Downloads the new version while you use the app and switches when you open it again. Never during a call.",
+        check: "Check now",
+        checking: "Checking…",
+        latest: "You already have the latest version.",
+        failed: "Could not check for updates now. The app keeps working.",
+        unavailable: "This build does not update itself.",
+        ready: |a0| format!("Version {a0} is ready."),
+        install: "Update and reopen",
+        not_installed: "Could not replace the app. Check that its folder allows writing.",
+        license: "Free software, under the GPL-3.0 license. Component licenses come with each release.",
+        privacy: "No account and no usage tracking. The meeting point sees the address of whoever connects to it, and keeps no log. GitHub sees the address of whoever checks for updates.",
     },
     actions: ActionTexts { cancel: "Cancel", dismiss: "Got it" },
     share: ShareTexts {

@@ -21,6 +21,7 @@ use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoi
 use super::stage::{Owner, StageMessage, Tile};
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
+use crate::update::Status;
 
 /// A menor janela.
 const SMALLEST: Size = Size::new(840.0, 440.0);
@@ -51,6 +52,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         bad_invite: false,
         notice: None,
         welcome: false,
+        update: &Status::Unknown,
     }
 }
 
@@ -159,6 +161,9 @@ fn preferences<'a>(
         network,
         video: video(),
         cards: &[],
+        auto_update: true,
+        update: &Status::Latest,
+        in_call: false,
         test: None,
         meeting_test: None,
         show_level: true,
@@ -321,7 +326,9 @@ fn main_buttons_are_reachable_in_every_language_and_size() {
             assert!(matches!(sent[..], [Message::Ask(Question::Remove(_))]), "{sent:?}");
             let sent = click(open(), size, t.room.make_host);
             assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
-            for tab in [Tab::Voice, Tab::Sounds, Tab::Stream, Tab::Look, Tab::Connection] {
+            for tab in
+                [Tab::Voice, Tab::Sounds, Tab::Stream, Tab::Look, Tab::Connection, Tab::About]
+            {
                 let sounds = Sounds::default();
                 let net = Network::default();
                 let view = preferences(t, tab, &net, &sounds, &devices).view();
@@ -378,6 +385,9 @@ fn every_label_fits_its_fixed_button() {
         labels
             .extend([x.button, x.sharing].map(|l| (l, theme::SHARE_NARROW, 13.0, SEMIBOLD, 25.0)));
         labels.push((x.settings, 206.0, 13.0, SEMIBOLD, 25.0));
+        labels.push((t.update.tab, 206.0, 13.0, SEMIBOLD, 25.0));
+        labels
+            .extend([t.update.check, t.update.install].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(large.map(|label| (label, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(small.map(|label| (label, theme::SMALL, 14.0, BOLD, 0.0)));
         labels.push((a.cancel, theme::MEDIUM, 14.0, BOLD, 0.0));
@@ -430,6 +440,10 @@ fn photos() {
         assert!(shot.matches_image(folder.join(name)).unwrap());
     };
     photo("inicio", true, USUAL, Home { welcome: true, ..home(pt) }.view());
+    let ready = Status::Ready("0.3.0".into());
+    photo("inicio-versao", true, USUAL, Home { update: &ready, ..home(pt) }.view());
+    let about = preferences(pt, Tab::About, &net, &sounds, &devices);
+    photo("pref-sobre", true, USUAL, Preferences { update: &ready, ..about }.view());
     let notice = Some(es.end.unreachable);
     photo(
         "inicio-min-es",

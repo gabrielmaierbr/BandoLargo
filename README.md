@@ -1,0 +1,50 @@
+# BandoLargo
+
+Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e sem servidor no meio da conversa.
+
+> **Em desenvolvimento.** As versões 0.x mudam rápido e podem não conversar entre si. A 1.0.0 sai quando tudo estiver estável.
+
+## O que já faz
+
+- Chamada de voz de até 10 pessoas, com convite para colar
+- Compartilhamento de janela, monitor ou região, até 4K e 60 quadros por segundo, com o áudio só do programa escolhido
+- A sala continua quando quem a criou sai ou cai
+- Português, inglês e espanhol, em tema escuro e claro
+- Atualização automática, com cada versão assinada
+
+Ainda não tem webcam, chat, envio de arquivos nem cancelamento de eco. Use fones.
+
+## Usar
+
+Baixe `BandoLargo.exe` nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e abra. Não precisa instalar. As preferências ficam na pasta `Data`, ao lado do programa.
+
+Precisa de Windows 10 ou 11 de 64 bits. O Windows pode avisar que não conhece o programa, porque ele ainda não tem certificado da Microsoft.
+
+## Como as pessoas se encontram
+
+Um [ponto de encontro](meeting-point) apresenta quem tem o convite a quem criou a sala. Ele recebe os pedidos lacrados e não vê senha, voz nem tela. Há um já configurado, e você pode [publicar o seu](meeting-point/README.md) e trocá-lo em Preferências, Conexão. O que cada parte enxerga está em [PRIVACY.md](PRIVACY.md).
+
+## Compilar
+
+Com [Rust](https://rustup.rs) e as ferramentas de C++ do Visual Studio, com CMake:
+
+```powershell
+cargo run --release -p bandolargo
+cargo test --workspace
+```
+
+| Pasta | Conteúdo |
+|---|---|
+| `apps/desktop` | O programa |
+| `crates` | Rede, áudio, vídeo, atualização e o resto, em módulos separados |
+| `meeting-point` | Servidor do ponto de encontro |
+| `prototypes` | Experimentos que serviram para decidir como fazer |
+| `tools` | Testes do ponto de encontro, licenças e lançamento |
+
+## Licença
+
+[GPL-3.0](LICENSE). Quem distribuir uma versão modificada precisa oferecer o código dela com a mesma licença. Os componentes de terceiros estão em [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+
+---
+
+**English:** peer-to-peer voice and screen sharing for friends, with no account. Work in progress for Windows; the interface is available in Portuguese, English and Spanish.

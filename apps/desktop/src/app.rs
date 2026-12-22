@@ -24,6 +24,7 @@ use crate::ui::preferences::{Preferences, Tab};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Owner, StageMessage, Tile};
 use crate::ui::theme;
+use crate::update::{self, Status};
 use crate::watching::next_picture;
 
 /// Com microfone aberto a tela acompanha a voz.
@@ -107,6 +108,10 @@ pub enum Message {
     Share(ShareMessage),
     Stage(StageMessage),
     Frame(FrameMessage),
+    AutoUpdate(bool),
+    LookForUpdate,
+    Updated(Status),
+    InstallUpdate,
     /// Chegou uma imagem nova: basta redesenhar.
     Picture,
 }
@@ -161,6 +166,9 @@ pub struct App {
     /// Em tela cheia, desde a última vez que o mouse andou.
     full_screen: Option<Instant>,
     maximized: bool,
+    update: Status,
+    /// Alguém na sala tem outra versão: vale procurar já.
+    outdated: bool,
     /// Ainda sem apelido gravado.
     welcome: bool,
 }
@@ -173,6 +181,11 @@ impl App {
         let start = [
             system::theme().map(Message::SystemTheme),
             Task::done(Message::Frame(FrameMessage::Resized)),
+            if settings.interface.auto_update {
+                Task::done(Message::LookForUpdate)
+            } else {
+                Task::none()
+            },
         ];
         (Self::new(settings, store, Some(cues)), Task::batch(start))
     }
@@ -208,6 +221,8 @@ impl App {
             focus: None,
             full_screen: None,
             maximized: false,
+            update: Status::default(),
+            outdated: false,
         }
     }
 
@@ -397,6 +412,22 @@ impl App {
             Message::Share(message) => return self.share(message),
             Message::Stage(message) => return self.stage(message),
             Message::Frame(message) => return self.frame(message),
+            Message::AutoUpdate(on) => {
+                self.settings.interface.auto_update = on;
+                self.persist();
+                if on {
+                    return self.look_for_update();
+                }
+            }
+            Message::LookForUpdate => return self.look_for_update(),
+            Message::Updated(status) => self.update = status,
+            Message::InstallUpdate => {
+                self.persist();
+                if update::updater().is_some_and(|updater| updater.install().is_ok()) {
+                    return iced::exit();
+                }
+                self.update = Status::NotInstalled;
+            }
             Message::Picture => {}
             Message::CloseWindow(id) => {
                 self.persist();
@@ -471,6 +502,14 @@ impl App {
         // Arrastar o limite só grava ao soltar.
         self.persist();
         Task::none()
+    }
+
+    fn look_for_update(&mut self) -> Task<Message> {
+        if matches!(self.update, Status::Checking | Status::Ready(_)) {
+            return Task::none();
+        }
+        self.update = Status::Checking;
+        in_background(update::look).and_then(|status| Task::done(Message::Updated(status)))
     }
 
     fn frame(&mut self, message: FrameMessage) -> Task<Message> {
@@ -706,6 +745,9 @@ impl App {
     fn tick(&mut self) -> Task<Message> {
         self.follow_call();
         self.refresh_tiles();
+        if std::mem::take(&mut self.outdated) {
+            return self.look_for_update();
+        }
         // A tela que estava cheia acabou.
         if self.full_screen.is_some() && self.focus.is_none() {
             return self.set_full_screen(false);
@@ -749,6 +791,9 @@ impl App {
                 Event::Over(end) => {
                     self.play(Cue::CallEnded);
                     self.notice = self.explain(&end);
+                    // Pode ser que a versão antiga seja a minha.
+                    self.outdated = self.settings.interface.auto_update
+                        && end == End::Refused(Refusal::Version);
                     self.close_call(false);
                     return;
                 }
@@ -805,6 +850,9 @@ impl App {
             window::resize_events().map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme_changes().map(Message::SystemTheme),
         ];
+        if self.settings.interface.auto_update {
+            all.push(iced::time::every(update::EVERY).map(|_| Message::LookForUpdate));
+        }
         if !matches!(self.stage, Stage::Home) {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
         }
@@ -859,6 +907,9 @@ impl App {
                 network: &self.settings.network,
                 video: &self.settings.video,
                 cards: &self.cards,
+                auto_update: self.settings.interface.auto_update,
+                update: &self.update,
+                in_call: !matches!(self.stage, Stage::Home),
                 test: self.test.as_deref(),
                 meeting_test: self.meeting_test.as_deref(),
                 show_level: self.engine().is_some(),
@@ -885,6 +936,7 @@ impl App {
                 bad_invite: self.bad_invite,
                 notice: self.notice.as_deref(),
                 welcome: self.welcome,
+                update: &self.update,
             }
             .view(),
             Stage::Lobby(..) => self.lobby().view(),

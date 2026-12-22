@@ -7,9 +7,13 @@ mod call;
 mod graphics;
 mod sharing;
 mod ui;
+mod update;
 mod watching;
 
 fn main() -> iced::Result {
+    if update::take_over() {
+        return Ok(());
+    }
     graphics::prefer_direct3d12();
     bootstrap::run()
 }

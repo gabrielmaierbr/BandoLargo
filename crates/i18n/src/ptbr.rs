@@ -1,6 +1,6 @@
 use crate::{
     ActionTexts, CallTexts, CaptureTexts, CommonTexts, CueTexts, EndTexts, HomeTexts, LobbyTexts,
-    RoomTexts, SettingsTexts, ShareTexts, Texts,
+    RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -145,6 +145,22 @@ pub(crate) static TEXTS: Texts = Texts {
         system: "Do sistema",
         language: "Idioma",
         not_saved: "Não foi possível gravar as preferências nesta pasta. Elas valem até você fechar o programa.",
+    },
+    update: UpdateTexts {
+        tab: "Sobre e atualizações",
+        version: |a0| format!("Versão {a0}"),
+        auto: "Atualizar sozinho",
+        auto_hint: "Baixa a versão nova enquanto você usa e troca ao abrir de novo. Nunca no meio de uma chamada.",
+        check: "Procurar agora",
+        checking: "Procurando…",
+        latest: "Você já tem a versão mais nova.",
+        failed: "Não deu para procurar atualizações agora. O programa continua funcionando.",
+        unavailable: "Esta compilação não se atualiza sozinha.",
+        ready: |a0| format!("A versão {a0} está pronta."),
+        install: "Atualizar e reabrir",
+        not_installed: "Não deu para trocar o programa. Veja se a pasta dele permite gravar.",
+        license: "Software livre, sob a licença GPL-3.0. As licenças dos componentes vêm em cada lançamento.",
+        privacy: "Sem conta e sem coleta de uso. O ponto de encontro vê o endereço de quem se conecta a ele, e não guarda registro. O GitHub vê o endereço de quem procura atualizações.",
     },
     actions: ActionTexts { cancel: "Cancelar", dismiss: "Entendi" },
     share: ShareTexts {

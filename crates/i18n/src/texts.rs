@@ -8,6 +8,7 @@ pub struct Texts {
     pub room: RoomTexts,
     pub end: EndTexts,
     pub settings: SettingsTexts,
+    pub update: UpdateTexts,
     pub actions: ActionTexts,
     pub share: ShareTexts,
     pub cues: CueTexts,
@@ -239,6 +240,25 @@ pub struct SettingsTexts {
     pub system: &'static str,
     pub language: &'static str,
     pub not_saved: &'static str,
+}
+
+/// Versões novas do programa.
+#[derive(Debug)]
+pub struct UpdateTexts {
+    pub tab: &'static str,
+    pub version: fn(&str) -> String,
+    pub auto: &'static str,
+    pub auto_hint: &'static str,
+    pub check: &'static str,
+    pub checking: &'static str,
+    pub latest: &'static str,
+    pub failed: &'static str,
+    pub unavailable: &'static str,
+    pub ready: fn(&str) -> String,
+    pub install: &'static str,
+    pub not_installed: &'static str,
+    pub license: &'static str,
+    pub privacy: &'static str,
 }
 
 /// Botões que se repetem.

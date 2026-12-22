@@ -1,0 +1,52 @@
+//! Versões novas do programa: procurar, avisar e trocar.
+
+use std::time::Duration;
+
+use bandolargo_updater::Updater;
+
+/// Intervalo entre as procuras com o programa aberto.
+pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Versão deste programa.
+pub fn version() -> &'static str {
+    option_env!("BANDO_TEST_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+pub fn updater() -> Option<Updater> {
+    Updater::new(version())
+}
+
+/// Ao abrir: troca pela versão já baixada, se houver. Verdadeiro quando ela assumiu, e este
+/// programa deve fechar.
+pub fn take_over() -> bool {
+    let Some(updater) = updater() else { return false };
+    if updater.ready().is_some() && updater.install().is_ok() {
+        return true;
+    }
+    updater.clean_up();
+    false
+}
+
+/// O que se sabe sobre versões novas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    Unknown,
+    /// Esta compilação não se atualiza.
+    Unavailable,
+    Checking,
+    Latest,
+    Failed,
+    Ready(String),
+    NotInstalled,
+}
+
+/// Procura e baixa. Pode levar minutos.
+pub fn look() -> Status {
+    match updater().map(|updater| updater.fetch()) {
+        None => Status::Unavailable,
+        Some(Ok(None)) => Status::Latest,
+        Some(Ok(Some(version))) => Status::Ready(version),
+        Some(Err(_)) => Status::Failed,
+    }
+}
