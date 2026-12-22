@@ -4,6 +4,7 @@
 pub mod decoder;
 pub mod encoder;
 pub mod gpu;
+mod nvenc;
 pub mod pace;
 pub mod screen;
 pub mod timer;

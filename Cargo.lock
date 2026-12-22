@@ -352,6 +352,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bandolargo-nvenc-sys"
+version = "0.0.0"
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3199,6 +3203,8 @@ dependencies = [
 name = "prototipo-video"
 version = "0.0.0"
 dependencies = [
+ "bandolargo-nvenc-sys",
+ "libloading",
  "windows 0.62.2",
  "windows-capture",
 ]

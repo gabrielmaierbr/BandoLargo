@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/i18n", "prototypes/captura", "prototypes/chamada", "prototypes/rede", "prototypes/video", "prototypes/voz"]
+members = ["crates/i18n", "crates/nvenc-sys", "prototypes/captura", "prototypes/chamada", "prototypes/rede", "prototypes/video", "prototypes/voz"]
 
 [workspace.package]
 version = "0.0.0"

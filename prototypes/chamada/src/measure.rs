@@ -42,6 +42,7 @@ fn cases(has_dedicated: bool) -> Vec<Case> {
         ),
     ];
     if has_dedicated {
+        cases.push(case("pelo caminho genérico do Windows", Tuning { generic: true, ..standard }));
         cases.push(Case { dedicated: false, ..case("placa da tela, padrão", standard) });
     } else {
         cases.push(Case { every_update: true, ..case("todas as atualizações", standard) });

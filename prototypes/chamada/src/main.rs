@@ -43,8 +43,8 @@ fn main() -> iced::Result {
         eprintln!("{error}");
         std::process::exit(2);
     });
-    // O botão faz o mesmo ao começar a medição.
-    let on_top = options.measure;
+    // Coberta, a janela deixa de mudar a tela e os testes automáticos medem uma imagem parada.
+    let on_top = options.measure || options.run_for.is_some();
     let mut application =
         iced::application(move || App::new(options.clone()), App::update, App::view)
             .title(App::title)

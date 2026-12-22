@@ -1,6 +1,6 @@
-//! Codificador da placa de vídeo pelo Media Foundation.
+//! Codificador da placa de vídeo.
 //!
-//! A mesma interface atende AMD, NVIDIA e Intel.
+//! O Media Foundation atende AMD, NVIDIA e Intel. Em H.264, a NVIDIA vai pelo caminho direto.
 #![allow(unsafe_code)]
 
 use std::collections::VecDeque;
@@ -16,6 +16,7 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMe
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface, PWSTR};
 
+use crate::nvenc::Nvenc;
 use crate::{Codec, Result};
 
 /// Unidade de tempo do Media Foundation: 100 ns.
@@ -58,6 +59,8 @@ pub struct Tuning {
     /// Aviso de que o vídeo é ao vivo.
     pub real_time: Option<bool>,
     pub rate: Rate,
+    /// Usa o caminho genérico do Windows mesmo na NVIDIA, para comparar.
+    pub generic: bool,
 }
 
 /// Como a placa reparte a banda entre os quadros.
@@ -100,7 +103,155 @@ impl EventSource {
     }
 }
 
-pub struct Encoder {
+/// Codificador aberto, pelo caminho que esta placa aceitou.
+pub enum Encoder {
+    Nvidia(Box<Nvenc>),
+    Windows(Box<Transform>),
+}
+
+/// Identificador da NVIDIA no barramento da placa.
+const NVIDIA: u32 = 0x10DE;
+
+impl Encoder {
+    pub fn new(device: &ID3D11Device, settings: Settings) -> Result<Self> {
+        // SAFETY: só consulta a descrição da placa.
+        let vendor = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.VendorId };
+        if vendor != NVIDIA || settings.codec != Codec::H264 || settings.tuning.generic {
+            return Ok(Self::Windows(Box::new(Transform::new(device, settings)?)));
+        }
+        let direct = match Nvenc::new(device, &settings) {
+            Ok(encoder) => return Ok(Self::Nvidia(Box::new(encoder))),
+            Err(error) => error,
+        };
+        match Transform::new(device, settings) {
+            Ok(encoder) => Ok(Self::Windows(Box::new(encoder))),
+            Err(generic) => Err(format!("{direct}; pelo Windows: {generic}").into()),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Nvidia(_) => "NVIDIA NVENC",
+            Self::Windows(encoder) => &encoder.name,
+        }
+    }
+
+    /// Ajustes que a placa não aceitou.
+    pub fn refused(&self) -> &[&'static str] {
+        match self {
+            Self::Nvidia(_) => &[],
+            Self::Windows(encoder) => &encoder.refused,
+        }
+    }
+
+    /// Codifica até receber [`Message::End`]. `messages` também recebe os eventos da placa.
+    pub fn run(
+        self,
+        messages: &Receiver<Message>,
+        events: Sender<Message>,
+        returns: &Sender<ID3D11Texture2D>,
+        on_output: &mut dyn FnMut(Output) -> Result<()>,
+    ) -> Result<()> {
+        let inbox = Inbox { messages, returns, late: None, closed: false };
+        match self {
+            Self::Nvidia(encoder) => run_nvidia(*encoder, inbox, on_output),
+            Self::Windows(encoder) => encoder.run(inbox, events, on_output),
+        }
+    }
+}
+
+/// Mensagens já filtradas: resolve os quadros atrasados e ignora os que chegam depois do fim.
+struct Inbox<'a> {
+    messages: &'a Receiver<Message>,
+    returns: &'a Sender<ID3D11Texture2D>,
+    late: Option<(Frame, Instant)>,
+    /// Depois do fim, a captura ainda pode mandar quadros. Os codificadores da Intel e da
+    /// NVIDIA recusam a entrada enquanto encerram.
+    closed: bool,
+}
+
+impl Inbox<'_> {
+    fn give_back(&self, texture: ID3D11Texture2D) {
+        let _ = self.returns.send(texture);
+    }
+
+    /// Nunca devolve [`Message::Late`].
+    fn next(&mut self) -> Result<Message> {
+        loop {
+            let message = match &self.late {
+                Some((_, until)) => {
+                    let wait = until.saturating_duration_since(Instant::now());
+                    match self.messages.recv_timeout(wait) {
+                        Ok(message) => message,
+                        Err(RecvTimeoutError::Timeout) => match self.late.take() {
+                            Some((frame, _)) => Message::Frame(frame),
+                            None => continue,
+                        },
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                None => self.messages.recv()?,
+            };
+            match message {
+                Message::Frame(frame) | Message::Late(frame, _) if self.closed => {
+                    self.give_back(frame.texture);
+                }
+                Message::Late(frame, until) => {
+                    if let Some((old, _)) = self.late.replace((frame, until)) {
+                        self.give_back(old.texture);
+                    }
+                }
+                message => {
+                    self.closed |= matches!(message, Message::End);
+                    if matches!(message, Message::Frame(_) | Message::End)
+                        && let Some((old, _)) = self.late.take()
+                    {
+                        self.give_back(old.texture);
+                    }
+                    return Ok(message);
+                }
+            }
+        }
+    }
+}
+
+/// Cada quadro sai antes de o próximo entrar. Nada fica preso.
+fn run_nvidia(
+    mut encoder: Nvenc,
+    mut inbox: Inbox,
+    on_output: &mut dyn FnMut(Output) -> Result<()>,
+) -> Result<()> {
+    let mut last: Option<ID3D11Texture2D> = None;
+    loop {
+        let frame = match inbox.next()? {
+            Message::Frame(frame) => frame,
+            Message::Keyframe => {
+                encoder.request_keyframe();
+                // Tela parada não gera quadro novo: repete o último.
+                match last.take() {
+                    Some(texture) => Frame { texture, arrived: Instant::now() },
+                    None => continue,
+                }
+            }
+            Message::Bitrate(bitrate) => {
+                encoder.set_bitrate(bitrate)?;
+                continue;
+            }
+            Message::End => return Ok(()),
+            Message::Failed(error) => return Err(error.into()),
+            Message::Late(..) | Message::Event(_) => continue,
+        };
+        let waited = frame.arrived.elapsed();
+        let (data, is_keyframe) = encoder.encode(&frame.texture)?;
+        if let Some(previous) = last.replace(frame.texture) {
+            inbox.give_back(previous);
+        }
+        on_output(Output { data, is_keyframe, arrived: frame.arrived, waited, held: 0 })?;
+    }
+}
+
+/// Codificador do Media Foundation.
+pub struct Transform {
     transform: IMFTransform,
     /// O codificador usa o gerente enquanto existir.
     _manager: IMFDXGIDeviceManager,
@@ -109,8 +260,8 @@ pub struct Encoder {
     refused: Vec<&'static str>,
 }
 
-impl Encoder {
-    pub fn new(device: &ID3D11Device, settings: Settings) -> Result<Self> {
+impl Transform {
+    fn new(device: &ID3D11Device, settings: Settings) -> Result<Self> {
         // SAFETY: inicializações contadas pelo sistema. O processo é curto e não as desfaz.
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
@@ -126,14 +277,20 @@ impl Encoder {
             MFCreateDXGIDeviceManager(&raw mut token, &raw mut manager)?;
             let manager = manager.ok_or("o Windows não criou o gerente de dispositivo")?;
             manager.ResetDevice(device, token)?;
-            transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+            transform
+                .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)
+                .map_err(at("ligar a placa"))?;
             if low_latency(&name, &settings) {
                 // Algumas placas leem o ajuste daqui, e não da interface de ajustes.
                 let _ = attributes.SetUINT32(&MF_LOW_LATENCY, 1);
             }
             configure(&transform, &name, &settings);
-            transform.SetOutputType(0, &output_type(&settings)?, 0)?;
-            transform.SetInputType(0, &media_type(&settings, &MFVideoFormat_NV12)?, 0)?;
+            transform
+                .SetOutputType(0, &output_type(&settings)?, 0)
+                .map_err(at("definir a saída"))?;
+            transform
+                .SetInputType(0, &media_type(&settings, &MFVideoFormat_NV12)?, 0)
+                .map_err(at("definir a entrada"))?;
             // Parte das placas só aceita os ajustes, ou volta ao padrão, depois dos formatos.
             let refused = configure(&transform, &name, &settings);
             (manager, refused)
@@ -141,21 +298,10 @@ impl Encoder {
         Ok(Self { transform, _manager: manager, name, settings, refused })
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Ajustes que a placa não aceitou.
-    pub fn refused(&self) -> &[&'static str] {
-        &self.refused
-    }
-
-    /// Codifica até receber [`Message::End`]. `messages` também recebe os eventos da placa.
-    pub fn run(
+    fn run(
         self,
-        messages: &Receiver<Message>,
+        mut inbox: Inbox,
         events: Sender<Message>,
-        returns: &Sender<ID3D11Texture2D>,
         on_output: &mut dyn FnMut(Output) -> Result<()>,
     ) -> Result<()> {
         let source = EventSource(self.transform.cast()?);
@@ -168,42 +314,11 @@ impl Encoder {
 
         let mut waiting: VecDeque<Frame> = VecDeque::new();
         let mut encoding: VecDeque<(Frame, Instant)> = VecDeque::new();
-        // Depois do fim, a captura ainda pode mandar quadros. Os codificadores da Intel e da
-        // NVIDIA recusam a entrada enquanto encerram.
-        let mut closed = false;
         let mut last: Option<ID3D11Texture2D> = None;
         let (mut requests, mut sent, mut ending) = (0, 0_i64, false);
-        let mut late: Option<(Frame, Instant)> = None;
         loop {
-            let message = match &late {
-                Some((_, until)) => {
-                    let wait = until.saturating_duration_since(Instant::now());
-                    match messages.recv_timeout(wait) {
-                        Ok(message) => message,
-                        Err(RecvTimeoutError::Timeout) => match late.take() {
-                            Some((frame, _)) => Message::Frame(frame),
-                            None => continue,
-                        },
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                None => messages.recv()?,
-            };
-            match message {
-                Message::Frame(frame) | Message::Late(frame, _) if closed => {
-                    let _ = returns.send(frame.texture);
-                }
-                Message::Frame(frame) => {
-                    if let Some((old, _)) = late.take() {
-                        let _ = returns.send(old.texture);
-                    }
-                    waiting.push_back(frame);
-                }
-                Message::Late(frame, until) => {
-                    if let Some((old, _)) = late.replace((frame, until)) {
-                        let _ = returns.send(old.texture);
-                    }
-                }
+            match inbox.next()? {
+                Message::Frame(frame) => waiting.push_back(frame),
                 Message::Bitrate(bitrate) => {
                     self.set(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
                     self.set(&CODECAPI_AVEncCommonMaxBitRate, bitrate);
@@ -211,7 +326,7 @@ impl Encoder {
                 Message::Keyframe => {
                     self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1);
                     // Tela parada não gera quadro novo: repete o último.
-                    if !closed
+                    if !inbox.closed
                         && waiting.is_empty()
                         && encoding.is_empty()
                         && let Some(texture) = last.take()
@@ -219,13 +334,7 @@ impl Encoder {
                         waiting.push_back(Frame { texture, arrived: Instant::now() });
                     }
                 }
-                Message::End => {
-                    ending = true;
-                    closed = true;
-                    if let Some((frame, _)) = late.take() {
-                        let _ = returns.send(frame.texture);
-                    }
-                }
+                Message::End => ending = true,
                 Message::Failed(error) => return Err(error.into()),
                 Message::Event(kind) if kind == METransformNeedInput => requests += 1,
                 Message::Event(kind) if kind == METransformHaveOutput => {
@@ -233,7 +342,7 @@ impl Encoder {
                     let (frame, entered) =
                         encoding.pop_front().ok_or("saída sem quadro correspondente")?;
                     if let Some(previous) = last.replace(frame.texture) {
-                        let _ = returns.send(previous);
+                        inbox.give_back(previous);
                     }
                     let waited = entered.saturating_duration_since(frame.arrived);
                     on_output(Output {
@@ -245,7 +354,7 @@ impl Encoder {
                     })?;
                 }
                 Message::Event(kind) if kind == METransformDrainComplete => break,
-                Message::Event(_) => {}
+                Message::Late(..) | Message::Event(_) => {}
             }
             while requests > 0
                 && let Some(frame) = waiting.pop_front()
@@ -344,6 +453,13 @@ pub(crate) const fn subtype(codec: Codec) -> GUID {
     }
 }
 
+/// Acrescenta ao erro o passo em que aconteceu.
+fn at(
+    step: &'static str,
+) -> impl Fn(windows::core::Error) -> Box<dyn std::error::Error + Send + Sync> {
+    move |error| format!("{step}: {error}").into()
+}
+
 /// Primeiro codificador da mesma placa que fez a captura.
 fn find_hardware(device: &ID3D11Device, codec: Codec) -> Result<(IMFTransform, String)> {
     let output =
@@ -376,7 +492,7 @@ fn find_hardware(device: &ID3D11Device, codec: Codec) -> Result<(IMFTransform, S
         activate.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &raw mut text, &raw mut len)?;
         let name = text.to_string()?;
         CoTaskMemFree(Some(text.0.cast_const().cast()));
-        Ok((activate.ActivateObject()?, name))
+        Ok((activate.ActivateObject().map_err(at("ativar"))?, name))
     }
 }
 
