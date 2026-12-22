@@ -1,0 +1,38 @@
+# Compila e testa no Linux. O AppImage sai daqui sem assinatura: ela é feita no computador do
+# dono do projeto, com a chave que nunca vai para o GitHub. Ver tools/release.ps1.
+name: Linux
+
+on:
+  push:
+    branches: [linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    # A mais antiga que o GitHub oferece: um programa feito nela abre em qualquer sistema mais novo.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy nasm clang libpulse-dev libpipewire-0.3-dev \
+            pulseaudio pulseaudio-utils pipewire xvfb xdotool imagemagick \
+            mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Exame do código
+        run: cargo clippy --locked --all-targets -p 'bandolargo*' -- -D warnings
+      - name: Testes
+        run: |
+          pulseaudio --start --exit-idle-time=-1 || true
+          xvfb-run -a cargo test --locked -p 'bandolargo*'
