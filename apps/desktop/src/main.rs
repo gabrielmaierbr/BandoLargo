@@ -4,6 +4,7 @@
 mod app;
 mod bootstrap;
 mod call;
+mod camera;
 mod chat;
 mod graphics;
 mod sharing;

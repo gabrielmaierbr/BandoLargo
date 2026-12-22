@@ -1,6 +1,6 @@
 use crate::{
-    ActionTexts, CallTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts, HomeTexts,
-    LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
+    HomeTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -243,6 +243,25 @@ pub(crate) static TEXTS: Texts = Texts {
         settings: "Streaming",
         settings_hint: "Applies the next time you share.",
     },
+    camera: CameraTexts {
+        button: "Camera",
+        button_on: "Camera on",
+        title: "Turn on the camera",
+        device: "Camera",
+        start: "Turn on camera",
+        private: "Only you see this preview.",
+        searching: "Looking for cameras…",
+        opening: "Opening the camera…",
+        none: "No camera found. Connect one and search again.",
+        search: "Search again",
+        blocked: "Windows is blocking the camera. Allow it in Settings, Privacy & security, Camera, and try again.",
+        busy: "Another program is using the camera. Close it and try again.",
+        gone: "The camera was disconnected.",
+        failed: |a0| format!("The camera did not open: {a0}"),
+        theirs: |a0| format!("{a0}'s camera"),
+        hide: "Hide camera",
+        show: "Show camera",
+    },
     chat: ChatTexts {
         button: "Chat",
         title: "Room chat",
@@ -273,6 +292,10 @@ pub(crate) static TEXTS: Texts = Texts {
         unshare_self: "You stopped sharing",
         sound_off: "Screen audio muted",
         sound_on: "Screen audio unmuted",
+        camera_on_self: "You turned on the camera",
+        camera_off_self: "You turned off the camera",
+        camera_on: "Someone turned on their camera",
+        camera_off: "Someone turned off their camera",
         message_all: "Chat message",
         message_private: "Private message or request to join",
     },

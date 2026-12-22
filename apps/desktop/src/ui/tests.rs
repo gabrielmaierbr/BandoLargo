@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Arrival, Blocked, Invite, Path, PeerId, Person, Phase, Reach, Snapshot, Stream,
+    Arrival, Blocked, Each, Feed, Invite, Path, PeerId, Person, Phase, Reach, Snapshot, Stream,
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{Audio, Network, SavedRoom, SharedSound, Sounds, ThemeChoice, Video};
@@ -14,6 +14,7 @@ use iced::{Element, Settings, Size};
 use iced_test::Simulator;
 
 use super::call::{CallView, Side};
+use super::camera::{CameraMessage, CameraPage};
 use super::home::Home;
 use super::lobby::Lobby;
 use super::preferences::{Preferences, Tab};
@@ -116,9 +117,9 @@ fn room(people: usize) -> Snapshot {
         round_trip: std::time::Duration::from_millis(14),
         voice_received: 100,
         voice_lost: 0,
-        stream: None,
-        watched: false,
-        watches_me: false,
+        stream: Each::default(),
+        watched: Each::default(),
+        watches_me: Each::default(),
         plays: Vec::new(),
     };
     Snapshot {
@@ -134,7 +135,7 @@ fn room(people: usize) -> Snapshot {
         approval: true,
         arrivals: Vec::new(),
         people: names.iter().enumerate().take(people).map(person).collect(),
-        video_limit: None,
+        video_limit: Each::default(),
         key: None,
         undelivered: Vec::new(),
     }
@@ -161,6 +162,11 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         volume_of: None,
         tiles: &[],
         focus: None,
+        faces: &[],
+        camera_on: false,
+        camera: None,
+        video: video(),
+        camera_preview: None,
         sharing: None,
         full_screen: None,
     }
@@ -327,7 +333,10 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
             }
             let sent = click(view(None), size, t.share.watch);
             assert!(
-                matches!(sent[..], [Message::Stage(StageMessage::Watch(PeerId(1), true)), ..]),
+                matches!(
+                    sent[..],
+                    [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true)), ..]
+                ),
                 "{sent:?}"
             );
             let name = (t.share.their_screen)("Leo");
@@ -376,7 +385,11 @@ fn main_buttons_are_reachable(language: Language) {
             let view = || call(t, snapshot, &[]).view();
             let sent = click(view(), size, t.room.leave);
             assert!(matches!(sent[..], [Message::Leave]), "{sent:?}");
-            for label in [t.room.mic, t.room.all, t.room.settings, t.room.invite] {
+            let mut labels = vec![t.room.mic, t.room.all, t.room.invite];
+            if size == USUAL {
+                labels.extend([t.room.settings, t.camera.button]);
+            }
+            for label in labels {
                 assert_eq!(click(view(), size, label).len(), 1, "{label}");
             }
         }
@@ -386,6 +399,14 @@ fn main_buttons_are_reachable(language: Language) {
         let asking = CallView { question: Some(Question::EndRoom), ..call(t, &full, &[]) };
         assert!(matches!(click(asking.view(), size, t.room.end)[..], [Message::Confirm]));
         assert!(matches!(click(asking.view(), size, t.actions.cancel)[..], [Message::Never, ..]));
+        let page = CameraPage { cameras: Some(Vec::new()) };
+        let choosing = || CallView { camera: Some(&page), ..call(t, &full, &[]) }.view();
+        let sent = click(choosing(), size, t.camera.search);
+        assert!(matches!(sent[..], [Message::Camera(CameraMessage::Search)]), "{sent:?}");
+        let sent = click(choosing(), size, t.actions.cancel);
+        assert!(matches!(sent[..], [Message::Camera(CameraMessage::Cancel)]), "{sent:?}");
+        // Sem imagem na prévia, não dá para mostrar aos outros.
+        assert!(click(choosing(), size, t.camera.start).is_empty());
         let mut chat = busy_chat();
         chat.write("oi");
         let open = |chat| CallView { side: Some(Side::Chat), chat, ..call(t, &full, &[]) };
@@ -505,7 +526,14 @@ fn every_label_fits_its_fixed_button() {
         );
         let media = [r.mic, r.mic_muted, r.mic_locked, r.mic_missing, r.all, r.all_muted];
         labels.extend(media.map(|label| (label, theme::MEDIA_NARROW, 13.0, SEMIBOLD, 25.0)));
-        labels.push((r.settings, theme::MEDIA_NARROW, 13.0, SEMIBOLD, 25.0));
+        let cam = &t.camera;
+        labels.extend(
+            [r.settings, cam.button, cam.button_on]
+                .map(|label| (label, theme::MEDIA, 13.0, SEMIBOLD, 25.0)),
+        );
+        labels.push((cam.start, theme::LARGE, 14.0, BOLD, 0.0));
+        labels.push((cam.search, theme::LARGE, 12.0, BOLD, 0.0));
+        labels.extend([cam.hide, cam.show].map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
         labels.extend(
             [s.voice, s.sounds, s.look, s.connection]
                 .map(|label| (label, 206.0, 13.0, SEMIBOLD, 25.0)),
@@ -583,6 +611,16 @@ fn photos() {
         ..call(es, &some, &speaking)
     };
     photo("chat-min-es", false, SMALLEST, lost.view());
+    let (searching, none) = (CameraPage::default(), CameraPage { cameras: Some(Vec::new()) });
+    let choosing = CallView { camera: Some(&none), ..call(pt, &some, &speaking) };
+    photo("camera-nenhuma", true, USUAL, choosing.view());
+    let choosing = CallView { dark: false, camera: Some(&searching), ..call(es, &some, &[]) };
+    photo("camera-min-es", false, SMALLEST, choosing.view());
+    // O caso mais apertado: tudo ligado na menor janela.
+    let crowded =
+        CallView { camera_on: true, sharing: Some(Some(false)), ..call(en, &some, &speaking) };
+    photo("barra-min-en", true, SMALLEST, crowded.view());
+    photo("barra", true, USUAL, CallView { camera_on: true, ..call(pt, &some, &[]) }.view());
     let mut mute = MuteState::default();
     mute.toggle_deafen();
     let missing =

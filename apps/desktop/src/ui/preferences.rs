@@ -129,6 +129,10 @@ impl<'a> Preferences<'a> {
             (Cue::ScreenStopSelf, c.unshare_self),
             (Cue::ScreenAudioOffSelf, c.sound_off),
             (Cue::ScreenAudioOnSelf, c.sound_on),
+            (Cue::CameraOnSelf, c.camera_on_self),
+            (Cue::CameraOffSelf, c.camera_off_self),
+            (Cue::CameraOnPeer, c.camera_on),
+            (Cue::CameraOffPeer, c.camera_off),
             (Cue::MessageGroup, c.message_all),
             (Cue::MessagePrivate, c.message_private),
         ];

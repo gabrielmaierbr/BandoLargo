@@ -10,26 +10,53 @@ use iced::{Element, Fill, Rectangle, mouse, wgpu};
 /// Texturas abertas ao mesmo tempo por tela. Cobre todas as que o decodificador reutiliza.
 const MAX_IMAGES: usize = 4;
 
-/// A tela inteira, sem cortar nem distorcer.
-pub fn view<'a, Message: 'a>(screen: Arc<Screen>) -> Element<'a, Message> {
-    iced::widget::shader(Program(screen)).width(Fill).height(Fill).into()
+/// Como desenhar. O padrão mostra a imagem inteira, sem cortar nem distorcer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct Look {
+    /// Ocupa toda a área, cortando o que sobra.
+    fills: bool,
+    /// Invertida, como em um espelho.
+    mirrored: bool,
 }
 
-struct Program(Arc<Screen>);
+pub struct View {
+    screen: Arc<Screen>,
+    look: Look,
+}
 
-impl<Message> shader::Program<Message> for Program {
+impl View {
+    pub fn new(screen: Arc<Screen>) -> Self {
+        Self { screen, look: Look::default() }
+    }
+
+    pub const fn filling(mut self) -> Self {
+        self.look.fills = true;
+        self
+    }
+
+    pub const fn mirrored(mut self) -> Self {
+        self.look.mirrored = true;
+        self
+    }
+
+    pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
+        iced::widget::shader(self).width(Fill).height(Fill).into()
+    }
+}
+
+impl<Message> shader::Program<Message> for View {
     type State = ();
     type Primitive = Primitive;
 
     fn draw(&self, (): &(), _: mouse::Cursor, _: Rectangle) -> Primitive {
-        Primitive { id: self.0.id, frame: self.0.latest() }
+        Primitive { id: (self.screen.id, self.look), frame: self.screen.latest() }
     }
 }
 
 #[derive(Debug)]
-struct Primitive {
-    /// De que tela é.
-    id: u64,
+pub struct Primitive {
+    /// De que tela é, e como aparece. A mesma pode estar em dois lugares.
+    id: (u64, Look),
     frame: Option<Arc<Frame>>,
 }
 
@@ -48,7 +75,7 @@ impl shader::Primitive for Primitive {
         let Pipeline { render, sampler, slots } = pipeline;
         let slot = slots.entry(self.id).or_insert_with(|| Slot::new(device));
         slot.used = true;
-        let scale = fit(frame.size, (bounds.width, bounds.height));
+        let scale = self.id.1.scale(frame.size, (bounds.width, bounds.height));
         let bytes: Vec<u8> = scale.iter().flat_map(|value| value.to_ne_bytes()).collect();
         queue.write_buffer(&slot.uniforms, 0, &bytes);
         if slot.current.as_ref().is_some_and(|current| Arc::ptr_eq(current, frame))
@@ -93,7 +120,7 @@ struct Slot {
 pub struct Pipeline {
     render: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    slots: HashMap<u64, Slot>,
+    slots: HashMap<(u64, Look), Slot>,
 }
 
 impl shader::Pipeline for Pipeline {
@@ -193,22 +220,31 @@ impl Slot {
     }
 }
 
-/// Fração da área usada em cada eixo para caber sem distorcer.
-#[allow(clippy::cast_precision_loss)]
-fn fit((width, height): (u32, u32), (area_width, area_height): (f32, f32)) -> [f32; 2] {
-    let image = width as f32 / height as f32;
-    let area = area_width / area_height;
-    if image > area { [1.0, area / image] } else { [image / area, 1.0] }
+impl Look {
+    /// Fração da área usada em cada eixo, sem distorcer. Acima de um, sobra e é cortado.
+    /// Negativa, inverte.
+    #[allow(clippy::cast_precision_loss)]
+    fn scale(self, (width, height): (u32, u32), (area_width, area_height): (f32, f32)) -> [f32; 2] {
+        let image = width as f32 / height as f32;
+        let area = area_width / area_height;
+        let [x, y] =
+            if (image > area) == self.fills { [image / area, 1.0] } else { [1.0, area / image] };
+        [if self.mirrored { -x } else { x }, y]
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::Look;
 
     #[test]
     fn keeps_aspect_ratio() {
+        let fit = |image, area| Look::default().scale(image, area);
         assert_eq!(fit((1920, 1080), (1920.0, 1080.0)), [1.0, 1.0]);
         assert_eq!(fit((2000, 1000), (1000.0, 1000.0)), [1.0, 0.5]);
         assert_eq!(fit((1000, 2000), (1000.0, 1000.0)), [0.5, 1.0]);
+        let mirror = Look { fills: true, mirrored: true };
+        assert_eq!(mirror.scale((2000, 1000), (1000.0, 1000.0)), [-2.0, 1.0]);
+        assert_eq!(mirror.scale((1000, 2000), (1000.0, 1000.0)), [-1.0, 2.0]);
     }
 }

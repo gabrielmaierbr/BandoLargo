@@ -1,10 +1,10 @@
-//! Telas dos outros: recebe, decodifica e guarda para a janela desenhar.
+//! Telas e câmeras dos outros: recebe, decodifica e guarda para a janela desenhar.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bandolargo_audio::Volume;
-use bandolargo_network::{MediaSender, PeerId, Picture};
+use bandolargo_network::{Feed, MediaSender, PeerId, Picture};
 use bandolargo_video::{Packet, Screen, Viewer};
 use tokio::sync::Notify;
 
@@ -27,13 +27,13 @@ struct Watched {
 /// Clonar compartilha as mesmas telas.
 #[derive(Clone, Default)]
 pub struct Screens {
-    all: Arc<Mutex<HashMap<PeerId, Watched>>>,
+    all: Arc<Mutex<HashMap<(Feed, PeerId), Watched>>>,
     /// Só se conhece depois de a sala existir.
     media: Arc<OnceLock<MediaSender>>,
 }
 
 impl Screens {
-    fn lock(&self) -> MutexGuard<'_, HashMap<PeerId, Watched>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<(Feed, PeerId), Watched>> {
         self.all.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -43,9 +43,9 @@ impl Screens {
     }
 
     /// Começa ou para de decodificar. Parado, não gasta placa nem memória.
-    pub fn set_active(&self, person: PeerId, active: bool) {
+    pub fn set_active(&self, feed: Feed, person: PeerId, active: bool) {
         let mut all = self.lock();
-        let watched = all.entry(person).or_default();
+        let watched = all.entry((feed, person)).or_default();
         if watched.active != active {
             watched.active = active;
             watched.viewer = None;
@@ -53,24 +53,27 @@ impl Screens {
         }
     }
 
-    pub fn screen(&self, person: PeerId) -> Option<Arc<Screen>> {
-        self.lock().get(&person).filter(|watched| watched.active).map(|it| it.screen.clone())
+    pub fn screen(&self, feed: Feed, person: PeerId) -> Option<Arc<Screen>> {
+        let all = self.lock();
+        all.get(&(feed, person)).filter(|watched| watched.active).map(|it| it.screen.clone())
     }
 
     /// Volume do som da tela desta pessoa. Fica o mesmo se ela parar e voltar.
     pub fn volume(&self, person: PeerId) -> Volume {
-        self.lock().entry(person).or_default().volume.clone()
+        self.lock().entry((Feed::Screen, person)).or_default().volume.clone()
     }
 
-    pub fn show(&self, person: PeerId, picture: Picture) {
+    pub fn show(&self, feed: Feed, person: PeerId, picture: Picture) {
         let mut all = self.lock();
         // O que chega depois de parar de assistir já não interessa.
-        let Some(watched) = all.get_mut(&person).filter(|watched| watched.active) else { return };
+        let Some(watched) = all.get_mut(&(feed, person)).filter(|watched| watched.active) else {
+            return;
+        };
         let viewer = watched.viewer.get_or_insert_with(|| {
             let media = self.media.clone();
             Viewer::start(watched.screen.clone(), move || {
                 if let Some(media) = media.get() {
-                    media.ask_keyframe(person);
+                    media.ask_keyframe(feed, person);
                 }
             })
         });

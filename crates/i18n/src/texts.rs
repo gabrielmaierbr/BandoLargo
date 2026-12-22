@@ -11,6 +11,7 @@ pub struct Texts {
     pub update: UpdateTexts,
     pub actions: ActionTexts,
     pub share: ShareTexts,
+    pub camera: CameraTexts,
     pub chat: ChatTexts,
     pub cues: CueTexts,
     pub common: CommonTexts,
@@ -352,6 +353,28 @@ pub struct ShareTexts {
     pub settings_hint: &'static str,
 }
 
+/// Webcam.
+#[derive(Debug)]
+pub struct CameraTexts {
+    pub button: &'static str,
+    pub button_on: &'static str,
+    pub title: &'static str,
+    pub device: &'static str,
+    pub start: &'static str,
+    pub private: &'static str,
+    pub searching: &'static str,
+    pub opening: &'static str,
+    pub none: &'static str,
+    pub search: &'static str,
+    pub blocked: &'static str,
+    pub busy: &'static str,
+    pub gone: &'static str,
+    pub failed: fn(&str) -> String,
+    pub theirs: fn(&str) -> String,
+    pub hide: &'static str,
+    pub show: &'static str,
+}
+
 /// Conversa escrita da chamada.
 #[derive(Debug)]
 pub struct ChatTexts {
@@ -387,6 +410,10 @@ pub struct CueTexts {
     pub unshare_self: &'static str,
     pub sound_off: &'static str,
     pub sound_on: &'static str,
+    pub camera_on_self: &'static str,
+    pub camera_off_self: &'static str,
+    pub camera_on: &'static str,
+    pub camera_off: &'static str,
     pub message_all: &'static str,
     pub message_private: &'static str,
 }

@@ -99,6 +99,15 @@ pub fn find() -> Found {
     Found { sources: sources.collect(), sound: bandolargo_audio::ScreenSound::is_supported() }
 }
 
+/// Quem codifica, como escolhido em Preferências.
+pub fn device(video: &Video) -> Device {
+    match &video.encoder {
+        Encoder::Automatic => Device::Automatic,
+        Encoder::Processor => Device::Processor,
+        Encoder::Card(name) => Device::Card(name.clone()),
+    }
+}
+
 /// Escolhas ainda não confirmadas.
 #[derive(Debug, Clone)]
 pub struct Page {
@@ -220,11 +229,7 @@ impl Page {
                 fps: video.fps,
             },
             format: video.format,
-            device: match &video.encoder {
-                Encoder::Automatic => Device::Automatic,
-                Encoder::Processor => Device::Processor,
-                Encoder::Card(name) => Device::Card(name.clone()),
-            },
+            device: device(video),
             sound,
             upload: video.upload * 1_000_000,
             picture: chosen.picture.clone(),

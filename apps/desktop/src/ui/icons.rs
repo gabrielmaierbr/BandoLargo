@@ -26,6 +26,7 @@ macro_rules! icons {
 
 icons! {
     Back => r#"<path d="M19 12H5M12 19l-7-7 7-7"/>"#,
+    Camera => r#"<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>"#,
     Chat => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
     Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
     ChevronUp => r#"<path d="M18 15l-6-6-6 6"/>"#,

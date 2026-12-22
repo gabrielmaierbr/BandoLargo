@@ -8,12 +8,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bandolargo_audio::ScreenSound;
-use bandolargo_network::{Codec, Person, Room, Snapshot, Stream};
+use bandolargo_network::{Codec, Feed, Person, Room, Snapshot, Stream};
 use bandolargo_storage::VideoFormat;
 use bandolargo_video::{
     Broadcast, Device, Publisher, Quality, Region, Source, Stats, measure, region_size,
 };
 use iced::widget::image::Handle;
+
+use crate::camera::budgets;
 
 /// Intervalo para conferir se a janela mudou de tamanho.
 const MEASURE_EVERY: Duration = Duration::from_secs(1);
@@ -132,9 +134,9 @@ impl Sharing {
         }
     }
 
-    /// Acompanha quem assiste, a banda e a janela. Chamar várias vezes por segundo.
-    pub fn tick(&mut self, snapshot: &Snapshot, room: &Room) -> Option<Trouble> {
-        let watching: Vec<_> = snapshot.people.iter().filter(|it| it.watches_me).collect();
+    /// Acompanha quem assiste, a banda e a janela. `camera` é o que ela já usa do envio. Chamar várias vezes por segundo.
+    pub fn tick(&mut self, snapshot: &Snapshot, room: &Room, camera: u32) -> Option<Trouble> {
+        let watching: Vec<_> = snapshot.people.iter().filter(|it| it.watches_me.screen).collect();
         if let Some(end) = self.publisher.as_ref().and_then(|(publisher, _)| publisher.ended()) {
             return Some(end.map_or(Trouble::Gone, Trouble::Failed));
         }
@@ -151,10 +153,11 @@ impl Sharing {
             }
             return None;
         }
-        let bitrate = share(target, self.choice.upload, watching.len(), snapshot.video_limit);
+        let upload = budgets(self.choice.upload, true, camera).screen;
+        let bitrate = share(target, upload, watching.len(), snapshot.video_limit.screen);
         match &self.publisher {
             Some((publisher, current)) if *current == codecs => {
-                if self.bitrate.abs_diff(bitrate) > self.bitrate / 100 * NOTICEABLE {
+                if is_noticeable(self.bitrate, bitrate) {
                     publisher.set_bitrate(bitrate);
                     self.bitrate = bitrate;
                 }
@@ -178,7 +181,7 @@ impl Sharing {
         };
         let media = room.media();
         let publisher = Publisher::start(wanted, move |encoded| {
-            media.picture(encoded.captured_at, encoded.codec, encoded.data);
+            media.picture(Feed::Screen, encoded.captured_at, encoded.codec, encoded.data);
         });
         self.publisher = Some((publisher, codecs));
     }
@@ -209,7 +212,7 @@ impl Sharing {
         };
         if self.announced != Some((stream, target)) {
             self.announced = Some((stream, target));
-            room.share(Some(stream), target);
+            room.share(Feed::Screen, Some(stream), target);
         }
     }
 
@@ -251,8 +254,12 @@ fn open(sound: Sound, room: &Room) -> Receiver<Result<ScreenSound, String>> {
     received
 }
 
+pub const fn is_noticeable(before: u32, now: u32) -> bool {
+    before.abs_diff(now) > before / 100 * NOTICEABLE
+}
+
 /// Formatos que todos os que assistem conseguem ver, do preferido ao reserva. Nunca vazio.
-fn common(format: VideoFormat, watching: &[&Person]) -> Vec<Codec> {
+pub fn common(format: VideoFormat, watching: &[&Person]) -> Vec<Codec> {
     let mut codecs = match format {
         VideoFormat::Automatic => vec![Codec::Av1, Codec::H264],
         // Se a placa ou alguém não aceitar o escolhido, o outro serve.
@@ -264,7 +271,7 @@ fn common(format: VideoFormat, watching: &[&Person]) -> Vec<Codec> {
 }
 
 /// Taxa para cada pessoa: a desejada, se couber no limite de envio e na conexão mais lenta.
-fn share(target: u32, upload: u32, watching: usize, slowest: Option<u32>) -> u32 {
+pub fn share(target: u32, upload: u32, watching: usize, slowest: Option<u32>) -> u32 {
     let people = u32::try_from(watching).unwrap_or(1).max(1);
     let room = (upload / people).saturating_sub(SOUND_SHARE);
     target.min(room).min(slowest.unwrap_or(target)).max(300_000)

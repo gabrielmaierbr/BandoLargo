@@ -1,6 +1,6 @@
 use crate::{
-    ActionTexts, CallTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts, HomeTexts,
-    LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
+    HomeTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -245,6 +245,25 @@ pub(crate) static TEXTS: Texts = Texts {
         settings: "Transmisión",
         settings_hint: "Vale para la próxima vez que compartas.",
     },
+    camera: CameraTexts {
+        button: "Cámara",
+        button_on: "Cámara activa",
+        title: "Encender la cámara",
+        device: "Cámara",
+        start: "Encender cámara",
+        private: "Solo tú ves esta vista previa.",
+        searching: "Buscando cámaras…",
+        opening: "Abriendo la cámara…",
+        none: "No se encontró ninguna cámara. Conecta una y busca de nuevo.",
+        search: "Buscar de nuevo",
+        blocked: "Windows bloquea la cámara. Permítela en Configuración, Privacidad y seguridad, Cámara, y prueba de nuevo.",
+        busy: "Otro programa está usando la cámara. Ciérralo y prueba de nuevo.",
+        gone: "La cámara se desconectó.",
+        failed: |a0| format!("La cámara no se abrió: {a0}"),
+        theirs: |a0| format!("Cámara de {a0}"),
+        hide: "Ocultar cámara",
+        show: "Mostrar cámara",
+    },
     chat: ChatTexts {
         button: "Chat",
         title: "Chat de la sala",
@@ -275,6 +294,10 @@ pub(crate) static TEXTS: Texts = Texts {
         unshare_self: "Dejaste de compartir",
         sound_off: "Audio de la pantalla silenciado",
         sound_on: "Audio de la pantalla reactivado",
+        camera_on_self: "Encendiste la cámara",
+        camera_off_self: "Apagaste la cámara",
+        camera_on: "Alguien encendió la cámara",
+        camera_off: "Alguien apagó la cámara",
         message_all: "Mensaje en el chat",
         message_private: "Mensaje privado o pedido para entrar",
     },

@@ -1,15 +1,16 @@
 //! Liga a sala ao microfone e ao fone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume};
 use bandolargo_network::{
-    Event, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
+    Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
 };
 use bandolargo_session::{Change, MuteState};
-use bandolargo_video::{Screen, playable};
+use bandolargo_video::{CameraTrouble, Device, Quality, Screen, playable};
 
+use crate::camera::{MyCamera, budgets};
 use crate::sharing::{Choice, Sharing, Trouble};
 use crate::watching::Screens;
 
@@ -24,6 +25,9 @@ pub struct Call {
     voices: Voices,
     screens: Screens,
     sharing: Option<Sharing>,
+    camera: Option<MyCamera>,
+    /// Câmeras que a pessoa preferiu não ver.
+    hidden: HashSet<PeerId>,
     pub snapshot: Snapshot,
 }
 
@@ -51,8 +55,8 @@ impl Sink for Incoming {
         }
     }
 
-    fn picture(&mut self, picture: Picture) {
-        self.screens.show(self.id, picture);
+    fn picture(&mut self, feed: Feed, picture: Picture) {
+        self.screens.show(feed, self.id, picture);
     }
 }
 
@@ -125,7 +129,17 @@ impl Call {
         room.set_plays(playable());
         let snapshot = room.snapshot();
         let mute = MuteState::new(muted);
-        let call = Self { room, engine, mute, voices, screens, sharing: None, snapshot };
+        let call = Self {
+            room,
+            engine,
+            mute,
+            voices,
+            screens,
+            sharing: None,
+            camera: None,
+            hidden: HashSet::new(),
+            snapshot,
+        };
         call.apply();
         call
     }
@@ -137,9 +151,21 @@ impl Call {
         for event in &events {
             match event {
                 // Quem começa a compartilhar aparece para todos. Dá para parar de assistir.
-                Event::ShareStarted(id) => self.watch(*id, true),
-                Event::ShareEnded(id) | Event::Left(id) => self.screens.set_active(*id, false),
-                Event::KeyframeWanted => {
+                Event::ShareStarted(Feed::Camera, id) if self.hidden.contains(id) => {}
+                Event::ShareStarted(feed, id) => self.watch(*feed, *id, true),
+                Event::ShareEnded(feed, id) => self.screens.set_active(*feed, *id, false),
+                Event::Left(id) => {
+                    for feed in Feed::ALL {
+                        self.screens.set_active(feed, *id, false);
+                    }
+                    self.hidden.remove(id);
+                }
+                Event::KeyframeWanted(Feed::Camera) => {
+                    if let Some(camera) = &self.camera {
+                        camera.request_keyframe();
+                    }
+                }
+                Event::KeyframeWanted(Feed::Screen) => {
                     if let Some(sharing) = &self.sharing {
                         sharing.request_keyframe();
                     }
@@ -150,14 +176,57 @@ impl Call {
         events
     }
 
-    pub fn watch(&self, person: PeerId, on: bool) {
-        self.screens.set_active(person, on);
-        self.room.watch(person, on);
+    pub fn watch(&mut self, feed: Feed, person: PeerId, on: bool) {
+        if feed == Feed::Camera {
+            // Vale também se ela desligar e ligar de novo.
+            if on {
+                self.hidden.remove(&person)
+            } else {
+                self.hidden.insert(person)
+            };
+        }
+        self.screens.set_active(feed, person, on);
+        self.room.watch(feed, person, on);
     }
 
     /// `None` quando não estou assistindo a esta pessoa.
-    pub fn screen(&self, person: PeerId) -> Option<Arc<Screen>> {
-        self.screens.screen(person)
+    pub fn screen(&self, feed: Feed, person: PeerId) -> Option<Arc<Screen>> {
+        self.screens.screen(feed, person)
+    }
+
+    pub const fn camera(&self) -> Option<&MyCamera> {
+        self.camera.as_ref()
+    }
+
+    /// Liga a câmera só para mim, ou troca a que estava na prévia.
+    pub fn preview_camera(&mut self, id: String, quality: Quality) {
+        // A anterior desliga antes: o aparelho pode ser o mesmo.
+        self.camera = None;
+        self.camera = Some(MyCamera::open(id, quality));
+    }
+
+    pub fn start_camera(&mut self) {
+        if let Some(camera) = &mut self.camera {
+            camera.on_air = true;
+        }
+    }
+
+    pub fn stop_camera(&mut self) {
+        if self.camera.take().is_some_and(|camera| camera.on_air) {
+            self.room.share(Feed::Camera, None, 0);
+        }
+    }
+
+    /// Se a câmera falhou no ar, já a desliga. Na prévia, a tela mostra o motivo.
+    pub fn follow_camera(&mut self, upload: u32, device: &Device) -> Option<CameraTrouble> {
+        let camera = self.camera.as_mut()?;
+        let upload = budgets(upload, self.sharing.is_some(), 0).camera;
+        let trouble = camera.tick(&self.snapshot, &self.room, (upload, device))?;
+        if !camera.on_air {
+            return None;
+        }
+        self.stop_camera();
+        Some(trouble)
     }
 
     /// De 0 a 200.
@@ -186,7 +255,7 @@ impl Call {
 
     pub fn stop_sharing(&mut self) {
         if self.sharing.take().is_some() {
-            self.room.share(None, 0);
+            self.room.share(Feed::Screen, None, 0);
         }
     }
 
@@ -199,7 +268,10 @@ impl Call {
 
     /// Se a transmissão acabou sozinha, já a encerra.
     pub fn follow_share(&mut self) -> Option<Trouble> {
-        let trouble = self.sharing.as_mut()?.tick(&self.snapshot, &self.room)?;
+        let trouble = {
+            let camera = self.camera.as_ref().map_or(0, |camera| camera.usage(&self.snapshot));
+            self.sharing.as_mut()?.tick(&self.snapshot, &self.room, camera)?
+        };
         if !matches!(trouble, Trouble::Silent(_)) {
             self.stop_sharing();
         }

@@ -1,6 +1,6 @@
 use crate::{
-    ActionTexts, CallTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts, HomeTexts,
-    LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
+    ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
+    HomeTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -247,6 +247,25 @@ pub(crate) static TEXTS: Texts = Texts {
         settings: "Transmissão",
         settings_hint: "Vale para a próxima vez que você compartilhar.",
     },
+    camera: CameraTexts {
+        button: "Câmera",
+        button_on: "Câmera ativa",
+        title: "Ligar a câmera",
+        device: "Câmera",
+        start: "Ligar câmera",
+        private: "Só você vê esta prévia.",
+        searching: "Procurando câmeras…",
+        opening: "Abrindo a câmera…",
+        none: "Nenhuma câmera encontrada. Conecte uma e procure de novo.",
+        search: "Procurar de novo",
+        blocked: "O Windows está bloqueando a câmera. Libere em Configurações, Privacidade e segurança, Câmera, e procure de novo.",
+        busy: "Outro programa está usando a câmera. Feche-o e tente de novo.",
+        gone: "A câmera foi desconectada.",
+        failed: |a0| format!("A câmera não abriu: {a0}"),
+        theirs: |a0| format!("Câmera de {a0}"),
+        hide: "Ocultar câmera",
+        show: "Mostrar câmera",
+    },
     chat: ChatTexts {
         button: "Chat",
         title: "Chat da sala",
@@ -277,6 +296,10 @@ pub(crate) static TEXTS: Texts = Texts {
         unshare_self: "Você parou de compartilhar",
         sound_off: "Áudio da tela silenciado",
         sound_on: "Áudio da tela reativado",
+        camera_on_self: "Você ligou a câmera",
+        camera_off_self: "Você desligou a câmera",
+        camera_on: "Alguém ligou a câmera",
+        camera_off: "Alguém desligou a câmera",
         message_all: "Mensagem no chat",
         message_private: "Mensagem privada ou pedido para entrar",
     },

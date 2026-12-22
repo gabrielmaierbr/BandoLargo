@@ -211,9 +211,16 @@ pub struct Video {
     /// Limite de envio do vídeo, em Mbps, somando todos que assistem.
     pub upload: u32,
     pub sound: SharedSound,
+    /// Identificador da webcam. `None` usa a primeira.
+    pub camera: Option<String>,
+    pub camera_height: u32,
+    pub camera_fps: u32,
 }
 
 impl Video {
+    pub const CAMERA_HEIGHTS: [(u32, &'static str); 3] =
+        [(1080, "1080p"), (720, "720p"), (480, "480p")];
+    pub const CAMERA_RATES: [(u32, &'static str); 2] = [(60, "60 FPS"), (30, "30 FPS")];
     pub const HEIGHTS: [u32; 5] = [0, 2160, 1440, 1080, 720];
     pub const RATES: [u32; 3] = [60, 30, 15];
     pub const UPLOAD: std::ops::RangeInclusive<u32> = 5..=200;
@@ -226,6 +233,12 @@ impl Video {
         }
         if !Self::RATES.contains(&self.fps) {
             self.fps = default.fps;
+        }
+        if Self::CAMERA_HEIGHTS.iter().all(|(height, _)| *height != self.camera_height) {
+            self.camera_height = default.camera_height;
+        }
+        if Self::CAMERA_RATES.iter().all(|(fps, _)| *fps != self.camera_fps) {
+            self.camera_fps = default.camera_fps;
         }
         self.upload = self.upload.clamp(*Self::UPLOAD.start(), *Self::UPLOAD.end());
         self
@@ -241,6 +254,9 @@ impl Default for Video {
             encoder: Encoder::default(),
             upload: 40,
             sound: SharedSound::default(),
+            camera: None,
+            camera_height: 720,
+            camera_fps: 30,
         }
     }
 }
@@ -474,6 +490,9 @@ mod tests {
                 encoder: Encoder::Card("Placa “X”".into()),
                 upload: 5,
                 sound: SharedSound::Computer,
+                camera: Some("\\\\?\\usb#vid".into()),
+                camera_height: 480,
+                camera_fps: 60,
             },
             rooms: if cfg!(windows) {
                 vec![SavedRoom {
@@ -519,8 +538,11 @@ mod tests {
         // Campo que falta usa o padrão, sem perder o resto.
         fs::write(store.path("audio", "toml"), "version = 1\n[alerts]\nvolume = 200").unwrap();
         assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100 });
-        fs::write(store.path("video", "toml"), "version = 1\nheight = 7\nfps = 30\nupload = 0")
-            .unwrap();
+        fs::write(
+            store.path("video", "toml"),
+            "version = 1\nheight = 7\nfps = 30\nupload = 0\ncamera_fps = 7",
+        )
+        .unwrap();
         let video = Video { fps: 30, upload: 5, ..Video::default() };
         assert_eq!(store.load().video, video);
         fs::remove_dir_all(data).unwrap();

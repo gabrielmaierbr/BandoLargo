@@ -1,31 +1,37 @@
 //! Chamada: quem está na sala, o convite, os avisos e a barra de controles.
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::{Action, Arrival, Blocked, Path, PeerId, Person, Phase, Reach, Snapshot};
+use bandolargo_network::{
+    Action, Arrival, Blocked, Feed, Path, PeerId, Person, Phase, Reach, Snapshot,
+};
 use bandolargo_session::MuteState;
-use bandolargo_storage::Audio;
+use bandolargo_storage::{Audio, Video};
 use iced::widget::{
     column, container, mouse_area, opaque, responsive, row, space, stack, text, tooltip,
 };
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 
 use super::button::{Button, button, mark};
+use super::camera::{CameraMessage, CameraPage, CameraView};
 use super::chat::ChatView;
 use super::frame;
 use super::icons::{self, Icon};
 use super::motion::enter;
 use super::share::ShareMessage;
-use super::stage::{self, Owner, Stage, StageMessage};
+use super::stage::{self, Face, Owner, Stage, StageMessage, face_of};
 use super::theme::{self, Kind, Pick};
 use super::widgets::{
     action, alert, avatar, caption, card, footer, scroll, small, title, with_icon,
 };
 use super::{fonts, widgets};
 use crate::app::{Message, Question};
+use crate::camera::MyCamera;
 use crate::chat::Chat;
 
-/// Abaixo desta largura os botões da barra estreitam, sem perder o texto.
+/// Abaixo desta largura o painel do lado passa por cima do palco.
 const NARROW: f32 = 960.0;
+/// Abaixo desta, a barra de controles estreita, e os dois últimos ficam só com o ícone.
+const WIDE_DOCK: f32 = 1072.0;
 const LOW: f32 = 560.0;
 const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
@@ -64,6 +70,14 @@ pub struct CallView<'a> {
     /// Telas à vista. Com alguma, o palco muda sozinho.
     pub tiles: &'a [stage::Tile],
     pub focus: Option<Owner>,
+    pub faces: &'a [Face],
+    /// A minha câmera está no ar.
+    pub camera_on: bool,
+    /// Escolhendo a câmera.
+    pub camera: Option<&'a CameraPage>,
+    pub video: &'a Video,
+    /// A prévia dela, ou por que não abriu.
+    pub camera_preview: Option<&'a MyCamera>,
     /// Minha tela está sendo compartilhada. Dentro, se o som dela está mudo, quando há som.
     pub sharing: Option<Option<bool>>,
     /// Só a tela em destaque. Dentro, se os controles aparecem.
@@ -109,10 +123,18 @@ impl<'a> CallView<'a> {
             let page = column![self.top(), self.notices(), middle, self.dock(size)];
             if self.leave_menu { stack![page, self.menu(size)].into() } else { page.into() }
         });
-        match self.question {
-            Some(question) => stack![screen, self.confirm(question)].into(),
-            None => screen.into(),
+        if let Some(question) = self.question {
+            return stack![screen, self.confirm(question)].into();
         }
+        let Some(page) = self.camera else { return screen.into() };
+        let choosing = CameraView {
+            t: self.t,
+            page,
+            video: self.video,
+            preview: self.camera_preview.map(|camera| camera.screen.clone()),
+            trouble: self.camera_preview.and_then(MyCamera::trouble),
+        };
+        stack![screen, choosing.view()].into()
     }
 
     const fn stage(self) -> Stage<'a> {
@@ -124,6 +146,7 @@ impl<'a> CallView<'a> {
             am_speaking: self.am_speaking,
             tiles: self.tiles,
             focus: self.focus,
+            faces: self.faces,
         }
     }
 
@@ -355,6 +378,7 @@ impl<'a> CallView<'a> {
             status,
             size,
             volume: None,
+            face: face_of(self.faces, None),
         }
         .view()
     }
@@ -379,13 +403,15 @@ impl<'a> CallView<'a> {
                 limit: self.audio.limit(),
                 open: self.volume_of == Some(person.id),
             }),
+            face: face_of(self.faces, Some(person.id)),
         }
         .view()
     }
 
     fn dock(self, size: Size) -> Element<'a, Message> {
         let t = &self.t.room;
-        let width = if size.width < NARROW { theme::MEDIA_NARROW } else { theme::MEDIA };
+        let is_wide = size.width >= WIDE_DOCK;
+        let width = if is_wide { theme::MEDIA } else { theme::MEDIA_NARROW };
         let media = |icon, label, kind| {
             with_icon(icon, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
         };
@@ -404,12 +430,32 @@ impl<'a> CallView<'a> {
         } else {
             media(Icon::Headphones, t.all, Kind::Media)
         };
+        // Sem espaço, estes dois ficam só com o ícone, e o nome aparece com o mouse em cima.
+        let extra = |icon, label, kind, message| {
+            if is_wide {
+                return Element::from(media(icon, label, kind).on_press(message));
+            }
+            let face = iced::widget::center(mark(icon, 17.0));
+            let small = button(face)
+                .kind(kind)
+                .padding(0)
+                .width(theme::CONTROL_LARGE)
+                .height(theme::CONTROL_LARGE)
+                .on_press(message);
+            locked(small, label)
+        };
+        let (camera, kind) = if self.camera_on {
+            (self.t.camera.button_on, Kind::Selected)
+        } else {
+            (self.t.camera.button, Kind::Media)
+        };
         let leave = action(t.leave, Kind::Secondary, theme::SMALL).height(theme::CONTROL_LARGE);
         let controls = row![
             mic,
             all.on_press(Message::ToggleDeafen),
+            extra(Icon::Camera, camera, kind, Message::Camera(CameraMessage::Toggle)),
             self.share(width),
-            media(Icon::Gear, t.settings, Kind::Media).on_press(Message::OpenSettings),
+            extra(Icon::Gear, t.settings, Kind::Media, Message::OpenSettings),
             space::horizontal().width(8),
             leave.on_press(Message::Leave),
         ]
@@ -440,16 +486,19 @@ impl<'a> CallView<'a> {
             .on_press(Message::Ask(Question::EndRoom));
         let menu = opaque(container(end).padding(8).style(theme::panel));
         let below = if size.height < LOW { 74.0 } else { 86.0 };
-        let media = if size.width < NARROW { theme::MEDIA_NARROW } else { theme::MEDIA };
+        let is_wide = size.width >= WIDE_DOCK;
+        let media = if is_wide { theme::MEDIA } else { theme::MEDIA_NARROW };
+        let extra = if is_wide { theme::MEDIA } else { theme::CONTROL_LARGE };
         // Mesma largura da barra, para alinhar pela direita dela.
         let sound = if self.sharing.flatten().is_some() { theme::CONTROL_LARGE + 4.0 } else { 0.0 };
-        let width = 3.0 * media
+        let width = 2.0 * media
+            + 2.0 * extra
             + media.max(theme::SHARE_NARROW)
             + sound
             + 8.0
             + theme::SMALL
             + CHEVRON
-            + 6.0 * 8.0
+            + 7.0 * 8.0
             + 24.0;
         let place = container(menu).align_right(width);
         let place = container(place)
@@ -519,9 +568,16 @@ impl<'a> CallView<'a> {
         .spacing(10)
         .align_y(Center);
         let role = self.snapshot.role();
-        let screen = person.stream.map(|_| {
-            let label = if person.watched { self.t.share.unwatch } else { self.t.share.watch };
-            let watch = StageMessage::Watch(person.id, !person.watched);
+        let screen = person.stream.screen.map(|_| {
+            let label =
+                if person.watched.screen { self.t.share.unwatch } else { self.t.share.watch };
+            let watch = StageMessage::Watch(Feed::Screen, person.id, !person.watched.screen);
+            small(label, Kind::Secondary, theme::MEDIUM).on_press(Message::Stage(watch))
+        });
+        let camera = person.stream.camera.map(|_| {
+            let t = &self.t.camera;
+            let label = if person.watched.camera { t.hide } else { t.show };
+            let watch = StageMessage::Watch(Feed::Camera, person.id, !person.watched.camera);
             small(label, Kind::Secondary, theme::MEDIUM).on_press(Message::Stage(watch))
         });
         let actions = role.can(Action::RemovePerson).then(|| {
@@ -539,7 +595,7 @@ impl<'a> CallView<'a> {
             self.audio.limit(),
             |percent| Message::PersonVolume(person.id, percent),
         );
-        container(column![who, volume].push(screen).push(actions).spacing(10))
+        container(column![who, volume].push(screen).push(camera).push(actions).spacing(10))
             .padding(10)
             .width(Fill)
             .style(theme::panel)
@@ -611,6 +667,8 @@ struct Tile<'a> {
     size: Size,
     /// Dos outros. O meu fica em Opções.
     volume: Option<TileVolume>,
+    /// Câmera ligada, no lugar das iniciais.
+    face: Option<&'a Face>,
 }
 
 struct TileVolume {
@@ -625,13 +683,19 @@ impl<'a> Tile<'a> {
     fn view(self) -> Element<'a, Message> {
         let small = self.size.height < 150.0;
         let tiny = self.size.height < 90.0;
+        // Os selos são quase transparentes. Sobre a imagem, precisam de um fundo.
+        let has_face = self.face.is_some();
+        let over = move |badge: iced::widget::Container<'a, Message, iced::Theme>| {
+            let back = if has_face { theme::panel } else { |_: &iced::Theme| Default::default() };
+            container(badge).style(back)
+        };
         let label = |text: &'a str, color: Pick| {
-            container(widgets::caption(text).style(theme::tinted(color)))
-                .padding([4, 8])
-                .style(theme::badge(color))
+            let words = widgets::caption(text).style(theme::tinted(color));
+            over(container(words).padding([4, 8]).style(theme::badge(color)))
         };
         let status = |icon, color: Pick| {
-            container(icons::icon(icon, 14.0, color)).padding(5).style(theme::badge(color))
+            let mark = icons::icon(icon, 14.0, color);
+            over(container(mark).padding(5).style(theme::badge(color)))
         };
         let (muted, deafened) = self.status;
         let top = row![]
@@ -663,37 +727,58 @@ impl<'a> Tile<'a> {
             });
             container(bar).padding([8, 12]).style(theme::panel)
         });
-        let name = row![
-            text(self.name)
-                .size(if tiny { 12 } else { 14 })
-                .font(fonts::BOLD)
-                .wrapping(text::Wrapping::None),
-            space::horizontal(),
-        ]
-        .push(deafened.then(|| status(Icon::HeadphonesOff, |c| c.warning)))
-        .push((muted && !deafened).then(|| status(Icon::MicOff, |c| c.danger)))
-        .spacing(6)
-        .align_y(Bottom);
-        let face = avatar(
-            self.name,
-            self.index,
-            if tiny {
-                30.0
-            } else if small {
-                40.0
-            } else {
-                68.0
-            },
-            self.speaking,
-        );
+        let name = text(self.name)
+            .size(if tiny { 12 } else { 14 })
+            .font(fonts::BOLD)
+            .wrapping(text::Wrapping::None);
+        // Sobre a imagem, o apelido precisa de fundo.
+        let name: Element<'_, Message> = if self.face.is_some() {
+            container(name).padding([3, 8]).style(theme::panel).into()
+        } else {
+            name.into()
+        };
+        let name = row![name, space::horizontal(),]
+            .push(deafened.then(|| status(Icon::HeadphonesOff, |c| c.warning)))
+            .push((muted && !deafened).then(|| status(Icon::MicOff, |c| c.danger)))
+            .spacing(6)
+            .align_y(Bottom);
+        let initials = self.face.is_none().then(|| {
+            container(avatar(
+                self.name,
+                self.index,
+                if tiny {
+                    30.0
+                } else if small {
+                    40.0
+                } else {
+                    68.0
+                },
+                self.speaking,
+            ))
+            .center(Fill)
+        });
         // O painel já diz de quem é o volume, por isso fica no lugar do apelido.
         let bottom: Element<'_, Message> = slider.map_or_else(|| name.into(), Into::into);
-        let content = stack![
-            container(face).center(Fill),
-            column![top, space::vertical(), bottom].width(Fill).height(Fill),
-        ];
+        let content = stack![]
+            .push(initials)
+            .push(column![top, space::vertical(), bottom].width(Fill).height(Fill));
+        let content = container(content).padding(if small { 5 } else { 9 });
+        // A imagem fica dentro da borda, que mostra quem fala. Clicar destaca.
+        let content: Element<'_, Message> = match self.face {
+            Some(face) => {
+                let all = stack![face.view(), content];
+                match face.id {
+                    Some(id) => mouse_area(all)
+                        .on_press(Message::Stage(StageMessage::Focus(Some(Owner::Camera(id)))))
+                        .interaction(iced::mouse::Interaction::Pointer)
+                        .into(),
+                    None => all.into(),
+                }
+            }
+            None => content.into(),
+        };
         container(content)
-            .padding(if small { 8 } else { 12 })
+            .padding(3)
             .width(self.size.width)
             .height(self.size.height)
             .clip(true)

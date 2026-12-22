@@ -164,9 +164,9 @@ mod tests {
             path: None,
             voice_received: 0,
             voice_lost: 0,
-            stream: None,
-            watched: false,
-            watches_me: false,
+            stream: bandolargo_network::Each::default(),
+            watched: bandolargo_network::Each::default(),
+            watches_me: bandolargo_network::Each::default(),
             plays: Vec::new(),
         };
         let mut room =

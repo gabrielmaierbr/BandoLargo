@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::{PeerId, Snapshot, Stream};
+use bandolargo_network::{Feed, PeerId, Snapshot, Stream};
 use bandolargo_video::{Screen, Stats};
 use iced::widget::image::{self, Handle};
 use iced::widget::{column, container, mouse_area, responsive, row, slider, space, stack, text};
@@ -24,23 +24,47 @@ const STRIP: f32 = 52.0;
 const STRIP_GAP: f32 = 8.0;
 const ROOM_FOR_STRIP: f32 = 330.0;
 const TOOLBAR: f32 = 40.0;
+/// Largura da câmera na linha das pessoas.
+const FACE: f32 = 56.0;
 
 /// De quem é a tela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Me,
     Peer(PeerId),
+    /// A câmera desta pessoa, só quando está em destaque.
+    Camera(PeerId),
 }
 
 #[derive(Debug, Clone)]
 pub enum StageMessage {
     /// Destaca uma tela, ou volta ao mosaico.
     Focus(Option<Owner>),
-    Watch(PeerId, bool),
+    Watch(Feed, PeerId, bool),
     FullScreen(bool),
     Volume(PeerId, f32),
     /// O mouse andou na tela cheia.
     Moved,
+}
+
+/// Câmera à vista. Sem `id`, a minha.
+#[derive(Clone)]
+pub struct Face {
+    pub id: Option<PeerId>,
+    pub screen: Arc<Screen>,
+}
+
+impl Face {
+    /// Preenche o espaço. A minha aparece como em um espelho.
+    pub fn view<'a>(&self) -> Element<'a, Message> {
+        let view = screen::View::new(self.screen.clone()).filling();
+        if self.id.is_none() { view.mirrored() } else { view }.view()
+    }
+}
+
+/// A câmera desta pessoa, se já houver imagem.
+pub fn face_of(faces: &[Face], id: Option<PeerId>) -> Option<&Face> {
+    faces.iter().find(|face| face.id == id && face.screen.latest().is_some())
 }
 
 /// Uma tela no palco.
@@ -81,6 +105,7 @@ pub struct Stage<'a> {
     pub am_speaking: bool,
     pub tiles: &'a [Tile],
     pub focus: Option<Owner>,
+    pub faces: &'a [Face],
 }
 
 impl<'a> Stage<'a> {
@@ -114,6 +139,14 @@ impl<'a> Stage<'a> {
         .into()
     }
 
+    fn title(self, tile: &Tile) -> String {
+        match tile.owner {
+            Owner::Me => self.t.share.my_screen.to_owned(),
+            Owner::Peer(_) => (self.t.share.their_screen)(&tile.name),
+            Owner::Camera(_) => (self.t.camera.theirs)(&tile.name),
+        }
+    }
+
     fn toolbar(self, tile: &'a Tile) -> Element<'a, Message> {
         let t = &self.t.share;
         let send = Message::Stage;
@@ -126,8 +159,16 @@ impl<'a> Stage<'a> {
             }
             bar = bar.push(
                 small(t.unwatch, Kind::Secondary, theme::MEDIUM)
-                    .on_press(send(StageMessage::Watch(id, false))),
+                    .on_press(send(StageMessage::Watch(Feed::Screen, id, false))),
             );
+        }
+        if let Owner::Camera(id) = tile.owner {
+            bar = bar.push(
+                small(self.t.camera.hide, Kind::Secondary, theme::MEDIUM)
+                    .on_press(send(StageMessage::Watch(Feed::Camera, id, false))),
+            );
+        }
+        if tile.owner != Owner::Me {
             let full = tile.screen.is_some().then_some(send(StageMessage::FullScreen(true)));
             bar = bar.push(small(t.full, Kind::Secondary, theme::MEDIUM).on_press_maybe(full));
         }
@@ -165,11 +206,12 @@ impl<'a> Stage<'a> {
                 let state = state.map(|state| {
                     container(text(state).size(13).color(iced::Color::WHITE)).center(Fill)
                 });
-                stack![screen::view(shown.clone())].push(state).into()
+                stack![screen::View::new(shown.clone()).view()].push(state).into()
             }
+            (None, Owner::Camera(_)) => space().into(),
             (None, Owner::Peer(id)) => {
                 let watch = action(t.watch, Kind::Secondary, theme::MEDIUM)
-                    .on_press(Message::Stage(StageMessage::Watch(id, true)));
+                    .on_press(Message::Stage(StageMessage::Watch(Feed::Screen, id, true)));
                 container(watch).center(Fill).into()
             }
         };
@@ -178,7 +220,7 @@ impl<'a> Stage<'a> {
             .height(Fill)
             .clip(true)
             .style(theme::plain(|_| iced::Color::BLACK));
-        let name = if is_mine { t.my_screen.to_owned() } else { (t.their_screen)(&tile.name) };
+        let name = self.title(tile);
         let detail = if is_mine {
             match tile.viewers {
                 0 => tile.quality(None),
@@ -230,32 +272,40 @@ impl<'a> Stage<'a> {
         #[allow(clippy::cast_precision_loss)]
         let count = (self.snapshot.people.len() + 1) as f32;
         let each = ((width + STRIP_GAP) / count - STRIP_GAP).min(180.0);
-        let me = (self.nickname, self.am_speaking, false, false);
+        let me = (None, self.nickname, self.am_speaking, false, false);
         let others = self.snapshot.people.iter().map(|person| {
             let speaking = person.connected && self.speaking.contains(&person.id);
-            (person.name.as_str(), speaking, person.mic_muted, person.deafened)
+            (Some(person.id), person.name.as_str(), speaking, person.mic_muted, person.deafened)
         });
         let people = std::iter::once(me).chain(others).enumerate();
-        let cards = people.map(|(index, (name, speaking, muted, deafened))| {
+        let cards = people.map(|(index, (id, name, speaking, muted, deafened))| {
             let mark = if deafened {
                 Some(icons::icon(Icon::HeadphonesOff, 14.0, |c| c.warning))
             } else {
                 muted.then(|| icons::icon(Icon::MicOff, 14.0, |c| c.danger))
             };
             let name = text(name).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-            let content = row![
-                avatar(name_of(self, index), index, 32.0, speaking),
-                container(name).width(Fill).clip(true)
-            ]
-            .push(mark)
-            .spacing(8)
-            .align_y(Center);
-            container(content)
+            let face = face_of(self.faces, id);
+            let picture: Element<'_, Message> = match face {
+                Some(face) => container(face.view()).width(FACE).height(36).clip(true).into(),
+                None => avatar(name_of(self, index), index, 32.0, speaking),
+            };
+            let content = row![picture, container(name).width(Fill).clip(true)]
+                .push(mark)
+                .spacing(8)
+                .align_y(Center);
+            let card = container(content)
                 .padding([0, 10])
                 .center_y(STRIP)
                 .width(each)
-                .style(theme::tile(speaking))
-                .into()
+                .style(theme::tile(speaking));
+            match id.filter(|_| face.is_some()) {
+                Some(id) => mouse_area(card)
+                    .on_press(Message::Stage(StageMessage::Focus(Some(Owner::Camera(id)))))
+                    .interaction(iced::mouse::Interaction::Pointer)
+                    .into(),
+                None => card.into(),
+            }
         });
         container(row(cards).spacing(STRIP_GAP)).center_x(Fill).into()
     }
@@ -264,12 +314,12 @@ impl<'a> Stage<'a> {
     pub fn full_screen(self, controls: bool) -> Option<Element<'a, Message>> {
         let tile = self.focused()?;
         let shown = tile.screen.clone()?;
-        let picture = container(screen::view(shown.clone()))
+        let picture = container(screen::View::new(shown.clone()).view())
             .center(Fill)
             .style(theme::plain(|_| iced::Color::BLACK));
         let bar = controls.then(|| {
             let mut bar = row![
-                text((self.t.share.their_screen)(&tile.name)).size(14).font(fonts::BOLD),
+                text(self.title(tile)).size(14).font(fonts::BOLD),
                 caption(tile.quality(Some(shown.stats()))),
                 space::horizontal(),
             ]

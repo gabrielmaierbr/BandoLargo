@@ -6,8 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    End, Event, Invite, Key as RoomKey, Network, Outcome, PeerId, Refusal, Turn, check_meeting,
-    check_stun, clean_name,
+    End, Event, Feed, Invite, Key as RoomKey, Network, Outcome, PeerId, Refusal, Turn,
+    check_meeting, check_stun, clean_name,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
@@ -19,13 +19,14 @@ use crate::call::Call;
 use crate::chat::{Author, Chat, ChatMessage, Line};
 use crate::sharing::Trouble;
 use crate::ui::call::{CallView, Side};
+use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
 use crate::ui::chat::FIELD;
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::preferences::{Preferences, Tab};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
-use crate::ui::stage::{Owner, StageMessage, Tile};
+use crate::ui::stage::{Face, Owner, StageMessage, Tile};
 use crate::ui::theme;
 
 use crate::update::{self, Status};
@@ -125,6 +126,7 @@ pub enum Message {
     Tick,
     CloseWindow(window::Id),
     Share(ShareMessage),
+    Camera(CameraMessage),
     Stage(StageMessage),
     Frame(FrameMessage),
     AutoUpdate(bool),
@@ -188,6 +190,9 @@ pub struct App {
     /// Placas de vídeo do computador.
     cards: Vec<String>,
     tiles: Vec<Tile>,
+    faces: Vec<Face>,
+    /// Escolhendo a câmera.
+    camera_page: Option<CameraPage>,
     focus: Option<Owner>,
     /// Em tela cheia, desde a última vez que o mouse andou.
     full_screen: Option<Instant>,
@@ -253,6 +258,8 @@ impl App {
             page: None,
             cards: Vec::new(),
             tiles: Vec::new(),
+            faces: Vec::new(),
+            camera_page: None,
             focus: None,
             full_screen: None,
             maximized: false,
@@ -503,6 +510,7 @@ impl App {
             Message::Escape => return self.escape(),
             Message::Tick => return self.tick(),
             Message::Share(message) => return self.share(message),
+            Message::Camera(message) => return self.camera(message),
             Message::Stage(message) => return self.stage(message),
             Message::Frame(message) => return self.frame(message),
             Message::AutoUpdate(on) => {
@@ -598,6 +606,50 @@ impl App {
         Task::none()
     }
 
+    fn camera(&mut self, message: CameraMessage) -> Task<Message> {
+        let Stage::Call(call) = &mut self.stage else { return Task::none() };
+        let video = &mut self.settings.video;
+        match message {
+            CameraMessage::Toggle if call.camera().is_some_and(|camera| camera.on_air) => {
+                call.stop_camera();
+                self.play(Cue::CameraOffSelf);
+                self.refresh_tiles();
+                return Task::none();
+            }
+            CameraMessage::Toggle | CameraMessage::Search => {
+                self.camera_page = Some(CameraPage::default());
+                return in_background(bandolargo_video::cameras)
+                    .and_then(|found| Task::done(Message::Camera(CameraMessage::Found(found))));
+            }
+            CameraMessage::Cancel => {
+                self.camera_page = None;
+                call.stop_camera();
+                return Task::none();
+            }
+            CameraMessage::Start => {
+                self.camera_page = None;
+                call.start_camera();
+                self.play(Cue::CameraOnSelf);
+                self.refresh_tiles();
+                return Task::none();
+            }
+            CameraMessage::Found(found) => {
+                // Pode ter desistido enquanto procurava.
+                let Some(page) = &mut self.camera_page else { return Task::none() };
+                page.cameras = Some(found);
+            }
+            CameraMessage::Pick(choice) => video.camera = Some(choice.0.id),
+            CameraMessage::Height(height) => video.camera_height = height,
+            CameraMessage::Rate(fps) => video.camera_fps = fps,
+        }
+        let chosen = self.camera_page.as_ref().and_then(|page| page.chosen(video));
+        if let Some(chosen) = chosen {
+            call.preview_camera(chosen.id.clone(), quality(video));
+        }
+        self.persist();
+        Task::none()
+    }
+
     fn look_for_update(&mut self) -> Task<Message> {
         if matches!(self.update, Status::Checking | Status::Ready(_)) {
             return Task::none();
@@ -626,12 +678,16 @@ impl App {
     }
 
     fn stage(&mut self, message: StageMessage) -> Task<Message> {
-        let Stage::Call(call) = &self.stage else { return Task::none() };
+        let Stage::Call(call) = &mut self.stage else { return Task::none() };
         match message {
             StageMessage::Focus(focus) => self.focus = focus,
-            StageMessage::Watch(id, on) => {
-                call.watch(id, on);
-                if !on && self.focus == Some(Owner::Peer(id)) {
+            StageMessage::Watch(feed, id, on) => {
+                call.watch(feed, id, on);
+                let owner = match feed {
+                    Feed::Screen => Owner::Peer(id),
+                    Feed::Camera => Owner::Camera(id),
+                };
+                if !on && self.focus == Some(owner) {
                     self.focus = None;
                 }
             }
@@ -715,12 +771,19 @@ impl App {
         self.tiles.clear();
         let Stage::Call(call) = &self.stage else { return };
         let people = &call.snapshot.people;
+        self.faces.clear();
+        let mine = call.camera().filter(|camera| camera.on_air);
+        self.faces.extend(mine.map(|camera| Face { id: None, screen: camera.screen.clone() }));
+        self.faces.extend(people.iter().filter_map(|person| {
+            person.stream.camera?;
+            Some(Face { id: Some(person.id), screen: call.screen(Feed::Camera, person.id)? })
+        }));
         self.tiles.extend(people.iter().filter_map(|person| {
             Some(Tile {
                 owner: Owner::Peer(person.id),
                 name: person.name.clone(),
-                stream: person.stream?,
-                screen: call.screen(person.id),
+                stream: person.stream.screen?,
+                screen: call.screen(Feed::Screen, person.id),
                 picture: None,
                 viewers: 0,
                 volume: call.screen_volume(person.id).get(),
@@ -733,7 +796,23 @@ impl App {
                 stream,
                 screen: None,
                 picture: sharing.choice.picture.clone(),
-                viewers: people.iter().filter(|person| person.watches_me).count(),
+                viewers: people.iter().filter(|person| person.watches_me.screen).count(),
+                volume: 1.0,
+            });
+        }
+        // A câmera só entra no palco quando está em destaque.
+        if let Some(Owner::Camera(id)) = self.focus
+            && let Some(face) = self.faces.iter().find(|face| face.id == Some(id))
+            && let Some(person) = people.iter().find(|person| person.id == id)
+            && let Some(stream) = person.stream.camera
+        {
+            self.tiles.push(Tile {
+                owner: Owner::Camera(id),
+                name: person.name.clone(),
+                stream,
+                screen: Some(face.screen.clone()),
+                picture: None,
+                viewers: 0,
                 volume: 1.0,
             });
         }
@@ -745,6 +824,9 @@ impl App {
     fn escape(&mut self) -> Task<Message> {
         if self.full_screen.is_some() {
             return self.set_full_screen(false);
+        }
+        if self.camera_page.is_some() {
+            return self.camera(CameraMessage::Cancel);
         }
         if self.question.take().is_some()
             || std::mem::take(&mut self.leave_menu)
@@ -942,8 +1024,10 @@ impl App {
         self.speaking.clear();
         self.volume_of = None;
         self.page = None;
+        self.camera_page = None;
         self.focus = None;
         self.tiles.clear();
+        self.faces.clear();
         if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
             // A despedida leva um instante. A tela não espera.
             std::thread::spawn(move || if for_all { call.close() } else { call.leave() });
@@ -974,6 +1058,8 @@ impl App {
         let Stage::Call(call) = &mut self.stage else { return };
         let events = call.refresh();
         let trouble = call.follow_share();
+        let video = &self.settings.video;
+        let camera_trouble = call.follow_camera(video.upload * 1_000_000, &share::device(video));
         self.speaking.clear();
         let people = &call.snapshot.people;
         for person in people {
@@ -993,11 +1079,17 @@ impl App {
                 self.play(Cue::ScreenStopSelf);
             }
         }
+        if let Some(trouble) = camera_trouble {
+            self.news = Some((explain(self.t(), &trouble), Instant::now()));
+            self.play(Cue::CameraOffSelf);
+        }
         for event in events {
             match event {
-                Event::ShareStarted(_) => self.play(Cue::ScreenStartPeer),
-                Event::ShareEnded(_) => self.play(Cue::ScreenStopPeer),
-                Event::KeyframeWanted => {}
+                Event::ShareStarted(Feed::Screen, _) => self.play(Cue::ScreenStartPeer),
+                Event::ShareEnded(Feed::Screen, _) => self.play(Cue::ScreenStopPeer),
+                Event::ShareStarted(Feed::Camera, _) => self.play(Cue::CameraOnPeer),
+                Event::ShareEnded(Feed::Camera, _) => self.play(Cue::CameraOffPeer),
+                Event::KeyframeWanted(_) => {}
                 Event::Entered => self.play(Cue::CallJoinSelf),
                 Event::Joined(_) => self.play(Cue::CallJoinPeer),
                 Event::Left(_) => self.play(Cue::CallLeavePeer),
@@ -1080,7 +1172,11 @@ impl App {
         if !matches!(self.stage, Stage::Home) {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
         }
-        if self.tiles.iter().any(|tile| tile.screen.is_some()) {
+        let is_choosing = self.camera_page.is_some();
+        if is_choosing
+            || !self.faces.is_empty()
+            || self.tiles.iter().any(|tile| tile.screen.is_some())
+        {
             all.push(Subscription::run(|| {
                 futures::stream::unfold((), async |()| {
                     next_picture().await;
@@ -1198,6 +1294,11 @@ impl App {
                 volume_of: self.volume_of,
                 tiles: &self.tiles,
                 focus: self.focus,
+                faces: &self.faces,
+                camera_on: call.camera().is_some_and(|camera| camera.on_air),
+                camera: self.camera_page.as_ref(),
+                video: &self.settings.video,
+                camera_preview: call.camera(),
                 sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),
                 full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
             }
@@ -1396,17 +1497,107 @@ mod tests {
 
         // Sem ninguém assistindo, para de codificar. Voltando, recomeça.
         let owner = call(&leo).snapshot.people[0].id;
-        let _ = leo.update(Message::Stage(StageMessage::Watch(owner, false)));
+        let _ = leo.update(Message::Stage(StageMessage::Watch(Feed::Screen, owner, false)));
         until([&mut ana, &mut leo], "pausa", |ana, _| {
             call(ana).sharing().is_some_and(|sharing| sharing.stats().is_none())
         });
-        let _ = leo.update(Message::Stage(StageMessage::Watch(owner, true)));
+        let _ = leo.update(Message::Stage(StageMessage::Watch(Feed::Screen, owner, true)));
         until([&mut ana, &mut leo], "volta", |_, leo| {
             let screen = leo.tiles.first().and_then(|tile| tile.screen.as_ref());
             screen.is_some_and(|screen| screen.latest().is_some())
         });
         send(&mut ana, ShareMessage::Stop);
         until([&mut ana, &mut leo], "fim", |ana, leo| ana.tiles.is_empty() && leo.tiles.is_empty());
+    }
+
+    /// Um liga a câmera, o outro vê no cartão, destaca, oculta e mostra de novo. Os vídeos vêm de
+    /// `tools/camera-test.ps1 -App`. As fotos ficam em `target/telas-reais`.
+    #[test]
+    #[ignore = "usa a placa de vídeo, o microfone e os vídeos de tools/camera-test.ps1"]
+    fn camera_is_seen_by_the_other_program() {
+        use bandolargo_video::CameraInfo;
+        use iced_test::Simulator;
+
+        crate::graphics::prefer_direct3d12();
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let _ = leo.update(Message::Pasted(Some(invite)));
+        let _ = leo.update(Message::PrepareJoin);
+        let _ = leo.update(Message::Enter);
+        let _ = leo.update(Message::ToggleDeafen);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| {
+            let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+            met(ana) && met(leo)
+        });
+        let send = |app: &mut App, message| drop(app.update(Message::Camera(message)));
+        let photo = |app: &App, name: &str| {
+            let size = iced::Size::new(1264.0, 761.0);
+            let fonts = crate::ui::fonts::FILES.iter().map(|file| (*file).into()).collect();
+            let default_font = crate::ui::fonts::REGULAR;
+            let settings = iced::Settings { fonts, default_font, ..iced::Settings::default() };
+            let mut screen = Simulator::with_size(settings, size, app.view());
+            let shot = screen.snapshot(&app.theme()).unwrap();
+            let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas-reais");
+            let _ = std::fs::create_dir_all(folder);
+            let path = std::path::Path::new(folder).join(name);
+            let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wgpu.png")));
+            assert!(shot.matches_image(path).unwrap());
+        };
+
+        // A prévia é só da Ana. Os outros não ficam sabendo dela.
+        send(&mut ana, CameraMessage::Toggle);
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/camera/mjpeg.avi");
+        let info = CameraInfo { id: format!("file:{file}"), name: "Webcam de teste".into() };
+        send(&mut ana, CameraMessage::Found(vec![info]));
+        // Desenhar uma vez diz em qual placa está a janela.
+        photo(&ana, "camera-previa");
+        let seen = |screen: &bandolargo_video::Screen| screen.latest().is_some();
+        until([&mut ana, &mut leo], "prévia", |ana, _| seen(&call(ana).camera().unwrap().screen));
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "tempo", |_, _| start.elapsed() > TICK * 10);
+        assert!(call(&leo).snapshot.people[0].stream.camera.is_none() && ana.faces.is_empty());
+        photo(&ana, "camera-previa");
+
+        send(&mut ana, CameraMessage::Start);
+        assert!(ana.camera_page.is_none());
+        until([&mut ana, &mut leo], "rosto", |ana, leo| {
+            ana.faces.len() == 1 && leo.faces.first().is_some_and(|face| seen(&face.screen))
+        });
+        photo(&leo, "camera-vista");
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "imagens", |_, _| start.elapsed() > TICK * 50);
+        let stats = leo.faces[0].screen.stats();
+        println!("câmera vista: {stats:?}");
+        assert!(stats.size == (1280, 720) && stats.fps > 24.0, "{stats:?}");
+        assert!(stats.delay < Duration::from_millis(150), "{stats:?}");
+        photo(&leo, "camera-vista");
+        photo(&ana, "camera-minha");
+
+        let id = call(&leo).snapshot.people[0].id;
+        let focus = |app: &mut App, focus| {
+            let _ = app.update(Message::Stage(StageMessage::Focus(focus)));
+        };
+        focus(&mut leo, Some(Owner::Camera(id)));
+        assert_eq!(leo.tiles.len(), 1);
+        photo(&leo, "camera-destaque");
+        // Ocultar volta ao mosaico e para o envio. Mostrar traz de volta.
+        let _ = leo.update(Message::Stage(StageMessage::Watch(Feed::Camera, id, false)));
+        assert!(leo.tiles.is_empty() && leo.faces.is_empty());
+        until([&mut ana, &mut leo], "oculta", |ana, _| {
+            !call(ana).snapshot.people[0].watches_me.camera
+        });
+        let _ = leo.update(Message::Stage(StageMessage::Watch(Feed::Camera, id, true)));
+        until([&mut ana, &mut leo], "de volta", |_, leo| {
+            leo.faces.first().is_some_and(|face| seen(&face.screen))
+        });
+        send(&mut ana, CameraMessage::Toggle);
+        assert!(call(&ana).camera().is_none());
+        until([&mut ana, &mut leo], "desligada", |ana, leo| {
+            ana.faces.is_empty() && leo.faces.is_empty()
+        });
     }
 
     /// Dois programas completos, com microfone e rede de verdade. Quem escuta fica com o áudio
