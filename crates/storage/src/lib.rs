@@ -4,6 +4,7 @@
 
 mod secret;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,13 +42,61 @@ impl Default for Interface {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Audio {
     /// `None` segue o dispositivo padrão do sistema.
     pub input: Option<String>,
     pub output: Option<String>,
     pub join_muted: bool,
+    /// De 0 a 200. Com o ganho automático, 100 é o volume ideal.
+    pub input_volume: u16,
+    pub auto_gain: bool,
+    /// De 0 a 200, para tudo que vem da chamada.
+    pub output_volume: u16,
+    /// Volume de cada pessoa, pelo apelido. Só os diferentes de 100.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub people: BTreeMap<String, u16>,
+}
+
+impl Default for Audio {
+    fn default() -> Self {
+        Self {
+            input: None,
+            output: None,
+            join_muted: false,
+            input_volume: 100,
+            auto_gain: true,
+            output_volume: 100,
+            people: BTreeMap::new(),
+        }
+    }
+}
+
+impl Audio {
+    /// O maior volume, em porcentagem.
+    pub const MAX_VOLUME: u16 = 200;
+
+    pub fn volume_of(&self, name: &str) -> u16 {
+        self.people.get(name).copied().unwrap_or(100)
+    }
+
+    pub fn set_volume_of(&mut self, name: &str, volume: u16) {
+        if volume == 100 {
+            self.people.remove(name);
+        } else {
+            self.people.insert(name.to_owned(), volume);
+        }
+    }
+
+    fn checked(mut self) -> Self {
+        self.input_volume = self.input_volume.min(Self::MAX_VOLUME);
+        self.output_volume = self.output_volume.min(Self::MAX_VOLUME);
+        for volume in self.people.values_mut() {
+            *volume = (*volume).min(Self::MAX_VOLUME);
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,7 +275,7 @@ impl Store {
         let AudioFile { audio, alerts } = self.read("audio");
         let mut settings = Settings {
             interface: self.read("interface"),
-            audio,
+            audio: audio.checked(),
             sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
             network: self.read_network(),
             video: self.read::<Video>("video").checked(),
@@ -322,7 +371,15 @@ mod tests {
                 theme: ThemeChoice::System,
                 auto_update: false,
             },
-            audio: Audio { input: Some("{0.0.1}".into()), output: None, join_muted: true },
+            audio: Audio {
+                input: Some("{0.0.1}".into()),
+                output: None,
+                join_muted: true,
+                input_volume: 150,
+                auto_gain: false,
+                output_volume: 80,
+                people: BTreeMap::from([("Zé “Aspas”".into(), 170)]),
+            },
             sounds: Sounds { enabled: false, volume: 30 },
             network: Network {
                 internet: true,

@@ -3,6 +3,7 @@
 use bandolargo_i18n::Texts;
 use bandolargo_network::{Action, Arrival, Blocked, Path, PeerId, Person, Phase, Reach, Snapshot};
 use bandolargo_session::MuteState;
+use bandolargo_storage::Audio;
 use iced::widget::{
     column, container, mouse_area, opaque, responsive, row, space, stack, text, tooltip,
 };
@@ -47,6 +48,9 @@ pub struct CallView<'a> {
     pub leave_menu: bool,
     pub people_open: bool,
     pub news: Option<&'a str>,
+    pub audio: &'a Audio,
+    /// De quem o volume está aberto no cartão.
+    pub volume_of: Option<PeerId>,
     /// Telas à vista. Com alguma, o palco muda sozinho.
     pub tiles: &'a [stage::Tile],
     pub focus: Option<Owner>,
@@ -336,6 +340,7 @@ impl<'a> CallView<'a> {
             waiting: None,
             status,
             size,
+            volume: None,
         }
         .view()
     }
@@ -353,6 +358,12 @@ impl<'a> CallView<'a> {
             }),
             status: (person.mic_muted, person.deafened),
             size,
+            volume: Some(TileVolume {
+                id: person.id,
+                label: (self.t.room.person_volume)(&person.name),
+                percent: self.audio.volume_of(&person.name),
+                open: self.volume_of == Some(person.id),
+            }),
         }
         .view()
     }
@@ -503,7 +514,12 @@ impl<'a> CallView<'a> {
             ]
             .spacing(8)
         });
-        container(column![who].push(screen).push(actions).spacing(10))
+        let volume = widgets::volume(
+            (t.person_volume)(&person.name),
+            self.audio.volume_of(&person.name),
+            |percent| Message::PersonVolume(person.id, percent),
+        );
+        container(column![who, volume].push(screen).push(actions).spacing(10))
             .padding(10)
             .width(Fill)
             .style(theme::panel)
@@ -557,6 +573,15 @@ struct Tile<'a> {
     /// Microfone mudo e áudio total desligado.
     status: (bool, bool),
     size: Size,
+    /// Dos outros. O meu fica em Opções.
+    volume: Option<TileVolume>,
+}
+
+struct TileVolume {
+    id: PeerId,
+    label: String,
+    percent: u16,
+    open: bool,
 }
 
 impl<'a> Tile<'a> {
@@ -577,7 +602,31 @@ impl<'a> Tile<'a> {
             .push(space::horizontal())
             .push((!small).then(|| self.waiting.map(|text| label(text, |c| c.warning))).flatten())
             .push((small && self.waiting.is_some()).then(|| status(Icon::Pulse, |c| c.warning)));
-        let bottom = row![
+        // No cartão pequeno não cabe. Ali o volume fica em Pessoas.
+        let volume = self.volume.filter(|_| !small);
+        let top = top
+            .push(volume.as_ref().map(|volume| {
+                let percent =
+                    caption(format!("{}%", volume.percent)).style(theme::tinted(|c| c.text));
+                button(iced::widget::center(
+                    row![mark(Icon::Sound, 14.0), widgets::level(percent)]
+                        .spacing(5)
+                        .align_y(Center),
+                ))
+                .kind(if volume.open { Kind::Selected } else { Kind::Secondary })
+                .width(76)
+                .height(28)
+                .on_press(Message::ShowVolume(volume.id))
+            }))
+            .spacing(8);
+        let slider = volume.filter(|volume| volume.open).map(|volume| {
+            let id = volume.id;
+            let bar = widgets::volume(volume.label, volume.percent, move |percent| {
+                Message::PersonVolume(id, percent)
+            });
+            container(bar).padding([8, 12]).style(theme::panel)
+        });
+        let name = row![
             text(self.name)
                 .size(if tiny { 12 } else { 14 })
                 .font(fonts::BOLD)
@@ -600,6 +649,8 @@ impl<'a> Tile<'a> {
             },
             self.speaking,
         );
+        // O painel já diz de quem é o volume, por isso fica no lugar do apelido.
+        let bottom: Element<'_, Message> = slider.map_or_else(|| name.into(), Into::into);
         let content = stack![
             container(face).center(Fill),
             column![top, space::vertical(), bottom].width(Fill).height(Fill),

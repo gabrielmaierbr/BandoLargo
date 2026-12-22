@@ -11,13 +11,14 @@ use super::icons::Icon;
 use super::motion::enter;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, avatar, caption, card, field, footer, input, scroll, select, title, with_icon,
+    action, alert, avatar, caption, card, field, footer, input, option, scroll, select, title,
+    volume, with_icon,
 };
 use crate::app::{DeviceChoice, Message};
 
 const TWO_COLUMNS: f32 = 700.0;
 /// Lado a lado, os dois cartões têm a mesma altura.
-const HEIGHT: f32 = 400.0;
+const HEIGHT: f32 = 484.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Lobby<'a> {
@@ -32,6 +33,10 @@ pub struct Lobby<'a> {
     pub level: f32,
     pub has_microphone: bool,
     pub muted: bool,
+    /// Em porcentagem, como os outros volumes.
+    pub mic_volume: u16,
+    pub auto_gain: bool,
+    pub output_volume: u16,
     /// Permissão para receber gente de fora da rede.
     pub internet: bool,
 }
@@ -57,12 +62,15 @@ pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool) -> Element<'a, Message> {
         t.microphone,
         select(lobby.inputs.to_vec(), chosen(lobby.inputs, lobby.input), Message::Input),
     )]
-    .push(level)
     .push(missing)
+    .push(volume(t.mic_volume, lobby.mic_volume, Message::MicVolume))
+    .push(option(t.auto_gain, t.auto_gain_hint, lobby.auto_gain, Message::AutoGain))
+    .push(level)
     .push(field(
         t.output,
         select(lobby.outputs.to_vec(), chosen(lobby.outputs, lobby.output), Message::Output),
     ))
+    .push(volume(t.output_volume, lobby.output_volume, Message::OutputVolume))
     .spacing(16)
     .into()
 }

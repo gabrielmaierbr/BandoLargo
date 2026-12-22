@@ -63,6 +63,12 @@ pub enum Message {
     Enter,
     Input(DeviceChoice),
     Output(DeviceChoice),
+    MicVolume(u16),
+    AutoGain(bool),
+    OutputVolume(u16),
+    PersonVolume(PeerId, u16),
+    /// Abre ou fecha o volume no cartão da pessoa.
+    ShowVolume(PeerId),
     ToggleMic,
     ToggleDeafen,
     CopyInvite,
@@ -166,6 +172,8 @@ pub struct App {
     /// Em tela cheia, desde a última vez que o mouse andou.
     full_screen: Option<Instant>,
     maximized: bool,
+    /// De quem o volume está aberto no cartão.
+    volume_of: Option<PeerId>,
     update: Status,
     /// Alguém na sala tem outra versão: vale procurar já.
     outdated: bool,
@@ -221,6 +229,7 @@ impl App {
             focus: None,
             full_screen: None,
             maximized: false,
+            volume_of: None,
             update: Status::default(),
             outdated: false,
         }
@@ -290,6 +299,30 @@ impl App {
                 }
                 self.settings.audio.output = choice.id;
                 self.persist();
+            }
+            Message::MicVolume(volume) => {
+                self.settings.audio.input_volume = volume;
+                self.apply_volumes();
+            }
+            Message::AutoGain(on) => {
+                self.settings.audio.auto_gain = on;
+                self.apply_volumes();
+                self.persist();
+            }
+            Message::OutputVolume(volume) => {
+                self.settings.audio.output_volume = volume;
+                self.apply_volumes();
+            }
+            Message::PersonVolume(id, volume) => {
+                if let Stage::Call(call) = &self.stage
+                    && let Some(person) = call.snapshot.people.iter().find(|p| p.id == id)
+                {
+                    self.settings.audio.set_volume_of(&person.name, volume);
+                    call.set_voice_volume(id, volume);
+                }
+            }
+            Message::ShowVolume(id) => {
+                self.volume_of = Some(id).filter(|id| self.volume_of != Some(*id));
             }
             Message::ToggleMic => {
                 if let Stage::Call(call) = &mut self.stage
@@ -598,7 +631,10 @@ impl App {
         if self.full_screen.is_some() {
             return self.set_full_screen(false);
         }
-        if self.question.take().is_some() || std::mem::take(&mut self.leave_menu) {
+        if self.question.take().is_some()
+            || std::mem::take(&mut self.leave_menu)
+            || self.volume_of.take().is_some()
+        {
             return Task::none();
         }
         if self.tab.is_some() {
@@ -639,6 +675,14 @@ impl App {
             only_turn: false,
             meeting: filled(&net.meeting),
             only_meeting: false,
+        }
+    }
+
+    fn apply_volumes(&self) {
+        let audio = &self.settings.audio;
+        if let Some(engine) = self.engine() {
+            engine.set_microphone(audio.input_volume, audio.auto_gain);
+            engine.set_output_volume(audio.output_volume);
         }
     }
 
@@ -697,6 +741,7 @@ impl App {
             Ok(engine) => self.stage = Stage::Lobby(invite, Some(engine)),
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
         }
+        self.apply_volumes();
     }
 
     fn enter(&mut self) {
@@ -733,6 +778,7 @@ impl App {
         self.people_open = false;
         self.news = None;
         self.speaking.clear();
+        self.volume_of = None;
         self.page = None;
         self.focus = None;
         self.tiles.clear();
@@ -767,6 +813,10 @@ impl App {
         let trouble = call.follow_share();
         self.speaking.clear();
         let people = &call.snapshot.people;
+        for person in people {
+            // Quem entra já chega no volume de sempre.
+            call.set_voice_volume(person.id, self.settings.audio.volume_of(&person.name));
+        }
         self.speaking.extend(people.iter().map(|p| p.id).filter(|id| call.is_speaking(*id)));
         if let Some(trouble) = trouble {
             let t = &self.t().share;
@@ -881,6 +931,9 @@ impl App {
             level: self.engine().map_or(0.0, |engine| engine.mic_level().fraction()),
             has_microphone: self.engine().is_none_or(Engine::has_microphone),
             muted: self.settings.audio.join_muted,
+            mic_volume: self.settings.audio.input_volume,
+            auto_gain: self.settings.audio.auto_gain,
+            output_volume: self.settings.audio.output_volume,
             internet: self.settings.network.internet,
         }
     }
@@ -956,6 +1009,8 @@ impl App {
                 leave_menu: self.leave_menu,
                 people_open: self.people_open,
                 news: self.news.as_ref().map(|(text, _)| text.as_str()),
+                audio: &self.settings.audio,
+                volume_of: self.volume_of,
                 tiles: &self.tiles,
                 focus: self.focus,
                 sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),

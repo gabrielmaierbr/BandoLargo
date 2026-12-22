@@ -11,14 +11,15 @@ use bandolargo_video::{Screen, playable};
 use crate::sharing::{Choice, Sharing, Trouble};
 use crate::watching::Screens;
 
-type Levels = Arc<Mutex<HashMap<PeerId, Level>>>;
+/// Quanto cada pessoa fala, e o volume escolhido para ela.
+type Voices = Arc<Mutex<HashMap<PeerId, (Level, Volume)>>>;
 
 /// Chamada em andamento. Descartar sai da sala e fecha o microfone.
 pub struct Call {
     room: Room,
     engine: Engine,
     mute: MuteState,
-    levels: Levels,
+    voices: Voices,
     screens: Screens,
     sharing: Option<Sharing>,
     pub snapshot: Snapshot,
@@ -53,17 +54,23 @@ impl Sink for Incoming {
     }
 }
 
-fn lock(levels: &Levels) -> MutexGuard<'_, HashMap<PeerId, Level>> {
-    levels.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock(voices: &Voices) -> MutexGuard<'_, HashMap<PeerId, (Level, Volume)>> {
+    voices.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn sinks(speakers: Speakers, levels: Levels, screens: Screens) -> Sinks {
+fn sinks(speakers: Speakers, voices: Voices, screens: Screens) -> Sinks {
     Box::new(move |id| {
         let level = Level::default();
-        lock(&levels).insert(id, level.clone());
+        let volume = {
+            // Quem volta depois de uma queda continua no volume em que estava.
+            let mut voices = lock(&voices);
+            let voice = voices.entry(id).or_default();
+            voice.0 = level.clone();
+            voice.1.clone()
+        };
         Box::new(Incoming {
             id,
-            voice: speakers.add(level).ok(),
+            voice: speakers.add(level, volume).ok(),
             speakers: speakers.clone(),
             sound: None,
             screens: screens.clone(),
@@ -81,28 +88,28 @@ impl Call {
         muted: bool,
         network: Network,
     ) -> Result<Self, String> {
-        let (levels, screens) = (Levels::default(), Screens::default());
-        let sinks = sinks(engine.speakers(), levels.clone(), screens.clone());
+        let (voices, screens) = (Voices::default(), Screens::default());
+        let sinks = sinks(engine.speakers(), voices.clone(), screens.clone());
         let room =
             Room::host(name, room, (muted, false), network, sinks).map_err(|e| e.to_string())?;
-        Ok(Self::new(room, engine, muted, levels, screens))
+        Ok(Self::new(room, engine, muted, voices, screens))
     }
 
     pub fn join(engine: Engine, invite: Invite, name: &str, muted: bool, network: Network) -> Self {
-        let (levels, screens) = (Levels::default(), Screens::default());
-        let sinks = sinks(engine.speakers(), levels.clone(), screens.clone());
+        let (voices, screens) = (Voices::default(), Screens::default());
+        let sinks = sinks(engine.speakers(), voices.clone(), screens.clone());
         let room = Room::join(invite, name, (muted, false), network, sinks);
-        Self::new(room, engine, muted, levels, screens)
+        Self::new(room, engine, muted, voices, screens)
     }
 
-    fn new(room: Room, engine: Engine, muted: bool, levels: Levels, screens: Screens) -> Self {
+    fn new(room: Room, engine: Engine, muted: bool, voices: Voices, screens: Screens) -> Self {
         let voice = room.media();
         engine.send_to(move |at, packet| voice.voice(at, packet));
         screens.connect(room.media());
         room.set_plays(playable());
         let snapshot = room.snapshot();
         let mute = MuteState::new(muted);
-        let call = Self { room, engine, mute, levels, screens, sharing: None, snapshot };
+        let call = Self { room, engine, mute, voices, screens, sharing: None, snapshot };
         call.apply();
         call
     }
@@ -135,6 +142,13 @@ impl Call {
     /// `None` quando não estou assistindo a esta pessoa.
     pub fn screen(&self, person: PeerId) -> Option<Arc<Screen>> {
         self.screens.screen(person)
+    }
+
+    /// De 0 a 200.
+    pub fn set_voice_volume(&self, person: PeerId, percent: u16) {
+        if let Some((_, volume)) = lock(&self.voices).get(&person) {
+            volume.set_percent(percent);
+        }
     }
 
     pub fn screen_volume(&self, person: PeerId) -> Volume {
@@ -205,7 +219,7 @@ impl Call {
     }
 
     pub fn is_speaking(&self, id: PeerId) -> bool {
-        lock(&self.levels).get(&id).is_some_and(Level::is_speaking)
+        lock(&self.voices).get(&id).is_some_and(|(level, _)| level.is_speaking())
     }
 
     pub fn am_speaking(&self) -> bool {

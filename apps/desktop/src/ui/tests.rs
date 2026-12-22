@@ -7,7 +7,7 @@ use bandolargo_network::{
     Arrival, Blocked, Invite, Path, PeerId, Person, Phase, Reach, Snapshot, Stream,
 };
 use bandolargo_session::MuteState;
-use bandolargo_storage::{Network, SharedSound, Sounds, ThemeChoice, Video};
+use bandolargo_storage::{Audio, Network, SharedSound, Sounds, ThemeChoice, Video};
 use bandolargo_video::{Region, Source, SourceId};
 use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
@@ -75,6 +75,9 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         level: 0.6,
         has_microphone: true,
         muted: true,
+        mic_volume: 100,
+        auto_gain: true,
+        output_volume: 85,
         internet: true,
     }
 }
@@ -131,11 +134,22 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         leave_menu: false,
         people_open: false,
         news: None,
+        audio: audio(),
+        volume_of: None,
         tiles: &[],
         focus: None,
         sharing: None,
         full_screen: None,
     }
+}
+
+fn audio() -> &'static Audio {
+    static AUDIO: std::sync::OnceLock<Audio> = std::sync::OnceLock::new();
+    AUDIO.get_or_init(|| {
+        let mut audio = Audio::default();
+        audio.set_volume_of("Leo", 160);
+        audio
+    })
 }
 
 fn video() -> &'static Video {
@@ -329,6 +343,10 @@ fn main_buttons_are_reachable_in_every_language_and_size() {
             let open = || CallView { people_open: true, ..call(t, &one, &[]) }.view();
             let sent = click(open(), size, t.room.remove);
             assert!(matches!(sent[..], [Message::Ask(Question::Remove(_))]), "{sent:?}");
+            assert!(matches!(
+                click(call(t, &one, &[]).view(), USUAL, "160%")[..],
+                [Message::ShowVolume(PeerId(0))]
+            ));
             let sent = click(open(), size, t.room.make_host);
             assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
             for tab in
@@ -464,6 +482,8 @@ fn photos() {
     let light = CallView { dark: false, copied: true, ..call(es, &alone, &[]) };
     photo("vazia-min-es", false, SMALLEST, light.view());
     photo("chamada", true, USUAL, call(pt, &some, &speaking).view());
+    let louder = CallView { volume_of: Some(PeerId(0)), ..call(pt, &some, &speaking) };
+    photo("chamada-volume", true, USUAL, louder.view());
     let mut mute = MuteState::default();
     mute.toggle_deafen();
     let missing =
