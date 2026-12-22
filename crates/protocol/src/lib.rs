@@ -7,5 +7,5 @@ mod greeting;
 mod invite;
 
 pub use control::{Codec, Control, Member, PeerId, Stream};
-pub use greeting::{Refusal, Reply, Request, Response, clean_name};
+pub use greeting::{MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, clean_name, clean_text};
 pub use invite::{Invite, is_local, random_secret, same_secret};

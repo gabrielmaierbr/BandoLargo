@@ -2,6 +2,7 @@
 //!
 //! [`hosting`] é o que só o anfitrião faz. [`continuity`] mantém a sala viva quando alguém cai.
 
+mod chat;
 mod continuity;
 mod hosting;
 mod screen;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use bandolargo_domain::MAX_PEOPLE;
 use bandolargo_protocol::{Codec, Control, Invite, Member, PeerId, Stream, clean_name};
 
+pub use chat::Chat;
 pub use continuity::{Continuity, Returned};
 pub use hosting::Hosting;
 pub use screen::MyScreen;
@@ -48,6 +50,8 @@ pub enum Command {
     /// O que compartilho e a taxa desejada.
     Share(Option<Stream>, u32),
     Watch(PeerId, bool),
+    /// Mensagem escrita, com o número dela. Para uma pessoa, ou para todos.
+    Say(u32, Option<PeerId>, String),
     Muted {
         mic: bool,
         all: bool,
@@ -105,6 +109,7 @@ pub struct Node {
     /// Já recebi a primeira lista de pessoas.
     pub entered: bool,
     pub screen: MyScreen,
+    pub chat: Chat,
     /// Ver [`Visitor::conflicts`].
     pub conflicts: u8,
 }
@@ -279,6 +284,7 @@ impl Node {
         let (mic, all) = self.muted;
         self.send(id, &Control::Muted { mic, all });
         self.introduce_screen(id);
+        self.repeat_messages(id);
         if self.is_host() {
             self.welcome(id);
         } else if id == self.host {
@@ -309,6 +315,7 @@ impl Node {
         self.members.retain(|member| member.id != id);
         self.peers.retain(|peer| peer.member.id != id);
         self.continuity.forget(id);
+        self.chat.forget(id);
         let removed = self.members.len() != before;
         if removed {
             self.board.tell(Event::Left(id));
@@ -332,6 +339,8 @@ impl Node {
             }
             Control::Sharing(stream) => self.they_share(from, stream),
             Control::Watching(on) => self.they_watch(from, on),
+            Control::Say { number, text, private } => self.they_said(from, number, &text, private),
+            Control::Heard(number) => self.they_heard(from, number),
             Control::Bye => self.said_goodbye(from),
             Control::HostLost { epoch } => self.heard_host_lost(from, epoch),
             Control::NewHost { epoch, addresses } => self.new_host(from, epoch, addresses),
@@ -415,6 +424,7 @@ impl Node {
             }
             for member in self.members.iter().filter(|member| new(&members, member.id)) {
                 self.board.tell(Event::Left(member.id));
+                self.chat.forget(member.id);
             }
         } else {
             self.entered = true;
@@ -459,6 +469,7 @@ impl Node {
             }
             Command::Share(stream, bitrate) => self.share(stream, bitrate),
             Command::Watch(person, on) => self.watch(person, on),
+            Command::Say(number, to, text) => self.say(number, to, &text),
             Command::Returned(returned) => self.returned(*returned),
             Command::Unplug(out) => self.sockets.unplugged = out,
             Command::Knock(_) if self.sockets.unplugged => {}
@@ -527,6 +538,7 @@ impl Node {
             snapshot.is_host = self.is_host();
             snapshot.people = people;
             snapshot.video_limit = video_limit;
+            snapshot.undelivered = self.chat.undelivered();
             snapshot.arrivals.clear();
             if let Some(hosting) = &self.hosting {
                 snapshot.invite = hosting.ready_invite();

@@ -61,6 +61,18 @@ pub enum Response {
     Accepted(Box<Reply>),
 }
 
+/// Letras de uma mensagem escrita.
+pub const MAX_TEXT_LETTERS: usize = 2000;
+
+/// Mensagem escrita, sem o que não se vê. Quebras de linha ficam.
+pub fn clean_text(text: &str) -> String {
+    // Estes invertem a ordem das letras seguintes, e servem para disfarçar endereços.
+    let turns = |letter| matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let visible = |letter: &char| !turns(*letter) && (*letter == '\n' || !letter.is_control());
+    let text: String = text.trim().chars().filter(visible).take(MAX_TEXT_LETTERS).collect();
+    text.trim().to_owned()
+}
+
 /// Tira espaços sobrando e caracteres invisíveis, e limita o tamanho.
 pub fn clean_name(name: &str) -> String {
     let visible: String = name.chars().filter(|letter| !letter.is_control()).collect();
@@ -130,6 +142,13 @@ fn read_text(stream: &mut impl Read) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_loses_what_nobody_sees() {
+        assert_eq!(clean_text("  oi\u{7}\n🐱 tudo\u{202e}bem?\n "), "oi\n🐱 tudobem?");
+        assert_eq!(clean_text(" \u{0} \n"), "");
+        assert_eq!(clean_text(&"é".repeat(5000)).chars().count(), MAX_TEXT_LETTERS);
+    }
 
     #[test]
     fn greeting_round_trips() {

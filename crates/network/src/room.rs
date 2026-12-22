@@ -3,6 +3,7 @@
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,7 +13,7 @@ use bandolargo_protocol::{
 };
 
 use crate::meeting::{self, clean_server};
-use crate::node::{Command, Continuity, Hosting, MyScreen, Node};
+use crate::node::{Chat, Command, Continuity, Hosting, MyScreen, Node};
 use crate::peer::Peer;
 use crate::snapshot::{self, Board, End, Event, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
@@ -26,6 +27,8 @@ pub struct Room {
     commands: Sender<Command>,
     view: View,
     thread: Option<JoinHandle<()>>,
+    /// Quantas mensagens escritas já mandei.
+    said: AtomicU32,
 }
 
 /// Caminho da voz, do som e da tela até as outras pessoas, para as threads que os produzem.
@@ -76,7 +79,7 @@ impl Room {
         let key = Key { invite, pass: random_secret()? };
         let node = visitor.open(clean_name(room), key, 0)?;
         let thread = thread::spawn(move || stay(node, &sender, &received));
-        Ok(Self { commands, view, thread: Some(thread) })
+        Ok(Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) })
     }
 
     /// Entra em uma sala. O resultado chega como [`Event`].
@@ -97,7 +100,7 @@ impl Room {
             Ok(entry) => stay(visitor.enter(entry, &invite), &sender, &received),
             Err(door) => board.finish(door.into()),
         });
-        Self { commands, view, thread: Some(thread) }
+        Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) }
     }
 
     /// Volta a uma sala em que esta pessoa já esteve. Entra se houver alguém nela. Se não, a
@@ -119,7 +122,7 @@ impl Room {
             Ok(node) => stay(node, &sender, &received),
             Err(end) => board.finish(end),
         });
-        Self { commands, view, thread: Some(thread) }
+        Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) }
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -147,6 +150,14 @@ impl Room {
     /// Passa a receber, ou deixa de receber, a tela desta pessoa.
     pub fn watch(&self, person: PeerId, on: bool) {
         self.command(Command::Watch(person, on));
+    }
+
+    /// Manda uma mensagem escrita a uma pessoa, ou a todos. Devolve o número dela, para saber
+    /// em [`Snapshot::undelivered`] a quem falta chegar.
+    pub fn say(&self, to: Option<PeerId>, text: String) -> u32 {
+        let number = self.said.fetch_add(1, Ordering::Relaxed) + 1;
+        self.command(Command::Say(number, to, text));
+        number
     }
 
     fn command(&self, command: Command) {
@@ -352,6 +363,7 @@ impl Visitor {
             attempts: 0,
             entered: true,
             screen: self.screen,
+            chat: Chat::default(),
             conflicts: self.conflicts,
         })
     }
@@ -425,6 +437,7 @@ impl Visitor {
             attempts: 0,
             entered: false,
             screen: self.screen,
+            chat: Chat::default(),
             conflicts: 0,
         }
     }

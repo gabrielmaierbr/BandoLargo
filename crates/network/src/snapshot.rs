@@ -144,6 +144,8 @@ pub struct Snapshot {
     pub people: Vec<Person>,
     /// Quanto o vídeo pode usar, em bits por segundo, para todos que assistem acompanharem.
     pub video_limit: Option<u32>,
+    /// Mensagens minhas que ainda não chegaram, e a quem.
+    pub undelivered: Vec<(u32, PeerId)>,
 }
 
 impl Snapshot {
@@ -163,6 +165,12 @@ pub enum Event {
     ShareEnded(PeerId),
     /// Alguém precisa de uma imagem completa da minha tela.
     KeyframeWanted,
+    /// Mensagem escrita. `private` foi só para mim.
+    Said {
+        from: PeerId,
+        text: String,
+        private: bool,
+    },
     /// Alguém pediu para entrar.
     Arrived,
     /// Outra pessoa passou a ser a anfitriã. Pode ser eu.

@@ -416,3 +416,37 @@ fn silent_host_does_not_hold_the_room() {
     ana.meets(1);
     assert!(bia.is_host() && !ana.is_host() && bia.key() == key);
 }
+
+#[test]
+fn messages_reach_the_right_people_once_even_after_a_drop() {
+    let (mut host, mut friends) = full_room(&["Bia", "Leo"]);
+    let said = |text: &str, private| {
+        let text = text.to_owned();
+        move |event: &Event| matches!(event, Event::Said { text: t, private: p, .. } if *t == text && *p == private)
+    };
+    friends[0].room.say(None, " oi, bando \n".into());
+    for friend in [&mut host, &mut friends[1]] {
+        friend.event(said("oi, bando", false));
+    }
+    let leo = friends[0].id_of("Leo");
+    friends[0].room.say(Some(leo), "só para você".into());
+    friends[1].event(said("só para você", true));
+
+    // Leo cai. O que for escrito enquanto isso chega quando ele voltar, uma vez só.
+    until("entregues", || friends[0].room.snapshot().undelivered.is_empty().then_some(()));
+    friends[1].room.unplug(true);
+    let number = friends[0].room.say(None, "cadê você?".into());
+    host.event(said("cadê você?", false));
+    until("queda", || (friends[1].room.snapshot().phase == Phase::Reconnecting).then_some(()));
+    assert_eq!(friends[0].room.snapshot().undelivered, [(number, leo)]);
+    friends[1].room.unplug(false);
+    friends[1].event(said("cadê você?", false));
+    until("entregue", || friends[0].room.snapshot().undelivered.is_empty().then_some(()));
+    thread::sleep(Duration::from_millis(500));
+    for friend in [&mut host, &mut friends[1]] {
+        friend.events.extend(std::iter::from_fn(|| friend.room.poll()));
+        let extra: Vec<_> =
+            friend.events.iter().filter(|event| matches!(event, Event::Said { .. })).collect();
+        assert!(extra.is_empty(), "{extra:?}");
+    }
+}

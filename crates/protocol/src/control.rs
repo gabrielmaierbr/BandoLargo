@@ -61,6 +61,15 @@ pub enum Control {
     Sharing(Option<Stream>),
     /// Quem envia quer, ou não quer mais, receber a sua tela.
     Watching(bool),
+    /// Mensagem escrita. O número cresce a cada uma, para quem recebe reconhecer as repetidas.
+    Say {
+        number: u32,
+        text: String,
+        /// Só para quem a recebe, e não para a sala toda.
+        private: bool,
+    },
+    /// Recebi as suas mensagens até este número.
+    Heard(u32),
     /// Quem está na sala, na ordem de chegada. Só vale vindo do anfitrião.
     Members(Vec<Member>),
     /// Proposta de conexão direta entre dois convidados, levada pelo anfitrião. A resposta repete
@@ -130,6 +139,8 @@ mod tests {
             Control::Members(vec![member]),
             Control::Offer { from: PeerId(1), to: PeerId(2), attempt: 3, sdp: "v=0\r\n".into() },
             Control::Closed,
+            Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true },
+            Control::Heard(1),
             Control::Plays(vec![Codec::Av1, Codec::H264]),
             Control::Sharing(Some(Stream { size: (2560, 1440), fps: 60, has_sound: true })),
             Control::NewHost { epoch: 3, addresses: vec!["[::1]:5".parse().unwrap()] },

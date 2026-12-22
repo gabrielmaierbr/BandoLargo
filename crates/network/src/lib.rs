@@ -19,7 +19,9 @@ mod sockets;
 mod traversal;
 
 pub use bandolargo_domain::{Action, Role};
-pub use bandolargo_protocol::{Codec, Invite, PeerId, Refusal, Stream, clean_name};
+pub use bandolargo_protocol::{
+    Codec, Invite, MAX_TEXT_LETTERS, PeerId, Refusal, Stream, clean_name, clean_text,
+};
 pub use meeting::{check as check_meeting, clean_server};
 pub use room::{MediaSender, Room};
 pub use snapshot::{Arrival, Blocked, End, Event, Key, Path, Person, Phase, Reach, Snapshot};
