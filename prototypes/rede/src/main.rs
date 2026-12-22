@@ -82,6 +82,7 @@ fn call(scenario: &Scenario, pair: Pair, seed: u64) -> Result<Outcome> {
         remote,
         start_bps: START_BPS,
         max_bps: MAX_BPS,
+        needed_bps: scenario.video_max_mbps * 1e6 / 0.8,
         tuned,
     };
     let mut sender = pair.from.open(start, setup(a, b))?;
@@ -155,7 +156,10 @@ fn print(pair: Pair, seconds: u64, outs: &[Outcome]) {
 fn main() {
     use Library::{Rtc, Str0m};
     let pair = |from, to, codec, tuned| Pair { from, to, codec, tuned };
-    for scenario in scenarios() {
+    // `prototipo-rede str0m banda` roda só essa biblioteca nos cenários com esse nome.
+    let mut words = std::env::args().skip(1);
+    let (library, name) = (words.next(), words.next().unwrap_or_default());
+    for scenario in scenarios().into_iter().filter(|scenario| scenario.name.contains(&name)) {
         println!("{}", scenario.name);
         let mut pairs = Vec::new();
         for library in [Str0m, Rtc] {
@@ -166,6 +170,7 @@ fn main() {
                 pairs.extend([pair(Str0m, Rtc, codec, true), pair(Rtc, Str0m, codec, true)]);
             }
         }
+        pairs.retain(|pair| library.as_ref().is_none_or(|name| pair.from.name() == name));
         for pair in pairs {
             let outs: Result<Vec<_>> =
                 SEEDS.iter().map(|seed| call(&scenario, pair, *seed)).collect();

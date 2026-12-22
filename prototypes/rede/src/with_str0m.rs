@@ -9,6 +9,8 @@ use str0m::{Candidate, Event, Input, Output, Rtc};
 
 use crate::peer::{Action, Codec, Peer, Result, Setup};
 
+const PROBE_EVERY: Duration = Duration::from_secs(3);
+
 pub struct Str0mPeer {
     rtc: Rtc,
     setup: Setup,
@@ -18,6 +20,9 @@ pub struct Str0mPeer {
     channel: Option<ChannelId>,
     next: Option<Instant>,
     target: f64,
+    /// Última vez em que procurou mais banda.
+    probed: Instant,
+    lowered: bool,
 }
 
 impl Str0mPeer {
@@ -38,7 +43,10 @@ impl Str0mPeer {
         };
         let mut rtc = config.build(now);
         rtc.add_local_candidate(Candidate::host(setup.local, "udp")?);
-        rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(setup.max_bps));
+        rtc.bwe().set_bitrate(
+            Bitrate::ZERO,
+            Bitrate::from(if setup.tuned { setup.needed_bps } else { setup.max_bps }),
+        );
         Ok(Self {
             rtc,
             setup,
@@ -48,6 +56,8 @@ impl Str0mPeer {
             channel: None,
             next: Some(now),
             target: setup.start_bps,
+            probed: now,
+            lowered: false,
         })
     }
 
@@ -139,6 +149,16 @@ impl Peer for Str0mPeer {
     }
 
     fn send_voice(&mut self, now: Instant, time: u64, data: &[u8]) -> Result<()> {
+        // Só um pedido maior que o anterior faz a biblioteca procurar mais banda.
+        // O pedido menor precisa ser visto antes, em outra volta.
+        let is_short = self.target < self.setup.needed_bps;
+        let needed = Bitrate::from(self.setup.needed_bps);
+        if self.setup.tuned && std::mem::take(&mut self.lowered) {
+            self.rtc.bwe().set_bitrate(Bitrate::ZERO, needed);
+        } else if self.setup.tuned && is_short && now - self.probed > PROBE_EVERY {
+            (self.probed, self.lowered) = (now, true);
+            self.rtc.bwe().set_bitrate(Bitrate::ZERO, needed * 0.5);
+        }
         self.write(self.audio, now, MediaTime::new(time, Frequency::FORTY_EIGHT_KHZ), data)
     }
 

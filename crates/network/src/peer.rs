@@ -64,6 +64,8 @@ pub struct Peer {
     /// Banda que a minha tela precisa. Zero quando ela não está assistindo.
     needed: u32,
     probed: Instant,
+    /// O pedido foi reduzido e sobe na próxima volta.
+    lowered: bool,
     channel: Option<ChannelId>,
     offset: Offset,
     sink: Box<dyn Sink>,
@@ -117,6 +119,7 @@ impl Peer {
             bandwidth: None,
             needed: 0,
             probed: now,
+            lowered: false,
             channel: None,
             offset: Offset::default(),
             sink,
@@ -372,13 +375,16 @@ impl Peer {
     pub fn need_video(&mut self, bitrate: u32, now: Instant) {
         let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
         let is_short = self.bandwidth.is_some_and(|bandwidth| bandwidth < needed);
-        if needed == self.needed && !(is_short && now - self.probed > PROBE_EVERY) {
-            return;
+        let full = Bitrate::from(f64::from(needed));
+        // Só um pedido maior que o anterior faz a conexão procurar mais banda. O menor precisa
+        // ser visto antes, em outra volta. Sem isto, ela não sobe mais depois de uma queda.
+        if self.needed != needed || self.lowered {
+            self.rtc.bwe().set_bitrate(Bitrate::ZERO, full);
+            (self.needed, self.lowered) = (needed, false);
+        } else if is_short && now.duration_since(self.probed) > PROBE_EVERY {
+            self.rtc.bwe().set_bitrate(Bitrate::ZERO, full * 0.5);
+            (self.probed, self.lowered) = (now, true);
         }
-        // Só um pedido maior que o anterior faz a conexão procurar mais banda.
-        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::ZERO);
-        self.rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::from(f64::from(needed)));
-        (self.needed, self.probed) = (needed, now);
     }
 
     /// Quanto do que a tela pede cabe nesta conexão.

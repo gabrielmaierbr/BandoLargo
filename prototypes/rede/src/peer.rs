@@ -33,6 +33,8 @@ pub struct Setup {
     pub remote: SocketAddr,
     pub start_bps: f64,
     pub max_bps: f64,
+    /// O que o vídeo pede, com a reserva.
+    pub needed_bps: f64,
     /// Troca o padrão da biblioteca pelo ajuste que mais ajuda uma chamada.
     pub tuned: bool,
 }
