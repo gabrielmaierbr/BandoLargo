@@ -51,16 +51,38 @@ fn main() -> iced::Result {
             .theme(|_: &App| theme::dark())
             .subscription(App::subscription)
             .default_font(fonts::REGULAR)
-            .window_size((1120.0, 720.0))
-            .level(if on_top {
-                iced::window::Level::AlwaysOnTop
-            } else {
-                iced::window::Level::Normal
-            });
+            .window(window_settings(on_top));
     for file in fonts::FILES {
         application = application.font(file);
     }
     application.run()
+}
+
+/// Abre a janela inteira dentro da área livre da tela.
+#[cfg(windows)]
+fn window_settings(on_top: bool) -> iced::window::Settings {
+    use iced::window::{Level, Position, Settings};
+    use iced::{Point, Size};
+
+    let mut settings = Settings {
+        level: if on_top { Level::AlwaysOnTop } else { Level::Normal },
+        ..Settings::default()
+    };
+    match bandolargo_window::primary() {
+        Ok((area, frame)) => {
+            let window = area.place();
+            // O Iced mede o conteúdo, sem a moldura.
+            let content = |size: bandolargo_window::Size| {
+                Size::new(size.width - frame.width, size.height - frame.height)
+            };
+            settings.size = content(window.size);
+            settings.min_size = Some(content(window.minimum));
+            settings.position = Position::Specific(Point::new(window.x, window.y));
+            settings.maximized = window.maximized;
+        }
+        Err(error) => eprintln!("área da tela desconhecida: {error}"),
+    }
+    settings
 }
 
 #[cfg(not(windows))]

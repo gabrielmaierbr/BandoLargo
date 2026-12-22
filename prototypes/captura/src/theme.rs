@@ -1,4 +1,4 @@
-//! Visual “Cabine Tática”, da pasta `Identidade visual`: cantos de 8 px, bordas firmes e
+//! Visual “Cabine Tática”, da pasta `Identidade visual`: cantos de 10 px, bordas firmes e
 //! contraste reforçado. Só o tema escuro, por enquanto.
 
 use iced::widget::{button, container};
@@ -19,7 +19,7 @@ const WARNING: Color = Color::from_rgb8(0xF5, 0xA5, 0x24);
 const DANGER: Color = Color::from_rgb8(0xF0, 0x48, 0x3E);
 const DANGER_HOVER: Color = Color::from_rgb8(0xF5, 0x64, 0x5B);
 
-const RADIUS: f32 = 8.0;
+const RADIUS: f32 = 10.0;
 const EDGE_WIDTH: f32 = 1.5;
 /// Altura dos botões comuns.
 pub const CONTROL: f32 = 38.0;

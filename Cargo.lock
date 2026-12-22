@@ -356,6 +356,13 @@ name = "bandolargo-nvenc-sys"
 version = "0.0.0"
 
 [[package]]
+name = "bandolargo-window"
+version = "0.0.0"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3178,6 +3185,7 @@ name = "prototipo-chamada"
 version = "0.0.0"
 dependencies = [
  "bandolargo-i18n",
+ "bandolargo-window",
  "getrandom 0.4.4",
  "iced",
  "prototipo-captura",

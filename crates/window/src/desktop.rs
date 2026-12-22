@@ -1,0 +1,46 @@
+#![allow(unsafe_code)] // Consulta da área de trabalho ao Windows.
+
+use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+};
+use windows::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor,
+    MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::WindowsAndMessaging::{WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+
+use crate::{Size, WorkArea};
+
+/// Área livre da tela principal e quanto a moldura do Windows soma ao conteúdo da janela.
+/// Chamar antes de criar qualquer janela.
+pub fn primary() -> windows::core::Result<(WorkArea, Size)> {
+    let mut info =
+        MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+    let (mut dpi, mut vertical) = (96, 96);
+    let mut frame = RECT::default();
+    // SAFETY: os ponteiros são de variáveis locais vivas durante cada chamada, e `cbSize` está
+    // preenchido.
+    unsafe {
+        // Sem isto o Windows devolve medidas já divididas pela escala. Falha só quando o modo
+        // já foi definido, e então não há o que mudar.
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        GetMonitorInfoW(monitor, &mut info).ok()?;
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical)?;
+        AdjustWindowRectExForDpi(
+            &mut frame,
+            WS_OVERLAPPEDWINDOW,
+            false,
+            WINDOW_EX_STYLE::default(),
+            dpi,
+        )?;
+    }
+    let logical = |pixels: i32| pixels as f32 * 96.0 / dpi as f32;
+    let size = |rect: RECT| Size {
+        width: logical(rect.right - rect.left),
+        height: logical(rect.bottom - rect.top),
+    };
+    let work = info.rcWork;
+    Ok((WorkArea { x: logical(work.left), y: logical(work.top), size: size(work) }, size(frame)))
+}

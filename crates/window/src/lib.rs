@@ -1,0 +1,129 @@
+//! Tamanho e posição da janela ao abrir. Ela cabe sempre na área livre da tela, sem ficar
+//! atrás da barra de tarefas, em qualquer resolução e escala.
+//!
+//! Tudo em pixels lógicos: em 125%, uma tela de 1920 × 1080 mede 1536 × 864.
+
+#[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
+pub use desktop::primary;
+
+/// Tamanho da janela quando a tela permite.
+pub const IDEAL: Size = Size { width: 1280.0, height: 800.0 };
+/// Menor tamanho em que todas as telas do programa funcionam.
+pub const MINIMUM: Size = Size { width: 840.0, height: 440.0 };
+/// Sem este espaço, a janela abre maximizada, em vez de abrir apertada.
+const COMFORTABLE: Size = Size { width: 1000.0, height: 600.0 };
+/// Respiro entre a janela e as bordas da área livre.
+const MARGIN: f32 = 24.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Size {
+    fn at_most(self, limit: Self) -> Self {
+        Self { width: self.width.min(limit.width), height: self.height.min(limit.height) }
+    }
+}
+
+/// Área da tela sem a barra de tarefas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorkArea {
+    pub x: f32,
+    pub y: f32,
+    pub size: Size,
+}
+
+/// Janela por fora, com a barra de título.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub x: f32,
+    pub y: f32,
+    pub size: Size,
+    pub minimum: Size,
+    pub maximized: bool,
+}
+
+impl WorkArea {
+    pub fn place(self) -> Placement {
+        let free =
+            Size { width: self.size.width - 2.0 * MARGIN, height: self.size.height - 2.0 * MARGIN };
+        let size = IDEAL.at_most(free);
+        Placement {
+            x: self.x + (self.size.width - size.width) / 2.0,
+            y: self.y + (self.size.height - size.height) / 2.0,
+            size,
+            minimum: MINIMUM.at_most(size),
+            maximized: size.width < COMFORTABLE.width || size.height < COMFORTABLE.height,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Altura da barra de tarefas do Windows 11, em pixels lógicos.
+    const TASKBAR: f32 = 48.0;
+    const SCREENS: [(f32, f32); 9] = [
+        (1280.0, 720.0),
+        (1366.0, 768.0),
+        (1600.0, 900.0),
+        (1920.0, 1080.0),
+        (1920.0, 1200.0),
+        (2560.0, 1080.0),
+        (2560.0, 1440.0),
+        (3440.0, 1440.0),
+        (3840.0, 2160.0),
+    ];
+    const SCALES: [f32; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
+    fn area(width: f32, height: f32, scale: f32) -> WorkArea {
+        WorkArea {
+            x: 0.0,
+            y: 0.0,
+            size: Size { width: width / scale, height: height / scale - TASKBAR },
+        }
+    }
+
+    #[test]
+    fn window_always_fits_in_the_free_area() {
+        for (width, height) in SCREENS {
+            for scale in SCALES {
+                let area = area(width, height, scale);
+                let window = area.place();
+                let case = format!("{width}x{height} em {scale}: {window:?}");
+                assert!(window.x >= area.x && window.y >= area.y, "{case}");
+                assert!(window.x + window.size.width <= area.x + area.size.width, "{case}");
+                assert!(window.y + window.size.height <= area.y + area.size.height, "{case}");
+                assert!(window.minimum.width <= window.size.width, "{case}");
+                assert!(window.minimum.height <= window.size.height, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn common_screens_open_as_documented() {
+        let opened = |width, height, scale| {
+            let window = area(width, height, scale).place();
+            (window.size.width as u32, window.size.height as u32, window.maximized)
+        };
+        assert_eq!(opened(2560.0, 1440.0, 1.0), (1280, 800, false));
+        assert_eq!(opened(1920.0, 1080.0, 1.0), (1280, 800, false));
+        assert_eq!(opened(1920.0, 1080.0, 1.25), (1280, 768, false));
+        assert_eq!(opened(1920.0, 1080.0, 1.5), (1232, 624, false));
+        assert_eq!(opened(1366.0, 768.0, 1.0), (1280, 672, false));
+        assert!(opened(1366.0, 768.0, 1.25).2);
+        assert!(opened(1920.0, 1080.0, 2.0).2);
+    }
+
+    #[test]
+    fn taskbar_on_the_left_or_top_pushes_the_window() {
+        let area = WorkArea { x: 60.0, y: 48.0, size: Size { width: 1306.0, height: 720.0 } };
+        let window = area.place();
+        assert!(window.x >= 60.0 + MARGIN && window.y >= 48.0 + MARGIN, "{window:?}");
+    }
+}
