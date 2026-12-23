@@ -1,8 +1,10 @@
 //! Tela inicial: quem é a pessoa, e se ela cria uma sala ou entra em uma.
 
+use std::collections::HashSet;
+
 use bandolargo_i18n::Texts;
 use bandolargo_storage::SavedRoom;
-use iced::widget::{column, container, responsive, row, space, text};
+use iced::widget::{column, container, responsive, row, scrollable, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
 use super::button::{Button, button, mark};
@@ -11,11 +13,10 @@ use super::friends::FriendsView;
 use super::icons::{self, Icon};
 use super::motion::enter;
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, alert, avatar, card, footer, input, scroll, title, with_icon};
+use super::widgets::{action, avatar, card, footer, input, title, with_icon};
 use super::{fonts, widgets};
 use crate::app::Message;
 use crate::portraits::Portraits;
-use crate::update::Status;
 
 /// Abaixo desta largura as duas escolhas ficam uma sobre a outra.
 const TWO_COLUMNS: f32 = 760.0;
@@ -33,17 +34,14 @@ pub struct Home<'a> {
     pub portraits: &'a Portraits,
     pub invite: &'a str,
     pub bad_invite: bool,
-    /// Por que a última chamada acabou.
-    pub notice: Option<&'a str>,
     pub welcome: bool,
-    pub update: &'a Status,
     pub rooms: &'a [SavedRoom],
     /// Segundos desde 1970.
     pub now: u64,
     /// Sala que a pessoa talvez queira esquecer.
     pub forgetting: Option<usize>,
-    /// Algo que acabou de acontecer.
-    pub news: Option<&'a str>,
+    /// Salas com gente agora, pela chave.
+    pub open: &'a HashSet<String>,
     pub friends: FriendsView<'a>,
 }
 
@@ -65,32 +63,14 @@ impl<'a> Home<'a> {
         let body = responsive(move |size| {
             let is_wide = size.width >= WIDE && !self.rooms.is_empty();
             let content = column![]
-                .push(self.notice.map(|notice| {
-                    let ok = widgets::small(self.t.actions.dismiss, Kind::Secondary, theme::SMALL)
-                        .on_press(Message::DismissNotice);
-                    alert(|c| c.warning, "", notice, Some(ok))
-                }))
-                .push(self.news.map(|news| alert(|c| c.info, "", news, None)))
-                .push(match self.update {
-                    Status::Found(version) => {
-                        let get = action(self.t.update.get, Kind::Secondary, theme::LARGE)
-                            .on_press(Message::DownloadUpdate);
-                        let words = (self.t.update.found)(version);
-                        Some(alert(|c| c.info, "", words, Some(get)))
-                    }
-                    Status::Ready(version) => {
-                        let install = action(self.t.update.install, Kind::Secondary, theme::LARGE)
-                            .on_press(Message::InstallUpdate);
-                        let words = (self.t.update.ready)(version);
-                        Some(alert(|c| c.info, "", words, Some(install)))
-                    }
-                    _ => None,
-                })
                 .push(self.welcome.then(|| self.greeting()))
                 .push(self.main(size.width))
                 .spacing(16)
                 .max_width(if is_wide { WIDEST } else { 920.0 });
-            scroll(container(content).padding(24).center_x(Fill))
+            // Sobrando altura, fica no meio. Faltando, rola.
+            let content = container(content).padding(24).center_x(Fill);
+            let content = scrollable(content).style(theme::scroll).width(Fill);
+            container(content).center_y(Fill).into()
         });
         column![bar(top), row![enter(1_u64, body), self.friends.view()]].into()
     }
@@ -176,10 +156,12 @@ impl<'a> Home<'a> {
             )
         } else {
             let reopen = self.has_name().then_some(Message::Reopen(index));
+            let is_open = self.open.contains(&room.key);
+            let label = if is_open || room.is_locked() { t.join } else { t.reopen };
+            let kind = if is_open { Kind::Open } else { Kind::Secondary };
             (
                 small(t.forget, Kind::Quiet).on_press(Message::AskForget(Some(index))),
-                small(if room.is_locked() { t.join } else { t.reopen }, Kind::Secondary)
-                    .on_press_maybe(reopen),
+                small(label, kind).on_press_maybe(reopen),
             )
         };
         let name = text(widgets::shorten(&room.name, 40)).size(14).font(fonts::BOLD);

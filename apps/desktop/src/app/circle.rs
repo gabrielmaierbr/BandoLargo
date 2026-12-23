@@ -4,13 +4,14 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_network::{
-    Book, Contact, End, Event, FriendEvent, Friends, Person, PublicKey, Room, clean_name, code,
-    read_code,
+    Book, Contact, End, Event, FriendEvent, Friends, Invite, Person, PublicKey, Room, clean_name,
+    code, read_code,
 };
 use bandolargo_storage::{Bond, Friend};
 use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
+use super::alerts::Called;
 use super::{App, Message, Stage, TERMS, line};
 use crate::chat::{Author, ChatMessage, Recipient};
 use crate::friends::{Doubt, Live, Talk, Trouble};
@@ -178,7 +179,7 @@ impl App {
         Task::batch(tasks)
     }
 
-    fn name_of(&self, key: PublicKey) -> String {
+    pub(super) fn name_of(&self, key: PublicKey) -> String {
         let key = key.to_string();
         let friend = self.settings.friends.iter().find(|friend| friend.key == key);
         friend.map(|friend| friend.name.clone()).unwrap_or_default()
@@ -206,6 +207,16 @@ impl App {
             let is_theirs = match &event {
                 Event::Said { from, .. } | Event::Previewed { from, .. } => Some(*from) == peer,
                 Event::FileOffered { id, .. } => id.owner == peer,
+                Event::Called { invite, room } if peer.is_some() => {
+                    self.ring(key, invite.clone(), room.clone());
+                    continue;
+                }
+                Event::Ringing if self.calling.iter().any(|(called, _)| *called == key) => {
+                    self.calling.retain(|(called, _)| *called != key);
+                    let words = (self.t().friends.invite_sent)(&name);
+                    self.news = Some((words, Instant::now()));
+                    continue;
+                }
                 Event::Over(end) => {
                     if let Some(desk) = &self.circle.desk {
                         desk.ended(key, link, peer.is_some(), *end == End::Closed);
@@ -234,6 +245,27 @@ impl App {
                     app.hear(event);
                 });
             }
+        }
+    }
+
+    /// Este amigo me chamou para uma sala.
+    fn ring(&mut self, key: PublicKey, invite: Invite, room: String) {
+        let here = match &self.stage {
+            Stage::Call(call) => call.snapshot.invite.as_ref(),
+            _ => None,
+        };
+        // Já estou lá.
+        if here.is_some_and(|here| here.secret == invite.secret) {
+            return;
+        }
+        let (name, at) = (self.name_of(key), Instant::now());
+        let is_new = self.called.iter().all(|called| called.key != key);
+        self.called.retain(|called| called.key != key);
+        self.called.push(Called { key, name, room, invite, at });
+        // Insistir não toca de novo.
+        if is_new {
+            self.is_calling |= !self.focused;
+            self.play(Cue::MessagePrivate);
         }
     }
 
@@ -376,6 +408,7 @@ impl App {
                     self.set_blocked(key, &name, true);
                 }
             }
+            FriendsMessage::Invite(key) => self.call_friend(key),
             FriendsMessage::Report(key) => {
                 let call = self.circle.talk(key).map_or(0, |talk| talk.journal.call);
                 return self.safety(SafetyMessage::Report(call, None));
@@ -409,6 +442,7 @@ impl App {
             portraits: &self.portraits,
             friends: &self.settings.friends,
             circle: &self.circle,
+            can_invite: matches!(&self.stage, Stage::Call(call) if call.snapshot.invite.is_some()),
         }
     }
 

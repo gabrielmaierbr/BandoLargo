@@ -13,8 +13,9 @@ use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey,
-    MEETING_POINTS, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, Snapshot,
-    Stream, TransferState, check_meeting, clean_file_name, clean_name, code, size_of,
+    MEETING_POINTS, Nat, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, Snapshot,
+    Stream, TransferState, check_meeting, check_nat, clean_file_name, clean_name, code, is_open,
+    size_of,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
@@ -55,26 +56,33 @@ use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
-use crate::ui::preferences::{Preferences, ServersTest, Tab};
+use crate::ui::preferences::{NatTest, Preferences, ServersTest, Tab};
 use crate::ui::reach::{behind, walk};
 use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
 use crate::ui::theme::{self, Tone};
+use crate::ui::toast;
 use crate::ui::tray as ui_tray;
 use crate::ui::widgets::shorten;
 
 use crate::update::{self, Status};
 use crate::watching::next_picture;
 
+mod alerts;
 mod circle;
 mod places;
 
+use alerts::Called;
+pub use alerts::Told;
 pub use circle::to_friend;
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
 const FIREWALL: Duration = Duration::from_secs(2);
 const PATIENCE: Duration = Duration::from_secs(120);
+/// Intervalo entre as olhadas nas salas salvas, e quantas. Cada uma é uma consulta ao servidor.
+const ROOMS: Duration = Duration::from_secs(60);
+const MOST_ROOMS: usize = 15;
 
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
@@ -126,6 +134,14 @@ pub enum Message {
     /// O dono quer ser o anfitrião de novo.
     ClaimRoom,
     DismissNotice,
+    /// Um aviso que continua valendo: a pessoa já sabe.
+    Dismiss(Told),
+    /// Aceita ou não o convite deste amigo.
+    AnswerCall(PublicKey, bool),
+    /// As salas salvas com gente agora.
+    RoomsOpen(HashSet<String>),
+    CheckNat,
+    NatChecked(Nat),
     Back,
     /// Um botão lateral do mouse: verdadeiro para avançar.
     Go(bool),
@@ -299,6 +315,15 @@ pub struct App {
     invite: String,
     bad_invite: bool,
     notice: Option<String>,
+    /// Avisos que a pessoa já fechou.
+    told: Vec<Told>,
+    /// Amigos me chamando, e os que chamei e ainda não receberam.
+    called: Vec<Called>,
+    calling: Vec<(PublicKey, Instant)>,
+    /// Salas salvas com gente, pela chave, e a última vez que olhei.
+    open_rooms: HashSet<String>,
+    rooms_seen: Option<Instant>,
+    nat: Option<NatTest>,
     inputs: Vec<DeviceChoice>,
     outputs: Vec<DeviceChoice>,
     copied: Option<Instant>,
@@ -467,6 +492,12 @@ impl App {
             invite: String::new(),
             bad_invite: false,
             notice: None,
+            told: Vec::new(),
+            called: Vec::new(),
+            calling: Vec::new(),
+            open_rooms: HashSet::new(),
+            rooms_seen: None,
+            nat: None,
             inputs: Vec::new(),
             outputs: Vec::new(),
             copied: None,
@@ -643,6 +674,15 @@ impl App {
             }
             Message::ClaimRoom => self.with_room(bandolargo_network::Room::claim),
             Message::DismissNotice => (self.notice, self.news) = (None, None),
+            Message::Dismiss(told) => self.told.push(told),
+            Message::AnswerCall(key, yes) => self.answer_call(key, yes),
+            Message::RoomsOpen(open) => self.open_rooms = open,
+            Message::CheckNat => {
+                self.nat = Some(NatTest::Running);
+                return in_background(check_nat)
+                    .and_then(|nat| Task::done(Message::NatChecked(nat)));
+            }
+            Message::NatChecked(nat) => self.nat = Some(NatTest::Done(nat)),
             Message::Back => self.stage = Stage::Home,
             Message::Go(forward) => return self.go(forward),
             Message::KeepRoom(on) => {
@@ -2181,6 +2221,7 @@ impl App {
         let (photo, motion) = self.portraits.mine();
         Network {
             identity: self.identity.clone(),
+            only_relay: false,
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             photo,
             motion,
@@ -2420,6 +2461,25 @@ impl App {
         self.watch_firewall();
     }
 
+    /// Vê em quais das salas salvas há gente, enquanto a pessoa olha para elas.
+    fn follow_rooms(&mut self) -> Task<Message> {
+        let is_seen = matches!(self.stage, Stage::Home) && self.tab.is_none() && self.focused;
+        if !is_seen || self.rooms_seen.is_some_and(|at| at.elapsed() < ROOMS) {
+            return Task::none();
+        }
+        self.rooms_seen = Some(Instant::now());
+        let keys = self.settings.rooms.iter().take(MOST_ROOMS).map(|room| room.key.clone());
+        let (keys, servers): (Vec<_>, _) = (keys.collect(), self.servers.clone());
+        in_background(move || {
+            let is_open = |key: &String| {
+                let invite = key.split_whitespace().next().and_then(|it| it.parse::<Invite>().ok());
+                invite.is_some_and(|it| is_open(&servers, &it.secret) == Some(true))
+            };
+            keys.into_iter().filter(is_open).collect::<HashSet<_>>()
+        })
+        .and_then(|open| Task::done(Message::RoomsOpen(open)))
+    }
+
     /// Passa a acompanhar o firewall, a partir da próxima volta.
     fn watch_firewall(&mut self) {
         self.firewall_watch = Instant::now().checked_sub(FIREWALL);
@@ -2521,6 +2581,9 @@ impl App {
     fn close_call(&mut self, for_all: bool) {
         self.remember_room(true);
         self.awake = None;
+        // Os outros podem ter ficado lá. O servidor leva um instante para saber.
+        self.rooms_seen = (Instant::now() + Duration::from_secs(2)).checked_sub(ROOMS);
+        self.told.clear();
         self.copied = None;
         self.question = None;
         self.leave_menu = false;
@@ -2551,7 +2614,9 @@ impl App {
             *percent = update::progress();
         }
         self.follow_call();
-        let friends = Task::batch([self.follow_friends(), self.follow_firewall()]);
+        let friends =
+            Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
+        self.follow_calls();
         self.follow_portraits();
         self.remember_room(false);
         self.refresh_tiles();
@@ -2859,7 +2924,11 @@ impl App {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
         } else if let Some(wait) = self.circle.pace() {
             all.push(iced::time::every(wait).map(|_| Message::Tick));
-        } else if self.wants_circle() || self.firewall_watch.is_some() {
+        } else if self.wants_circle()
+            || self.firewall_watch.is_some()
+            || self.news.is_some()
+            || (self.focused && !self.settings.rooms.is_empty())
+        {
             all.push(iced::time::every(friends::SLOW).map(|_| Message::Tick));
         }
         if matches!(self.stage, Stage::Call(_)) && self.recording.is_none() && !shortcuts.is_empty()
@@ -2964,7 +3033,11 @@ impl App {
         } else {
             self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut))
         };
+        // Em tela cheia, nada tapa o que se assiste.
+        let toasts = self.full_screen.is_none().then(|| toast::view(self.toasts())).flatten();
+        let toasts = toasts.filter(|_| above.is_none());
         let screen = iced::widget::stack![behind(above.is_some(), self.with_friend_overlay())]
+            .push(toasts)
             .push(above)
             .into();
         if frame::IS_OURS && self.full_screen.is_none() {
@@ -2990,7 +3063,6 @@ impl App {
                 shortcuts: &self.settings.shortcuts,
                 recording: self.recording.as_ref().map(|(action, _)| *action),
                 robbed: self.robbed,
-                not_saved: self.not_saved,
                 devices: self.lobby(),
                 video: &self.settings.video,
                 cards: &self.cards,
@@ -3003,6 +3075,7 @@ impl App {
                 code_copied: self.circle.is_copied(),
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
                 servers_test: self.servers_test.as_ref(),
+                nat: self.nat,
                 safety: Safety {
                     calls: self.logs.as_deref(),
                     blocked: &self.blocked,
@@ -3031,13 +3104,11 @@ impl App {
                 portraits: &self.portraits,
                 invite: &self.invite,
                 bad_invite: self.bad_invite,
-                notice: self.notice.as_deref(),
                 welcome: self.welcome,
-                update: &self.update,
                 rooms: &self.settings.rooms,
                 now: now(),
                 forgetting: self.forgetting,
-                news: self.news.as_ref().map(|(text, _)| text.as_str()),
+                open: &self.open_rooms,
                 friends: self.friends_view(),
             }
             .view(),
@@ -3060,7 +3131,6 @@ impl App {
                 speaking: &self.speaking,
                 am_speaking: call.am_speaking(),
                 has_microphone: call.engine().has_microphone(),
-                has_output: call.engine().has_output(),
                 copied: self.copied.is_some(),
                 question: self.question,
                 leave_menu: self.leave_menu,
@@ -3070,7 +3140,6 @@ impl App {
                 chat: &self.talk.chat,
                 showing: self.talk.showing.as_ref(),
                 portraits: &self.portraits,
-                news: self.news.as_ref().map(|(text, _)| text.as_str()),
                 dropping: self.dropping,
                 audio: &self.settings.audio,
                 menu: self.menu.filter(|_| !self.is_friend_menu()),

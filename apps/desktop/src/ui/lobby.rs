@@ -110,20 +110,6 @@ pub fn listening<'a>(lobby: Lobby<'a>, all: bool) -> Element<'a, Message> {
     .into()
 }
 
-/// O que falta permitir no Windows, se faltar.
-fn firewall(t: &Texts, state: Firewall) -> Option<Element<'_, Message>> {
-    let t = &t.settings;
-    match state {
-        Firewall::Open => None,
-        Firewall::Unasked => Some(alert(|c| c.info, "", t.firewall_ask, None)),
-        Firewall::Blocked => {
-            let open = super::widgets::small(t.firewall_open, Kind::Secondary, theme::MEDIUM);
-            let open = open.on_press(Message::AllowFirewall);
-            Some(alert(|c| c.warning, "", t.firewall_blocked, Some(open)))
-        }
-    }
-}
-
 impl<'a> Lobby<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let t = &self.t.lobby;
@@ -153,8 +139,7 @@ impl<'a> Lobby<'a> {
             } else {
                 row![audio(Shrink), self.person(false, false)].spacing(16).into()
             };
-            let content = column![].push(firewall(self.t, self.firewall)).push(choices).spacing(16);
-            scroll(container(content.max_width(widest)).padding(24).center_x(Fill))
+            scroll(container(container(choices).max_width(widest)).padding(24).center_x(Fill))
         });
         column![bar(top), enter(2_u64, body)].into()
     }

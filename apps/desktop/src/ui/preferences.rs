@@ -2,6 +2,7 @@
 
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
+use bandolargo_network::Nat;
 use bandolargo_storage::{Shortcuts, Sounds, ThemeChoice, Video};
 use bandolargo_window::Firewall;
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
@@ -15,7 +16,7 @@ use super::lobby::{self, Lobby};
 use super::motion::enter;
 use super::safety::{POLICY, Safety};
 use super::share::{self, ShareMessage};
-use super::theme::{self, Kind, Voice};
+use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, alert, avatar, caption, card, columns, field, input, option, scroll, segmented, select,
     shorten, slide, small, title,
@@ -35,6 +36,13 @@ const WIDEST: f32 = 1760.0;
 const SOURCE: &str = "https://github.com/gabrielmaierbr/BandoLargo";
 const NEWS: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases/latest";
 pub const TROUBLE: &str = "https://github.com/gabrielmaierbr/BandoLargo/issues";
+
+/// Como a rede trata quem vem de fora, quando a pessoa pede para ver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NatTest {
+    Running,
+    Done(Nat),
+}
 
 /// O teste dos servidores, pedido pela pessoa.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +99,6 @@ pub struct Preferences<'a> {
     pub recording: Option<Action>,
     /// A ação que acabou de perder o atalho para outra.
     pub robbed: Option<Action>,
-    pub not_saved: bool,
     pub devices: Lobby<'a>,
     pub video: &'a Video,
     /// Nomes das placas de vídeo.
@@ -111,6 +118,7 @@ pub struct Preferences<'a> {
     pub code_copied: bool,
     /// Resultado do último teste.
     pub servers_test: Option<&'a ServersTest>,
+    pub nat: Option<NatTest>,
     pub safety: Safety<'a>,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
@@ -161,11 +169,11 @@ impl<'a> Preferences<'a> {
                 Tab::Updates => self.updates(is_wide),
                 Tab::About => self.about(is_wide),
             };
-            let page = column![]
-                .push(self.not_saved.then(|| alert(|c| c.warning, "", t.not_saved, None)))
-                .push(page)
-                .spacing(16)
-                .max_width(if is_wide { WIDEST } else { ONE_COLUMN });
+            let page = column![].push(page).spacing(16).max_width(if is_wide {
+                WIDEST
+            } else {
+                ONE_COLUMN
+            });
             scroll(container(page).padding(24))
         });
         column![bar(top), row![side, enter(10 + self.tab as u64, body)]].into()
@@ -391,25 +399,34 @@ impl<'a> Preferences<'a> {
             }
         });
         let servers = column![head].push(result).spacing(12);
+        // Nome, como está e o que dá para fazer, sempre do mesmo jeito.
+        let line = |name, status: Option<(&'a str, Pick)>, button| {
+            let status = status.map(|(words, color)| caption(words).style(theme::tinted(color)));
+            let words = column![text(name).size(14).font(fonts::SEMIBOLD)].push(status).spacing(4);
+            card(row![words.width(Fill), button].spacing(16).align_y(Center)).width(Fill).into()
+        };
+        let nat: (&str, Pick) = match self.nat {
+            None => (t.nat_unknown, |c| c.secondary),
+            Some(NatTest::Running) => (t.testing, |c| c.secondary),
+            Some(NatTest::Done(Nat::Open)) => (t.nat_open, |c| c.success),
+            Some(NatTest::Done(Nat::Moderate)) => (t.nat_moderate, |c| c.success),
+            Some(NatTest::Done(Nat::Strict)) => (t.nat_strict, |c| c.warning),
+            Some(NatTest::Done(Nat::Blocked)) => (t.nat_blocked, |c| c.danger),
+        };
+        let check = action(t.check, Kind::Secondary, theme::LARGE)
+            .on_press_maybe((self.nat != Some(NatTest::Running)).then_some(Message::CheckNat));
+        let nat = line(t.nat, Some(nat), check);
         // Nos outros sistemas não há o que perguntar.
         let firewall = cfg!(windows).then(|| {
-            let is_open = self.devices.firewall == Firewall::Open;
-            let status = if is_open {
-                caption(t.firewall_ok).style(theme::tinted(|c| c.success))
-            } else {
-                caption(t.firewall_no).style(theme::tinted(|c| c.warning))
+            let (status, label): ((&str, Pick), _) = match self.devices.firewall {
+                Firewall::Open => ((t.firewall_ok, |c| c.success), t.check),
+                Firewall::Unasked => ((t.firewall_no, |c| c.warning), t.firewall_allow),
+                Firewall::Blocked => ((t.firewall_blocked, |c| c.warning), t.firewall_open),
             };
-            let words = column![text(t.firewall).size(14).font(fonts::SEMIBOLD), status].spacing(4);
-            let allow = (!is_open).then(|| {
-                action(t.firewall_allow, Kind::Secondary, theme::LARGE)
-                    .on_press(Message::AllowFirewall)
-            });
-            let why =
-                (self.devices.firewall == Firewall::Blocked).then(|| caption(t.firewall_blocked));
-            let head = row![words.width(Fill)].push(allow).spacing(16).align_y(Center);
-            card(column![head].push(why).spacing(12)).width(Fill).into()
+            let button = action(label, Kind::Secondary, theme::LARGE);
+            line(t.firewall, Some(status), button.on_press(Message::AllowFirewall))
         });
-        let left = std::iter::once(card(servers).into()).chain(firewall).collect();
+        let left = [card(servers).into(), nat].into_iter().chain(firewall).collect();
         let cards = [left, vec![card(previews).into()]];
         Self::page(title(t.connection), is_wide, cards)
     }

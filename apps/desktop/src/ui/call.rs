@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::{
-    Action, Arrival, Feed, Path, PeerId, Person, Phase, Reach, Snapshot, clean_name, code,
+    Action, Feed, Path, PeerId, Person, Phase, Reach, Snapshot, clean_name, code,
 };
 use bandolargo_session::{CUTS, MuteState};
 use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
@@ -27,9 +27,7 @@ use super::reach::behind;
 use super::share::ShareMessage;
 use super::stage::{self, Owner, Stage, StageMessage, Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
-use super::widgets::{
-    action, alert, avatar, caption, card, footer, scroll, small, title, with_icon,
-};
+use super::widgets::{action, avatar, caption, card, footer, scroll, small, title, with_icon};
 use super::{fonts, widgets};
 use crate::app::{Message, Question};
 use crate::camera::MyCamera;
@@ -87,7 +85,6 @@ pub struct CallView<'a> {
     pub speaking: &'a [PeerId],
     pub am_speaking: bool,
     pub has_microphone: bool,
-    pub has_output: bool,
     pub copied: bool,
     pub question: Option<Question>,
     pub leave_menu: bool,
@@ -98,7 +95,6 @@ pub struct CallView<'a> {
     pub chat: &'a Chat,
     /// O vídeo do chat que está tocando.
     pub showing: Option<&'a Showing>,
-    pub news: Option<&'a str>,
     /// Um arquivo está sendo arrastado sobre a janela.
     pub dropping: bool,
     pub audio: &'a Audio,
@@ -154,7 +150,7 @@ impl<'a> CallView<'a> {
             let above = self.side.filter(|_| is_narrow);
             let above = above.map(|side| container(opaque(self.panel(side))).align_right(Fill));
             let middle = stack![row![middle].push(beside).height(Fill)].push(above);
-            let page = column![self.top(), self.notices(), middle, self.dock(size)];
+            let page = column![self.top(), middle, self.dock(size)];
             stack![page]
                 .push(self.leave_menu.then(|| self.menu(size)))
                 .push(self.audio_menu.then(|| self.reductions(size)))
@@ -464,50 +460,6 @@ impl<'a> CallView<'a> {
         .spacing(10)
         .align_y(Center);
         frame::bar(bar)
-    }
-
-    fn notices(self) -> Element<'a, Message> {
-        let t = &self.t.room;
-        let other = || {
-            Some(small(t.choose_other, Kind::Secondary, theme::MEDIUM).on_press(Message::OpenVoice))
-        };
-        let mut notices: Vec<Element<'_, Message>> = Vec::new();
-        if self.snapshot.phase == Phase::Reconnecting {
-            notices.push(alert(|c| c.warning, t.reconnecting_title, t.reconnecting_text, None));
-        }
-        if !self.has_microphone {
-            notices.push(alert(|c| c.danger, t.missing_title, t.missing_text, other()));
-        }
-        if !self.has_output {
-            notices.push(alert(|c| c.danger, t.silent_title, t.silent_text, other()));
-        }
-        if let Some(news) = self.news {
-            let ok = small(self.t.actions.dismiss, Kind::Secondary, theme::SMALL);
-            notices.push(alert(|c| c.info, "", news, Some(ok.on_press(Message::DismissNotice))));
-        }
-        // Um pedido por vez, para os avisos não tomarem o palco.
-        if let Some(arrival) = self.snapshot.arrivals.first() {
-            notices.push(self.arrival(arrival));
-        }
-        let padding = if notices.is_empty() { Padding::ZERO } else { Padding::from([8, 16]) };
-        container(column(notices).spacing(8)).padding(padding).into()
-    }
-
-    fn arrival(self, arrival: &'a Arrival) -> Element<'a, Message> {
-        let t = &self.t.room;
-        let answer = |label, kind, yes| {
-            small(label, kind, theme::SMALL).on_press(Message::Decide(arrival.id, yes))
-        };
-        let words = text((t.wants_in)(&arrival.name)).size(14).font(fonts::BOLD).width(Fill);
-        let content = row![
-            icons::icon(Icon::Enter, 18.0, |c| c.info),
-            words,
-            answer(t.refuse, Kind::Secondary, false),
-            answer(t.accept, Kind::Primary, true),
-        ]
-        .spacing(8)
-        .align_y(Center);
-        container(content).padding([8, 14]).width(Fill).style(theme::alert(|c| c.info)).into()
     }
 
     /// Até onde o convite alcança.
@@ -866,6 +818,7 @@ impl<'a> CallView<'a> {
                 let path = match path {
                     Path::Local => t.path_local,
                     Path::Internet => t.path_internet,
+                    Path::Relayed => t.path_relayed,
                 };
                 (t.quality)(
                     path,

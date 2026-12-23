@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Arrival, Each, Feed, FileId, Invite, Keeping, Path, PeerId, Person, Phase, PublicKey, Reach,
+    Each, Feed, FileId, Invite, Keeping, Nat, Path, PeerId, Person, Phase, PublicKey, Reach,
     Snapshot, Stream, Transfer, TransferState, code,
 };
 use bandolargo_session::MuteState;
@@ -26,11 +26,12 @@ use super::friends::{FriendsMessage, FriendsView};
 use super::home::Home;
 use super::lobby::Lobby;
 use super::menu::{Menu, Target};
-use super::preferences::{Preferences, ServersTest, Tab};
+use super::preferences::{NatTest, Preferences, ServersTest, Tab};
 use super::safety::{self, Safety};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
 use super::stage::{Owner, StageMessage, Tile};
-use super::theme::Tone;
+use super::theme::{Kind, Tone};
+use super::toast::{self, Toast};
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
@@ -73,13 +74,11 @@ fn home(t: &'static Texts) -> Home<'static> {
         portraits: portraits(),
         invite: "BANDO-K7QWMRT4XH2PZN8CASWAVABKXLRHTKY",
         bad_invite: false,
-        notice: None,
         welcome: false,
-        update: &Status::Unknown,
         rooms: &[],
         now: 1_800_000_000,
         forgetting: None,
-        news: None,
+        open: nobody(),
         friends: friends(t, Box::leak(Box::default())),
     }
 }
@@ -105,7 +104,20 @@ fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
         ]
     });
     let code = Some("9BE7-N63F-9MHS");
-    FriendsView { t, is_on: true, code, portraits: portraits(), friends: &ALL, circle }
+    FriendsView {
+        t,
+        is_on: true,
+        code,
+        portraits: portraits(),
+        friends: &ALL,
+        circle,
+        can_invite: false,
+    }
+}
+
+fn nobody() -> &'static HashSet<String> {
+    static NONE: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
+    &NONE
 }
 
 /// Leo online, com quem se conversa, e uma mensagem de Bia por ler.
@@ -270,7 +282,6 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         speaking,
         am_speaking: true,
         has_microphone: true,
-        has_output: true,
         copied: false,
         question: None,
         leave_menu: false,
@@ -280,7 +291,6 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         chat: silent_chat(),
         showing: None,
         portraits: portraits(),
-        news: None,
         dropping: false,
         audio: audio(),
         menu: None,
@@ -547,28 +557,52 @@ fn friends_are_reachable() {
     }
 }
 
-/// Bloqueado, o caminho para permitir está à mão na sala de espera e nas preferências.
+/// O que a rede precisa está à mão nas preferências, na menor janela.
 #[test]
-fn a_blocked_firewall_can_be_opened() {
+fn network_checks_are_reachable() {
     let devices = choices();
     let sounds = Sounds::default();
     for language in Language::ALL {
         let t = language.texts();
-        for size in [SMALLEST, USUAL] {
-            let blocked = Lobby { firewall: Firewall::Blocked, ..lobby(t, &devices) };
-            let sent = click(blocked.view(), size, t.settings.firewall_open);
-            assert!(matches!(sent[..], [Message::AllowFirewall]), "{sent:?}");
+        for (firewall, label) in [
+            (Firewall::Blocked, t.settings.firewall_open),
+            (Firewall::Unasked, t.settings.firewall_allow),
+        ] {
+            let page = || Preferences {
+                devices: Lobby { firewall, ..lobby(t, &devices) },
+                ..preferences(t, Tab::Connection, &sounds, &devices)
+            };
+            let tall = Size::new(SMALLEST.width, 700.0);
+            let sent = click(page().view(), tall, t.settings.check);
+            assert!(matches!(sent[..], [Message::CheckNat]), "{sent:?}");
             if cfg!(windows) {
-                let page = preferences(t, Tab::Connection, &sounds, &devices);
-                let tall = Size::new(size.width, 700.0);
-                let sent = click(
-                    Preferences { devices: blocked, ..page }.view(),
-                    tall,
-                    t.settings.firewall_allow,
-                );
+                let sent = click(page().view(), tall, label);
                 assert!(matches!(sent[..], [Message::AllowFirewall]), "{sent:?}");
             }
         }
+    }
+}
+
+/// Uma sala com gente chama para entrar, e quem está em uma chama os amigos.
+#[test]
+fn open_rooms_and_friends_are_one_click_away() {
+    let mut saved = saved_rooms();
+    saved[1].key = "aberta".into();
+    let open = HashSet::from(["aberta".to_owned()]);
+    let all = circle();
+    for language in Language::ALL {
+        let t = language.texts();
+        let tall = Size::new(1280.0, 900.0);
+        // Com um convite vazio, o outro “Entrar” está apagado.
+        let view = Home { invite: "", rooms: &saved[1..2], open: &open, ..home(t) }.view();
+        let mut screen = simulate(view, tall);
+        let label = screen.find(t.home.reopen);
+        assert!(label.is_err(), "ainda diz reabrir");
+        let friends = FriendsView { can_invite: true, ..friends(t, &all) };
+        let mut keyboard = keyboard::sent_by(Home { friends, ..home(t) }.view(), tall);
+        keyboard.retain(|it| matches!(it, Message::Friends(FriendsMessage::Invite(_))));
+        // Os dois que estão online, e só eles.
+        assert_eq!(keyboard.len(), 2);
     }
 }
 
@@ -701,7 +735,7 @@ fn preferences<'a>(
         shortcuts: shortcuts(),
         recording: None,
         robbed: None,
-        not_saved: false,
+        nat: None,
         devices: lobby(t, devices),
         video: video(),
         cards: &[],
@@ -1188,13 +1222,6 @@ fn main_buttons_are_reachable(language: Language) {
         assert!(matches!(sent[..], [Message::Chat(ChatMessage::Copy(3))]), "{sent:?}");
         let sent = click(call(t, &full, &[]).view(), size, t.chat.button);
         assert!(matches!(sent[..], [Message::ToggleSide(Side::Chat)]), "{sent:?}");
-        let mut knocking = room(3);
-        knocking.arrivals = vec![Arrival { id: PeerId(9), name: "Duda".into() }];
-        let view = || call(t, &knocking, &[]).view();
-        let sent = click(view(), size, t.room.accept);
-        assert!(matches!(sent[..], [Message::Decide(PeerId(9), true)]), "{sent:?}");
-        let sent = click(view(), size, t.room.refuse);
-        assert!(matches!(sent[..], [Message::Decide(PeerId(9), false)]), "{sent:?}");
         let one = room(1);
         let open = || CallView { side: Some(Side::People), ..call(t, &one, &[]) }.view();
         let sent = click(open(), size, t.room.remove);
@@ -1292,6 +1319,11 @@ fn every_label_fits_its_fixed_button() {
         labels.push((s.profile, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.push((t.about.see_policy, theme::LARGE, 14.0, BOLD, 0.0));
         labels.push((s.firewall_allow, theme::LARGE, 14.0, BOLD, 0.0));
+        labels.extend([s.firewall_open, s.check].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
+        labels.extend(
+            [f.not_now, f.join, t.update.install, t.update.get, r.accept, r.refuse]
+                .map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)),
+        );
         labels.push((s.firewall_open, theme::MEDIUM, 12.0, BOLD, 0.0));
         let safe = [y.report, y.unblock, y.open_folder];
         labels.extend(safe.map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
@@ -1390,7 +1422,27 @@ fn photos() {
     photo("larga-tela", true, WIDE, share(pt, &page).view());
     photo("inicio", true, USUAL, Home { welcome: true, ..home(pt) }.view());
     let ready = Status::Ready("0.3.0".into());
-    photo("inicio-versao", true, USUAL, Home { update: &ready, ..home(pt) }.view());
+    // Avisos por cima da tela, e uma sala com gente.
+    let toasts = || {
+        vec![
+            Toast::new(|c| c.success, (pt.friends.calls_you)("Leo", "Toca do bando"))
+                .action(pt.friends.not_now, Kind::Secondary, Message::DismissNotice)
+                .action(pt.friends.join, Kind::Open, Message::DismissNotice),
+            Toast::new(|c| c.warning, pt.end.no_path).close(Message::DismissNotice),
+            Toast::new(|c| c.info, (pt.update.ready)("0.11.0"))
+                .action(pt.update.install, Kind::Primary, Message::InstallUpdate)
+                .close(Message::DismissNotice),
+        ]
+    };
+    let mut rooms = saved.clone();
+    rooms[1].key = "aberta".into();
+    let open_too = HashSet::from(["aberta".to_owned()]);
+    let base = Home { invite: "", rooms: &rooms, open: &open_too, ..home(pt) };
+    let view = iced::widget::stack![base.view()].push(toast::view(toasts()));
+    photo("toasts", true, USUAL, view.into());
+    let small = Home { dark: false, ..home(es) }.view();
+    let view = iced::widget::stack![small].push(toast::view(toasts()));
+    photo("toasts-min", false, SMALLEST, view.into());
     photo("pref-perfil", true, USUAL, preferences(pt, Tab::Profile, &sounds, &devices).view());
     let mine = Preferences {
         in_call: true,
@@ -1413,12 +1465,11 @@ fn photos() {
     let cut = crate::portraits::Cut { x: 0.62, y: 0.4, zoom: 160 };
     photo("recorte", true, USUAL, super::crop::view(pt, &draft, cut));
     photo("recorte-min-es", false, SMALLEST, super::crop::view(es, &draft, cut));
-    let notice = Some(es.end.unreachable);
     photo(
         "inicio-min-es",
         false,
         SMALLEST,
-        Home { dark: false, notice, bad_invite: true, ..home(es) }.view(),
+        Home { dark: false, bad_invite: true, ..home(es) }.view(),
     );
     photo("lobby", true, USUAL, lobby(pt, &devices).view());
     let usual = lobby(pt, &devices);
@@ -1557,13 +1608,10 @@ fn photos() {
     photo("amigos-conversa-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
     let off = FriendsView { is_on: false, ..friends(pt, &all) };
     photo("amigos-desligada", true, USUAL, Home { friends: off, ..home(pt) }.view());
-    // O firewall ainda não perguntou, ou está bloqueando.
-    let asking = Lobby { firewall: Firewall::Unasked, ..lobby(pt, &devices) };
-    photo("firewall", true, USUAL, asking.view());
-    let blocked = Lobby { firewall: Firewall::Blocked, ..lobby(es, &devices) };
-    photo("firewall-min-es", false, SMALLEST, blocked.view());
+    // O firewall bloqueando, e uma rede restrita.
     let page = Preferences {
         devices: Lobby { firewall: Firewall::Blocked, ..lobby(pt, &devices) },
+        nat: Some(NatTest::Done(Nat::Strict)),
         ..preferences(pt, Tab::Connection, &sounds, &devices)
     };
     photo("firewall-pref", true, USUAL, page.view());
@@ -1659,7 +1707,7 @@ fn photos() {
     push.hold_to_talk(true);
     photo("barra-falando", true, USUAL, CallView { mute: push, ..call(pt, &some, &[]) }.view());
     photo("pref-sons", false, USUAL, preferences(es, Tab::Sounds, &sounds, &devices).view());
-    let look = Preferences { not_saved: true, ..preferences(en, Tab::Look, &sounds, &devices) };
+    let look = preferences(en, Tab::Look, &sounds, &devices);
     photo("pref-visual", true, SMALLEST, look.view());
     let answer = ServersTest::Done(vec![true, false]);
     let tested = Preferences {
@@ -1756,14 +1804,8 @@ fn photos() {
     photo("pref-transmissao", true, USUAL, preferences(pt, Tab::Stream, &sounds, &devices).view());
 
     let mut busy = room(4);
-    busy.arrivals = vec![Arrival { id: PeerId(9), name: "Duda".into() }];
-    let news = (pt.room.new_host)("Leo");
-    let panel = CallView {
-        side: Some(Side::People),
-        leave_menu: true,
-        news: Some(&news),
-        ..call(pt, &busy, &speaking)
-    };
+    let panel =
+        CallView { side: Some(Side::People), leave_menu: true, ..call(pt, &busy, &speaking) };
     photo("painel", true, Size::new(1280.0, 1300.0), panel.view());
     let mut quiet = MuteState::default();
     quiet.toggle_mic();

@@ -236,6 +236,8 @@ pub enum Kind {
     Muted,
     /// Controle ligado, mas reduzido de propósito, como o áudio total mais baixo.
     Reduced,
+    /// Há gente lá, e dá para entrar.
+    Open,
     /// Opção escolhida entre várias.
     Selected,
     /// Bloqueado por outro controle.
@@ -308,6 +310,11 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
         Kind::Reduced => {
             let fill = c.warning.scale_alpha(if hovered { 0.24 } else { 0.14 });
             (fill, c.warning, c.warning, c.warning)
+        }
+        Kind::Open => {
+            let fill = c.success.scale_alpha(if hovered { 0.24 } else { 0.14 });
+            let edge = c.success.scale_alpha(if hovered { 0.85 } else { 0.55 });
+            (fill, edge, c.success, c.success)
         }
         Kind::Locked => (c.inset, c.edge, c.muted, c.muted),
         Kind::Primary | Kind::Selected => {
@@ -451,6 +458,19 @@ pub fn avatar(index: usize, voice: Voice) -> impl Fn(&Theme) -> container::Style
             text_color: Some(ink),
             border: frame(edge).width(2),
             ..container::background(fill)
+        }
+    }
+}
+
+/// Aviso pequeno, por cima do que estiver na tela.
+pub fn toast(pick: Pick) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let edge = mix(c.strong_edge, pick(c), 0.55);
+        container::Style {
+            text_color: Some(c.text),
+            border: frame(edge),
+            ..container::background(c.elevated)
         }
     }
 }

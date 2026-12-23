@@ -196,31 +196,29 @@ fn opening_a_menu_keeps_the_stage() {
     let t = Language::PortugueseBrazil.texts();
     let (snapshot, tiles) = (room(4), tiles());
     for size in [SMALLEST, USUAL] {
-        let view = |leave_menu, side, news, focus| {
+        let view = |leave_menu, side, focus| {
             let sharing = Some(Some(false));
             let base = call(t, &snapshot, &[]);
-            CallView { tiles: &tiles, leave_menu, side, news, focus, sharing, ..base }.view()
+            CallView { tiles: &tiles, leave_menu, side, focus, sharing, ..base }.view()
         };
-        let mut keyboard = Keyboard::new(view(false, None, None, None), size);
+        let mut keyboard = Keyboard::new(view(false, None, None), size);
         let is_stage = |sent: &[Message]| {
             matches!(sent, [Message::Stage(StageMessage::Focus(Some(Owner::Peer(PeerId(0)))))])
         };
         while !is_stage(&keyboard.press(Named::Enter)) {
             keyboard.tab();
         }
-        let news = Some("novidade");
-        for (menu, side, news) in [
-            (true, None, None),
-            (false, None, None),
-            (false, Some(Side::People), None),
-            (true, Some(Side::Chat), None),
-            (false, Some(Side::Friends), None),
-            (false, None, news),
-            (false, None, None),
+        for (menu, side) in [
+            (true, None),
+            (false, None),
+            (false, Some(Side::People)),
+            (true, Some(Side::Chat)),
+            (false, Some(Side::Friends)),
+            (false, None),
         ] {
-            keyboard = keyboard.change(view(menu, side, news, None));
+            keyboard = keyboard.change(view(menu, side, None));
             let sent = keyboard.press(Named::Enter);
-            assert!(is_stage(&sent), "{menu} {side:?} {news:?} em {size:?}: {sent:?}");
+            assert!(is_stage(&sent), "{menu} {side:?} em {size:?}: {sent:?}");
         }
     }
 }
@@ -297,4 +295,9 @@ fn keyboard_photos() {
     Keyboard::new(voice.view(), SMALLEST).photo("teclado-voz", Tone::Dark, 11);
     let page = share_page(Kinds::Windows, Some(SourceId::Window(4)));
     Keyboard::new(share(t, &page).view(), USUAL).photo("teclado-tela", Tone::Light, 6);
+}
+
+/// Tudo o que Enter pede, em cada controle da tela.
+pub fn sent_by(view: Element<'_, Message>, size: Size) -> Vec<Message> {
+    Keyboard::new(view, size).walk().into_iter().flatten().collect()
 }

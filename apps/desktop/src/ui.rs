@@ -27,6 +27,7 @@ pub mod share;
 pub mod stage;
 pub mod switch;
 pub mod theme;
+pub mod toast;
 pub mod tray;
 pub mod widgets;
 
