@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.ttf binary
 *.wav binary
+tools/*.bat text eol=crlf
