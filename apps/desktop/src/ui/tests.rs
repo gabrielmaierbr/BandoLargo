@@ -709,6 +709,19 @@ fn a_server_shows_what_each_one_may_do() {
         assert!(matches!(sent.next(), Some(HubMessage::SetRole(_, Role::Member))));
         let mut sent = press(HubPage::Manage(0), t.hub.promote);
         assert!(matches!(sent.next(), Some(HubMessage::SetRole(_, Role::Admin))));
+        let (servers, mut hubs) = hub(Role::Owner);
+        hubs.lives[0].state.running = "0.12.1".into();
+        let leo = PublicKey([2; 32]);
+        let gives = |hubs: &Hubs| {
+            let view = hub_view(t, &servers, hubs).view(HubPage::Manage(0));
+            let sent = keyboard::sent_by(view, tall).into_iter();
+            sent.filter(|it| matches!(it, Message::Hub(HubMessage::AskGive(Some(_))))).count()
+        };
+        assert_eq!(gives(&hubs), 2, "a posse vai para qualquer um dos outros");
+        hubs.giving = Some(leo);
+        let view = hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
+        let sent = click(view, tall, t.hub.give_sure);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Give(key))] if key == leo));
         let mut sent = press(HubPage::Manage(0), t.hub.export);
         assert!(matches!(sent.next(), Some(HubMessage::Export)));
         let mut sent = press(HubPage::Enter, t.hub.enter);
@@ -1536,7 +1549,7 @@ fn every_label_fits_its_fixed_button() {
                 .map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)),
         );
         labels.extend(
-            [g.create, g.older, g.promote, g.demote, g.drop_sure]
+            [g.create, g.older, g.promote, g.demote, g.give_sure, g.drop_sure]
                 .map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)),
         );
         labels.push((g.manage, theme::MEDIUM, 12.0, SEMIBOLD, 22.0));
@@ -1676,6 +1689,9 @@ fn photos() {
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
     photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
     photo("servidor-gerenciar", true, USUAL, view(pt, HubPage::Manage(0)));
+    let mut giving = hub(bandolargo_hub::Role::Owner).1;
+    (giving.lives[0].state.running, giving.giving) = ("0.12.1".into(), Some(PublicKey([2; 32])));
+    photo("servidor-posse", true, USUAL, hub_view(pt, &servers, &giving).view(HubPage::Manage(0)));
     photo("servidor-gerenciar-min-en", false, SMALLEST, view(en, HubPage::Manage(0)));
     photo("servidor-entrar", true, USUAL, view(pt, HubPage::Enter));
     photo("servidor-criar", true, USUAL, view(pt, HubPage::Create));

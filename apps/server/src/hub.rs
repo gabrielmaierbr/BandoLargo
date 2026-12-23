@@ -42,7 +42,6 @@ pub struct Hub {
     /// O que ainda está chegando, para dois arquivos não passarem juntos do limite.
     pub arriving: Mutex<u64>,
     pub is_closed: Flag,
-    owner: Option<PublicKey>,
     approval: bool,
     seats: Mutex<HashMap<u64, Seat>>,
 }
@@ -79,7 +78,8 @@ impl Hub {
         if store.channels()?.is_empty() {
             store.add_channel("geral")?;
         }
-        if let Some(owner) = setup.owner {
+        // Só na primeira vez: depois, a posse pode ter passado a outra pessoa.
+        if let Some(owner) = setup.owner.filter(|_| !store.has_owner().unwrap_or(true)) {
             store.place(owner, "", Standing::In(Role::Owner), now())?;
         }
         if setup.owner.is_some() || store.has_owner()? {
@@ -94,7 +94,6 @@ impl Hub {
             limits: setup.limits(),
             arriving: Mutex::new(0),
             is_closed: Flag::new(false),
-            owner: setup.owner,
             approval: setup.approval,
             seats: Mutex::default(),
         })
@@ -125,7 +124,7 @@ impl Hub {
         };
         let right = store.fact(CODE).map_err(broken)?.filter(|code| !code.is_empty());
         let has_code = right.is_some_and(|right| code.is_some_and(|it| plain(it) == plain(&right)));
-        let standing = if self.owner == Some(key) || has_code {
+        let standing = if has_code {
             Standing::In(Role::Owner)
         } else if let Some(known) = known {
             known
@@ -291,13 +290,21 @@ impl Hub {
             }
             Ask::SetRole { key: other, role } => {
                 needs(Role::Owner)?;
-                if other == key || role == Role::Owner || self.role(other).is_none() {
+                if other == key || self.role(other).is_none() {
                     return Err(Trouble::NotAllowed);
                 }
-                let store = lock(&self.store);
-                store.place(other, "", Standing::In(role), now()).map_err(broken)?;
+                let mut store = lock(&self.store);
+                if role == Role::Owner {
+                    // Há sempre um só. Quem passa a posse continua na administração.
+                    store.give(key, other).map_err(broken)?;
+                } else {
+                    store.place(other, "", Standing::In(role), now()).map_err(broken)?;
+                }
                 drop(store);
-                self.tell(&Tell::YourRole(role), |key| key == other);
+                self.tell(&Tell::YourRole(role), |it| it == other);
+                if role == Role::Owner {
+                    self.tell(&Tell::YourRole(Role::Admin), |it| it == key);
+                }
                 self.show_members();
             }
             Ask::Ban { key: other, on } => {

@@ -118,6 +118,16 @@ impl Store {
         self.0.execute(query, params![key.to_string(), name, role, state, signed(now)]).map(drop)
     }
 
+    /// Passa a posse. Os dois mudam juntos: nunca há dois donos, nem nenhum.
+    pub fn give(&mut self, from: PublicKey, to: PublicKey) -> Answer<()> {
+        let work = self.0.transaction()?;
+        for (key, role) in [(from, Role::Admin), (to, Role::Owner)] {
+            let query = "UPDATE members SET role = ? WHERE key = ? AND state = 1";
+            work.execute(query, params![role_number(role), key.to_string()])?;
+        }
+        work.commit()
+    }
+
     pub fn forget_member(&self, key: PublicKey) -> Answer<()> {
         self.0.execute("DELETE FROM members WHERE key = ?", [key.to_string()]).map(drop)
     }

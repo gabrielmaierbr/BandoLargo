@@ -58,6 +58,9 @@ pub enum HubMessage {
     Rename,
     Admit(PublicKey, bool),
     SetRole(PublicKey, Role),
+    /// Passar a posse não se desfaz sozinho: pergunta antes.
+    AskGive(Option<PublicKey>),
+    Give(PublicKey),
     Ban(PublicKey),
     Leave {
         erase: bool,
@@ -102,6 +105,8 @@ pub struct Hubs {
     pub new_channel: String,
     /// Canal que a pessoa talvez queira apagar.
     pub dropping: Option<i64>,
+    /// Quem talvez receba a posse do servidor.
+    pub giving: Option<PublicKey>,
 }
 
 impl Live {
@@ -284,7 +289,7 @@ impl App {
         match message {
             HubMessage::Go(page) => {
                 self.hubs.page = page;
-                self.hubs.dropping = None;
+                (self.hubs.dropping, self.hubs.giving) = (None, None);
                 (self.hubs.name, self.hubs.search) = Default::default();
                 if let Some(index) = self.shown() {
                     let saved = &self.settings.servers[index];
@@ -465,6 +470,11 @@ impl App {
             }
             HubMessage::Admit(key, yes) => ask(self, Ask::Admit { key, yes }),
             HubMessage::SetRole(key, role) => ask(self, Ask::SetRole { key, role }),
+            HubMessage::AskGive(key) => self.hubs.giving = key,
+            HubMessage::Give(key) => {
+                self.hubs.giving = None;
+                ask(self, Ask::SetRole { key, role: Role::Owner });
+            }
             HubMessage::Ban(key) => ask(self, Ask::Ban { key, on: true }),
             HubMessage::Leave { erase } => {
                 ask(self, Ask::Leave { erase });

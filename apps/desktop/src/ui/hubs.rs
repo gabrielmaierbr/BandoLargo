@@ -55,6 +55,14 @@ fn when(at: u64) -> String {
     })
 }
 
+/// A partir desta, o servidor aceita passar a posse.
+const GIVES: [u32; 3] = [0, 12, 1];
+
+fn version(text: &str) -> [u32; 3] {
+    let mut parts = text.split('.').map(|part| part.parse().unwrap_or(0));
+    [(); 3].map(|()| parts.next().unwrap_or(0))
+}
+
 fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
     button(iced::widget::center(mark(icon, 15.0)))
         .kind(kind)
@@ -450,10 +458,6 @@ impl<'a> HubView<'a> {
             caption((t.used)(&size(limits.used, self.t), &size(limits.total, self.t)))
         });
         let running = is_open.then(|| {
-            let version = |text: &str| {
-                let mut parts = text.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
-                [(); 3].map(|()| parts.next().unwrap_or(0))
-            };
             let running = live.state.running.as_str();
             if version(running) < version(env!("CARGO_PKG_VERSION")) {
                 caption((t.old_server)(running)).style(theme::tinted(|c| c.warning))
@@ -543,8 +547,26 @@ impl<'a> HubView<'a> {
     fn manage_members(self, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
         let role = live.state.role;
+        let can_give = role == Role::Owner && version(&live.state.running) >= GIVES;
         let rows = live.state.members.iter().enumerate().map(|(index, member)| {
             let key = member.key;
+            if self.hubs.giving == Some(key) {
+                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
+                let yes = small(t.give_sure, Kind::Danger, theme::MEDIUM);
+                let name = text((t.give_ask)(&shorten(&member.name, 22))).size(13).width(Fill);
+                return row![
+                    name,
+                    no.on_press(send(HubMessage::AskGive(None))),
+                    yes.on_press(send(HubMessage::Give(key))),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into();
+            }
+            let give = (can_give && member.role != Role::Owner).then(|| {
+                let give = tool(Icon::Star, Kind::Quiet);
+                hinted(give.on_press(send(HubMessage::AskGive(Some(key)))), t.give)
+            });
             let change = (role == Role::Owner && member.role != Role::Owner).then(|| {
                 let (label, next) = match member.role {
                     Role::Admin => (t.demote, Role::Member),
@@ -559,6 +581,7 @@ impl<'a> HubView<'a> {
             });
             row![self.member(index, member)]
                 .push(change)
+                .push(give)
                 .push(ban)
                 .spacing(8)
                 .align_y(Center)

@@ -42,7 +42,7 @@ pub enum Role {
     Member,
     /// Aceita gente, cria canais e apaga mensagens dos outros.
     Admin,
-    /// Quem criou. Só ele escolhe os administradores.
+    /// Quem criou, ou recebeu a posse. Há um só, e só ele escolhe os administradores.
     Owner,
 }
 
@@ -146,6 +146,7 @@ pub enum Ask {
         key: PublicKey,
         yes: bool,
     },
+    /// Dar `Owner` passa a posse, a partir da 0.12.1.
     SetRole {
         key: PublicKey,
         role: Role,

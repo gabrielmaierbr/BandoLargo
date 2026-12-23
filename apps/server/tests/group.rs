@@ -178,6 +178,16 @@ fn a_group_lives_in_its_server() {
     ana.ask(Ask::Search { text: "jogo".into() });
     until(&ana, "a busca esquecer", |it| it.found.as_ref().is_some_and(|(_, all)| all.is_empty()));
 
+    // A posse passa a outra pessoa, e vale também depois de religar.
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Owner });
+    until(&bia, "virar dona", |it| it.role == Role::Owner);
+    until(&ana, "ficar na administração", |it| it.role == Role::Admin);
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Member });
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    bia.ask(Ask::SetRole { key: key(1).public(), role: Role::Owner });
+    until(&ana, "receber de volta", |it| it.role == Role::Owner);
+    until(&bia, "voltar à administração", |it| it.role == Role::Admin);
+
     // Fora, na hora. E sem voltar.
     ana.ask(Ask::Ban { key: key(2).public(), on: true });
     until(&bia, "ser banida", |it| it.phase == Phase::Refused(Refusal::Banned));
@@ -217,7 +227,19 @@ fn everything_is_there_after_a_restart() {
     until(&ana, "ler o começo", |it| !it.pages[&1].more);
     let all = ana.with(|it| texts(it, 1));
     assert_eq!((all.len(), all[0].as_str(), all[59].as_str()), (61, "mensagem 0", "mensagem 59"));
+    // Quem recebeu a posse continua com ela, mesmo que a configuração diga quem criou.
+    let leo = enter(&server, 5, "Leo", None);
+    until(&ana, "ver quem espera", |it| it.waiting.len() == 1);
+    ana.ask(Ask::Admit { key: key(5).public(), yes: true });
+    until(&leo, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::SetRole { key: key(5).public(), role: Role::Owner });
+    until(&leo, "ser o dono", |it| it.role == Role::Owner);
     drop(server);
+    until(&leo, "cair", |it| it.phase == Phase::Lost);
+    let server = start(&place.0, &Setup { port, ..first.clone() }).unwrap();
+    until(&leo, "voltar como dono", |it| it.phase == Phase::Open && it.role == Role::Owner);
+    until(&ana, "voltar", |it| it.phase == Phase::Open && it.role == Role::Admin);
+    drop((leo, server));
 
     // Outro servidor no mesmo endereço não se passa por este.
     let other = Place::new("outro");
