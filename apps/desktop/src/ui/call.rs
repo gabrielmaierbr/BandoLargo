@@ -33,7 +33,6 @@ use crate::app::{Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::people::volume_of;
-use crate::pictures::Picture;
 use crate::ping::Pings;
 use crate::shortcuts::{Action as Shortcut, name};
 
@@ -146,9 +145,9 @@ impl<'a> CallView<'a> {
             stack![page].push(self.leave_menu.then(|| self.menu(size))).into()
         });
         // A mesma árvore com e sem pergunta: ao fechar, o foco e a rolagem estão onde estavam.
-        let enlarged = self.chat.enlarged.and_then(|id| match &self.chat.file(id)?.picture {
-            Some(Picture::Ready(handle, _)) => Some(files::enlarged(handle)),
-            _ => None,
+        let enlarged = self.chat.enlarged.and_then(|id| {
+            let (handle, _) = self.chat.file(id)?.picture.as_ref()?.now()?;
+            Some(files::enlarged(handle))
         });
         let is_asking = self.question.is_some()
             || self.camera.is_some()
@@ -945,7 +944,8 @@ impl<'a> Tile<'a> {
                 } else if small {
                     40.0
                 } else {
-                    68.0
+                    // Acompanha o cartão, que cresce com a janela.
+                    (self.size.height * 0.33).clamp(56.0, 96.0)
                 },
                 self.speaking,
             );
@@ -972,7 +972,7 @@ impl<'a> Tile<'a> {
 /// Maior cartão que deixa todos à vista, sem passar do tamanho confortável.
 #[allow(clippy::cast_precision_loss)]
 fn tile_size(count: usize, area: Size) -> Size {
-    const LARGEST: f32 = 320.0;
+    const LARGEST: f32 = 460.0;
     const SMALLEST: f32 = 80.0;
     const SHAPE: f32 = 0.65;
     let (width, height) = (area.width - 32.0, area.height - 32.0);

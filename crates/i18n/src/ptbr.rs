@@ -1,7 +1,7 @@
 use crate::{
-    ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
-    FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts,
-    TrayTexts, UpdateTexts,
+    AboutTexts, ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts,
+    CueTexts, EndTexts, FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts,
+    ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -36,6 +36,8 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     lobby: LobbyTexts {
         title: "Antes de entrar",
+        even: "Ganho automático ao ouvir",
+        even_hint: "Deixa a voz de todos no mesmo volume. O volume de cada pessoa continua valendo por cima.",
         new_room: "Você vai criar uma sala",
         their_room: "Você vai entrar pelo convite",
         saved_room: |a0| format!("Você vai voltar para “{a0}”"),
@@ -190,7 +192,7 @@ pub(crate) static TEXTS: Texts = Texts {
         not_saved: "Não foi possível gravar as preferências nesta pasta. Elas valem até você fechar o programa.",
     },
     update: UpdateTexts {
-        tab: "Sobre e atualizações",
+        tab: "Atualizações",
         comes_back: "Você sai da sala por alguns segundos e volta sozinho.",
         version: |a0| format!("Versão {a0}"),
         auto: "Atualizar sozinho",
@@ -203,8 +205,23 @@ pub(crate) static TEXTS: Texts = Texts {
         ready: |a0| format!("A versão {a0} está pronta."),
         install: "Atualizar e reabrir",
         not_installed: "Não deu para trocar o programa. Veja se a pasta dele permite gravar.",
-        license: "Software livre, sob a licença GPL-3.0. As licenças dos componentes vêm em cada lançamento.",
-        privacy: "Sem conta e sem coleta de uso. O ponto de encontro vê o endereço de quem se conecta a ele, e não guarda registro. O GitHub vê o endereço de quem procura atualizações.",
+        news: "Novidades",
+        news_hint: "O que mudou na versão mais nova.",
+        see_news: "Ver as novidades",
+    },
+    about: AboutTexts {
+        tab: "Sobre",
+        what: "Voz, tela e webcam entre amigos, direto entre os computadores. Grátis e sem conta.",
+        source: "Código aberto",
+        source_hint: "Qualquer pessoa pode ler, conferir e melhorar.",
+        see_source: "Ver o código",
+        trouble: "Algo não funcionou?",
+        trouble_hint: "Conte o que aconteceu na página do projeto. É preciso ter conta no GitHub.",
+        tell: "Contar o problema",
+        privacy: "Privacidade",
+        privacy_text: "Sem conta e sem coleta de uso. O ponto de encontro vê o endereço de quem se conecta a ele, e não guarda registro. O GitHub vê o endereço de quem procura atualizações.",
+        license: "Licença",
+        license_text: "Software livre, sob a licença GPL-3.0. As licenças dos componentes vêm em cada lançamento.",
     },
     tray: TrayTexts {
         open: "Abrir o BandoLargo",
@@ -317,6 +334,13 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     keys: KeyTexts {
         tab: "Atalhos",
+        window: "Na janela do BandoLargo",
+        window_hint: "Estes funcionam só com ela na frente, e não mudam.",
+        window_escape: "Fechar ou voltar um passo",
+        window_tab: "Ir ao próximo controle",
+        window_enter: "Usar o controle",
+        window_menu: "Abrir as opções de uma pessoa ou tela",
+        enter: "Enter ou espaço",
         hint: "Funcionam durante a chamada, com qualquer programa na frente. A exceção são jogos abertos como administrador.",
         mode: "Quando a sua voz é enviada",
         open: "Microfone aberto",

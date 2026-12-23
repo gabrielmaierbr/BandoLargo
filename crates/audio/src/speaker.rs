@@ -7,6 +7,7 @@ use crate::block::{Block, samples_to_nanos};
 use crate::codec::VoiceDecoder;
 use crate::engine::FRAME;
 use crate::level::Level;
+use crate::microphone::{Leveler, Settings};
 
 /// Perdas maiores que isto viram silêncio, em vez de voz inventada.
 const MAX_CONCEALED: u64 = 5;
@@ -16,12 +17,21 @@ pub struct Speaker {
     ready: Producer<Block>,
     next: Option<u64>,
     level: Level,
+    /// Traz a voz ao volume das outras. O som de uma tela fica como veio.
+    leveler: Option<Leveler>,
 }
 
 impl Speaker {
     /// `channels` é 1 para voz e 2 para o som da tela.
     pub(crate) fn new(ready: Producer<Block>, level: Level, channels: usize) -> Result<Self> {
-        Ok(Self { decoder: VoiceDecoder::new(channels)?, ready, next: None, level })
+        let decoder = VoiceDecoder::new(channels)?;
+        Ok(Self { decoder, ready, next: None, level, leveler: None })
+    }
+
+    /// Com o ganho automático de quem ouve, que pode ser desligado a qualquer momento.
+    pub(crate) fn leveled(mut self, settings: Settings) -> Self {
+        self.leveler = Some(Leveler::new(settings));
+        self
     }
 
     /// Toca um pacote e disfarça os que faltaram antes dele. Devolve quantos faltaram.
@@ -42,8 +52,11 @@ impl Speaker {
 
     fn push(&mut self, block: opus::Result<Block>) {
         // Um pacote estragado não pode derrubar a chamada.
-        if let Ok(block) = block {
+        if let Ok(mut block) = block {
             self.level.measure(block.samples());
+            if let Some(leveler) = &mut self.leveler {
+                leveler.process(&mut block);
+            }
             let _ = self.ready.push(block);
         }
     }
@@ -61,6 +74,35 @@ mod tests {
 
     use super::*;
     use crate::codec::VoiceEncoder;
+
+    /// Quem fala baixo e quem fala alto chegam parecidos ao ouvido. Desligado, cada um como veio.
+    #[test]
+    fn everyone_sounds_alike() {
+        let heard = |peak: f32, automatic: bool| {
+            let (ready, mut played) = RingBuffer::new(64);
+            let settings = Settings::default();
+            settings.automatic.store(automatic, std::sync::atomic::Ordering::Relaxed);
+            let speaker = Speaker::new(ready, Level::default(), 1).unwrap();
+            let mut speaker = speaker.leveled(settings);
+            let mut encoder = VoiceEncoder::new(64_000).unwrap();
+            let mut last = 0.0;
+            for sequence in 0..400_u16 {
+                let mut block = Block { len: FRAME, ..Block::empty() };
+                for (index, sample) in (0_u16..).zip(&mut block.samples[..FRAME]) {
+                    let time = f32::from(index) / 48_000.0;
+                    *sample = peak * (std::f32::consts::TAU * 200.0 * time).sin();
+                }
+                let packet = encoder.encode(&block).unwrap().to_vec();
+                speaker.play(sequence.into(), &packet, 0);
+                let block = played.pop().unwrap();
+                last = block.samples().iter().fold(0.0_f32, |most, sample| most.max(sample.abs()));
+            }
+            last
+        };
+        let (quiet, loud) = (heard(0.02, true), heard(0.5, true));
+        assert!(quiet > 0.12 && loud / quiet < 1.5, "{quiet} e {loud}");
+        assert!(heard(0.02, false) < 0.04);
+    }
 
     #[test]
     fn fills_small_gaps_only() {

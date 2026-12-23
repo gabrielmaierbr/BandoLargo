@@ -1,7 +1,7 @@
 use crate::{
-    ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
-    FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts,
-    TrayTexts, UpdateTexts,
+    AboutTexts, ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts,
+    CueTexts, EndTexts, FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts,
+    ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -36,6 +36,8 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     lobby: LobbyTexts {
         title: "Before joining",
+        even: "Automatic gain when listening",
+        even_hint: "Brings everyone's voice to the same volume. Each person's volume still applies on top.",
         new_room: "You are creating a room",
         their_room: "You are joining with an invite",
         saved_room: |a0| format!("You are going back to “{a0}”"),
@@ -190,7 +192,7 @@ pub(crate) static TEXTS: Texts = Texts {
         not_saved: "Settings could not be saved in this folder. They last until you close the program.",
     },
     update: UpdateTexts {
-        tab: "About and updates",
+        tab: "Updates",
         comes_back: "You leave the room for a few seconds and come back automatically.",
         version: |a0| format!("Version {a0}"),
         auto: "Update automatically",
@@ -203,8 +205,23 @@ pub(crate) static TEXTS: Texts = Texts {
         ready: |a0| format!("Version {a0} is ready."),
         install: "Update and reopen",
         not_installed: "Could not replace the app. Check that its folder allows writing.",
-        license: "Free software, under the GPL-3.0 license. Component licenses come with each release.",
-        privacy: "No account and no usage tracking. The meeting point sees the address of whoever connects to it, and keeps no log. GitHub sees the address of whoever checks for updates.",
+        news: "What's new",
+        news_hint: "What changed in the latest version.",
+        see_news: "See what's new",
+    },
+    about: AboutTexts {
+        tab: "About",
+        what: "Voice, screen and webcam among friends, straight between computers. Free and with no account.",
+        source: "Open source",
+        source_hint: "Anyone can read, check and improve it.",
+        see_source: "See the code",
+        trouble: "Something not working?",
+        trouble_hint: "Tell us what happened on the project page. You need a GitHub account.",
+        tell: "Report a problem",
+        privacy: "Privacy",
+        privacy_text: "No account and no usage tracking. The meeting point sees the address of whoever connects to it, and keeps no log. GitHub sees the address of whoever checks for updates.",
+        license: "License",
+        license_text: "Free software, under the GPL-3.0 license. Component licenses come with each release.",
     },
     tray: TrayTexts {
         open: "Open BandoLargo",
@@ -313,6 +330,13 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     keys: KeyTexts {
         tab: "Shortcuts",
+        window: "In the BandoLargo window",
+        window_hint: "These only work when it is in front, and cannot be changed.",
+        window_escape: "Close or go back one step",
+        window_tab: "Go to the next control",
+        window_enter: "Use the control",
+        window_menu: "Open the options of a person or screen",
+        enter: "Enter or space",
         hint: "They work during a call, with any program in front. The exception is games run as administrator.",
         mode: "When your voice is sent",
         open: "Open microphone",

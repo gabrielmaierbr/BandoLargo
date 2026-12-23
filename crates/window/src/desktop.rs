@@ -13,12 +13,15 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SetWindowDisplayAffinity, SystemParametersInfoW, WDA_EXCLUDEFROMCAPTURE,
+use windows::Win32::UI::Shell::{
+    FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
 };
-use windows::core::BOOL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowDisplayAffinity, SystemParametersInfoW,
+    WDA_EXCLUDEFROMCAPTURE,
+};
+use windows::core::{BOOL, w};
 
 use crate::{Size, WorkArea};
 
@@ -47,6 +50,15 @@ pub fn reveal(path: &Path) {
     let _ = std::process::Command::new("explorer.exe")
         .raw_arg(format!("/select,\"{}\"", path.display()))
         .spawn();
+}
+
+/// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.
+pub fn open_page(address: &'static str) {
+    let address = windows::core::HSTRING::from(address);
+    // SAFETY: os textos vivem durante a chamada.
+    unsafe {
+        ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL);
+    }
 }
 
 /// Área livre da tela principal.

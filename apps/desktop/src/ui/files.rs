@@ -50,8 +50,8 @@ pub fn card<'a>(t: &'a Texts, file: &'a FileCard, snapshot: &'a Snapshot) -> Ele
         icons::icon(Icon::File, 22.0, |c| c.secondary),
         column![name.wrapping(text::Wrapping::WordOrGlyph), caption(detail)].width(Fill)
     ];
-    if let Some(Picture::Ready(handle, size)) = &file.picture {
-        return picture(t, file, handle, *size, snapshot);
+    if let Some((handle, size)) = file.picture.as_ref().and_then(Picture::now) {
+        return picture(t, file, handle, size, snapshot);
     }
     let transfers: Vec<_> = snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
     let body = match (file.id.owner, transfers.first()) {

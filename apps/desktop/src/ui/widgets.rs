@@ -196,6 +196,19 @@ pub fn segmented<'a, T: PartialEq + 'a, Message: Clone + 'a>(
     container(row(buttons).spacing(4)).padding(4).style(theme::inset).into()
 }
 
+/// Cartões em uma coluna ou, com espaço, em duas. Em cada par, o da esquerda vem antes.
+pub fn columns<'a, Message: 'a>(
+    is_wide: bool,
+    [left, right]: [Vec<Element<'a, Message>>; 2],
+) -> Element<'a, Message> {
+    if is_wide && !right.is_empty() {
+        let side = |cards| column(cards).spacing(16).width(Fill);
+        row![side(left), side(right)].spacing(16).into()
+    } else {
+        column(left.into_iter().chain(right)).spacing(16).into()
+    }
+}
+
 pub fn card<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
 ) -> iced::widget::Container<'a, Message, Theme> {

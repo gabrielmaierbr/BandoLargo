@@ -41,6 +41,8 @@ mod keyboard;
 /// A menor janela.
 const SMALLEST: Size = Size::new(840.0, 440.0);
 const USUAL: Size = Size::new(1280.0, 800.0);
+/// Maximizada em um monitor de 1440p, com a escala em 125%.
+const WIDE: Size = Size::new(2048.0, 1104.0);
 
 fn simulate(element: Element<'_, Message>, size: Size) -> Simulator<'_, Message> {
     let settings = Settings {
@@ -113,6 +115,7 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         muted: true,
         mic_volume: 100,
         auto_gain: true,
+        even_voices: true,
         cancel_echo: true,
         reduce_noise: false,
         output_volume: 85,
@@ -344,6 +347,7 @@ fn preferences<'a>(
 ) -> Preferences<'a> {
     Preferences {
         t,
+        dark: true,
         tab,
         language: Language::Spanish,
         theme: ThemeChoice::Dark,
@@ -507,6 +511,24 @@ fn stage_is_arranged_with_the_mouse() {
         matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
         "{sent:?}"
     );
+}
+
+/// Dois cliques na barra maximizam, e só. Mover depende de o mouse andar com o botão apertado.
+#[test]
+fn double_click_never_starts_a_move() {
+    use iced::mouse::{Button, Event::ButtonPressed, Event::ButtonReleased};
+    let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
+    let sent = mouse(&[], &[(400.0, 20.0, down), (400.0, 20.0, up), (400.0, 20.0, down)]);
+    assert!(matches!(sent[..], [Message::Frame(FrameMessage::ToggleMaximize)]), "{sent:?}");
+    // A mão treme no segundo clique, e continua sendo só isso.
+    let steps = [(400.0, 20.0, down), (400.0, 20.0, up), (401.0, 20.0, down), (420.0, 9.0, None)];
+    let sent = mouse(&[], &steps);
+    assert!(matches!(sent[..], [Message::Frame(FrameMessage::ToggleMaximize)]), "{sent:?}");
+    let sent = mouse(&[], &[(400.0, 20.0, down), (402.0, 20.0, None), (420.0, 24.0, None)]);
+    assert!(matches!(sent[..], [Message::Frame(FrameMessage::Drag)]), "{sent:?}");
+    // Em cima de um botão da barra, só o botão.
+    let sent = mouse(&[], &[(1000.0, 26.0, down), (1000.0, 26.0, up)]);
+    assert!(!sent.iter().any(|sent| matches!(sent, Message::Frame(_))), "{sent:?}");
 }
 
 /// As bordas da janela ficam nas bordas dela, e não embaixo da barra do topo.
@@ -774,6 +796,7 @@ fn every_label_fits_its_fixed_button() {
             .extend([x.button, x.sharing].map(|l| (l, theme::SHARE_NARROW, 13.0, SEMIBOLD, 25.0)));
         labels.push((x.settings, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.push((t.update.tab, 206.0, 13.0, SEMIBOLD, 25.0));
+        labels.push((t.about.tab, 206.0, 13.0, SEMIBOLD, 25.0));
         labels
             .extend([t.update.check, t.update.install].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(large.map(|label| (label, theme::LARGE, 14.0, BOLD, 0.0)));
@@ -858,10 +881,20 @@ fn photos() {
     photo("inicio-salas", true, USUAL, returning.view());
     let back = Lobby { creating: false, back_to: Some("Sala de Bia"), ..lobby(es, &devices) };
     photo("lobby-volta", false, USUAL, back.view());
+    for tab in Tab::ALL {
+        let page = preferences(pt, tab, &net, &sounds, &devices);
+        photo(&format!("larga-{tab:?}").to_lowercase(), true, WIDE, page.view());
+    }
+    let returning = Home { invite: "", rooms: &saved, ..home(pt) };
+    photo("larga-inicio", true, WIDE, returning.view());
+    photo("larga-lobby", true, WIDE, lobby(pt, &devices).view());
+    photo("larga-chamada", true, WIDE, call(pt, &some, &speaking).view());
+    let page = share_page(Kinds::Windows, Some(SourceId::Window(3)));
+    photo("larga-tela", true, WIDE, share(pt, &page).view());
     photo("inicio", true, USUAL, Home { welcome: true, ..home(pt) }.view());
     let ready = Status::Ready("0.3.0".into());
     photo("inicio-versao", true, USUAL, Home { update: &ready, ..home(pt) }.view());
-    let about = preferences(pt, Tab::About, &net, &sounds, &devices);
+    let about = preferences(pt, Tab::Updates, &net, &sounds, &devices);
     let about = Preferences { update: &ready, in_call: true, ..about };
     photo("pref-sobre", true, USUAL, about.view());
     let notice = Some(es.end.unreachable);

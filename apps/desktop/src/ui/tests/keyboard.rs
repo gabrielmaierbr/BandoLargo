@@ -177,7 +177,7 @@ fn every_screen_works_without_a_mouse() {
             Message::Share(ShareMessage::Sound(_))
         );
         let (net, sounds) = (Network::default(), Sounds::default());
-        for tab in [Tab::Voice, Tab::Sounds, Tab::Keys, Tab::Stream, Tab::Look] {
+        for tab in Tab::ALL {
             reaches!(
                 walk(preferences(t, tab, &net, &sounds, &devices).view()),
                 Message::CloseSettings,

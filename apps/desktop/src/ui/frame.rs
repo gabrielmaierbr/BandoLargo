@@ -1,9 +1,15 @@
 //! Moldura da janela, desenhada pelo programa no lugar da do Windows.
 
-use iced::mouse::Interaction;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::mouse::click;
+use iced::advanced::widget::{Operation, Tree, Widget, tree};
+use iced::advanced::{Clipboard, Shell, overlay, renderer};
+use iced::mouse::{self, Cursor, Interaction};
 use iced::widget::{column, container, mouse_area, row, space};
 use iced::window::Direction;
-use iced::{Bottom, Element, Fill, Top};
+use iced::{
+    Bottom, Element, Event, Fill, Length, Point, Rectangle, Renderer, Size, Theme, Top, Vector,
+};
 
 use super::button::{button, mark};
 use super::icons::Icon;
@@ -45,11 +51,157 @@ pub fn bar<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message>
     if !IS_OURS {
         return content.into();
     }
-    mouse_area(content)
-        .on_press(Message::Frame(FrameMessage::Drag))
-        .on_double_click(Message::Frame(FrameMessage::ToggleMaximize))
-        .on_right_press(Message::Frame(FrameMessage::Menu))
-        .into()
+    Element::new(TitleBar { content: content.into() })
+}
+
+/// Quanto o mouse precisa andar, apertado, para a janela ir junto.
+const DRAG: f32 = 4.0;
+
+/// Move a janela só quando o mouse anda. Começar a mover já no aperto fazia o segundo clique mover
+/// e maximizar ao mesmo tempo. No topo da tela, o Windows lia aquilo como “encostar em cima” e
+/// maximizava de volta.
+struct TitleBar<'a> {
+    content: Element<'a, Message>,
+}
+
+#[derive(Default)]
+struct Clicks {
+    last: Option<click::Click>,
+    pressed: Option<Point>,
+}
+
+impl Widget<Message, Theme, Renderer> for TitleBar<'_> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Clicks>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Clicks::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let child = &mut tree.children[0];
+        self.content
+            .as_widget_mut()
+            .update(child, event, layout, cursor, renderer, clipboard, shell, viewport);
+        let clicks = tree.state.downcast_mut::<Clicks>();
+        // Um botão da barra já atendeu.
+        if shell.is_event_captured() {
+            *clicks = Clicks::default();
+            return;
+        }
+        let send = |message| Message::Frame(message);
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(button)) => {
+                let Some(at) = cursor.position_over(layout.bounds()) else { return };
+                match button {
+                    mouse::Button::Left => {
+                        let now = click::Click::new(at, *button, clicks.last);
+                        if now.kind() == click::Kind::Double {
+                            *clicks = Clicks::default();
+                            shell.publish(send(FrameMessage::ToggleMaximize));
+                        } else {
+                            *clicks = Clicks { last: Some(now), pressed: Some(at) };
+                        }
+                    }
+                    mouse::Button::Right => shell.publish(send(FrameMessage::Menu)),
+                    _ => return,
+                }
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let (Some(from), Some(at)) = (clicks.pressed, cursor.position())
+                    && from.distance(at) > DRAG
+                {
+                    *clicks = Clicks::default();
+                    shell.publish(send(FrameMessage::Drag));
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                clicks.pressed = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> Interaction {
+        let child = &tree.children[0];
+        self.content.as_widget().mouse_interaction(child, layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+    ) {
+        let child = &tree.children[0];
+        self.content.as_widget().draw(child, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let child = &mut tree.children[0];
+        self.content.as_widget_mut().overlay(child, layout, renderer, viewport, translation)
+    }
 }
 
 /// Botões e bordas por cima da tela inteira.

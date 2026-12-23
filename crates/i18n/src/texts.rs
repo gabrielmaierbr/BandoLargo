@@ -9,6 +9,7 @@ pub struct Texts {
     pub end: EndTexts,
     pub settings: SettingsTexts,
     pub update: UpdateTexts,
+    pub about: AboutTexts,
     pub tray: TrayTexts,
     pub actions: ActionTexts,
     pub share: ShareTexts,
@@ -126,6 +127,8 @@ pub struct HomeTexts {
 #[derive(Debug)]
 pub struct LobbyTexts {
     pub title: &'static str,
+    pub even: &'static str,
+    pub even_hint: &'static str,
     pub new_room: &'static str,
     pub their_room: &'static str,
     pub saved_room: fn(&str) -> String,
@@ -301,8 +304,26 @@ pub struct UpdateTexts {
     pub ready: fn(&str) -> String,
     pub install: &'static str,
     pub not_installed: &'static str,
-    pub license: &'static str,
+    pub news: &'static str,
+    pub news_hint: &'static str,
+    pub see_news: &'static str,
+}
+
+/// Sobre o programa.
+#[derive(Debug)]
+pub struct AboutTexts {
+    pub tab: &'static str,
+    pub what: &'static str,
+    pub source: &'static str,
+    pub source_hint: &'static str,
+    pub see_source: &'static str,
+    pub trouble: &'static str,
+    pub trouble_hint: &'static str,
+    pub tell: &'static str,
     pub privacy: &'static str,
+    pub privacy_text: &'static str,
+    pub license: &'static str,
+    pub license_text: &'static str,
 }
 
 /// Ícone ao lado do relógio.
@@ -429,6 +450,13 @@ pub struct CameraTexts {
 #[derive(Debug)]
 pub struct KeyTexts {
     pub tab: &'static str,
+    pub window: &'static str,
+    pub window_hint: &'static str,
+    pub window_escape: &'static str,
+    pub window_tab: &'static str,
+    pub window_enter: &'static str,
+    pub window_menu: &'static str,
+    pub enter: &'static str,
     pub hint: &'static str,
     pub mode: &'static str,
     pub open: &'static str,

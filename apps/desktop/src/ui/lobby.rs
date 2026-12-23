@@ -19,6 +19,7 @@ use super::widgets::{
 use crate::app::{DeviceChoice, Message};
 
 const TWO_COLUMNS: f32 = 700.0;
+const WIDEST: f32 = 1200.0;
 /// Lado a lado, os dois cartões têm a mesma altura.
 const HEIGHT: f32 = 556.0;
 
@@ -42,6 +43,7 @@ pub struct Lobby<'a> {
     /// Em porcentagem, como os outros volumes.
     pub mic_volume: u16,
     pub auto_gain: bool,
+    pub even_voices: bool,
     pub cancel_echo: bool,
     pub reduce_noise: bool,
     pub output_volume: u16,
@@ -58,12 +60,13 @@ pub fn back(label: &str) -> Button<'_, Message> {
     with_icon(Icon::Back, label, (12.0, 6.0), Kind::Quiet, (theme::SMALL, theme::CONTROL_SMALL))
 }
 
-/// Microfone, medidor e saída. Em Preferências, com `all`, vêm também os filtros.
-pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<'a, Message> {
+fn chosen(list: &[DeviceChoice], id: Option<&str>) -> Option<DeviceChoice> {
+    list.iter().find(|choice| choice.id.as_deref() == id).or(list.first()).cloned()
+}
+
+/// Microfone e medidor. Em Preferências, com `all`, vêm também os filtros.
+pub fn microphone<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<'a, Message> {
     let t = &lobby.t.lobby;
-    let chosen = |list: &[DeviceChoice], id: Option<&str>| {
-        list.iter().find(|choice| choice.id.as_deref() == id).or(list.first()).cloned()
-    };
     let level = show_level.then(|| {
         let bar = progress_bar(0.0..=1.0, lobby.level).girth(10).style(theme::meter);
         field(t.level, bar).push(caption(t.level_hint))
@@ -80,11 +83,21 @@ pub fn devices<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<'a,
     .push(all.then(|| option(t.noise, t.noise_hint, lobby.reduce_noise, Message::ReduceNoise)))
     .push(all.then(|| option(t.echo, t.echo_hint, lobby.cancel_echo, Message::CancelEcho)))
     .push(level)
-    .push(field(
-        t.output,
-        select(lobby.outputs.to_vec(), chosen(lobby.outputs, lobby.output), Message::Output),
-    ))
-    .push(volume(t.output_volume, lobby.output_volume, lobby.limit, Message::OutputVolume))
+    .spacing(16)
+    .into()
+}
+
+/// Saída e o volume do que se ouve.
+pub fn listening<'a>(lobby: Lobby<'a>, all: bool) -> Element<'a, Message> {
+    let t = &lobby.t.lobby;
+    column![
+        field(
+            t.output,
+            select(lobby.outputs.to_vec(), chosen(lobby.outputs, lobby.output), Message::Output),
+        ),
+        volume(t.output_volume, lobby.output_volume, lobby.limit, Message::OutputVolume),
+    ]
+    .push(all.then(|| option(t.even, t.even_hint, lobby.even_voices, Message::EvenVoices)))
     .push(option(t.boost, t.boost_hint, lobby.limit > Audio::USUAL_LIMIT, Message::Boost))
     .spacing(16)
     .into()
@@ -105,8 +118,10 @@ impl<'a> Lobby<'a> {
         .spacing(12)
         .align_y(Center);
         let body = responsive(move |size| {
-            let audio =
-                |height: iced::Length| card(devices(self, true, false)).width(Fill).height(height);
+            let audio = |height: iced::Length| {
+                let both = column![microphone(self, true, false), listening(self, false)];
+                card(both.spacing(16)).width(Fill).height(height)
+            };
             // Em janela baixa sai a foto, para o botão de entrar ficar sempre à vista.
             let tall = size.height >= HEIGHT + 48.0;
             let content: Element<'_, Message> = if size.width < TWO_COLUMNS {
@@ -116,7 +131,7 @@ impl<'a> Lobby<'a> {
             } else {
                 row![audio(Shrink), self.person(false, false)].spacing(16).into()
             };
-            scroll(container(container(content).max_width(880)).padding(24).center_x(Fill))
+            scroll(container(container(content).max_width(WIDEST)).padding(24).center_x(Fill))
         });
         column![bar(top), enter(2_u64, body)].into()
     }

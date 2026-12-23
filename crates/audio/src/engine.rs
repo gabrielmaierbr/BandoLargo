@@ -39,6 +39,8 @@ struct Shared {
     closed: AtomicBool,
     mic_level: Level,
     microphone: Settings,
+    /// Ganho automático do que se ouve, igual para todas as vozes.
+    even: Arc<AtomicBool>,
     cleaning: Switches,
     counters: Arc<Counters>,
 }
@@ -137,6 +139,11 @@ impl Engine {
         lock(&self.shared.mixer).volume.set_percent(percent);
     }
 
+    /// Traz as vozes de todos ao mesmo volume.
+    pub fn set_even_voices(&self, on: bool) {
+        self.shared.even.store(on, Ordering::Relaxed);
+    }
+
     pub fn choose_input(&self, device: Option<String>) {
         self.input.choose(device);
     }
@@ -190,7 +197,8 @@ impl Speakers {
     /// Quando o decodificador de voz não abre.
     pub fn add(&self, level: Level, volume: Volume) -> Result<Speaker> {
         let (ready, to_play) = RingBuffer::new(64);
-        let speaker = Speaker::new(ready, level, 1)?;
+        let settings = Settings { automatic: self.0.even.clone(), ..Settings::default() };
+        let speaker = Speaker::new(ready, level, 1)?.leveled(settings);
         let player = Player::new(to_play, self.0.counters.clone(), MARGIN);
         lock(&self.0.mixer).add(player.with_volume(volume));
         Ok(speaker)

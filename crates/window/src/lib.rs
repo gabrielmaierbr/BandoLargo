@@ -7,14 +7,15 @@
 mod desktop;
 #[cfg(windows)]
 pub use desktop::{
-    downloads, hide_from_capture, local_time, primary, reveal, wants_animations, wants_contrast,
+    downloads, hide_from_capture, local_time, open_page, primary, reveal, wants_animations,
+    wants_contrast,
 };
 
 #[cfg(not(windows))]
 mod linux;
 #[cfg(not(windows))]
 pub use linux::{
-    downloads, hide_from_capture, local_time, reveal, wants_animations, wants_contrast,
+    downloads, hide_from_capture, local_time, open_page, reveal, wants_animations, wants_contrast,
 };
 mod instance;
 pub use instance::Instance;

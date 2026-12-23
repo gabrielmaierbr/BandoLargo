@@ -32,6 +32,8 @@ const MONITOR_PICTURE: (u32, u32) = (1280, 720);
 /// Altura da imagem em cada cartão.
 const PICTURE: f32 = 132.0;
 /// Largura mínima para três cartões por linha e duas colunas de opções.
+/// Com a janela grande, cabem mais miniaturas por linha.
+const WIDEST: f32 = 1480.0;
 const WIDE: f32 = 760.0;
 /// Letras do nome que cabem em um cartão.
 const LONGEST_NAME: usize = 32;
@@ -375,8 +377,9 @@ impl<'a> Share<'a> {
             } else {
                 column![self.sound(), self.quality()].spacing(16).into()
             };
-            let content =
-                column![self.tabs(), self.sources(wide), options].spacing(16).max_width(960);
+            let widest = if size.width > WIDEST { WIDEST } else { 960.0 };
+            let content = column![self.tabs(), self.sources(size.width), options];
+            let content = content.spacing(16).max_width(widest);
             scroll(container(content).padding([16, 24]).center_x(Fill))
         });
         column![bar(top), enter(3 + self.page.kinds as u64, body), self.dock()].into()
@@ -391,7 +394,7 @@ impl<'a> Share<'a> {
         )
     }
 
-    fn sources(self, wide: bool) -> Element<'a, Message> {
+    fn sources(self, width: f32) -> Element<'a, Message> {
         let t = &self.t.share;
         let Some(found) = &self.page.found else {
             return container(quiet(t.loading)).center_x(Fill).height(PICTURE).into();
@@ -416,7 +419,7 @@ impl<'a> Share<'a> {
             .push(is_empty.then(|| quiet(t.no_windows)))
             .push(
                 grid(cards)
-                    .columns(if wide { 3 } else { 2 })
+                    .columns(if width > WIDEST { 5 } else { 2 + usize::from(width > WIDE) })
                     .spacing(12)
                     .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink)),
             )
@@ -614,7 +617,7 @@ impl<'a> Share<'a> {
         let ready = self.page.choice(self.video).is_some();
         let main = action(label, Kind::Primary, theme::LARGE)
             .on_press_maybe(ready.then_some(send(ShareMessage::Start)));
-        let content = column![self.capacity(), footer(others, main)].spacing(10).max_width(960);
+        let content = column![self.capacity(), footer(others, main)].spacing(10).max_width(WIDEST);
         container(container(content).center_x(Fill))
             .padding([12, 24])
             .style(theme::plain(|c| c.subtle))

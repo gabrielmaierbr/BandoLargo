@@ -31,12 +31,22 @@ pub fn downloads() -> Option<PathBuf> {
 
 /// Abre a pasta do arquivo. Não há um jeito comum a todos os ambientes de já selecioná-lo.
 pub fn reveal(path: &Path) {
-    let Some(folder) = path.parent() else { return };
+    if let Some(folder) = path.parent() {
+        open(folder.as_os_str());
+    }
+}
+
+/// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.
+pub fn open_page(address: &'static str) {
+    open(address.as_ref());
+}
+
+fn open(what: &std::ffi::OsStr) {
     let mut open = Command::new("xdg-open");
     if let Some(display) = std::env::var_os(crate::KEPT_WAYLAND) {
         open.env("WAYLAND_DISPLAY", display);
     }
-    if let Ok(mut opened) = open.arg(folder).stdout(Stdio::null()).spawn() {
+    if let Ok(mut opened) = open.arg(what).stdout(Stdio::null()).spawn() {
         // Sem esperar, o processo terminado ficaria na lista do sistema.
         std::thread::spawn(move || opened.wait());
     }

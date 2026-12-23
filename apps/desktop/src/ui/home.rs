@@ -3,7 +3,7 @@
 use bandolargo_i18n::Texts;
 use bandolargo_storage::SavedRoom;
 use iced::widget::{column, container, responsive, row, space, text};
-use iced::{Bottom, Center, Element, Fill};
+use iced::{Bottom, Center, Element, Fill, FillPortion};
 
 use super::button::{Button, button, mark};
 use super::frame::bar;
@@ -17,6 +17,9 @@ use crate::update::Status;
 
 /// Abaixo desta largura as duas escolhas ficam uma sobre a outra.
 const TWO_COLUMNS: f32 = 760.0;
+/// A partir desta, as salas de antes ficam ao lado.
+const WIDE: f32 = 1440.0;
+const WIDEST: f32 = 1680.0;
 /// Altura delas lado a lado, com espaço para o aviso de convite incompleto.
 const CHOICE: f32 = 164.0;
 
@@ -54,6 +57,7 @@ impl<'a> Home<'a> {
         ]
         .align_y(Center);
         let body = responsive(move |size| {
+            let is_wide = size.width >= WIDE && !self.rooms.is_empty();
             let content = column![]
                 .push(self.notice.map(|notice| {
                     let ok = widgets::small(self.t.actions.dismiss, Kind::Secondary, theme::SMALL)
@@ -70,13 +74,25 @@ impl<'a> Home<'a> {
                     _ => None,
                 })
                 .push(self.welcome.then(|| self.greeting()))
-                .push(self.start(size.width >= TWO_COLUMNS))
-                .push((!self.rooms.is_empty()).then(|| self.saved()))
+                .push(self.main(size.width))
                 .spacing(16)
-                .max_width(920);
+                .max_width(if is_wide { WIDEST } else { 920.0 });
             scroll(container(content).padding(24).center_x(Fill))
         });
         column![bar(top), enter(1_u64, body)].into()
+    }
+
+    /// Entrar ou criar e, ao lado ou embaixo, as salas de antes.
+    fn main(self, width: f32) -> Element<'a, Message> {
+        let start = self.start(width >= TWO_COLUMNS);
+        let saved = (!self.rooms.is_empty()).then(|| container(self.saved()));
+        if width >= WIDE {
+            let start = container(start).width(FillPortion(3));
+            let saved = saved.map(|saved| saved.width(FillPortion(2)));
+            row![start].push(saved).spacing(16).into()
+        } else {
+            column![start].push(saved).spacing(16).into()
+        }
     }
 
     fn greeting(self) -> Element<'a, Message> {

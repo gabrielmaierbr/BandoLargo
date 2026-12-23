@@ -56,6 +56,8 @@ use crate::watching::next_picture;
 
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
+/// Ritmo das imagens animadas do chat.
+const FRAME: Duration = Duration::from_millis(33);
 /// Quanto tempo o botão mostra “Copiado”.
 const COPIED: Duration = Duration::from_secs(2);
 /// Quanto tempo uma novidade da chamada fica à vista.
@@ -105,6 +107,7 @@ pub enum Message {
     Output(DeviceChoice),
     MicVolume(u16),
     AutoGain(bool),
+    EvenVoices(bool),
     CancelEcho(bool),
     ReduceNoise(bool),
     OutputVolume(u16),
@@ -186,6 +189,8 @@ pub enum Message {
     /// Pedido pelo ícone ao lado do relógio, ou por quem tentou abrir outra cópia.
     Tray(TrayEvent),
     CloseToTray(bool),
+    /// Abre no navegador uma das nossas páginas.
+    OpenPage(&'static str),
     AutoUpdate(bool),
     LookForUpdate,
     Updated(Status),
@@ -526,6 +531,12 @@ impl App {
                 self.apply_audio();
                 self.persist();
             }
+            Message::EvenVoices(on) => {
+                self.settings.audio.even_voices = on;
+                self.apply_audio();
+                self.persist();
+            }
+            Message::OpenPage(page) => bandolargo_window::open_page(page),
             Message::CancelEcho(on) => {
                 self.settings.audio.cancel_echo = on;
                 self.apply_audio();
@@ -1492,6 +1503,7 @@ impl App {
             engine.set_microphone(audio.input_volume, audio.auto_gain);
             engine.set_output_volume(audio.output_volume);
             engine.set_cleaning(audio.cancel_echo, audio.reduce_noise);
+            engine.set_even_voices(audio.even_voices);
         }
     }
 
@@ -1877,6 +1889,13 @@ impl App {
         {
             all.push(Subscription::run_with(shortcuts, listen));
         }
+        // Só enquanto alguma imagem animada pode estar à vista.
+        let has_chat = self.side == Some(Side::Chat) || self.chat.enlarged.is_some();
+        let mut pictures =
+            self.chat.lines.iter().filter_map(|line| line.file.as_ref()?.picture.as_ref());
+        if has_chat && pictures.any(Picture::is_moving) {
+            all.push(iced::time::every(FRAME).map(|_| Message::Picture));
+        }
         let is_choosing = self.camera_page.is_some();
         if is_choosing
             || !self.faces.is_empty()
@@ -1915,6 +1934,7 @@ impl App {
             muted: self.settings.audio.join_muted,
             mic_volume: self.settings.audio.input_volume,
             auto_gain: self.settings.audio.auto_gain,
+            even_voices: self.settings.audio.even_voices,
             cancel_echo: self.settings.audio.cancel_echo,
             reduce_noise: self.settings.audio.reduce_noise,
             output_volume: self.settings.audio.output_volume,
@@ -1960,6 +1980,7 @@ impl App {
             return Preferences {
                 t,
                 tab,
+                dark: self.tone().is_dark(),
                 language: self.language,
                 theme: self.settings.interface.theme,
                 sounds: &self.settings.sounds,

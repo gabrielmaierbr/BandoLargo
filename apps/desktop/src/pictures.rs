@@ -3,12 +3,16 @@
 use std::fs;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use bandolargo_network::FileId;
 use iced::widget::image::Handle;
-use image::imageops::FilterType;
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
+use image::imageops::{self, FilterType};
+use image::{
+    AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
+};
 
 /// Maior que isto, é preciso aceitar, como qualquer arquivo.
 const LARGEST_FILE: u64 = 10 * 1024 * 1024;
@@ -19,6 +23,12 @@ const SIDE: u32 = 1600;
 /// Uma imagem pequena no disco pode pedir uma memória enorme ao abrir.
 const LARGEST_SIDE: u32 = 12_000;
 const MEMORY: u64 = 256 * 1024 * 1024;
+/// Lados de uma imagem animada, do preferido ao último recurso, e a memória de todos os quadros.
+const FILM_SIDES: [u32; 4] = [480, 320, 200, 120];
+const FILM_MEMORY: usize = 96 * 1024 * 1024;
+/// Muitas dizem “o mais rápido possível”. Os navegadores as mostram neste ritmo.
+const USUAL_PACE: Duration = Duration::from_millis(100);
+
 /// Restos de um programa que não fechou direito.
 const FORGOTTEN: Duration = Duration::from_secs(24 * 3600);
 
@@ -27,6 +37,40 @@ pub enum Picture {
     /// Ainda chegando, ou sendo aberta.
     Waiting,
     Ready(Handle, (u32, u32)),
+    Moving(Arc<Film>),
+}
+
+impl Picture {
+    /// O que mostrar agora.
+    pub fn now(&self) -> Option<(&Handle, (u32, u32))> {
+        match self {
+            Self::Waiting => None,
+            Self::Ready(handle, size) => Some((handle, *size)),
+            Self::Moving(film) => Some((film.at(film.since.elapsed()), film.size)),
+        }
+    }
+
+    pub const fn is_moving(&self) -> bool {
+        matches!(self, Self::Moving(_))
+    }
+}
+
+/// Uma imagem animada, que se repete sem fim.
+#[derive(Debug)]
+pub struct Film {
+    /// Cada quadro, e quando ele termina.
+    frames: Vec<(Handle, Duration)>,
+    size: (u32, u32),
+    since: Instant,
+}
+
+impl Film {
+    fn at(&self, time: Duration) -> &Handle {
+        let end = self.frames.last().map_or(Duration::ZERO, |(_, end)| *end);
+        let time = time.as_nanos() % end.as_nanos().max(1);
+        let index = self.frames.partition_point(|(_, end)| end.as_nanos() <= time);
+        &self.frames[index.min(self.frames.len() - 1)].0
+    }
 }
 
 pub fn is_picture(name: &str) -> bool {
@@ -83,16 +127,98 @@ fn clean_up(root: &Path) {
     }
 }
 
-/// Abre e reduz. Pode levar um instante: chame fora da thread da janela.
-pub fn load(path: &Path) -> Option<Picture> {
-    let mut reader = ImageReader::new(BufReader::new(fs::File::open(path).ok()?));
+fn limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(LARGEST_SIDE);
     limits.max_image_height = Some(LARGEST_SIDE);
     limits.max_alloc = Some(MEMORY);
-    reader.limits(limits);
+    limits
+}
+
+/// Os quadros, se for uma imagem animada.
+fn frames(path: &Path, format: ImageFormat) -> Option<Frames<'static>> {
+    let file = BufReader::new(fs::File::open(path).ok()?);
+    Some(match format {
+        ImageFormat::Gif => {
+            let mut decoder = GifDecoder::new(file).ok()?;
+            decoder.set_limits(limits()).ok()?;
+            decoder.into_frames()
+        }
+        ImageFormat::WebP => {
+            let mut decoder = WebPDecoder::new(file).ok()?;
+            decoder.set_limits(limits()).ok()?;
+            if !decoder.has_animation() {
+                return None;
+            }
+            decoder.into_frames()
+        }
+        ImageFormat::Png => {
+            let decoder = PngDecoder::with_limits(file, limits()).ok()?;
+            if !decoder.is_apng().ok()? {
+                return None;
+            }
+            decoder.apng().ok()?.into_frames()
+        }
+        _ => return None,
+    })
+}
+
+/// Quadros neste tamanho. `Err` quando não cabem na memória, com os que couberam.
+fn film(frames: Frames<'_>, side: u32) -> Result<Film, Film> {
+    let (mut shown, mut size, mut used, mut end) = (Vec::new(), (1, 1), 0, Duration::ZERO);
+    // Um quadro estragado no fim não perde os outros.
+    for frame in frames.map_while(Result::ok) {
+        let pace = Duration::from(frame.delay());
+        end += if pace <= Duration::from_millis(10) { USUAL_PACE } else { pace };
+        let mut pixels = frame.into_buffer();
+        let (width, height) = pixels.dimensions();
+        if width.max(height) > side {
+            size = reduced((width, height), side);
+            pixels = imageops::resize(&pixels, size.0, size.1, FilterType::Triangle);
+        } else {
+            size = (width, height);
+        }
+        used += pixels.len();
+        shown.push((Handle::from_rgba(size.0, size.1, pixels.into_raw()), end));
+        if used > FILM_MEMORY {
+            return Err(Film { frames: shown, size, since: Instant::now() });
+        }
+    }
+    Ok(Film { frames: shown, size, since: Instant::now() })
+}
+
+fn reduced((width, height): (u32, u32), side: u32) -> (u32, u32) {
+    let longest = u64::from(width.max(height).max(1));
+    let part = |length: u32| {
+        u32::try_from(u64::from(length) * u64::from(side) / longest).unwrap_or(side).max(1)
+    };
+    (part(width), part(height))
+}
+
+/// Animada, no maior tamanho em que todos os quadros cabem. `None` se ela for parada.
+fn moving(path: &Path, format: ImageFormat) -> Option<Picture> {
+    let mut last = None;
+    for side in FILM_SIDES {
+        match film(frames(path, format)?, side) {
+            Ok(film) if film.frames.len() < 2 => return None,
+            Ok(film) => return Some(Picture::Moving(Arc::new(film))),
+            // Longa demais até no menor: mostra o começo.
+            Err(film) => last = Some(Picture::Moving(Arc::new(film))),
+        }
+    }
+    last
+}
+
+/// Abre e reduz. Pode levar um instante: chame fora da thread da janela.
+pub fn load(path: &Path) -> Option<Picture> {
+    let mut reader = ImageReader::new(BufReader::new(fs::File::open(path).ok()?));
+    reader.limits(limits());
     // Vale o conteúdo, e não o que o nome diz.
-    let mut decoder = reader.with_guessed_format().ok()?.into_decoder().ok()?;
+    let reader = reader.with_guessed_format().ok()?;
+    if let Some(film) = reader.format().and_then(|format| moving(path, format)) {
+        return Some(film);
+    }
+    let mut decoder = reader.into_decoder().ok()?;
     let orientation = decoder.orientation().ok();
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;
     if picture.width().max(picture.height()) > SIDE {
@@ -110,9 +236,35 @@ pub fn load(path: &Path) -> Option<Picture> {
 #[cfg(test)]
 mod tests {
     use bandolargo_network::PeerId;
-    use image::{ImageFormat, RgbImage};
+    use image::codecs::gif::GifEncoder;
+    use image::{Delay, Frame, RgbImage, Rgba, RgbaImage};
 
     use super::*;
+
+    #[test]
+    fn animated_pictures_move_at_their_pace() {
+        let path = std::env::temp_dir().join(format!("bando-{}.gif", std::process::id()));
+        // Vermelho por 200 ms e azul por 100 ms. O terceiro pede pressa, e vale 100 ms.
+        let frames = [([255, 0, 0, 255], 200), ([0, 0, 255, 255], 100), ([0, 255, 0, 255], 0)];
+        let frames = frames.map(|(color, pace)| {
+            let picture = RgbaImage::from_pixel(960, 480, Rgba(color));
+            Frame::from_parts(picture, 0, 0, Delay::from_numer_denom_ms(pace, 1))
+        });
+        GifEncoder::new(fs::File::create(&path).unwrap()).encode_frames(frames).unwrap();
+        let Some(Picture::Moving(film)) = load(&path) else { panic!("ficou parada") };
+        assert_eq!((film.frames.len(), film.size), (3, (480, 240)));
+        let at = |time| film.at(Duration::from_millis(time)).id();
+        assert_eq!(at(0), at(199));
+        assert_ne!(at(199), at(201));
+        assert_ne!(at(250), at(350));
+        // Depois do fim, recomeça.
+        assert_eq!((at(401), at(699)), (at(0), at(299)));
+        // Um quadro só é uma imagem comum.
+        let one = Frame::new(RgbaImage::from_pixel(20, 10, Rgba([9, 9, 9, 255])));
+        GifEncoder::new(fs::File::create(&path).unwrap()).encode_frames([one]).unwrap();
+        assert!(matches!(load(&path), Some(Picture::Ready(_, (20, 10)))));
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn pictures_open_by_content_and_leave_nothing_behind() {

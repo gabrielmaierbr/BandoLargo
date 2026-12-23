@@ -81,6 +81,8 @@ pub struct Audio {
     /// De 0 a 200. Com o ganho automático, 100 é o volume ideal.
     pub input_volume: u16,
     pub auto_gain: bool,
+    /// Traz as vozes dos outros ao mesmo volume.
+    pub even_voices: bool,
     /// Tira do microfone o que sai das caixas de som.
     pub cancel_echo: bool,
     pub reduce_noise: bool,
@@ -101,6 +103,7 @@ impl Default for Audio {
             join_muted: false,
             input_volume: 100,
             auto_gain: true,
+            even_voices: true,
             cancel_echo: true,
             reduce_noise: true,
             output_volume: 100,
@@ -594,6 +597,7 @@ mod tests {
                 join_muted: true,
                 input_volume: 150,
                 auto_gain: false,
+                even_voices: false,
                 cancel_echo: false,
                 reduce_noise: false,
                 output_volume: 80,

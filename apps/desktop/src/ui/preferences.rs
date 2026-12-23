@@ -3,7 +3,7 @@
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_storage::{Network, Shortcuts, Sounds, ThemeChoice, Video};
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
 use super::frame::bar;
@@ -13,12 +13,23 @@ use super::motion::enter;
 use super::share::{self, ShareMessage};
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, input, option, scroll, segmented, select, shorten, slide,
-    title,
+    action, alert, caption, card, columns, field, input, option, scroll, segmented, select,
+    shorten, slide, title,
 };
 use crate::app::Message;
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
+
+/// A partir destas larguras os cartões ficam lado a lado.
+const TWO_COLUMNS: f32 = 1060.0;
+const THREE_COLUMNS: f32 = 1500.0;
+/// Linhas mais compridas que isto cansam a leitura.
+const ONE_COLUMN: f32 = 720.0;
+const WIDEST: f32 = 1760.0;
+
+const SOURCE: &str = "https://github.com/gabrielmaierbr/BandoLargo";
+const NEWS: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases/latest";
+const TROUBLE: &str = "https://github.com/gabrielmaierbr/BandoLargo/issues";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -28,18 +39,20 @@ pub enum Tab {
     Sounds,
     Look,
     Connection,
+    Updates,
     About,
 }
 
 impl Tab {
     /// Do que mais se muda durante uma chamada ao que quase nunca se muda. Abre na primeira.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Voice,
         Self::Keys,
         Self::Stream,
         Self::Sounds,
         Self::Look,
         Self::Connection,
+        Self::Updates,
         Self::About,
     ];
 }
@@ -48,6 +61,7 @@ impl Tab {
 pub struct Preferences<'a> {
     pub t: &'a Texts,
     pub tab: Tab,
+    pub dark: bool,
     pub language: Language,
     pub theme: ThemeChoice,
     pub sounds: &'a Sounds,
@@ -89,7 +103,8 @@ impl<'a> Preferences<'a> {
                 Tab::Sounds => (Icon::Sound, t.sounds),
                 Tab::Look => (Icon::Gear, t.look),
                 Tab::Connection => (Icon::Pulse, t.connection),
-                Tab::About => (Icon::Heart, self.t.update.tab),
+                Tab::Updates => (Icon::Refresh, self.t.update.tab),
+                Tab::About => (Icon::Heart, self.t.about.tab),
             };
             super::widgets::tab(icon, label, tab == self.tab).on_press(Message::Tab(tab)).into()
         });
@@ -97,33 +112,45 @@ impl<'a> Preferences<'a> {
             .padding(12)
             .height(Fill)
             .style(theme::plain(|c| c.subtle));
-        let page = match self.tab {
-            Tab::Voice => self.voice(),
-            Tab::Sounds => self.sounds(),
-            Tab::Keys => self.keys(),
-            Tab::Stream => self.stream(),
-            Tab::Look => self.look(),
-            Tab::Connection => self.connection(),
-            Tab::About => self.about(),
-        };
-        let page = column![]
-            .push(self.not_saved.then(|| alert(|c| c.warning, "", t.not_saved, None)))
-            .push(page)
-            .spacing(16)
-            .max_width(620);
-        column![
-            bar(top),
-            row![side, enter(10 + self.tab as u64, scroll(container(page).padding(24)))]
-        ]
-        .into()
+        let body = responsive(move |size| {
+            let is_wide = size.width > TWO_COLUMNS;
+            let page = match self.tab {
+                Tab::Voice => self.voice(is_wide),
+                Tab::Sounds => self.sounds(size.width),
+                Tab::Keys => self.keys(is_wide),
+                Tab::Stream => self.stream(is_wide),
+                Tab::Look => self.look(is_wide),
+                Tab::Connection => self.connection(is_wide),
+                Tab::Updates => self.updates(is_wide),
+                Tab::About => self.about(is_wide),
+            };
+            let page = column![]
+                .push(self.not_saved.then(|| alert(|c| c.warning, "", t.not_saved, None)))
+                .push(page)
+                .spacing(16)
+                .max_width(if is_wide { WIDEST } else { ONE_COLUMN });
+            scroll(container(page).padding(24))
+        });
+        column![bar(top), row![side, enter(10 + self.tab as u64, body)]].into()
     }
 
-    fn voice(self) -> Element<'a, Message> {
-        let devices = lobby::devices(self.devices, self.show_level, true);
-        column![title(self.t.settings.voice), devices].spacing(16).into()
+    /// Título e cartões.
+    fn page(
+        heading: impl Into<Element<'a, Message>>,
+        is_wide: bool,
+        cards: [Vec<Element<'a, Message>>; 2],
+    ) -> Element<'a, Message> {
+        column![heading.into(), columns(is_wide, cards)].spacing(16).into()
     }
 
-    fn sounds(self) -> Element<'a, Message> {
+    fn voice(self, is_wide: bool) -> Element<'a, Message> {
+        let microphone = card(lobby::microphone(self.devices, self.show_level, true));
+        let listening = card(lobby::listening(self.devices, true));
+        let cards = [vec![microphone.into()], vec![listening.into()]];
+        Self::page(title(self.t.settings.voice), is_wide, cards)
+    }
+
+    fn sounds(self, width: f32) -> Element<'a, Message> {
         let t = &self.t.settings;
         let switch =
             option(t.play_sounds, t.play_sounds_hint, self.sounds.enabled, Message::SoundsEnabled);
@@ -166,12 +193,22 @@ impl<'a> Preferences<'a> {
                 .on_press(Message::TryCue(cue));
             row![text(name).size(14).width(Fill), listen].align_y(Center).into()
         });
-        column![title(t.sounds), card(column![switch, volume].spacing(16)), column(cues).spacing(8)]
+        // Em quantas colunas a lista couber, lida de cima para baixo.
+        let count = if width > THREE_COLUMNS { 3 } else { 1 + usize::from(width > TWO_COLUMNS) };
+        let mut cues: Vec<_> = cues.collect();
+        let each = cues.len().div_ceil(count);
+        let mut lists = row![].spacing(40);
+        while !cues.is_empty() {
+            let rest = cues.split_off(each.min(cues.len()));
+            lists = lists.push(column(cues).spacing(8).width(Fill));
+            cues = rest;
+        }
+        column![title(t.sounds), card(column![switch, volume].spacing(16)), card(lists)]
             .spacing(16)
             .into()
     }
 
-    fn keys(self) -> Element<'a, Message> {
+    fn keys(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.keys;
         let is_push = self.shortcuts.push_to_talk;
         let modes = [(false, t.open), (true, t.push)];
@@ -217,14 +254,29 @@ impl<'a> Preferences<'a> {
         let robbed = self.robbed.map(|action| caption((t.moved)(label(action))));
         let head = column![title(t.tab), caption(t.hint)].spacing(2);
         // O aviso some no mesmo grupo, para não tirar o foco de quem usa o teclado.
-        column![head, column![mode].push(missing).spacing(16)]
-            .push(card(column(rows).spacing(12)))
-            .push(robbed)
-            .spacing(16)
-            .into()
+        let mode = column![column![mode].push(missing).spacing(16), column(rows).spacing(12)];
+        let left = card(mode.push(robbed).spacing(20)).into();
+        let fixed = [
+            ("Ctrl + M", t.toggle_mic),
+            ("Ctrl + D", t.toggle_all),
+            ("Esc", t.window_escape),
+            ("Tab", t.window_tab),
+            (t.enter, t.window_enter),
+            ("Shift + F10", t.window_menu),
+        ];
+        let fixed = fixed.into_iter().map(|(keys, what)| {
+            let keys = container(text(keys).size(12).font(super::fonts::SEMIBOLD))
+                .padding([4, 10])
+                .style(theme::inset);
+            row![text(what).size(14).width(Fill), keys].spacing(8).align_y(Center).into()
+        });
+        let words =
+            column![text(t.window).size(14).font(super::fonts::BOLD), caption(t.window_hint)];
+        let right = card(column![words.spacing(2), column(fixed).spacing(12)].spacing(16)).into();
+        Self::page(head, is_wide, [vec![left], vec![right]])
     }
 
-    fn stream(self) -> Element<'a, Message> {
+    fn stream(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.share;
         let send = |limit| Message::Share(ShareMessage::Upload(limit));
         let upload = column![
@@ -238,18 +290,15 @@ impl<'a> Preferences<'a> {
         ]
         .spacing(8);
         let format = column![share::format(self.t, self.video), caption(t.format_hint)];
-        column![
-            column![title(t.settings), caption(t.settings_hint)].spacing(2),
-            share::quality(self.t, self.video),
-            format.spacing(6),
-            share::encoder(self.t, self.video, self.cards),
-            card(upload),
-        ]
-        .spacing(16)
-        .into()
+        let head = column![title(t.settings), caption(t.settings_hint)].spacing(2);
+        let picture = card(share::quality(self.t, self.video));
+        let encoding =
+            column![format.spacing(6), share::encoder(self.t, self.video, self.cards)].spacing(16);
+        let cards = [vec![picture.into(), card(upload).into()], vec![card(encoding).into()]];
+        Self::page(head, is_wide, cards)
     }
 
-    fn connection(self) -> Element<'a, Message> {
+    fn connection(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.settings;
         let net = self.network;
         let internet = option(t.internet, t.internet_hint, net.internet, Message::Internet);
@@ -276,20 +325,18 @@ impl<'a> Preferences<'a> {
             .width(Fill),
         ]
         .spacing(8);
-        column![
-            title(t.connection),
-            field(t.meeting, meeting).push(self.meeting_test.map(|result| text(result).size(14))),
-            field(t.stun, stun)
-                .push(caption(t.stun_hint))
-                .push(self.test.map(|result| text(result).size(14))),
-            column![turn, caption(t.turn_hint)].spacing(6),
-            card(internet),
-        ]
-        .spacing(16)
-        .into()
+        let result = |test: Option<&'a str>| test.map(|result| text(result).size(14));
+        let meeting = field(t.meeting, meeting).push(result(self.meeting_test));
+        let stun = field(t.stun, stun).push(caption(t.stun_hint)).push(result(self.test));
+        let turn = column![turn, caption(t.turn_hint)].spacing(6);
+        let cards = [
+            vec![card(meeting).into(), card(internet).into()],
+            vec![card(stun).into(), card(turn).into()],
+        ];
+        Self::page(title(t.connection), is_wide, cards)
     }
 
-    fn about(self) -> Element<'a, Message> {
+    fn updates(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.update;
         let status = match self.update {
             Status::Unknown => None,
@@ -320,12 +367,44 @@ impl<'a> Preferences<'a> {
             .push(comes_back)
             .push(option(t.auto, t.auto_hint, self.auto_update, Message::AutoUpdate))
             .spacing(16);
-        column![title(t.tab), card(updates), caption(t.privacy), caption(t.license)]
-            .spacing(16)
-            .into()
+        let news = Self::link(t.news, t.news_hint, t.see_news, NEWS);
+        Self::page(title(t.tab), is_wide, [vec![card(updates).into()], vec![news]])
     }
 
-    fn look(self) -> Element<'a, Message> {
+    /// Um assunto com o botão que abre a página dele.
+    fn link(
+        name: &'a str,
+        detail: &'a str,
+        button: &'a str,
+        page: &'static str,
+    ) -> Element<'a, Message> {
+        let words = column![text(name).size(14).font(super::fonts::BOLD), caption(detail)];
+        let open = action(button, Kind::Secondary, theme::LARGE).on_press(Message::OpenPage(page));
+        card(row![words.spacing(2).width(Fill), open].spacing(16).align_y(Center)).into()
+    }
+
+    fn about(self, is_wide: bool) -> Element<'a, Message> {
+        let t = &self.t.about;
+        let name = column![
+            text("BandoLargo").size(22).font(super::fonts::BOLD),
+            caption((self.t.update.version)(version())),
+        ];
+        let who = row![super::icons::symbol(self.dark, 64.0), name.spacing(2)];
+        let who = column![who.spacing(16).align_y(Center), text(t.what).size(14)].spacing(16);
+        let left = vec![
+            card(who).width(Fill).into(),
+            Self::link(t.source, t.source_hint, t.see_source, SOURCE),
+            Self::link(t.trouble, t.trouble_hint, t.tell, TROUBLE),
+        ];
+        let block = |name, detail| {
+            let words = column![text(name).size(14).font(super::fonts::BOLD), caption(detail)];
+            card(words.spacing(4)).width(Fill).into()
+        };
+        let right = vec![block(t.privacy, t.privacy_text), block(t.license, t.license_text)];
+        Self::page(title(t.tab), is_wide, [left, right])
+    }
+
+    fn look(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.settings;
         let languages = select(Language::ALL.to_vec(), Some(self.language), Message::Language);
         let themes = segmented(
@@ -338,10 +417,12 @@ impl<'a> Preferences<'a> {
             &self.theme,
             Message::Theme,
         );
-        let page = column![title(t.look), field(t.language, languages), field(t.theme, themes)];
-        let t = &self.t.tray;
-        let to_tray =
-            self.to_tray.map(|on| card(option(t.option, t.option_hint, on, Message::CloseToTray)));
-        page.push(to_tray).spacing(16).into()
+        let looks = column![field(t.language, languages), field(t.theme, themes)].spacing(16);
+        let tray = &self.t.tray;
+        let to_tray = self
+            .to_tray
+            .map(|on| card(option(tray.option, tray.option_hint, on, Message::CloseToTray)));
+        let right = to_tray.into_iter().map(Into::into).collect();
+        Self::page(title(t.look), is_wide, [vec![card(looks).into()], right])
     }
 }
