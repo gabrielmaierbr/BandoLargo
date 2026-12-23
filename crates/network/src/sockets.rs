@@ -16,9 +16,6 @@ use crate::{Network, Result};
 
 /// Mais endereços que isto só atrasaria a conexão.
 const MAX_SOCKETS: usize = 8;
-/// Porta preferida para a voz. Ocupada, o sistema escolhe outra. A entrada usa o mesmo número,
-/// para os outros saberem onde bater se esta pessoa virar anfitriã.
-const PORT: u16 = 47800;
 
 /// Origem, destino e conteúdo.
 type Datagram = (SocketAddr, SocketAddr, Vec<u8>);
@@ -28,8 +25,6 @@ pub struct Sockets {
     /// Na rota principal.
     main: SocketAddr,
     traversal: Option<Traversal>,
-    /// Endereço que o roteador abriu para a voz.
-    mapped: Option<SocketAddr>,
     only_turn: bool,
     /// Simula o cabo fora do lugar.
     pub unplugged: bool,
@@ -62,18 +57,15 @@ fn addresses() -> io::Result<Vec<IpAddr>> {
     Ok(found)
 }
 
-fn open_at(ip: IpAddr) -> io::Result<UdpSocket> {
-    UdpSocket::bind((ip, PORT)).or_else(|_| UdpSocket::bind((ip, 0)))
-}
-
 impl Sockets {
-    /// Um endereço que não abre é ignorado, desde que sobre algum.
+    /// Um endereço que não abre é ignorado, desde que sobre algum. A porta é sempre sorteada: com
+    /// um número fixo, o firewall do Windows perguntaria à pessoa se o programa pode receber.
     pub fn open() -> io::Result<Self> {
         let mut sockets = HashMap::new();
         let mut main = None;
         let mut failure = ErrorKind::AddrNotAvailable.into();
         for ip in addresses()? {
-            match open_at(ip).and_then(|socket| Ok((socket.local_addr()?, socket))) {
+            match UdpSocket::bind((ip, 0)).and_then(|socket| Ok((socket.local_addr()?, socket))) {
                 Ok((address, socket)) => {
                     main.get_or_insert(address);
                     sockets.insert(address, socket);
@@ -82,8 +74,7 @@ impl Sockets {
             }
         }
         let main = main.ok_or(failure)?;
-        let (traversal, mapped) = (None, None);
-        Ok(Self { sockets, main, traversal, mapped, only_turn: false, unplugged: false })
+        Ok(Self { sockets, main, traversal: None, only_turn: false, unplugged: false })
     }
 
     /// Pergunta a servidores de fora como sair da rede. Pode levar alguns segundos, e roda
@@ -98,27 +89,6 @@ impl Sockets {
         }
     }
 
-    pub const fn main(&self) -> SocketAddr {
-        self.main
-    }
-
-    pub const fn set_mapped(&mut self, address: SocketAddr) {
-        self.mapped = Some(address);
-    }
-
-    /// Endereços próprios de IPv6 que valem na internet.
-    pub fn global_v6(&self) -> impl Iterator<Item = IpAddr> {
-        self.sockets.keys().map(SocketAddr::ip).filter(|ip| ip.is_ipv6() && !is_local(*ip))
-    }
-
-    /// Onde esta pessoa atenderia a porta, se virasse anfitriã.
-    pub fn doors(&self) -> Vec<SocketAddr> {
-        let port = self.main.port();
-        let mut doors = vec![self.main];
-        doors.extend(self.global_v6().map(|ip| SocketAddr::new(ip, port)));
-        doors
-    }
-
     /// Todos os caminhos a oferecer para a outra pessoa.
     pub fn candidates(&self) -> Result<Vec<Candidate>> {
         let mut all = Vec::new();
@@ -128,10 +98,8 @@ impl Sockets {
                 all.push(Candidate::host(*address, "udp")?);
             }
             let public = traversal.and_then(|traversal| traversal.public);
-            for outside in public.into_iter().chain(self.mapped) {
-                if outside != self.main {
-                    all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
-                }
+            if let Some(outside) = public.filter(|outside| *outside != self.main) {
+                all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
             }
         }
         if let Some(relayed) = traversal.and_then(|traversal| traversal.relayed) {

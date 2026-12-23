@@ -1,0 +1,13 @@
+[package]
+name = "bandolargo-meeting-point"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "O ponto de encontro dentro dos testes. O de verdade fica em meeting-point, na Cloudflare."
+
+[dependencies]
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[lints]
+workspace = true

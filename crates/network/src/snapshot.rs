@@ -1,7 +1,6 @@
 //! Retrato da sala para a tela, e o que aconteceu para os sons.
 
 use std::fmt;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -120,31 +119,16 @@ pub struct Arrival {
     pub name: String,
 }
 
-/// Por que gente de fora da rede local não consegue entrar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Blocked {
-    /// O roteador não respondeu ao pedido.
-    NoRouter,
-    /// O roteador respondeu e recusou.
-    Refused,
-    /// O provedor divide o mesmo endereço entre vários clientes.
-    SharedAddress,
-}
-
-/// Até onde o convite alcança.
+/// Se alguém consegue entrar com o convite agora.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Reach {
     #[default]
-    LocalOnly,
     Checking,
-    /// O roteador abriu a porta neste endereço.
-    Open(SocketAddr),
-    Blocked(Blocked),
-    /// Pelo ponto de encontro, de qualquer rede.
+    /// Algum ponto de encontro atende.
     Meeting,
-    /// O ponto de encontro não responde. Só entra quem alcança este computador.
+    /// Nenhum respondeu ainda.
     MeetingDown,
-    /// Respondia e parou. O convite volta a valer quando ele voltar.
+    /// Respondiam e pararam. O convite volta a valer quando um deles voltar.
     MeetingLost,
 }
 

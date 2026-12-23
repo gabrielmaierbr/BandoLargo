@@ -2,10 +2,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bandolargo_meeting_point::Server;
 use bandolargo_network::{
     Event, FileId, Network, Phase, Room, Sink, Sinks, Transfer, TransferState,
 };
@@ -40,7 +41,8 @@ fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
 
 /// Ana, a anfitriã, e os outros, todos ligados entre si.
 fn rooms(names: &[&str], heard: &Heard) -> Vec<Room> {
-    let network = Network::default;
+    static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
+    let network = || Network { meeting: vec![SERVER.address.clone()], ..Network::default() };
     let mut rooms =
         vec![Room::host("Ana", "Sala", (false, false), network(), sinks(heard)).unwrap()];
     let invite = until("convite", || rooms[0].snapshot().invite);

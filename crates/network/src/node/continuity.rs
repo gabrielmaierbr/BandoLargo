@@ -5,7 +5,6 @@
 //!   ele sumiu, para nunca haver dois ao mesmo tempo.
 
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,7 +12,6 @@ use bandolargo_domain::has_majority;
 use bandolargo_protocol::{Control, Member, PeerId, Reply, Request};
 
 use super::{Command, Hosting, Node};
-use crate::entrance;
 use crate::meeting;
 use crate::peer::Peer;
 use crate::snapshot::{About, End, Event};
@@ -42,7 +40,7 @@ pub struct Continuity {
     /// Para quem a sala está sendo passada.
     successor: Option<PeerId>,
     /// Novo anfitrião que se anunciou antes de eu saber da troca.
-    early: Option<(PeerId, u64, Vec<SocketAddr>)>,
+    early: Option<(PeerId, u64)>,
     /// Saio assim que a sala tiver outro anfitrião, ou neste prazo.
     leaving: Option<Instant>,
     /// Conexões de quem foi tirado, até o aviso chegar.
@@ -182,17 +180,8 @@ impl Node {
 
     /// Passo a ser o anfitrião.
     fn take_over(&mut self) {
-        // Sem porta de entrada não dá para receber ninguém: outra pessoa tentará.
-        let server = self.server.clone();
         // O convite continua o mesmo, para quem o guardou.
-        let secret = self.secret.clone();
-        let Ok(hosting) =
-            Hosting::open(&self.sockets, &self.network, server, secret, &self.commands)
-        else {
-            return;
-        };
-        let addresses = hosting.invite.addresses.clone();
-        self.hosting = Some(hosting);
+        self.hosting = Some(Hosting::open(&self.network, self.secret.clone()));
         self.epoch += 1;
         self.settle(self.me.id);
         self.meet();
@@ -202,7 +191,7 @@ impl Node {
                 self.continuity.missing.entry(member.id).or_insert(now);
             }
         }
-        self.broadcast(&Control::NewHost { epoch: self.epoch, addresses });
+        self.broadcast(&Control::NewHost { epoch: self.epoch, addresses: Vec::new() });
         self.announce();
         self.publish();
     }
@@ -211,8 +200,7 @@ impl Node {
     pub(super) fn stop_hosting(&mut self) {
         if let Some(hosting) = self.hosting.take() {
             self.peers.retain(|peer| peer.connected);
-            // O roteador pode demorar a fechar a porta. A voz não espera por ele.
-            thread::spawn(move || drop(hosting));
+            drop(hosting);
         }
     }
 
@@ -232,17 +220,14 @@ impl Node {
     }
 
     /// Alguém diz que assumiu. Só vale se eu também estou sem anfitrião, ou se ele avisou.
-    pub(super) fn new_host(&mut self, from: PeerId, epoch: u64, addresses: Vec<SocketAddr>) {
+    pub(super) fn new_host(&mut self, from: PeerId, epoch: u64) {
         if epoch <= self.epoch || self.members.iter().all(|member| member.id != from) {
             return;
         }
         let expected = self.continuity.successor == Some(from);
         if !expected && self.continuity.orphan.is_none() {
-            self.continuity.early = Some((from, epoch, addresses));
+            self.continuity.early = Some((from, epoch));
             return;
-        }
-        if let Some(member) = self.members.iter_mut().find(|member| member.id == from) {
-            member.addresses = addresses;
         }
         self.epoch = epoch;
         self.stop_hosting();
@@ -261,10 +246,10 @@ impl Node {
             return;
         }
         self.continuity.successor = Some(to);
-        if let Some((from, epoch, addresses)) = self.continuity.early.take()
+        if let Some((from, epoch)) = self.continuity.early.take()
             && from == to
         {
-            self.new_host(from, epoch, addresses);
+            self.new_host(from, epoch);
         }
     }
 
@@ -287,7 +272,7 @@ impl Node {
         true
     }
 
-    /// Bate à porta do anfitrião e, se ele mudou, à dos outros.
+    /// Procura o anfitrião do momento nos pontos de encontro.
     fn try_to_return(&mut self, now: Instant) {
         if self.continuity.returning.is_some()
             || self.continuity.next_try.is_some_and(|at| now < at)
@@ -296,10 +281,6 @@ impl Node {
             return;
         }
         self.continuity.next_try = Some(now + RETRY);
-        let away = |member: &&Member| member.id != self.me.id && !self.is_connected(member.id);
-        let mut doors: Vec<_> = self.members.iter().filter(away).collect();
-        doors.sort_by_key(|member| member.id != self.host);
-        let doors: Vec<_> = doors.into_iter().map(|member| member.addresses.clone()).collect();
         let host = Member { id: PeerId(0), name: String::new(), addresses: Vec::new() };
         let sink = Box::new(crate::room::LateSink);
         let Ok((offer, peer)) = Peer::offer(host, sink, &self.sockets) else { return };
@@ -308,19 +289,14 @@ impl Node {
             secret: self.pass.clone(),
             returning: Some(self.me.id),
             name: self.me.name.clone(),
-            addresses: self.me.addresses.clone(),
+            addresses: Vec::new(),
             offer,
         };
-        let (commands, server) = (self.commands.clone(), self.server.clone());
+        let (commands, servers) = (self.commands.clone(), self.network.meeting.clone());
         thread::spawn(move || {
-            // O ponto de encontro responde na hora se há alguém. As portas podem nem existir.
-            let met = server.and_then(|server| {
-                meeting::knock(&server, &request.secret, &request, || {}).ok()?.ok()
-            });
             // Quem atender pode ser de outra sala. Só serve quem reconhecer a senha.
-            let reply = met.or_else(|| {
-                doors.iter().find_map(|door| entrance::knock(door, &request, || {}).ok()?.ok())
-            });
+            let answer = meeting::knock(&servers, &request.secret, &request, || {});
+            let reply = answer.ok().and_then(std::result::Result::ok);
             let _ = commands.send(Command::Returned(Box::new(Returned(reply))));
         });
     }

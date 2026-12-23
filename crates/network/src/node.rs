@@ -31,9 +31,7 @@ use crate::identity::is_proven;
 use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
-use crate::snapshot::{
-    About, Arrival, Blocked, Board, End, Event, FileId, Key, Path, Person, Phase,
-};
+use crate::snapshot::{About, Arrival, Board, End, Event, FileId, Key, Path, Person, Phase};
 use crate::sockets::Sockets;
 use crate::{MOST_PHOTO, Network, Photo, Preview, Sinks, photo};
 
@@ -93,10 +91,8 @@ pub enum Command {
     Rename(String),
     /// Sou o dono e quero ser o anfitrião.
     Claim,
-    /// O roteador abriu a entrada e a voz nestes endereços, ou não abriu.
-    Mapped(Result<[SocketAddr; 2], Blocked>),
-    /// O ponto de encontro atendeu ou caiu.
-    Meeting(Status),
+    /// O ponto de encontro deste lugar da lista atendeu ou caiu.
+    Meeting(usize, Status),
     /// Resultado de uma tentativa de voltar à sala.
     Returned(Box<Returned>),
     /// Sai. Com gente na sala, o anfitrião a passa adiante.
@@ -121,8 +117,6 @@ pub struct Node {
     pub pass: String,
     /// Senha do convite. A mesma enquanto ninguém a trocar, seja quem for o anfitrião.
     pub secret: String,
-    /// Ponto de encontro da sala, para mim ou para quem assumir.
-    pub server: Option<String>,
     pub sockets: Sockets,
     pub board: Board,
     pub sinks: Sinks,
@@ -177,7 +171,11 @@ impl Node {
             snapshot.is_host = false;
             snapshot.arrivals.clear();
         });
-        let invite = Invite { addresses: Vec::new(), secret: self.secret, server: self.server };
+        let invite = Invite {
+            addresses: Vec::new(),
+            secret: self.secret,
+            server: self.network.meeting.first().cloned(),
+        };
         let visitor = Visitor {
             name: self.me.name,
             muted: self.muted,
@@ -417,7 +415,7 @@ impl Node {
             Control::Claim => self.claimed(from),
             Control::Bye => self.said_goodbye(from),
             Control::HostLost { epoch } => self.heard_host_lost(from, epoch),
-            Control::NewHost { epoch, addresses } => self.new_host(from, epoch, addresses),
+            Control::NewHost { epoch, .. } => self.new_host(from, epoch),
             Control::Offer { from: origin, to, attempt, sdp }
                 if self.is_host() && origin == from =>
             {
@@ -445,9 +443,6 @@ impl Node {
             }
             Control::Invite(invite) => {
                 if let Ok(invite) = invite.parse::<Invite>() {
-                    if invite.server.is_some() {
-                        self.server.clone_from(&invite.server);
-                    }
                     self.secret.clone_from(&invite.secret);
                     self.board.update(|snapshot| snapshot.invite = Some(invite));
                 }

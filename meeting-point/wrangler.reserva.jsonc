@@ -1,0 +1,21 @@
+{
+  // A cópia de reserva, em outro endereço, para quando o principal não responder.
+  // Publicar: npx wrangler deploy --config wrangler.reserva.jsonc
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "bandolargo-reserva",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // O endereço gratuito mostraria o nome da conta.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "bandolargo-reserva.gmaier.com.br", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "4781", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // Nada das visitas fica registrado.
+  "observability": { "enabled": false }
+}

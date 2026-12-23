@@ -1,13 +1,14 @@
 //! Salas de verdade neste computador, com voz de mentira.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bandolargo_meeting_point::Server;
 use bandolargo_network::{
     About, End, Event, Identity, Invite, Keeping, Key, MOST_PHOTO, Network, PeerId, Phase, Photo,
-    Preview, Refusal, Room, Sink, Sinks,
+    Preview, Reach, Refusal, Room, Sink, Sinks,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -86,17 +87,29 @@ impl Friend {
 
     /// Espera a conexão direta com `count` pessoas.
     fn meets(&self, count: usize) {
-        until("conexões", || {
-            let people = self.room.snapshot().people;
-            (people.len() == count && people.iter().all(|person| person.connected)).then_some(())
-        });
+        let limit = Instant::now() + Duration::from_secs(20);
+        loop {
+            let snapshot = self.room.snapshot();
+            let people = &snapshot.people;
+            if people.len() == count && people.iter().all(|person| person.connected) {
+                return;
+            }
+            assert!(Instant::now() < limit, "não aconteceu: {count} conexões. {snapshot:#?}");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
-/// Com `BANDO_MEETING`, ninguém sabe onde bater direto: tudo passa pelo ponto de encontro.
+/// O ponto de encontro destes testes ou, com `BANDO_MEETING`, o de verdade rodando neste computador.
 fn network() -> Network {
-    let meeting = std::env::var("BANDO_MEETING").ok();
-    Network { only_meeting: meeting.is_some(), meeting, ..Network::default() }
+    static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
+    let server = std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
+    through(&[&server])
+}
+
+fn through(servers: &[&str]) -> Network {
+    let meeting = servers.iter().map(|&server| server.to_owned()).collect();
+    Network { meeting, ..Network::default() }
 }
 
 fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
@@ -169,26 +182,75 @@ fn room_survives_empty_and_changes_invite() {
     accepted.event(|event| *event == Event::Entered);
 }
 
-#[test]
-fn nobody_at_the_address() {
-    if network().only_meeting {
-        return;
-    }
-    let mut invite = Friend::host().invite();
-    invite.addresses[0].set_port(9);
-    let mut lost = Friend::join("Bia", &invite);
-    lost.event(|event| *event == Event::Over(End::Unreachable));
-}
+/// Nenhum programa atende na porta 9.
+const NOBODY: &str = "127.0.0.1:9";
 
 #[test]
-fn leaving_frees_the_port() {
-    if network().only_meeting {
-        return;
+fn nobody_answers_without_any_server() {
+    let invite = Friend::host().invite();
+    let mut lost = Friend::new(|sinks| {
+        Room::join(invite, "Bia", (false, false), through(&[NOBODY, NOBODY]), sinks)
+    });
+    lost.event(|event| *event == Event::Over(End::Unreachable));
+    let alone = Friend::new(|sinks| {
+        Room::host("Ana", "Sala", (false, false), through(&[NOBODY]), sinks).unwrap()
+    });
+    alone.invite();
+    assert_eq!(alone.room.snapshot().reach, Reach::MeetingDown);
+}
+
+/// O principal fora do ar, antes ou durante a chamada, não impede ninguém de entrar ou voltar.
+#[test]
+fn the_backup_takes_over() {
+    let (main, backup) = (Server::start(), Server::start());
+    let both = [main.address.clone(), backup.address.clone()];
+    let both = || through(&[&both[0], &both[1]]);
+    let ana =
+        Friend::new(|sinks| Room::host("Ana", "Sala", (false, false), both(), sinks).unwrap());
+    let invite = ana.invite();
+    // Uma versão antiga procura no servidor que está no convite.
+    assert_eq!(invite.server.as_deref(), Some(&*main.address));
+    let join = |name: &'static str, network: Network| {
+        Friend::new(|sinks| Room::join(invite.clone(), name, (false, false), network, sinks))
+    };
+    let bia = join("Bia", through(&[NOBODY, &backup.address]));
+    bia.meets(1);
+    drop(main);
+    let leo = join("Leo", both());
+    for friend in [&ana, &bia, &leo] {
+        friend.meets(2);
     }
-    let host = Friend::host();
-    let port = host.invite().addresses[0].port();
-    host.room.leave();
-    until("porta livre", || std::net::TcpListener::bind(("0.0.0.0", port)).ok());
+    assert_eq!(ana.room.snapshot().reach, Reach::Meeting);
+    // Leo cai e volta só com a reserva.
+    leo.room.unplug(true);
+    until("queda", || (leo.room.snapshot().phase == Phase::Reconnecting).then_some(()));
+    leo.room.unplug(false);
+    leo.meets(2);
+}
+
+/// Cada um só alcança um dos servidores, e os dois abrem a sala. Quando se enxergam, fica uma só.
+#[test]
+fn two_servers_never_keep_two_rooms() {
+    let (main, backup) = (Server::start(), Server::start());
+    let both = || through(&[&main.address, &backup.address]);
+    let reopen = |name: &'static str, key: &Key, network: Network| {
+        Friend::new(|sinks| {
+            Room::reopen(key.clone(), "Sala".into(), name, (false, false), network, sinks)
+        })
+    };
+    let first =
+        Friend::new(|sinks| Room::host("Ana", "Sala", (false, false), both(), sinks).unwrap());
+    let key = first.key();
+    first.room.leave();
+    let ana = reopen("Ana", &key, through(&[&main.address]));
+    until("Ana abre", || ana.is_host().then_some(()));
+    let bia = reopen("Bia", &key, through(&[&backup.address]));
+    until("Bia abre", || bia.is_host().then_some(()));
+    // Ana sai e volta alcançando os dois: encontra Bia.
+    ana.room.leave();
+    let ana = reopen("Ana", &key, both());
+    ana.meets(1);
+    assert!(bia.is_host() != ana.is_host() && bia.key() == ana.key());
 }
 
 fn full_room(names: &[&str]) -> (Friend, Vec<Friend>) {
@@ -348,13 +410,7 @@ fn what_happens_while_entering_is_not_lost() {
 }
 
 /// Sala por ponto de encontro em que Ana e Bia já conversaram e da qual saíram.
-fn closed_room() -> Option<Key> {
-    if !network().only_meeting {
-        // Sem ele, o endereço de quem abre muda, e não há o que guardar.
-        let (host, friends) = full_room(&["Bia"]);
-        assert!(host.room.snapshot().key.is_none() && friends[0].room.snapshot().key.is_none());
-        return None;
-    }
+fn closed_room() -> Key {
     let (host, mut friends) = full_room(&["Bia"]);
     let key = host.key();
     until("mesma chave", || (friends[0].key() == key).then_some(()));
@@ -364,12 +420,12 @@ fn closed_room() -> Option<Key> {
     until("Bia assume", || friends[0].is_host().then_some(()));
     assert_eq!(friends[0].key(), key);
     friends.remove(0).room.close();
-    Some(key)
+    key
 }
 
 #[test]
 fn anyone_who_was_there_reopens_with_the_same_invite() {
-    let Some(key) = closed_room() else { return };
+    let key = closed_room();
     // Só com o convite não se abre a sala.
     let mut stranger = Friend::join("Duda", &key.invite);
     stranger.event(|event| *event == Event::Over(End::Refused(Refusal::WrongInvite)));
@@ -396,7 +452,7 @@ fn anyone_who_was_there_reopens_with_the_same_invite() {
 
 #[test]
 fn opening_together_ends_in_one_room() {
-    let Some(key) = closed_room() else { return };
+    let key = closed_room();
     let friends = ["Ana", "Bia", "Leo"].map(|name| Friend::reopen(name, &key));
     for friend in &friends {
         friend.meets(2);
@@ -407,7 +463,7 @@ fn opening_together_ends_in_one_room() {
 
 #[test]
 fn silent_host_does_not_hold_the_room() {
-    let Some(key) = closed_room() else { return };
+    let key = closed_room();
     let ana = Friend::reopen("Ana", &key);
     until("Ana abre", || ana.is_host().then_some(()));
     ana.key();
@@ -532,9 +588,6 @@ fn owner_is_recognized_and_takes_the_room_back() {
 /// Quem cria decide se os outros também podem abrir a sala outro dia.
 #[test]
 fn only_the_creator_reopens_when_so_decided() {
-    if !network().only_meeting {
-        return;
-    }
     let seed = Identity::new_seed().unwrap();
     let mine = Identity::from_seed(&seed).map(Arc::new);
     let owner = mine.as_ref().map(|identity| identity.key());

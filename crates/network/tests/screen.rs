@@ -1,10 +1,11 @@
 //! Tela e som da tela entre três pessoas, com quadros de mentira.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
+use bandolargo_meeting_point::Server;
 use bandolargo_network::{
     Codec, Each, Event, Feed, Network, PeerId, Person, Picture, Room, Sink, Sinks, Stream,
 };
@@ -39,6 +40,11 @@ impl Sink for Eye {
             Feed::Camera => received.faces.push(picture),
         }
     }
+}
+
+fn network() -> Network {
+    static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
+    Network { meeting: vec![SERVER.address.clone()], ..Network::default() }
 }
 
 fn sinks(received: &Shared) -> Sinks {
@@ -79,7 +85,6 @@ const BITRATE: u32 = 6_000_000;
 #[test]
 fn screen_goes_only_to_who_is_watching() {
     let boxes: [Shared; 3] = Default::default();
-    let network = Network::default;
     let host = Room::host("Ana", "Sala", (false, false), network(), sinks(&boxes[0])).unwrap();
     let invite = until("convite", || host.snapshot().invite);
     let join = |name, index: usize| {
@@ -162,7 +167,6 @@ fn screen_goes_only_to_who_is_watching() {
 #[test]
 fn camera_and_screen_travel_side_by_side() {
     let boxes: [Shared; 2] = Default::default();
-    let network = Network::default;
     let host = Room::host("Ana", "Sala", (false, false), network(), sinks(&boxes[0])).unwrap();
     let invite = until("convite", || host.snapshot().invite);
     let bia = Room::join(invite, "Bia", (false, false), network(), sinks(&boxes[1]));

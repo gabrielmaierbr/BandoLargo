@@ -1,7 +1,6 @@
 //! Criar uma sala, entrar em uma e conversar com ela a partir da tela.
 
 use std::io::ErrorKind;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -17,12 +16,12 @@ use bandolargo_protocol::{
 use bandolargo_transfer::clean_file_name;
 
 use crate::feed::Feed;
-use crate::meeting::{self, clean_server};
+use crate::meeting;
 use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outgoing};
 use crate::peer::Peer;
 use crate::snapshot::{self, About, Board, End, Event, FileId, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
-use crate::{Network, Photo, Preview, Result, Sink, Sinks, entrance};
+use crate::{Network, Photo, Preview, Result, Sink, Sinks};
 
 /// Depois de tantos conflitos seguidos, a sala reabre com outro convite.
 const MAX_CONFLICTS: u8 = 2;
@@ -84,7 +83,7 @@ impl Room {
         let owner = network.identity.as_ref().map(|identity| identity.key());
         let about = About { owner, ..room.into() };
         let visitor = Visitor::new(name, muted, network, sinks, board, commands.clone());
-        let server = visitor.network.meeting.as_deref().and_then(clean_server);
+        let server = visitor.network.meeting.first().cloned();
         let secret = random_secret()?;
         let invite = Invite { addresses: Vec::new(), secret, server };
         let key = Key { invite, pass: random_secret()? };
@@ -309,10 +308,7 @@ fn stay(mut node: Node, commands: &Sender<Command>, received: &Receiver<Command>
         if node.is_host() {
             node.meet();
             node.publish();
-            // Sala só da rede local não fala com ninguém de fora.
-            if node.network.internet || node.network.turn.is_some() || node.server.is_some() {
-                node.sockets.explore(&node.network);
-            }
+            node.sockets.explore(&node.network);
             if let Err(error) = node.sockets.listen(commands) {
                 return board.finish(End::Failed(error.to_string()));
             }
@@ -343,7 +339,6 @@ struct Entry {
     sockets: Sockets,
     peer: Peer,
     reply: Reply,
-    addresses: Vec<SocketAddr>,
 }
 
 /// Por que não deu para entrar.
@@ -422,11 +417,9 @@ impl Visitor {
     fn open(self, about: About, key: Key, epoch: u64) -> Result<Node> {
         let sockets = Sockets::open()?;
         let Key { invite, pass } = key;
-        let (server, secret) = (invite.server, invite.secret);
-        let hosting =
-            Hosting::open(&sockets, &self.network, server.clone(), secret.clone(), &self.commands)?;
-        let addresses = hosting.invite.addresses.clone();
-        let me = Member { id: PeerId::random()?, name: self.name, addresses };
+        let secret = invite.secret;
+        let hosting = Hosting::open(&self.network, secret.clone());
+        let me = Member { id: PeerId::random()?, name: self.name, addresses: Vec::new() };
         self.board.tell(Event::Entered);
         Ok(Node {
             host: me.id,
@@ -436,7 +429,6 @@ impl Visitor {
             about,
             pass,
             secret,
-            server,
             sockets,
             board: self.board,
             sinks: self.sinks,
@@ -459,10 +451,7 @@ impl Visitor {
     fn ask(&self, invite: &Invite) -> std::result::Result<Entry, Door> {
         let failed = |error: &dyn std::fmt::Display| Door::Shut(failed(error));
         let mut sockets = Sockets::open().map_err(|error| failed(&error))?;
-        // Convite só da rede local não fala com ninguém de fora.
-        if !invite.is_local() || self.network.turn.is_some() {
-            sockets.explore(&self.network);
-        }
+        sockets.explore(&self.network);
         // O anfitrião só diz quem é na resposta. Até lá, um lugar vazio.
         let nobody = Member { id: PeerId(0), name: String::new(), addresses: Vec::new() };
         let (offer, mut peer) =
@@ -471,21 +460,19 @@ impl Visitor {
             secret: invite.secret.clone(),
             returning: None,
             name: self.name.clone(),
-            addresses: if self.network.only_meeting { Vec::new() } else { sockets.doors() },
+            addresses: Vec::new(),
             offer,
         };
         let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);
-        let answer = match &invite.server {
-            Some(server) => meeting::knock(server, &invite.secret, &request, waiting),
-            None => entrance::knock(&invite.addresses, &request, waiting),
-        };
+        // Sempre os nossos servidores: um convite não escolhe com quem este programa fala.
+        let answer = meeting::knock(&self.network.meeting, &invite.secret, &request, waiting);
         let reply = match answer {
             Ok(Ok(reply)) => reply,
             Ok(Err(refusal)) => return Err(Door::Shut(End::Refused(refusal))),
             Err(error) => {
                 return Err(match error.kind() {
-                    ErrorKind::NotFound if invite.server.is_some() => Door::Empty,
-                    ErrorKind::TimedOut if invite.server.is_some() => Door::Silent,
+                    ErrorKind::NotFound => Door::Empty,
+                    ErrorKind::TimedOut => Door::Silent,
                     // Atendeu, mas não fala a nossa língua.
                     ErrorKind::InvalidData => Door::Shut(End::Refused(Refusal::Version)),
                     _ => Door::Shut(End::Unreachable),
@@ -496,13 +483,12 @@ impl Visitor {
         peer.member = reply.host.clone();
         peer.replace_sink((self.sinks)(reply.host.id));
         sockets.listen(&self.commands).map_err(|error| failed(&error))?;
-        Ok(Entry { sockets, peer, reply, addresses: request.addresses })
+        Ok(Entry { sockets, peer, reply })
     }
 
     fn enter(self, entry: Entry, invite: &Invite) -> Node {
-        let Entry { sockets, peer, reply, addresses } = entry;
-        let me = Member { id: reply.you, name: self.name, addresses };
-        let server = invite.server.clone();
+        let Entry { sockets, peer, reply } = entry;
+        let me = Member { id: reply.you, name: self.name, addresses: Vec::new() };
         Node {
             host: reply.host.id,
             epoch: reply.epoch,
@@ -511,7 +497,6 @@ impl Visitor {
             about: About { name: reply.room, owner: reply.owner, keeping: reply.keeping },
             pass: reply.pass,
             secret: invite.secret.clone(),
-            server: server.or_else(|| clean_server(self.network.meeting.as_deref()?)),
             sockets,
             board: self.board,
             sinks: self.sinks,

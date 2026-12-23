@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bandolargo_meeting_point as meeting_point;
 use bandolargo_network::{Network, Outcome, Path, Room, Sink, Turn, check_stun};
 use rtc_shared::{TransportContext, TransportProtocol};
 use rtc_stun::integrity::MessageIntegrity;
@@ -117,7 +118,9 @@ fn voice_goes_through_the_relay_when_nothing_else_works() {
     // O mesmo servidor responde à pergunta sobre o endereço público.
     assert!(matches!(check_stun(&server), Outcome::Answered(_)));
 
+    let meeting = meeting_point::Server::start();
     let network = |password: &str| Network {
+        meeting: vec![meeting.address.clone()],
         turn: Some(Turn { server: server.clone(), user: "gato".into(), password: password.into() }),
         only_turn: true,
         ..Network::default()

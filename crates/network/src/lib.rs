@@ -10,7 +10,6 @@ mod band;
 mod entrance;
 mod feed;
 mod identity;
-mod mapper;
 mod meeting;
 mod node;
 mod offset;
@@ -31,12 +30,13 @@ pub use bandolargo_protocol::{
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
 pub use identity::{Identity, code};
-pub use meeting::{check as check_meeting, clean_server};
+pub use meeting::check as check_meeting;
 pub use room::{MediaSender, Room};
 pub use snapshot::{
-    About, Arrival, Blocked, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot,
-    Transfer, TransferState,
+    About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,
+    TransferState,
 };
+
 pub use traversal::{Outcome, check_stun};
 
 /// JPEG quadrado e pequeno, ou nada.
@@ -53,6 +53,13 @@ pub struct Preview {
     pub title: String,
     pub picture: Photo,
 }
+
+/// Os pontos de encontro do projeto, com o principal na frente. O código deles está em
+/// `meeting-point`.
+pub const MEETING_POINTS: [&str; 2] =
+    ["bandolargo-servidor.gmaier.com.br", "bandolargo-reserva.gmaier.com.br"];
+/// Servidor público que só conta qual é o nosso endereço.
+pub const STUN: &str = "stun.cloudflare.com:3478";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -95,22 +102,18 @@ pub struct Turn {
 /// Como esta pessoa se liga aos outros.
 #[derive(Debug, Clone, Default)]
 pub struct Network {
-    /// Permissão para abrir uma porta no roteador e receber gente de fora da rede local.
-    pub internet: bool,
     /// Quem eu sou, para os outros me reconhecerem da próxima vez. Sem ela, entro sem provar nada.
     pub identity: Option<Arc<Identity>>,
     /// A minha foto, já pequena. Veja [`MOST_PHOTO`].
     pub photo: Photo,
     /// Quanto reduzi o meu áudio total, em porcentagem.
     pub reduced: u8,
-    /// `servidor:porta` que conta qual é o nosso endereço público. Só é usado em chamadas que
-    /// passam pela internet.
+    /// `servidor:porta` que conta qual é o nosso endereço público.
     pub stun: Option<String>,
     pub turn: Option<Turn>,
-    /// Servidor que apresenta quem chega, para salas que ninguém alcança direto.
-    pub meeting: Option<String>,
-    /// Não conta a ninguém onde bater direto, para testar o ponto de encontro.
-    pub only_meeting: bool,
+    /// Pontos de encontro, que apresentam quem chega: o principal e os de reserva. O anfitrião
+    /// atende em todos, e quem entra usa o que responder.
+    pub meeting: Vec<String>,
     /// Usa só o retransmissor, para testá-lo.
     pub only_turn: bool,
 }

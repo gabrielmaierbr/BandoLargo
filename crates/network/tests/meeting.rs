@@ -1,15 +1,16 @@
-//! O ponto de encontro diante de gente mal-intencionada. Precisa dele rodando neste computador:
+//! O ponto de encontro diante de gente mal-intencionada. Vale para o dos testes e para o de verdade,
+//! que precisam se comportar igual:
 //!
 //! ```text
 //! cd meeting-point && npx wrangler dev --port 8787
-//! BANDO_MEETING=127.0.0.1:8787 cargo test -p bandolargo-network -- --include-ignored
+//! BANDO_MEETING=127.0.0.1:8787 cargo test -p bandolargo-network
 //! ```
-//!
-//! Com a mesma variável, os testes de `room.rs` passam a entrar e voltar só por ele.
 
 use std::net::TcpStream;
+use std::sync::LazyLock;
 use std::time::Duration;
 
+use bandolargo_meeting_point::Server;
 use bandolargo_network::check_meeting;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
@@ -18,7 +19,8 @@ use tungstenite::{Error, Message, WebSocket, connect};
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
 fn server() -> String {
-    std::env::var("BANDO_MEETING").expect("defina BANDO_MEETING")
+    static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
+    std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone())
 }
 
 /// Uma sala por teste, para um não atrapalhar o outro.
@@ -62,7 +64,6 @@ fn close_code(socket: &mut Socket) -> u16 {
 }
 
 #[test]
-#[ignore = "precisa do ponto de encontro rodando"]
 fn only_the_owner_hosts_and_the_newest_wins() {
     let room = room();
     assert_eq!(join(&room, None).unwrap_err(), 404);
@@ -78,7 +79,6 @@ fn only_the_owner_hosts_and_the_newest_wins() {
 }
 
 #[test]
-#[ignore = "precisa do ponto de encontro rodando"]
 fn guests_talk_only_to_the_host_and_within_limits() {
     let room = room();
     let mut host = join(&room, Some(("a", 0))).unwrap();
@@ -110,7 +110,6 @@ fn guests_talk_only_to_the_host_and_within_limits() {
 }
 
 #[test]
-#[ignore = "precisa do ponto de encontro rodando"]
 fn preferences_test_tells_right_from_wrong_servers() {
     assert!(check_meeting(&server()));
     assert!(!check_meeting("127.0.0.1:9"));

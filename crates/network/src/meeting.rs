@@ -50,16 +50,6 @@ pub enum Status {
     Taken,
 }
 
-/// Endereço como a pessoa digita ou cola. `None` se não parece um servidor.
-pub fn clean_server(text: &str) -> Option<String> {
-    let text = text.trim().to_ascii_lowercase();
-    let host = text.split_once("://").map_or(text.as_str(), |(_, rest)| rest);
-    let host = host.split('/').next().unwrap_or_default();
-    let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':');
-    let is_server = (3..=100).contains(&host.len()) && host.bytes().all(is_valid);
-    is_server.then(|| host.to_owned())
-}
-
 /// Só um servidor de testes, neste mesmo computador, dispensa a conexão cifrada.
 fn is_here(server: &str) -> bool {
     server.starts_with("localhost:") || server.starts_with("127.0.0.1:")
@@ -189,9 +179,10 @@ impl Drop for Meeting {
 
 impl Meeting {
     /// Recebe com `secret`. Quem conhece `pass`, a senha de quem já entrou, pode assumir a sala
-    /// em uma geração igual ou mais nova. `shared` é a porta de quem volta com ela.
+    /// em uma geração igual ou mais nova. `shared` é a porta de quem volta com ela. `place` é o
+    /// lugar do servidor na lista.
     pub fn open(
-        server: String,
+        (place, server): (usize, String),
         secret: String,
         pass: &str,
         shared: bool,
@@ -205,7 +196,7 @@ impl Meeting {
         let owner = Seal::new(&proof)?.owner()?;
         let closed = Arc::new(AtomicBool::new(false));
         let attendant =
-            Attendant { server, room: seal.room()?, owner, epoch, seal, commands, shared };
+            Attendant { place, server, room: seal.room()?, owner, epoch, seal, commands, shared };
         let is_closed = closed.clone();
         thread::spawn(move || attendant.run(&is_closed));
         Some(Self { secret, closed })
@@ -213,6 +204,7 @@ impl Meeting {
 }
 
 struct Attendant {
+    place: usize,
     server: String,
     room: String,
     owner: String,
@@ -257,7 +249,7 @@ impl Attendant {
     /// Só a porta do convite interessa à tela.
     fn report(&self, status: Status) {
         if !self.shared {
-            let _ = self.commands.send(Command::Meeting(status));
+            let _ = self.commands.send(Command::Meeting(self.place, status));
         }
     }
 
@@ -330,7 +322,7 @@ impl Attendant {
         match Request::read(&mut content.as_slice()) {
             Ok(Some(request)) => {
                 guests.insert(guest, gone);
-                let _ = self.commands.send(Command::Knock(Knock::from_meeting(request, line)));
+                let _ = self.commands.send(Command::Knock(Knock::new(request, line)));
             }
             Ok(None) => {
                 let _ = line.write(&Response::Refused(Refusal::Version));
@@ -340,23 +332,76 @@ impl Attendant {
     }
 }
 
-/// Apresenta o pedido pelo ponto de encontro. `waiting` avisa que o anfitrião está decidindo.
+/// Liga para todos de uma vez e fica com o primeiro em que a sala está aberta. Só um recebe o
+/// pedido: dois fariam a pessoa entrar em dobro.
+fn reach(servers: &[String], room: &str) -> io::Result<(String, Socket)> {
+    let (sender, answers) = channel();
+    for server in servers {
+        let (server, room, sender) = (server.clone(), room.to_owned(), sender.clone());
+        thread::spawn(move || {
+            let _ = sender.send(connect(&server, &room, None).map(|socket| (server, socket)));
+        });
+    }
+    drop(sender);
+    let mut failure = io::Error::from(ErrorKind::ConnectionRefused);
+    for answer in answers {
+        match answer {
+            Ok(found) => return Ok(found),
+            // Um servidor que diz que não há sala vale mais que um que não respondeu.
+            Err(error) if failure.kind() != ErrorKind::NotFound => failure = error,
+            Err(_) => {}
+        }
+    }
+    Err(failure)
+}
+
+/// Apresenta o pedido pelos pontos de encontro. `waiting` avisa que o anfitrião está decidindo.
+///
+/// Um que acha que a sala está aberta pode estar atrasado. Sem resposta ali, vale perguntar aos
+/// outros antes de desistir.
 pub fn knock(
-    server: &str,
+    servers: &[String],
     secret: &str,
     request: &Request,
     waiting: impl Fn(),
+) -> io::Result<Result<Reply, Refusal>> {
+    let mut servers = servers.to_vec();
+    let mut failure = None;
+    loop {
+        let mut used = None;
+        let error = match knock_once(&servers, secret, request, &waiting, &mut used) {
+            Err(error) if error.kind() != ErrorKind::ConnectionAborted => error,
+            answer => return answer,
+        };
+        // A primeira resposta de quem achou a sala é a que explica melhor.
+        let error = failure.take().unwrap_or(error);
+        let Some(used) = used else { return Err(error) };
+        servers.retain(|server| *server != used);
+        if servers.is_empty() {
+            return Err(error);
+        }
+        failure = Some(error);
+    }
+}
+
+fn knock_once(
+    servers: &[String],
+    secret: &str,
+    request: &Request,
+    waiting: &impl Fn(),
+    used: &mut Option<String>,
 ) -> io::Result<Result<Reply, Refusal>> {
     let seal = Seal::new(secret).ok_or(ErrorKind::InvalidInput)?;
     let room = seal.room().ok_or(ErrorKind::InvalidInput)?;
     let mut content = Vec::new();
     request.write(&mut content)?;
     let (sealed, mark) = seal.close(&content, None).ok_or(ErrorKind::InvalidInput)?;
-    let mut socket = connect(server, &room, None).map_err(|error| match error.kind() {
+    let (server, mut socket) = reach(servers, &room).map_err(|error| match error.kind() {
         // Só quem está na sala pode demorar. O servidor sem resposta é outra coisa.
         ErrorKind::TimedOut => ErrorKind::ConnectionRefused.into(),
         _ => error,
     })?;
+    *used = Some(server);
     let mut is_waiting = false;
     socket.send(Message::binary(sealed)).map_err(failed)?;
     let mut limit = Instant::now() + 2 * TIMEOUT;
@@ -391,7 +436,7 @@ pub fn knock(
 
 /// Confere se o servidor existe e é um ponto de encontro. Demora até alguns segundos.
 pub fn check(server: &str) -> bool {
-    let Some(server) = clean_server(server) else { return false };
+    let server = server.to_owned();
     let (sender, answer) = channel();
     thread::spawn(move || {
         // Uma sala que ninguém criou: o servidor certo responde que ela não existe.
@@ -416,19 +461,5 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::ConnectionRefused, "{error}");
         let wrong = connect("wrong.host.badssl.com", &"a".repeat(64), None).unwrap_err();
         assert_eq!(wrong.kind(), ErrorKind::Other, "certificado errado aceito");
-    }
-
-    #[test]
-    fn server_address_accepts_what_people_paste() {
-        for (text, expected) in [
-            (" https://Bando.exemplo.workers.dev/ ", Some("bando.exemplo.workers.dev")),
-            ("bando.exemplo.com.br", Some("bando.exemplo.com.br")),
-            ("localhost:8787", Some("localhost:8787")),
-            ("", None),
-            ("um endereço", None),
-            ("https://a@b.com", None),
-        ] {
-            assert_eq!(clean_server(text).as_deref(), expected, "{text}");
-        }
     }
 }

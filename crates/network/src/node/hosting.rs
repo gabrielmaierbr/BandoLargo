@@ -1,6 +1,5 @@
 //! O que só o anfitrião faz: receber, apresentar, aprovar e tirar pessoas.
 
-use std::net::SocketAddr;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -10,13 +9,11 @@ use bandolargo_protocol::{
 };
 
 use super::{Command, Node};
-use crate::entrance::{Attempts, DECISION, Entrance, Knock};
-use crate::mapper::Mapper;
+use crate::Network;
+use crate::entrance::{DECISION, Knock};
 use crate::meeting::{Meeting, Status};
 use crate::peer::Peer;
 use crate::snapshot::{About, Event, Reach};
-use crate::sockets::Sockets;
-use crate::{Network, Result};
 
 /// Tempo para uma troca de anfitrião em andamento terminar.
 const CONFLICT_LIMIT: Duration = Duration::from_secs(5);
@@ -24,115 +21,72 @@ const CONFLICT_LIMIT: Duration = Duration::from_secs(5);
 /// Existe enquanto esta pessoa for a anfitriã.
 pub struct Hosting {
     pub invite: Invite,
-    /// O que o roteador respondeu.
-    mapping: Reach,
-    server: Option<String>,
-    only_meeting: bool,
-    status: Status,
-    /// O ponto de encontro já atendeu. Daí em diante o convite é por ele.
+    /// Pontos de encontro, e a situação de cada um.
+    servers: Vec<String>,
+    status: Vec<Status>,
+    /// Algum já atendeu.
     met: bool,
     /// Desde quando outra pessoa atende por este convite.
     conflict: Option<Instant>,
-    /// Para quem tem o convite, e para quem caiu e volta com a senha da sala.
-    meetings: [Option<Meeting>; 2],
+    /// Em cada servidor, para quem tem o convite, e para quem caiu e volta com a senha da sala.
+    meetings: Vec<[Option<Meeting>; 2]>,
     /// Quem chega precisa ser aceito.
     pub approval: bool,
     waiting: Vec<(PeerId, Knock, Instant)>,
-    attempts: Attempts,
-    entrance: Entrance,
-    /// Porta no roteador, só com permissão.
-    _mapper: Option<Mapper>,
 }
 
 impl Hosting {
-    /// Abre a porta de entrada, e a do roteador se a pessoa permitiu.
-    pub fn open(
-        sockets: &Sockets,
-        network: &Network,
-        server: Option<String>,
-        secret: String,
-        commands: &Sender<Command>,
-    ) -> Result<Self> {
-        let entrance = Entrance::open(sockets.main().port(), commands)?;
-        let main = sockets.main();
-        let mut hosting = Self {
-            invite: Invite { addresses: Vec::new(), secret, server: None },
-            mapping: if network.internet { Reach::Checking } else { Reach::LocalOnly },
-            server,
-            only_meeting: network.only_meeting,
-            status: Status::Connecting,
+    pub fn open(network: &Network, secret: String) -> Self {
+        let servers = network.meeting.clone();
+        Self {
+            // As versões até a 0.8.0 só procuram a sala no servidor que está no convite.
+            invite: Invite { addresses: Vec::new(), secret, server: servers.first().cloned() },
+            status: vec![Status::Connecting; servers.len()],
+            meetings: servers.iter().map(|_| [None, None]).collect(),
+            servers,
             met: false,
             conflict: None,
-            meetings: [None, None],
             approval: false,
             waiting: Vec::new(),
-            attempts: Attempts::default(),
-            _mapper: network.internet.then(|| {
-                let door = SocketAddr::new(main.ip(), entrance.port);
-                Mapper::start(door, main, commands.clone())
-            }),
-            entrance,
-        };
-        hosting.invite.addresses = hosting.doors(sockets, network.internet);
-        Ok(hosting)
+        }
     }
 
-    /// Onde a entrada atende. Os endereços públicos só saem com permissão.
-    fn doors(&self, sockets: &Sockets, internet: bool) -> Vec<SocketAddr> {
-        if self.only_meeting {
-            return Vec::new();
-        }
-        let port = self.entrance.port;
-        let mut doors = vec![SocketAddr::new(sockets.main().ip(), port)];
-        if internet {
-            doors.extend(sockets.global_v6().take(1).map(|ip| SocketAddr::new(ip, port)));
-            if let Reach::Open(outside) = self.mapping {
-                doors.push(outside);
-            }
-        }
-        doors
-    }
-
-    /// Atende no ponto de encontro com as senhas atuais.
+    /// Atende em todos os pontos de encontro com as senhas atuais.
     pub fn meet(&mut self, pass: &str, epoch: u64, commands: &Sender<Command>) {
-        let Some(server) = &self.server else { return };
         let secrets = [self.invite.secret.as_str(), pass];
-        for (index, (meeting, secret)) in self.meetings.iter_mut().zip(secrets).enumerate() {
-            if meeting.as_ref().is_none_or(|meeting| meeting.secret != secret) {
+        for (place, (server, meetings)) in self.servers.iter().zip(&mut self.meetings).enumerate() {
+            for (index, (meeting, secret)) in meetings.iter_mut().zip(secrets).enumerate() {
+                if meeting.as_ref().is_some_and(|meeting| meeting.secret == secret) {
+                    continue;
+                }
                 let shared = index == 1;
                 if !shared {
                     // O convite novo só vale quando a sala dele abrir.
-                    self.status = Status::Connecting;
+                    self.status[place] = Status::Connecting;
                     self.conflict = None;
                 }
-                let (server, secret) = (server.clone(), secret.to_owned());
+                let (server, secret) = ((place, server.clone()), secret.to_owned());
                 *meeting = Meeting::open(server, secret, pass, shared, epoch, commands.clone());
             }
         }
     }
 
     pub fn reach(&self) -> Reach {
-        match (&self.server, self.status) {
-            (None, _) => self.mapping,
-            (_, Status::Connecting) => Reach::Checking,
-            (_, Status::Online) => Reach::Meeting,
-            (_, Status::Down | Status::Taken) if self.met => Reach::MeetingLost,
-            (_, Status::Down | Status::Taken) => Reach::MeetingDown,
+        let has = |wanted| self.status.contains(&wanted);
+        if has(Status::Online) {
+            Reach::Meeting
+        } else if self.met {
+            Reach::MeetingLost
+        } else if has(Status::Connecting) {
+            Reach::Checking
+        } else {
+            Reach::MeetingDown
         }
     }
 
-    /// Convite pronto para mandar. Espera o ponto de encontro responder, para não mostrar um com
-    /// o endereço que logo deixaria de ser preciso.
+    /// Convite pronto para mandar. Espera um servidor responder, ou todos falharem.
     pub fn ready_invite(&self) -> Option<Invite> {
-        if self.server.is_some() && self.status == Status::Connecting {
-            return None;
-        }
-        let mut invite = self.invite.clone();
-        if self.met {
-            invite.server.clone_from(&self.server);
-            invite.addresses.clear();
-        }
-        Some(invite)
+        (self.reach() != Reach::Checking).then(|| self.invite.clone())
     }
 
     pub fn waiting(&self) -> impl Iterator<Item = (PeerId, &Knock)> {
@@ -158,26 +112,27 @@ impl Node {
             Command::Remove(id) => self.expel(id),
             Command::MakeHost(id) => self.hand_over(id),
             Command::Rename(name) => self.rename(&name),
-            Command::Mapped(result) => self.mapped(result),
-            Command::Meeting(status) => self.met(status),
+            Command::Meeting(place, status) => self.met(place, status),
             _ => {}
         }
     }
 
-    fn met(&mut self, status: Status) {
+    fn met(&mut self, place: usize, status: Status) {
         let Some(hosting) = &mut self.hosting else { return };
-        hosting.status = status;
-        match status {
-            Status::Online => {
-                (hosting.met, hosting.conflict) = (true, None);
-                self.conflicts = 0;
-            }
-            Status::Taken => {
-                hosting.conflict.get_or_insert_with(Instant::now);
-                // Logo se resolve: nada a contar aos outros ainda.
-                return;
-            }
-            Status::Connecting | Status::Down => {}
+        let Some(known) = hosting.status.get_mut(place) else { return };
+        *known = status;
+        if status == Status::Online {
+            hosting.met = true;
+        }
+        // Basta outra pessoa atender em um deles para haver duas salas com o mesmo convite.
+        if hosting.status.contains(&Status::Taken) {
+            hosting.conflict.get_or_insert_with(Instant::now);
+            // Logo se resolve: nada a contar aos outros ainda.
+            return;
+        }
+        if status == Status::Online {
+            hosting.conflict = None;
+            self.conflicts = 0;
         }
         self.share_invite();
         self.publish();
@@ -210,20 +165,6 @@ impl Node {
         }
     }
 
-    fn mapped(&mut self, result: std::result::Result<[SocketAddr; 2], crate::Blocked>) {
-        if let Ok([_, voice]) = result {
-            self.sockets.set_mapped(voice);
-        }
-        let Some(hosting) = &mut self.hosting else { return };
-        hosting.mapping = match result {
-            Ok([door, _]) => Reach::Open(door),
-            Err(blocked) => Reach::Blocked(blocked),
-        };
-        hosting.invite.addresses = hosting.doors(&self.sockets, true);
-        self.share_invite();
-        self.publish();
-    }
-
     fn renew_invite(&mut self) {
         if let Some(hosting) = &mut self.hosting
             && let Ok(secret) = random_secret()
@@ -242,7 +183,7 @@ impl Node {
         }
     }
 
-    fn greet(&mut self, mut knock: Knock) {
+    fn greet(&mut self, knock: Knock) {
         let request = &knock.request;
         // Quem caiu volta com a senha da sala, sem depender do convite nem de aprovação.
         let known = |id: PeerId| id != self.me.id && self.members.iter().any(|m| m.id == id);
@@ -250,18 +191,13 @@ impl Node {
             request.returning.filter(|id| known(*id) && same_secret(&self.pass, &request.secret));
         // O ponto de encontro leva ao anfitrião do momento, que pode já ser o certo. Trocar uma
         // ligação que funciona a derrubaria. Se ela caiu mesmo, logo se percebe.
-        if knock.from.is_none() && returning.is_some_and(|id| self.is_connected(id)) {
+        if returning.is_some_and(|id| self.is_connected(id)) {
             let _ = knock.answer(Err(Refusal::Denied));
             return;
         }
         let Some(hosting) = &mut self.hosting else { return };
         let invited = request.returning.is_none() && hosting.invite.accepts(&request.secret);
-        let is_right = invited || returning.is_some();
-        let allowed = match knock.from {
-            Some(from) => hosting.attempts.check(from, is_right, Instant::now()),
-            None => is_right,
-        };
-        if !allowed {
+        if !invited && returning.is_none() {
             let _ = knock.answer(Err(Refusal::WrongInvite));
         } else if returning.is_none() && self.members.len() + hosting.waiting.len() >= MAX_PEOPLE {
             let _ = knock.answer(Err(Refusal::Full));
