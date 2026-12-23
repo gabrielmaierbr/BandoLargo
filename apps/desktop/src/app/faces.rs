@@ -6,8 +6,10 @@ use std::time::{Duration, Instant};
 
 use bandolargo_hub::{Address, Ask, Face, Key, Phase, fetch, sha256, upload_bytes};
 use bandolargo_network::{Photo, PublicKey};
+use iced::Task;
 
-use super::App;
+use super::{App, HubMessage, Message, in_background};
+use crate::portraits::Made;
 use crate::ui::hubs::has_faces;
 
 /// Espera para tentar de novo o que não deu certo.
@@ -57,6 +59,18 @@ impl Faces {
 }
 
 impl App {
+    /// Manda a imagem escolhida para este servidor.
+    pub(super) fn send_image(&self, key: PublicKey, made: Made) -> Task<Message> {
+        let Some((_, address, me)) = self.hub_place(key) else { return Task::none() };
+        in_background(move || {
+            let place = (&address, &me, key);
+            let still = upload_bytes(place, &made.photo).ok()?;
+            let motion = made.motion.map(|motion| upload_bytes(place, &motion)).transpose().ok()?;
+            Some(Face { still, motion })
+        })
+        .map(move |face| Message::Hub(HubMessage::Imaged(key, face.flatten())))
+    }
+
     pub(super) fn follow_faces(&mut self) {
         let Some(seed) = self.seed else { return };
         for (key, face, photo, motion) in take(&self.hub_faces.arrived) {
@@ -79,6 +93,9 @@ impl App {
                 }
             }
             let mut missing = Vec::new();
+            let mut others = Vec::new();
+            // A imagem do servidor vem como a de um membro, pela chave dele.
+            others.extend(state.image.as_ref().map(|image| (server, image)));
             for member in &state.members {
                 if Some(member.key) == me {
                     let is_due =
@@ -106,16 +123,19 @@ impl App {
                 }
                 // De quem está bloqueado, nem isso aparece.
                 let is_blocked = self.blocked.iter().any(|(key, _)| *key == member.key);
-                let Some(face) = member.face.as_ref().filter(|_| !is_blocked) else { continue };
-                if wanted.contains_key(&member.key) {
+                let face = member.face.as_ref().filter(|_| !is_blocked);
+                others.extend(face.map(|face| (member.key, face)));
+            }
+            for (key, face) in others {
+                if wanted.contains_key(&key) {
                     continue;
                 }
-                wanted.insert(member.key, face.clone());
-                let asked = self.hub_faces.asked.get(&member.key);
+                wanted.insert(key, face.clone());
+                let asked = self.hub_faces.asked.get(&key);
                 let is_waiting = asked.is_some_and(|(it, at)| it == face && at.elapsed() < AGAIN);
-                if is_open && self.hub_faces.shown.get(&member.key) != Some(face) && !is_waiting {
-                    self.hub_faces.asked.insert(member.key, (face.clone(), Instant::now()));
-                    missing.push((member.key, face.clone()));
+                if is_open && self.hub_faces.shown.get(&key) != Some(face) && !is_waiting {
+                    self.hub_faces.asked.insert(key, (face.clone(), Instant::now()));
+                    missing.push((key, face.clone()));
                 }
             }
             if missing.is_empty() {

@@ -65,6 +65,9 @@ CREATE TRIGGER IF NOT EXISTS unlearn AFTER DELETE ON messages BEGIN
     DELETE FROM words WHERE rowid = old.id; END;
 ";
 
+const IMAGE: &str = "imagem";
+const MOVING_IMAGE: &str = "imagem-animada";
+
 /// De que lista é um canal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -121,6 +124,21 @@ impl Store {
         let query =
             "INSERT INTO facts VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value";
         self.0.execute(query, [name, value]).map(drop)
+    }
+
+    /// A imagem do servidor.
+    pub fn image(&self) -> Answer<Option<Face>> {
+        let motion = self.fact(MOVING_IMAGE)?;
+        Ok(self.fact(IMAGE)?.map(|still| Face { still, motion }))
+    }
+
+    pub fn set_image(&self, image: Option<&Face>) -> Answer<()> {
+        self.0.execute("DELETE FROM facts WHERE name IN (?, ?)", [IMAGE, MOVING_IMAGE])?;
+        if let Some(Face { still, motion }) = image {
+            self.set_fact(IMAGE, still)?;
+            motion.as_ref().map_or(Ok(()), |motion| self.set_fact(MOVING_IMAGE, motion))?;
+        }
+        Ok(())
     }
 
     pub fn standing(&self, key: PublicKey) -> Answer<Option<Standing>> {
@@ -262,8 +280,10 @@ impl Store {
         rows.collect()
     }
 
+    /// De uma pessoa ou do servidor: qualquer membro vê.
     pub fn is_face(&self, sha256: &str) -> Answer<bool> {
-        let query = "SELECT EXISTS (SELECT 1 FROM faces WHERE still = ?1 OR motion = ?1)";
+        let query = "SELECT EXISTS (SELECT 1 FROM faces WHERE still = ?1 OR motion = ?1 \
+            UNION SELECT 1 FROM facts WHERE name IN ('imagem', 'imagem-animada') AND value = ?1)";
         self.0.query_row(query, [sha256], |row| row.get(0))
     }
 
@@ -508,7 +528,9 @@ impl Store {
         let query = "DELETE FROM files WHERE arrived <= ? \
             AND sha256 NOT IN (SELECT sha256 FROM attached UNION SELECT still FROM faces \
             UNION SELECT motion FROM faces WHERE motion IS NOT NULL \
-            UNION SELECT picture FROM previews WHERE picture IS NOT NULL) RETURNING sha256";
+            UNION SELECT picture FROM previews WHERE picture IS NOT NULL \
+            UNION SELECT value FROM facts WHERE name IN ('imagem', 'imagem-animada')) \
+            RETURNING sha256";
         let mut query = self.0.prepare(query)?;
         let rows = query.query_map([signed(now.saturating_sub(patience))], |row| row.get(0))?;
         rows.collect()

@@ -621,6 +621,18 @@ fn faces_go_to_everyone_and_leave_with_their_owner() {
     assert!(get(face.motion.as_ref().unwrap(), 1000).is_err());
     bia.ask(Ask::Face(None));
     until(&ana, "a foto sair", |it| of_bia(it).is_none());
+
+    // A imagem do servidor: só a dona troca, e todos veem, também quem chega depois.
+    bia.ask(Ask::Image(Some(face.clone())));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::Image(Some(face.clone())));
+    until(&bia, "ver a imagem", |it| it.image == Some(face.clone()));
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "ver a imagem", |it| it.image == Some(face.clone()));
+    let me = key(3);
+    assert_eq!(fetch((&address, &me, known), &face.still, Face::MOST_STILL).unwrap(), still);
+    ana.ask(Ask::Image(None));
+    until(&leo, "a imagem sair", |it| it.image.is_none());
 }
 
 /// Contra um servidor já ligado, como o do Docker: `BANDO_SERVIDOR=127.0.0.1:47800`, com a pessoa

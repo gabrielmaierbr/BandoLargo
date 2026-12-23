@@ -175,6 +175,7 @@ impl Hub {
         let key = seat.key;
         lock(&self.seats).insert(id, seat);
         self.show_grades(|other| other == key);
+        self.show_image(|other| other == key);
         self.show_members();
         self.show_voices(|other| other == key);
     }
@@ -195,7 +196,11 @@ impl Hub {
         lock(&self.seats).retain(|_, seat| {
             let is_new = matches!(
                 tell,
-                Tell::Voices { .. } | Tell::Previewed { .. } | Tell::Grades(_) | Tell::Banned(_)
+                Tell::Voices { .. }
+                    | Tell::Previewed { .. }
+                    | Tell::Grades(_)
+                    | Tell::Image(_)
+                    | Tell::Banned(_)
             );
             let is_known = seat.knows_voice || !is_new;
             if !is_known || !wants(seat.key) {
@@ -264,6 +269,12 @@ impl Hub {
         let grades = lock(&self.store).grades().unwrap_or_default();
         let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
         self.tell(&Tell::Grades(grades), |key| wants(key) && inside.contains(&key));
+    }
+
+    fn show_image(&self, wants: impl Fn(PublicKey) -> bool) {
+        let image = lock(&self.store).image().unwrap_or_default();
+        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        self.tell(&Tell::Image(image), |key| wants(key) && inside.contains(&key));
     }
 
     /// Os canais de texto que esta pessoa vê.
@@ -401,21 +412,22 @@ impl Hub {
         Ok(())
     }
 
-    fn face(&self, key: PublicKey, face: Option<Face>) -> Answer {
+    fn face(&self, key: PublicKey, face: Option<&Face>) -> Answer {
         let store = lock(&self.store);
-        if let Some(Face { still, motion }) = &face {
-            let parts = [(Some(still), Face::MOST_STILL), (motion.as_ref(), Face::MOST_MOTION)];
-            for (hash, most) in parts.into_iter().filter_map(|(hash, most)| Some((hash?, most))) {
-                match store.has_file(hash).map_err(broken)? {
-                    Some(size) if size <= most => {}
-                    Some(_) => return Err(Trouble::TooBig),
-                    None => return Err(Trouble::Gone),
-                }
-            }
-        }
-        store.set_face(key, face.as_ref()).map_err(broken)?;
+        check_face(&store, face)?;
+        store.set_face(key, face).map_err(broken)?;
         drop(store);
         self.show_members();
+        self.drop_loose();
+        Ok(())
+    }
+
+    fn image(&self, image: Option<&Face>) -> Answer {
+        let store = lock(&self.store);
+        check_face(&store, image)?;
+        store.set_image(image).map_err(broken)?;
+        drop(store);
+        self.show_image(|_| true);
         self.drop_loose();
         Ok(())
     }
@@ -535,6 +547,7 @@ impl Hub {
                     let welcome = self.welcome(key)?;
                     self.tell(&welcome, |other| other == key);
                     self.show_grades(|other| other == key);
+                    self.show_image(|other| other == key);
                     self.show_voices(|other| other == key);
                 } else {
                     let no = Tell::Refused(bandolargo_hub::Refusal::No);
@@ -719,7 +732,11 @@ impl Hub {
                 self.show_voices(|_| true);
             }
             Ask::Voice { channel, ticket } => self.voice((seat, key), channel, &ticket)?,
-            Ask::Face(face) => self.face(key, face)?,
+            Ask::Face(face) => self.face(key, face.as_ref())?,
+            Ask::Image(image) => {
+                needs(Role::Owner)?;
+                self.image(image.as_ref())?;
+            }
             Ask::Preview { of, preview } => self.preview(key, &of, preview)?,
             Ask::Ping => reply(Tell::Pong),
         }
@@ -766,6 +783,20 @@ impl Hub {
     pub fn closing(&self) -> bool {
         self.is_closed.load(Ordering::Relaxed)
     }
+}
+
+/// Os arquivos de uma foto já estão aqui, e são pequenos.
+fn check_face(store: &Store, face: Option<&Face>) -> Answer {
+    let Some(Face { still, motion }) = face else { return Ok(()) };
+    let parts = [(Some(still), Face::MOST_STILL), (motion.as_ref(), Face::MOST_MOTION)];
+    for (hash, most) in parts.into_iter().filter_map(|(hash, most)| Some((hash?, most))) {
+        match store.has_file(hash).map_err(broken)? {
+            Some(size) if size <= most => {}
+            Some(_) => return Err(Trouble::TooBig),
+            None => return Err(Trouble::Gone),
+        }
+    }
+    Ok(())
 }
 
 fn title(name: &str) -> std::result::Result<String, Trouble> {

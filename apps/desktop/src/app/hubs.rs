@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Access, Address, Ask, Attached, Channel, Client, Event, Grade, Key, Phase, Post, Role, Setup,
-    State, Trouble, upload,
+    Access, Address, Ask, Attached, Channel, Client, Event, Face, Grade, Key, Phase, Post, Role,
+    Setup, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, clean_file_name, clean_name, clean_text,
@@ -79,6 +79,15 @@ pub enum HubMessage {
     DropGrade(i64),
     Grant(PublicKey, Vec<i64>),
     Unban(PublicKey),
+    /// Escolhe a imagem do servidor à vista, ou a tira.
+    ChooseImage,
+    DropImage,
+    /// Os arquivos dela chegaram, ou não.
+    Imaged(PublicKey, Option<Face>),
+    /// Da tela inicial, entra em um canal de voz deste servidor da lista.
+    JoinVoice(usize, i64),
+    /// Da tela inicial, abre um canal de texto.
+    OpenChannel(usize, i64),
     Rename,
     Admit(PublicKey, bool),
     SetRole(PublicKey, Role),
@@ -563,6 +572,24 @@ impl App {
                 ask(self, Ask::DropGrade { id });
             }
             HubMessage::Grant(key, grades) => ask(self, Ask::Grant { key, grades }),
+            HubMessage::ChooseImage => {
+                let key = shown.and_then(|index| self.hubs.lives[index].state.key);
+                return key.map_or_else(Task::none, |key| self.choose_image(key));
+            }
+            HubMessage::DropImage => ask(self, Ask::Image(None)),
+            HubMessage::Imaged(key, Some(face)) => {
+                if let Some(index) = self.hub_index(key) {
+                    self.hubs.lives[index].ask(Ask::Image(Some(face)));
+                }
+            }
+            HubMessage::Imaged(_, None) => {
+                self.news = Some((self.t().hub.send_failed.to_owned(), Instant::now()));
+            }
+            HubMessage::JoinVoice(index, id) => self.enter_voice(index, id),
+            HubMessage::OpenChannel(index, id) => {
+                let _ = self.hub(HubMessage::Go(Some(HubPage::Talk(index))));
+                return self.hub(HubMessage::Channel(id));
+            }
             HubMessage::Unban(key) => ask(self, Ask::Ban { key, on: false }),
             HubMessage::Rename => {
                 let name = self.hubs.name.clone();

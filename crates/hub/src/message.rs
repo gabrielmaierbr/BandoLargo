@@ -322,6 +322,8 @@ pub enum Ask {
     RenameServer {
         name: String,
     },
+    /// A imagem do servidor. Os arquivos dela já foram mandados.
+    Image(Option<Face>),
     NewVoice {
         name: String,
     },
@@ -402,6 +404,8 @@ pub enum Tell {
     },
     /// Só para quem entende, como os canais de voz.
     Grades(Vec<Grade>),
+    /// A imagem do servidor.
+    Image(Option<Face>),
     /// Os bloqueados, a quem pode desbloquear.
     Banned(Vec<Member>),
     Renamed {

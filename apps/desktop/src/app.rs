@@ -376,6 +376,8 @@ pub struct App {
     blocked: Vec<(PublicKey, String)>,
     /// Foto escolhida, e a parte dela que vai ficar.
     cropping: Option<(Arc<Draft>, Cut)>,
+    /// O recorte é para a imagem deste servidor, e não para a minha foto.
+    image_of: Option<PublicKey>,
     /// Os outros vão poder abrir a sala que estou criando ou abrindo.
     guests_open: bool,
     /// Um arquivo está sendo arrastado sobre a janela.
@@ -554,6 +556,7 @@ impl App {
             report: None,
             blocked: people_blocked,
             cropping: None,
+            image_of: None,
             guests_open: false,
             dropping: false,
             news: None,
@@ -774,7 +777,12 @@ impl App {
                     self.persist();
                 }
             }
-            Message::Photo(message) => return self.photo(message),
+            Message::Photo(message) => {
+                if matches!(message, PhotoMessage::Choose) {
+                    self.image_of = None;
+                }
+                return self.photo(message);
+            }
             Message::JoinMuted(muted) => {
                 self.settings.audio.join_muted = muted;
                 self.persist();
@@ -2462,6 +2470,12 @@ impl App {
         self.settings.rooms.iter().filter_map(reopening).find(same)
     }
 
+    /// Escolhe a imagem de um servidor, com o mesmo recorte da foto de perfil.
+    fn choose_image(&mut self, key: PublicKey) -> Task<Message> {
+        self.image_of = Some(key);
+        self.photo(PhotoMessage::Choose)
+    }
+
     fn photo(&mut self, message: PhotoMessage) -> Task<Message> {
         match message {
             PhotoMessage::Choose => {
@@ -2496,7 +2510,10 @@ impl App {
                 self.bad_photo = true;
                 self.news = Some((self.t().settings.photo_bad.to_owned(), Instant::now()));
             }
-            PhotoMessage::Made(photo) => self.change_photo(photo),
+            PhotoMessage::Made(Some(made)) => match self.image_of.take() {
+                Some(key) => return self.send_image(key, made),
+                None => self.change_photo(Some(made)),
+            },
             PhotoMessage::Remove => self.change_photo(None),
         }
         Task::none()

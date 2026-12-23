@@ -15,8 +15,9 @@ use bandolargo_protocol::PublicKey;
 
 use crate::line::Packet;
 use crate::{
-    Address, Ask, Attached, Bell, Channel, Grade, Hello, Key, Limits, Line, Member, Post, Power,
-    Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
+    Address, Ask, Attached, Bell, Channel, Face, Grade, Hello, Key, Limits, Line, Member, Post,
+    Power, Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel, connect,
+    sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -76,6 +77,8 @@ pub struct State {
     /// Vazio também em um servidor de antes deles.
     pub voices: Vec<VoiceChannel>,
     pub grades: Vec<Grade>,
+    /// A imagem do servidor.
+    pub image: Option<Face>,
     /// Só a quem pode desbloquear.
     pub banned: Vec<Member>,
     /// O servidor repassa a voz quando a ligação direta não se forma.
@@ -332,6 +335,7 @@ impl Worker {
             }
             Tell::Voices { all, relay } => (state.voices, state.relay) = (all, relay),
             Tell::Grades(grades) => state.grades = grades,
+            Tell::Image(image) => state.image = image,
             Tell::Banned(banned) => state.banned = banned,
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,
