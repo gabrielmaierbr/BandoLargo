@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_protocol::{
-    Codec, Invite, Keeping, Member, PeerId, Refusal, Reply, Request, Stream, clean_name,
+    Codec, Invite, Keeping, Member, PeerId, PublicKey, Refusal, Reply, Request, Stream, clean_name,
     random_secret,
 };
 
@@ -242,6 +242,11 @@ impl Room {
         self.command(Command::Reduce(cut));
     }
 
+    /// Quem não entra nas salas que eu abrir. Quem já estiver em uma sai dela.
+    pub fn set_blocked(&self, blocked: Vec<PublicKey>) {
+        self.command(Command::Block(blocked));
+    }
+
     /// Troca a minha foto para todos. `None` a tira.
     pub fn set_photo(&self, photo: Photo) {
         self.command(Command::Photo(photo));
@@ -462,6 +467,7 @@ impl Visitor {
             name: self.name.clone(),
             addresses: Vec::new(),
             offer,
+            key: self.network.identity.as_ref().map(|identity| identity.key()),
         };
         let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);
         // Sempre os nossos servidores: um convite não escolhe com quem este programa fala.

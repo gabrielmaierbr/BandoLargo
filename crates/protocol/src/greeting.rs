@@ -27,6 +27,10 @@ pub struct Request {
     pub addresses: Vec<SocketAddr>,
     /// Proposta de conexão direta.
     pub offer: String,
+    /// Quem diz ser, para um bloqueado nem entrar. A prova vem depois, na conexão. Falta nas
+    /// versões até a 0.8.0.
+    #[serde(default)]
+    pub key: Option<PublicKey>,
 }
 
 /// Por que o anfitrião não deixou entrar.
@@ -164,6 +168,7 @@ mod tests {
             name: "Zé  da\u{7} Bia ".into(),
             addresses: vec!["10.0.0.1:5".parse().unwrap()],
             offer: "o".into(),
+            key: Some(PublicKey([7; 32])),
         };
         let mut data = Vec::new();
         request.write(&mut data).unwrap();

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::control::Signed;
+
 /// O número é de quem oferece o arquivo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileNote {
@@ -18,7 +20,13 @@ pub enum FileNote {
         group: u32,
     },
     /// SHA-256 do arquivo inteiro.
-    Digest { number: u32, digest: [u8; 32] },
+    Digest {
+        number: u32,
+        digest: [u8; 32],
+        /// Falta nas versões até a 0.8.0.
+        #[serde(default)]
+        signed: Option<Signed>,
+    },
     /// Desistiu de mandar, ou não consegue mais ler.
     Withdraw { number: u32 },
     /// Pausa ou retoma de quem oferece.

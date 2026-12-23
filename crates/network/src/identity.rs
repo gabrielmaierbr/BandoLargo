@@ -58,6 +58,10 @@ impl Identity {
         PublicKey(key)
     }
 
+    pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
+        self.0.sign(message).as_ref().to_vec()
+    }
+
     pub(crate) fn prove(&self, prints: &Prints) -> Option<Vec<u8>> {
         let statement = statement(prints.mine.as_ref()?, prints.theirs.as_ref()?);
         Some(self.0.sign(&statement).as_ref().to_vec())

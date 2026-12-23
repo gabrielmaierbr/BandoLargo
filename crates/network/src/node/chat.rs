@@ -5,12 +5,13 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use bandolargo_protocol::{Control, PeerId, clean_text};
+use bandolargo_protocol::{Control, PeerId, Signed, clean_text};
 
 use super::Node;
 use crate::snapshot::Event;
-use crate::{MOST_PREVIEW, Preview, photo};
+use crate::{Content, MOST_PREVIEW, Preview, Proof, Statement, photo};
 
 /// Confirmações esperadas ao mesmo tempo. Passando disto, as mais antigas são esquecidas.
 const MOST_WAITING: usize = 500;
@@ -20,6 +21,7 @@ struct Waiting {
     number: u32,
     private: bool,
     text: Arc<str>,
+    signed: Option<Signed>,
 }
 
 #[derive(Default)]
@@ -42,10 +44,48 @@ impl Chat {
 }
 
 impl Node {
+    /// Assina o que vou mandar. `None` se eu não tenho chave, ou se não conheço a de quem recebe em
+    /// particular: sem ela, a frase não diria para quem foi.
+    pub(super) fn sign(
+        &self,
+        number: u32,
+        only: Option<PeerId>,
+        content: Content,
+    ) -> Option<Proof> {
+        let identity = self.network.identity.as_ref()?;
+        let to = match only {
+            Some(id) => Some(self.peers.iter().find(|peer| peer.member.id == id)?.identity?),
+            None => None,
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        let at = u64::try_from(now.as_millis()).ok()?;
+        let room = self.about.name.clone();
+        Some(Proof::sign(identity, Statement { at, room, number, to, content }))
+    }
+
+    /// A prova do que chegou, se a assinatura for mesmo de quem mandou.
+    pub(super) fn check(
+        &self,
+        from: PeerId,
+        number: u32,
+        private: bool,
+        signed: Option<Signed>,
+        content: Content,
+    ) -> Option<Proof> {
+        let key = self.peers.iter().find(|peer| peer.member.id == from)?.identity?;
+        let me = self.network.identity.as_ref().map(|identity| identity.key());
+        Proof::check(signed?, key, me, number, private, content)
+    }
+
     /// `only` recebe em particular. Sem ele, todos.
     pub(super) fn say(&mut self, number: u32, only: Option<PeerId>, text: &str) {
         let text: Arc<str> = clean_text(text).into();
         let me = self.me.id;
+        let proof = self.sign(number, only, Content::Text(text.to_string()));
+        let signed = proof.as_ref().map(Proof::signed);
+        if let Some(proof) = proof {
+            self.board.tell(Event::Spoke { to: only, proof: Box::new(proof) });
+        }
         let to: Vec<_> = self
             .members
             .iter()
@@ -53,7 +93,13 @@ impl Node {
             .filter(|id| *id != me && only.is_none_or(|only| only == *id))
             .collect();
         for to in to {
-            let waiting = Waiting { to, number, private: only.is_some(), text: text.clone() };
+            let waiting = Waiting {
+                to,
+                number,
+                private: only.is_some(),
+                text: text.clone(),
+                signed: signed.clone(),
+            };
             self.send(to, &message(&waiting));
             self.chat.waiting.push(waiting);
         }
@@ -104,7 +150,14 @@ impl Node {
         }
     }
 
-    pub(super) fn they_said(&mut self, from: PeerId, number: u32, text: &str, private: bool) {
+    pub(super) fn they_said(
+        &mut self,
+        from: PeerId,
+        number: u32,
+        text: &str,
+        private: bool,
+        signed: Option<Signed>,
+    ) {
         self.send(from, &Control::Heard(number));
         let last = self.chat.heard.entry(from).or_default();
         // Repetida: a confirmação anterior é que se perdeu.
@@ -114,7 +167,9 @@ impl Node {
         *last = number;
         let text = clean_text(text);
         if !text.is_empty() {
-            self.board.tell(Event::Said { from, number, text, private });
+            let content = Content::Text(text.clone());
+            let proof = self.check(from, number, private, signed, content).map(Box::new);
+            self.board.tell(Event::Said { from, number, text, private, proof });
         }
     }
 
@@ -134,5 +189,6 @@ fn message(waiting: &Waiting) -> Control {
         number: waiting.number,
         text: waiting.text.to_string(),
         private: waiting.private,
+        signed: waiting.signed.clone(),
     }
 }

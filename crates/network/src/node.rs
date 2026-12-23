@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
-use bandolargo_protocol::{Codec, Control, Invite, Member, PeerId, Stream, clean_name};
+use bandolargo_protocol::{Codec, Control, Invite, Member, PeerId, PublicKey, Stream, clean_name};
 
 pub use chat::Chat;
 pub use continuity::{Continuity, Returned};
@@ -58,6 +58,8 @@ pub enum Command {
     AskKeyframe(Feed, PeerId),
     Plays(Vec<Codec>),
     Photo(Photo),
+    /// Quem não entra nas salas que eu abrir.
+    Block(Vec<PublicKey>),
     Reduce(u8),
     /// O que compartilho e a taxa desejada.
     Share(Feed, Option<Stream>, u32),
@@ -399,7 +401,9 @@ impl Node {
             Control::Watching(on) => self.they_watch(Feed::Screen, from, on),
             Control::Camera(stream) => self.they_share(Feed::Camera, from, stream),
             Control::WatchingCamera(on) => self.they_watch(Feed::Camera, from, on),
-            Control::Say { number, text, private } => self.they_said(from, number, &text, private),
+            Control::Say { number, text, private, signed } => {
+                self.they_said(from, number, &text, private, signed);
+            }
             Control::Heard(number) => self.they_heard(from, number),
             Control::Preview { number, link, title, picture } => {
                 self.they_previewed(from, number, link, &title, &picture);
@@ -410,6 +414,9 @@ impl Node {
                     && is_proven(key, &proof, &peer.prints)
                 {
                     peer.identity = Some(key);
+                    if self.is_host() && self.network.blocked.contains(&key) {
+                        self.turn_away(from);
+                    }
                 }
             }
             Control::Claim => self.claimed(from),
@@ -551,6 +558,17 @@ impl Node {
                 self.broadcast(&photo::message(&photo));
                 self.network.photo = photo;
             }
+            Command::Block(blocked) => {
+                self.network.blocked = blocked;
+                if self.is_host() {
+                    let blocked = &self.network.blocked;
+                    let is_blocked =
+                        |peer: &&Peer| peer.identity.is_some_and(|key| blocked.contains(&key));
+                    let ids: Vec<_> =
+                        self.peers.iter().filter(is_blocked).map(|peer| peer.member.id).collect();
+                    ids.into_iter().for_each(|id| self.turn_away(id));
+                }
+            }
             Command::Plays(codecs) => {
                 self.broadcast(&Control::Plays(codecs.clone()));
                 self.video.plays = codecs;
@@ -625,6 +643,7 @@ impl Node {
                 watches_me: peer.map_or_else(Each::default, |peer| peer.watches_me),
                 plays: peer.map_or_else(Vec::new, |peer| peer.plays.clone()),
                 identity: peer.and_then(|peer| peer.identity),
+                address: peer.and_then(|peer| peer.address),
                 photo: peer.and_then(|peer| peer.photo.clone()),
             }
         };

@@ -197,8 +197,11 @@ impl Node {
         }
         let Some(hosting) = &mut self.hosting else { return };
         let invited = request.returning.is_none() && hosting.invite.accepts(&request.secret);
+        let is_blocked = request.key.is_some_and(|key| self.network.blocked.contains(&key));
         if !invited && returning.is_none() {
             let _ = knock.answer(Err(Refusal::WrongInvite));
+        } else if is_blocked {
+            let _ = knock.answer(Err(Refusal::Denied));
         } else if returning.is_none() && self.members.len() + hosting.waiting.len() >= MAX_PEOPLE {
             let _ = knock.answer(Err(Refusal::Full));
         } else if returning.is_none() && hosting.approval {
@@ -303,17 +306,21 @@ impl Node {
         }
     }
 
+    /// Tira alguém bloqueado, sem trocar o convite: quem o guardou continua podendo voltar.
+    pub(super) fn turn_away(&mut self, id: PeerId) {
+        self.dismiss(id);
+        if self.remove_member(id) {
+            self.announce();
+        }
+        self.publish();
+    }
+
     /// Tira a pessoa e troca as senhas, para ela não voltar com as que conhece.
     fn expel(&mut self, id: PeerId) {
         if id == self.me.id {
             return;
         }
-        if let Some(position) = self.peers.iter().position(|peer| peer.member.id == id) {
-            let mut peer = self.peers.remove(position);
-            peer.send(&Control::Removed);
-            // Dá tempo de o aviso sair antes de a conexão sumir.
-            self.continuity.dismiss(peer);
-        }
+        self.dismiss(id);
         if self.remove_member(id) {
             if let Ok(pass) = random_secret() {
                 self.pass = pass;
@@ -321,6 +328,16 @@ impl Node {
             self.renew_invite();
             self.announce();
             self.publish();
+        }
+    }
+
+    /// Avisa que ela foi tirada, e desliga.
+    fn dismiss(&mut self, id: PeerId) {
+        if let Some(position) = self.peers.iter().position(|peer| peer.member.id == id) {
+            let mut peer = self.peers.remove(position);
+            peer.send(&Control::Removed);
+            // Dá tempo de o aviso sair antes de a conexão sumir.
+            self.continuity.dismiss(peer);
         }
     }
 }

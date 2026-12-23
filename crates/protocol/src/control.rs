@@ -58,6 +58,18 @@ pub struct Stream {
     pub has_sound: bool,
 }
 
+/// Assinatura de uma mensagem ou arquivo, e o que quem recebe não teria como saber.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signed {
+    /// Milésimos desde 1970, no relógio de quem escreveu.
+    pub at: u64,
+    pub room: String,
+    /// Em particular, para quem tem esta chave.
+    pub to: Option<PublicKey>,
+    /// Em hexadecimal.
+    pub signature: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Control {
     /// Hora de quem pergunta.
@@ -85,6 +97,9 @@ pub enum Control {
         text: String,
         /// Só para quem a recebe, e não para a sala toda.
         private: bool,
+        /// Falta nas versões até a 0.8.0.
+        #[serde(default)]
+        signed: Option<Signed>,
     },
     /// O que há no link da mensagem com este número, já mandada.
     Preview {
@@ -177,6 +192,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn older_versions_talk_without_signatures() {
+        let old = br#"{"Say":{"number":1,"text":"oi","private":false}}"#;
+        let say = |signed| Control::Say { number: 1, text: "oi".into(), private: false, signed };
+        assert_eq!(Control::decode(old), Some(say(None)));
+        let signed = Signed { at: 5, room: "Sala".into(), to: None, signature: "aa".into() };
+        assert_eq!(Control::decode(&say(Some(signed.clone())).encode()), Some(say(Some(signed))));
+    }
+
+    #[test]
     fn round_trips_and_ignores_garbage() {
         let member = Member { id: PeerId(7), name: "Zé \"1\"".into(), addresses: Vec::new() };
         for message in [
@@ -185,7 +209,7 @@ mod tests {
             Control::Members(vec![member]),
             Control::Offer { from: PeerId(1), to: PeerId(2), attempt: 3, sdp: "v=0\r\n".into() },
             Control::Closed,
-            Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true },
+            Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true, signed: None },
             Control::Preview {
                 number: 1,
                 link: "https://a.com".into(),
@@ -202,7 +226,7 @@ mod tests {
             Control::Reduced(50),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
-            Control::File(FileNote::Digest { number: 1, digest: [255; 32] }),
+            Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),
             Control::Camera(None),
             Control::WatchingCamera(true),
             Control::Plays(vec![Codec::Av1, Codec::H264]),

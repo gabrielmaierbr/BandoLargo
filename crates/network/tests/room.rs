@@ -530,6 +530,78 @@ fn messages_reach_the_right_people_once_even_after_a_drop() {
     }
 }
 
+fn identity() -> Option<Arc<Identity>> {
+    Identity::from_seed(&Identity::new_seed().unwrap()).map(Arc::new)
+}
+
+/// Cada mensagem leva a prova de quem a escreveu, que vale também depois da chamada.
+#[test]
+fn what_is_written_is_signed_by_its_author() {
+    let [mine, bias, leos] = [identity(), identity(), identity()];
+    let key = |identity: &Option<Arc<Identity>>| identity.as_ref().unwrap().key();
+    let with =
+        |identity: &Option<Arc<Identity>>| Network { identity: identity.clone(), ..network() };
+    let mut ana =
+        Friend::new(|sinks| Room::host("Ana", "Sala", (false, false), with(&mine), sinks).unwrap());
+    let invite = ana.invite();
+    let join = |name: &'static str, network: Network| {
+        Friend::new(|sinks| Room::join(invite.clone(), name, (false, false), network, sinks))
+    };
+    let (mut bia, mut leo) = (join("Bia", with(&bias)), join("Leo", with(&leos)));
+    for friend in [&ana, &bia, &leo] {
+        until("provas", || {
+            let people = friend.room.snapshot().people;
+            let is_known = people.iter().all(|person| person.identity.is_some());
+            (people.len() == 2 && is_known).then_some(())
+        });
+    }
+    let proof_of = |event: Event| match event {
+        Event::Said { proof, .. } => proof.expect("sem assinatura"),
+        Event::Spoke { proof, .. } => proof,
+        other => panic!("{other:?}"),
+    };
+    bia.room.say(None, "oi, bando".into());
+    let own = proof_of(bia.event(|event| matches!(event, Event::Spoke { to: None, .. })));
+    for friend in [&mut ana, &mut leo] {
+        let proof = proof_of(friend.event(|event| matches!(event, Event::Said { .. })));
+        assert_eq!(proof, own);
+        assert!(proof.is_valid() && proof.key == key(&bias) && proof.statement.to.is_none());
+    }
+    bia.room.say(Some(bia.id_of("Leo")), "só você".into());
+    let proof = proof_of(leo.event(|event| matches!(event, Event::Said { private: true, .. })));
+    assert!(proof.is_valid() && proof.statement.to == Some(key(&leos)));
+    // O endereço de cada um também é conhecido, porque a ligação é direta.
+    assert!(ana.room.snapshot().people.iter().all(|person| person.address.is_some()));
+}
+
+/// Um bloqueado sai da sala e não volta. O convite dos outros continua valendo.
+#[test]
+fn blocked_people_stay_out() {
+    let [mine, eves] = [identity(), identity()];
+    let ana = Friend::new(|sinks| {
+        let network = Network { identity: mine.clone(), ..network() };
+        Room::host("Ana", "Sala", (false, false), network, sinks).unwrap()
+    });
+    let invite = ana.invite();
+    let enter = |name: &'static str, identity: &Option<Arc<Identity>>| {
+        let network = Network { identity: identity.clone(), ..network() };
+        Friend::new(|sinks| Room::join(invite.clone(), name, (false, false), network, sinks))
+    };
+    let mut eve = enter("Eva", &eves);
+    let bia = enter("Bia", &identity());
+    ana.meets(2);
+    ana.room.set_blocked(vec![eves.as_ref().unwrap().key()]);
+    eve.event(|event| *event == Event::Over(End::Removed));
+    for friend in [&ana, &bia] {
+        friend.meets(1);
+    }
+    assert_eq!(ana.invite(), invite);
+    let mut again = enter("Outro nome", &eves);
+    again.event(|event| *event == Event::Over(End::Refused(Refusal::Denied)));
+    let leo = enter("Leo", &identity());
+    leo.meets(2);
+}
+
 /// Quem criou a sala é reconhecido ao voltar, e só ele pode pedir a sala de volta.
 #[test]
 fn owner_is_recognized_and_takes_the_room_back() {

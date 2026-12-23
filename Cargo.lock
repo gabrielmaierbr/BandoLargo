@@ -533,6 +533,8 @@ dependencies = [
  "rustls",
  "rustls-platform-verifier",
  "sansio",
+ "serde",
+ "serde_json",
  "str0m",
  "tungstenite",
 ]

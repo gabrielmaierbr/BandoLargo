@@ -291,6 +291,7 @@ impl Node {
             name: self.me.name.clone(),
             addresses: Vec::new(),
             offer,
+            key: self.network.identity.as_ref().map(|identity| identity.key()),
         };
         let (commands, servers) = (self.commands.clone(), self.network.meeting.clone());
         thread::spawn(move || {

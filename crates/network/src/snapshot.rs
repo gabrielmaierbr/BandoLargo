@@ -1,6 +1,7 @@
 //! Retrato da sala para a tela, e o que aconteceu para os sons.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -11,7 +12,7 @@ use bandolargo_domain::Role;
 use bandolargo_protocol::{Codec, Invite, Keeping, PeerId, PublicKey, Refusal, Stream, clean_name};
 
 use crate::feed::{Each, Feed};
-use crate::{Photo, Preview};
+use crate::{Photo, Preview, Proof};
 use bandolargo_transfer::FileTrouble;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -63,6 +64,8 @@ pub struct Person {
     pub plays: Vec<Codec>,
     /// A chave que ela provou ter. `None` até provar, ou em versões que não têm.
     pub identity: Option<PublicKey>,
+    /// De onde ela fala. `None` por um retransmissor, ou antes de ligar.
+    pub address: Option<SocketAddr>,
     /// O arquivo como veio. Quem mostra confere.
     pub photo: Photo,
 }
@@ -223,6 +226,18 @@ pub enum Event {
         number: u32,
         text: String,
         private: bool,
+        /// Só quando a assinatura confere.
+        proof: Option<Box<Proof>>,
+    },
+    /// Uma mensagem minha saiu, assinada. Com `to`, só para essa pessoa.
+    Spoke {
+        to: Option<PeerId>,
+        proof: Box<Proof>,
+    },
+    /// O resumo de um arquivo ficou conhecido, com a assinatura de quem o mandou.
+    FileProven {
+        id: FileId,
+        proof: Box<Proof>,
     },
     /// O que há no link de uma mensagem que já chegou.
     Previewed {

@@ -16,6 +16,7 @@ mod offset;
 mod pace;
 mod peer;
 mod photo;
+mod proof;
 mod room;
 mod seal;
 mod snapshot;
@@ -31,6 +32,7 @@ pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of}
 pub use feed::{Each, Feed};
 pub use identity::{Identity, code};
 pub use meeting::check as check_meeting;
+pub use proof::{Content, Proof, Statement};
 pub use room::{MediaSender, Room};
 pub use snapshot::{
     About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,
@@ -104,6 +106,8 @@ pub struct Turn {
 pub struct Network {
     /// Quem eu sou, para os outros me reconhecerem da próxima vez. Sem ela, entro sem provar nada.
     pub identity: Option<Arc<Identity>>,
+    /// Quem não entra nas salas que eu abrir.
+    pub blocked: Vec<PublicKey>,
     /// A minha foto, já pequena. Veja [`MOST_PHOTO`].
     pub photo: Photo,
     /// Quanto reduzi o meu áudio total, em porcentagem.

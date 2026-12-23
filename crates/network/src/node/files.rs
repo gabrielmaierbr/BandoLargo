@@ -7,13 +7,14 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Instant;
 
-use bandolargo_protocol::{Block, Control, FileNote, PeerId};
+use bandolargo_protocol::{Block, Control, FileNote, PeerId, Signed};
 use bandolargo_transfer::{
     BLOCK, Digest, FileTrouble, Progress, Reader, Writer, clean_file_name, digest,
 };
 
 use super::{Command, Node, PING_WHILE_SENDING};
 use crate::snapshot::{Event, FileId, Transfer, TransferState};
+use crate::{Content, Proof};
 
 /// Quanto pode sair sem confirmação.
 const WINDOW: u64 = 4 * 1024 * 1024;
@@ -37,6 +38,8 @@ pub struct Outgoing {
 struct Offer {
     file: Outgoing,
     digest: Option<Digest>,
+    /// Do nome, tamanho e resumo.
+    signed: Option<Signed>,
     is_hashing: bool,
     to: Vec<Delivery>,
 }
@@ -54,6 +57,8 @@ struct Delivery {
 struct Arrival {
     from: PeerId,
     number: u32,
+    name: String,
+    private: bool,
     size: u64,
     state: State,
     writer: Option<Writer>,
@@ -183,7 +188,7 @@ impl Node {
             |peer| Delivery { peer, state: State::new(), sent: 0, confirmed: 0, reader: None };
         let to: Vec<_> = to.map(new).collect();
         let people: Vec<_> = to.iter().map(|delivery| delivery.peer).collect();
-        self.files.offers.push(Offer { file, digest: None, is_hashing: false, to });
+        self.files.offers.push(Offer { file, digest: None, signed: None, is_hashing: false, to });
         for id in people {
             self.repeat_offers(id);
         }
@@ -324,10 +329,16 @@ impl Node {
             FileNote::Offer { number, name, size, private, group } => {
                 self.they_offer(from, number, (&name, size), private, group);
             }
-            FileNote::Digest { number, digest } => {
-                if let Some(arrival) = self.files.arrival(from, number) {
-                    arrival.digest = Some(digest);
-                    arrival.finish();
+            FileNote::Digest { number, digest, signed } => {
+                let Some(arrival) = self.files.arrival(from, number) else { return };
+                let is_first = arrival.digest.replace(digest).is_none();
+                let content = Content::file(&arrival.name, arrival.size, &digest);
+                let private = arrival.private;
+                arrival.finish();
+                if is_first && let Some(proof) = self.check(from, number, private, signed, content)
+                {
+                    let id = FileId { owner: Some(from), number };
+                    self.board.tell(Event::FileProven { id, proof: Box::new(proof) });
                 }
             }
             FileNote::Withdraw { number } => {
@@ -398,6 +409,8 @@ impl Node {
         self.files.arrivals.push(Arrival {
             from,
             number,
+            name: clean_file_name(name),
+            private,
             size,
             state: State::new(),
             writer: None,
@@ -418,6 +431,7 @@ impl Node {
             return;
         };
         let (size, path, known) = (offer.file.size, offer.file.path.clone(), offer.digest);
+        let signed = offer.signed.clone();
         let Some(delivery) = offer.to.iter_mut().find(|delivery| delivery.peer == from) else {
             return;
         };
@@ -437,7 +451,7 @@ impl Node {
             peer.open_files();
         }
         if let Some(digest) = known {
-            self.send(from, &note(FileNote::Digest { number, digest }));
+            self.send(from, &note(FileNote::Digest { number, digest, signed }));
         }
     }
 
@@ -449,14 +463,26 @@ impl Node {
                 return self.publish();
             }
         };
+        let Some(offer) = self.files.offers.iter().find(|it| it.file.number == number) else {
+            return;
+        };
+        let (only, content) =
+            (offer.file.to, Content::file(&offer.file.name, offer.file.size, &digest));
+        let proof = self.sign(number, only, content);
+        let signed = proof.as_ref().map(Proof::signed);
+        if let Some(proof) = proof {
+            let id = FileId { owner: None, number };
+            self.board.tell(Event::FileProven { id, proof: Box::new(proof) });
+        }
         let Some(offer) = self.files.offers.iter_mut().find(|it| it.file.number == number) else {
             return;
         };
-        offer.digest = Some(digest);
+        (offer.digest, offer.signed) = (Some(digest), signed.clone());
         let running = offer.to.iter().filter(|delivery| delivery.state.is_running());
         let people: Vec<_> = running.map(|delivery| delivery.peer).collect();
         for id in people {
-            self.send(id, &note(FileNote::Digest { number, digest }));
+            let signed = signed.clone();
+            self.send(id, &note(FileNote::Digest { number, digest, signed }));
         }
     }
 

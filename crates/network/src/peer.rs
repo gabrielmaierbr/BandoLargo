@@ -50,6 +50,8 @@ pub struct Peer {
     pub voice_received: u32,
     pub voice_lost: u32,
     pub path: Option<Path>,
+    /// De onde vêm os pacotes dela.
+    pub address: Option<SocketAddr>,
     /// O que esta pessoa compartilha.
     pub stream: Each<Option<Stream>>,
     /// Ela quer receber o que eu envio.
@@ -120,6 +122,7 @@ impl Peer {
             voice_received: 0,
             voice_lost: 0,
             path: None,
+            address: None,
             stream: Each::default(),
             watches_me: Each::default(),
             plays: Vec::new(),
@@ -372,6 +375,7 @@ impl Peer {
         }
         self.last_heard = now;
         self.path = Some(path);
+        self.address = (path != Path::Relayed).then_some(from);
         // Um erro aqui aparece como conexão encerrada na próxima volta.
         let _ = self.rtc.handle_input(input);
         true
