@@ -178,7 +178,6 @@ iced_runtime 0.14.0, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — t
 iced_tiny_skia 0.14.1, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
 iced_wgpu 0.14.0, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
 iced_widget 0.14.2, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
-iced_winit 0.14.1, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
 icu_collections 2.4.0 — Unicode-3.0 — [128]
 icu_locale_core 2.4.0 — Unicode-3.0 — [128]
 icu_normalizer 2.4.0 — Unicode-3.0 — [128]
@@ -536,6 +535,7 @@ zvariant_derive 5.15.1 — MIT — [298]
 zvariant_utils 4.2.0 — MIT — [4]
 Figtree (fonte) — OFL-1.1 — [312]
 NVENC API (NVIDIA) e nvenc-sys — MIT — [313]
+iced_winit 0.14.1, com limite de quadros — MIT — [127]
 
 ================================================================================
 [1]

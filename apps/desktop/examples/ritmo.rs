@@ -78,11 +78,20 @@ fn main() -> iced::Result {
     iced::application(start, Meter::update, Meter::view)
         .subscription(|_| {
             Subscription::run(|| {
-                futures::stream::unfold((), async |()| {
-                    tokio::task::yield_now().await;
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                    Some((Message::Picture, ()))
-                })
+                let (mut send, received) = iced::futures::channel::mpsc::channel(1);
+                // O relógio do tokio não passa de 64 por segundo no Windows.
+                std::thread::spawn(move || {
+                    loop {
+                        std::thread::sleep(Duration::from_millis(1));
+                        if send
+                            .try_send(Message::Picture)
+                            .is_err_and(|error| error.is_disconnected())
+                        {
+                            return;
+                        }
+                    }
+                });
+                received
             })
         })
         .window_size((320.0, 200.0))

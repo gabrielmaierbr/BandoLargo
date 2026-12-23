@@ -57,6 +57,7 @@ def main():
     extra = [
         ("Figtree (fonte)", "OFL-1.1", [ROOT / "assets/fonts/figtree/OFL.txt"]),
         ("NVENC API (NVIDIA) e nvenc-sys", "MIT", [ROOT / "crates/nvenc-sys/LICENSE"]),
+        ("iced_winit 0.14.1, com limite de quadros", "MIT", [ROOT / "vendor/iced_winit/LICENSE"]),
     ]
     entries = []
     for package in shipped():
