@@ -1,0 +1,72 @@
+//! O caminho pelo servidor do grupo, para quando duas redes não se ligam direto.
+
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::time::{Duration, Instant};
+
+use bandolargo_protocol::{Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed};
+
+use crate::wire::Wire;
+
+/// Até o servidor responder.
+const INSIST: Duration = Duration::from_millis(250);
+/// Depois, só para o roteador não fechar o caminho.
+const KEEP: Duration = Duration::from_secs(10);
+
+/// Onde fica o servidor, e o bilhete que ele aceita.
+#[derive(Debug, Clone)]
+pub struct RelayPass {
+    /// `endereço:porta`, em UDP.
+    pub server: String,
+    pub ticket: Ticket,
+}
+
+pub struct Relay {
+    server: SocketAddr,
+    ticket: Ticket,
+    /// O meu número, como um endereço.
+    pub address: SocketAddr,
+    pub is_ready: bool,
+    asked: Option<Instant>,
+}
+
+impl Relay {
+    /// `None` quando o servidor não é alcançável por esta porta.
+    pub fn open(local: SocketAddr, pass: &RelayPass) -> Option<Self> {
+        let mut found = pass.server.to_socket_addrs().ok()?;
+        let server = found.find(|server| server.is_ipv4() == local.is_ipv4())?;
+        let address = address_of(pass.ticket.number());
+        Some(Self { server, ticket: pass.ticket, address, is_ready: false, asked: None })
+    }
+
+    pub fn owns(&self, from: SocketAddr) -> bool {
+        self.server == from
+    }
+
+    /// Apresenta-se de novo, quando for hora.
+    pub fn keep(&mut self, wire: &Wire) {
+        let wait = if self.is_ready { KEEP } else { INSIST };
+        if self.asked.is_none_or(|at| at.elapsed() >= wait) {
+            self.asked = Some(Instant::now());
+            let _ = wire.send_to(&self.ticket.hello(), self.server);
+        }
+    }
+
+    /// De quem é o pacote, e o que há nele.
+    pub fn receive<'a>(&mut self, data: &'a [u8]) -> Option<(SocketAddr, &'a [u8])> {
+        match read_relayed(data)? {
+            Relayed::Ready => {
+                self.is_ready = true;
+                None
+            }
+            Relayed::Data(number, content) => Some((address_of(number), content)),
+            Relayed::Hello(_) => None,
+        }
+    }
+
+    /// Por aqui só se fala com outro número.
+    pub fn send(&self, wire: &Wire, to: SocketAddr, data: &[u8]) {
+        if let Some(number) = number_of(to) {
+            let _ = wire.send_to(&wrap_relayed(number, data), self.server);
+        }
+    }
+}

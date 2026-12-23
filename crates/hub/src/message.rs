@@ -21,6 +21,9 @@ pub struct Hello {
     pub version: u32,
     pub name: String,
     pub purpose: Purpose,
+    /// Entende os canais de voz. Até a 0.12.1, uma mensagem desconhecida derrubava a ligação.
+    #[serde(default)]
+    pub voice: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +56,41 @@ pub struct Member {
     pub role: Role,
     #[serde(default)]
     pub online: bool,
+    #[serde(default)]
+    pub face: Option<Face>,
+}
+
+/// A foto de perfil, pelo resumo de cada arquivo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Face {
+    pub still: String,
+    /// Os quadros, se ela for animada.
+    #[serde(default)]
+    pub motion: Option<String>,
+}
+
+impl Face {
+    /// O que cada parte pode ocupar, em bytes.
+    pub const MOST_STILL: u64 = 24 * 1024;
+    pub const MOST_MOTION: u64 = 256 * 1024;
+}
+
+/// Um canal de voz. As senhas abrem a chamada, que vai direto entre os programas.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceChannel {
+    pub id: i64,
+    pub name: String,
+    /// Muda quando alguém deixa de ser membro.
+    pub secret: String,
+    pub pass: String,
+    pub people: Vec<PublicKey>,
+}
+
+impl std::fmt::Debug for VoiceChannel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { id, name, people, .. } = self;
+        f.debug_tuple("VoiceChannel").field(id).field(name).field(people).finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +205,19 @@ pub enum Ask {
     RenameServer {
         name: String,
     },
+    NewVoice {
+        name: String,
+    },
+    DropVoice {
+        id: i64,
+    },
+    /// Estou neste canal de voz, ou em nenhum. O bilhete vale para o repasse.
+    Voice {
+        channel: Option<i64>,
+        ticket: String,
+    },
+    /// Os arquivos dela já foram mandados.
+    Face(Option<Face>),
     /// Sai do servidor. As mensagens ficam, ou vão junto.
     Leave {
         erase: bool,
@@ -205,6 +256,11 @@ pub enum Tell {
         waiting: Vec<Member>,
     },
     Channels(Vec<Channel>),
+    /// Só para quem disse que entende. `relay`: o servidor repassa a voz se for preciso.
+    Voices {
+        all: Vec<VoiceChannel>,
+        relay: bool,
+    },
     Renamed {
         server: String,
     },

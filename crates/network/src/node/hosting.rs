@@ -148,9 +148,13 @@ impl Node {
             return true;
         }
         // Um anfitrião isolado também vê isto, até perceber que ficou sozinho.
-        let settled = now.duration_since(since) > CONFLICT_LIMIT
-            && !self.continuity.is_handing_over()
-            && has_majority(self.present(), self.members.len());
+        let settled =
+            now.duration_since(since) > CONFLICT_LIMIT && !self.continuity.is_handing_over();
+        // Um canal tem uma conversa só: vai todo mundo para a outra, um de cada vez.
+        if self.network.only.is_some() {
+            return settled;
+        }
+        let settled = settled && has_majority(self.present(), self.members.len());
         if settled {
             self.renew_invite();
             self.publish();
@@ -163,6 +167,18 @@ impl Node {
         if let Some(hosting) = &mut self.hosting {
             hosting.meet(&self.pass, self.epoch, &self.commands);
         }
+    }
+
+    /// A senha que o servidor deu a este canal. Os que estão aqui ficam.
+    pub(super) fn use_secret(&mut self, secret: String) {
+        if self.secret == secret {
+            return;
+        }
+        let Some(hosting) = &mut self.hosting else { return };
+        hosting.invite.secret.clone_from(&secret);
+        self.secret = secret;
+        self.meet();
+        self.share_invite();
     }
 
     fn renew_invite(&mut self) {
@@ -197,7 +213,11 @@ impl Node {
         }
         let Some(hosting) = &mut self.hosting else { return };
         let invited = request.returning.is_none() && hosting.invite.accepts(&request.secret);
-        let is_blocked = request.key.is_some_and(|key| self.network.blocked.contains(&key));
+        let is_member = |key| self.network.only.as_ref().is_none_or(|only| only.contains(&key));
+        let is_blocked = match request.key {
+            Some(key) => self.network.blocked.contains(&key) || !is_member(key),
+            None => self.network.only.is_some(),
+        };
         if !invited && returning.is_none() {
             let _ = knock.answer(Err(Refusal::WrongInvite));
         } else if is_blocked {

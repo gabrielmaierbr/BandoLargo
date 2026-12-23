@@ -21,6 +21,7 @@ str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"]
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
+bandolargo-hub = { path = "../hub" }
 bandolargo-meeting-point = { path = "../meeting-point" }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 

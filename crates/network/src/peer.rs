@@ -42,6 +42,9 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(3);
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
 /// O mesmo, quando é preciso procurar uma porta. Ver [`crate::holes`].
 const SEARCH_LIMIT: Duration = Duration::from_secs(22);
+/// O que as imagens usam da rede de quem hospeda, quando passam por lá. A central corta acima de
+/// 4 Mb/s.
+const RELAYED_VIDEO: u32 = 2_500_000;
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
@@ -65,6 +68,8 @@ pub struct Peer {
     pub member: Member,
     /// Pronta para voz e avisos.
     pub connected: bool,
+    /// Desde quando.
+    pub since: Option<Instant>,
     pub mic_muted: bool,
     pub deafened: bool,
     pub round_trip: Duration,
@@ -143,6 +148,7 @@ impl Peer {
         Ok(Self {
             member,
             connected: false,
+            since: None,
             mic_muted: false,
             deafened: false,
             round_trip: Duration::ZERO,
@@ -251,7 +257,9 @@ impl Peer {
 
     /// Enquanto a conexão não se forma, tenta por outras portas. Devolve quando voltar.
     fn search(&mut self, sockets: &mut Sockets, now: Instant) -> Option<Instant> {
-        if self.connected {
+        // Pelo servidor já se conversa, mas direto é melhor: continua a procurar, por um tempo.
+        let is_done = self.connected && self.path != Some(Path::Relayed);
+        if is_done || now.duration_since(self.created) > SEARCH_LIMIT {
             self.dig = None;
         }
         let (wake, found) = self.dig.as_mut()?.work(sockets, now);
@@ -325,7 +333,7 @@ impl Peer {
             }
             Event::ChannelOpen(id, label) if self.channel.is_none() && label != FILES => {
                 self.channel = Some(id);
-                self.connected = true;
+                (self.connected, self.since) = (true, Some(Instant::now()));
                 notices.push(Notice::Connected);
             }
             Event::ChannelData(data) if Some(data.id) != self.channel => {
@@ -542,7 +550,8 @@ impl Peer {
 
     /// Quanto do que elas pedem cabe nesta conexão.
     pub fn video_limit(&self, bitrate: u32) -> u32 {
-        self.band.limit(bitrate, Instant::now())
+        let most = if self.path == Some(Path::Relayed) { RELAYED_VIDEO } else { u32::MAX };
+        self.band.limit(bitrate, Instant::now()).min(most)
     }
 
     /// Despede-se, para a outra pessoa não esperar pelo silêncio.

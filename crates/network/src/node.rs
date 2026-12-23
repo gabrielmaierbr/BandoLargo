@@ -15,7 +15,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
-use bandolargo_protocol::{Codec, Control, Invite, Member, PeerId, PublicKey, Stream, clean_name};
+use bandolargo_protocol::{
+    Codec, Control, Invite, Member, PeerId, PublicKey, Stream, clean_name, number_of,
+};
 
 pub use chat::Chat;
 pub use continuity::{Continuity, Returned};
@@ -39,6 +41,8 @@ const TICK: Duration = Duration::from_millis(500);
 const PUMP: Duration = Duration::from_millis(2);
 /// Com arquivo saindo, os ecos dizem cedo se a conexão está enchendo.
 const PING_WHILE_SENDING: Duration = Duration::from_millis(100);
+/// Tempo para alguém provar quem é, depois de conectado.
+const PROOF_LIMIT: Duration = Duration::from_secs(10);
 /// Tempo para a despedida chegar a todos.
 const FAREWELL: Duration = Duration::from_millis(250);
 
@@ -61,6 +65,8 @@ pub enum Command {
     Photo(Photo, Photo),
     /// Quem não entra nas salas que eu abrir.
     Block(Vec<PublicKey>),
+    /// Quem pode estar neste canal, e a senha dele.
+    Only(Vec<PublicKey>, String),
     Reduce(u8),
     /// O que compartilho e a taxa desejada.
     Share(Feed, Option<Stream>, u32),
@@ -249,9 +255,25 @@ impl Node {
         if self.is_host() {
             self.review_arrivals(now);
         }
-        let end = self.keep_alive(now);
+        let end = self.review_strangers(now).or_else(|| self.keep_alive(now));
         self.publish();
         end
+    }
+
+    /// Em um canal, quem não provou ser um dos membros sai. Se for o anfitrião, saio eu.
+    fn review_strangers(&mut self, now: Instant) -> Option<End> {
+        let only = self.network.only.as_ref()?;
+        let is_stranger = |peer: &&Peer| match peer.identity {
+            Some(key) => !only.contains(&key),
+            None => peer.since.is_some_and(|at| now.duration_since(at) > PROOF_LIMIT),
+        };
+        let ids: Vec<_> =
+            self.peers.iter().filter(is_stranger).map(|peer| peer.member.id).collect();
+        if self.is_host() {
+            ids.into_iter().for_each(|id| self.turn_away(id));
+            return None;
+        }
+        ids.contains(&self.host).then_some(End::Closed)
     }
 
     /// De cada dupla de convidados, um só propõe. Repete enquanto a conexão não existir.
@@ -569,8 +591,14 @@ impl Node {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Datagram { from, to, data } => {
-                if !self.sockets.unplugged && !self.sockets.takes(from, to, &data) {
-                    self.deliver(from, to, &data);
+                if self.sockets.unplugged {
+                    return;
+                }
+                match self.sockets.unwrap(from, &data) {
+                    Some(Some((from, to, data))) => self.deliver(from, to, data),
+                    Some(None) => {}
+                    None if self.sockets.takes(from, to, &data) => {}
+                    None => self.deliver(from, to, &data),
                 }
             }
             Command::Voice(at, packet) => {
@@ -612,6 +640,10 @@ impl Node {
                     ids.into_iter().for_each(|id| self.turn_away(id));
                 }
             }
+            Command::Only(all, secret) => {
+                self.network.only = Some(all);
+                self.use_secret(secret);
+            }
             Command::Plays(codecs) => {
                 self.broadcast(&Control::Plays(codecs.clone()));
                 self.video.plays = codecs;
@@ -641,7 +673,13 @@ impl Node {
 
     fn deliver(&mut self, from: SocketAddr, to: SocketAddr, data: &[u8]) {
         let now = Instant::now();
-        let path = if self.sockets.is_near(from.ip()) { Path::Local } else { Path::Internet };
+        let path = if number_of(from).is_some() {
+            Path::Relayed
+        } else if self.sockets.is_near(from.ip()) {
+            Path::Local
+        } else {
+            Path::Internet
+        };
         let _ = self.peers.iter_mut().any(|peer| peer.receive((from, to), path, data, now));
     }
 

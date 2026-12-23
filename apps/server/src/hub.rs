@@ -1,16 +1,17 @@
 //! Quem está ligado agora, e o que cada um pode pedir.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Ask, Bell, Channel, Limits, Post, Result, Role, Setup, Tell, Trouble, clean_title,
+    Ask, Bell, Channel, Face, Limits, Post, Result, Role, Setup, Switch, Tell, Trouble, clean_title,
 };
-use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters};
+use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters, random_secret};
 
 use crate::Flag;
 use crate::files::{Files, is_hash};
@@ -27,12 +28,23 @@ const CLOCKS: u64 = 24 * 3600 * 1000;
 const NAME: &str = "nome";
 const CODE: &str = "codigo";
 
+const MOST_VOICES: usize = 20;
+/// Os canais de voz do começo já foram criados. Apagados todos, não voltam.
+const VOICES: &str = "voz";
+
 /// Alguém ligado, em um programa.
-struct Seat {
-    key: PublicKey,
-    out: SyncSender<Tell>,
-    bell: Bell,
+pub struct Seat {
+    pub key: PublicKey,
+    pub out: SyncSender<Tell>,
+    pub bell: Bell,
+    /// Entende os canais de voz.
+    pub knows_voice: bool,
+    /// O canal de voz em que está.
+    pub voice: Option<i64>,
 }
+
+/// De onde vem um pacote do repasse: a porta daqui em que chegou, e o endereço.
+pub type Origin = (usize, SocketAddr);
 
 pub struct Hub {
     pub store: Mutex<Store>,
@@ -43,6 +55,8 @@ pub struct Hub {
     pub arriving: Mutex<u64>,
     pub is_closed: Flag,
     approval: bool,
+    /// `None` quando quem hospeda não quer.
+    pub switch: Option<Mutex<Switch<Origin>>>,
     seats: Mutex<HashMap<u64, Seat>>,
 }
 
@@ -78,6 +92,10 @@ impl Hub {
         if store.channels()?.is_empty() {
             store.add_channel("geral")?;
         }
+        if store.fact(VOICES)?.is_none() {
+            store.add_voice("voz", &random_secret()?, &random_secret()?)?;
+            store.set_fact(VOICES, "1")?;
+        }
         // Só na primeira vez: depois, a posse pode ter passado a outra pessoa.
         if let Some(owner) = setup.owner.filter(|_| !store.has_owner().unwrap_or(true)) {
             store.place(owner, "", Standing::In(Role::Owner), now())?;
@@ -95,6 +113,7 @@ impl Hub {
             arriving: Mutex::new(0),
             is_closed: Flag::new(false),
             approval: setup.approval,
+            switch: setup.relay.then(Mutex::default),
             seats: Mutex::default(),
         })
     }
@@ -149,21 +168,29 @@ impl Hub {
         }
     }
 
-    pub fn sit(&self, id: u64, key: PublicKey, (out, bell): (SyncSender<Tell>, Bell)) {
-        lock(&self.seats).insert(id, Seat { key, out, bell });
+    pub fn sit(&self, id: u64, seat: Seat) {
+        let key = seat.key;
+        lock(&self.seats).insert(id, seat);
         self.show_members();
+        self.show_voices(|other| other == key);
     }
 
     pub fn stand(&self, id: u64) {
-        if lock(&self.seats).remove(&id).is_some() {
+        let seat = lock(&self.seats).remove(&id);
+        if let Some(seat) = seat {
             self.show_members();
+            // A conversa dele pode continuar sem o servidor, e o repasse também, por um tempo.
+            if seat.voice.is_some() {
+                self.show_voices(|_| true);
+            }
         }
     }
 
     /// Manda a quem `wants`. Quem não acompanha é desligado, e volta sozinho.
     fn tell(&self, tell: &Tell, wants: impl Fn(PublicKey) -> bool) {
         lock(&self.seats).retain(|_, seat| {
-            if !wants(seat.key) {
+            let is_known = seat.knows_voice || !matches!(tell, Tell::Voices { .. });
+            if !is_known || !wants(seat.key) {
                 return true;
             }
             let is_full = matches!(seat.out.try_send(tell.clone()), Err(TrySendError::Full(_)));
@@ -215,6 +242,75 @@ impl Hub {
         Ok(())
     }
 
+    /// Os canais de voz e quem está neles, a quem está dentro e `wants`.
+    fn show_voices(&self, wants: impl Fn(PublicKey) -> bool) {
+        let mut all = lock(&self.store).voices().unwrap_or_default();
+        for seat in lock(&self.seats).values() {
+            let voice = all.iter_mut().find(|voice| Some(voice.id) == seat.voice);
+            if let Some(voice) = voice.filter(|voice| !voice.people.contains(&seat.key)) {
+                voice.people.push(seat.key);
+            }
+        }
+        // A ordem não muda a cada aviso.
+        all.iter_mut().for_each(|voice| voice.people.sort_unstable_by_key(|key| key.0));
+        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        let tell = Tell::Voices { all, relay: self.switch.is_some() };
+        self.tell(&tell, |key| wants(key) && inside.contains(&key));
+    }
+
+    /// Alguém deixou de ser membro: o que ele sabia dos canais de voz não serve mais.
+    fn shut_out(&self, key: PublicKey) {
+        if let Some(switch) = &self.switch {
+            lock(switch).dismiss_all(key);
+        }
+        let store = lock(&self.store);
+        let _ = store.set_face(key, None);
+        for voice in store.voices().unwrap_or_default() {
+            if let Ok(secret) = random_secret() {
+                let _ = store.set_voice_secret(voice.id, &secret);
+            }
+        }
+        drop(store);
+        self.show_voices(|other| other != key);
+    }
+
+    fn voice(&self, (id, key): (u64, PublicKey), channel: Option<i64>, ticket: &str) -> Answer {
+        let known = lock(&self.store).voices().map_err(broken)?;
+        if channel.is_some_and(|id| known.iter().all(|voice| voice.id != id)) {
+            return Err(Trouble::Gone);
+        }
+        if let (Some(switch), Ok(ticket)) = (&self.switch, ticket.parse()) {
+            match channel {
+                Some(room) => lock(switch).admit(ticket, key, room, Instant::now()),
+                None => lock(switch).dismiss(ticket),
+            }
+        }
+        if let Some(seat) = lock(&self.seats).get_mut(&id) {
+            seat.voice = channel;
+        }
+        self.show_voices(|_| true);
+        Ok(())
+    }
+
+    fn face(&self, key: PublicKey, face: Option<Face>) -> Answer {
+        let store = lock(&self.store);
+        if let Some(Face { still, motion }) = &face {
+            let parts = [(Some(still), Face::MOST_STILL), (motion.as_ref(), Face::MOST_MOTION)];
+            for (hash, most) in parts.into_iter().filter_map(|(hash, most)| Some((hash?, most))) {
+                match store.has_file(hash).map_err(broken)? {
+                    Some(size) if size <= most => {}
+                    Some(_) => return Err(Trouble::TooBig),
+                    None => return Err(Trouble::Gone),
+                }
+            }
+        }
+        store.set_face(key, face.as_ref()).map_err(broken)?;
+        drop(store);
+        self.show_members();
+        self.drop_loose();
+        Ok(())
+    }
+
     /// Desliga todos os programas desta pessoa, para ela chegar de novo em outra situação.
     fn reseat(&self, key: PublicKey) {
         lock(&self.seats).retain(|_, seat| {
@@ -243,7 +339,13 @@ impl Hub {
     }
 
     /// Atende quem está dentro. `reply` vai só para quem pediu.
-    pub fn answer(&self, key: PublicKey, ask: Ask, reply: &mut dyn FnMut(Tell)) -> Answer {
+    pub fn answer(
+        &self,
+        (id, key): (u64, PublicKey),
+        ask: Ask,
+        reply: &mut dyn FnMut(Tell),
+    ) -> Answer {
+        let seat = id;
         let role = self.role(key).ok_or(Trouble::NotAllowed)?;
         let needs = |least: Role| if role >= least { Ok(()) } else { Err(Trouble::NotAllowed) };
         match ask {
@@ -281,6 +383,7 @@ impl Hub {
                 if yes {
                     let welcome = self.welcome(Role::Member)?;
                     self.tell(&welcome, |other| other == key);
+                    self.show_voices(|other| other == key);
                 } else {
                     let no = Tell::Refused(bandolargo_hub::Refusal::No);
                     self.tell(&no, |other| other == key);
@@ -320,6 +423,7 @@ impl Hub {
                     let out = Tell::Refused(bandolargo_hub::Refusal::Banned);
                     self.tell(&out, |key| key == other);
                     self.reseat(other);
+                    self.shut_out(other);
                 } else {
                     lock(&self.store).forget_member(other).map_err(broken)?;
                 }
@@ -375,8 +479,30 @@ impl Hub {
                 drop(store);
                 self.tell_deleted(gone);
                 self.reseat(key);
+                self.shut_out(key);
                 self.show_members();
             }
+            Ask::NewVoice { name } => {
+                needs(Role::Admin)?;
+                let name = title(&name)?;
+                let store = lock(&self.store);
+                if store.voices().map_err(broken)?.len() >= MOST_VOICES {
+                    return Err(Trouble::Full);
+                }
+                let secret = || random_secret().map_err(|_| Trouble::Broken);
+                store.add_voice(&name, &secret()?, &secret()?).map_err(broken)?;
+                drop(store);
+                self.show_voices(|_| true);
+            }
+            Ask::DropVoice { id } => {
+                needs(Role::Admin)?;
+                if !lock(&self.store).drop_voice(id).map_err(broken)? {
+                    return Err(Trouble::Gone);
+                }
+                self.show_voices(|_| true);
+            }
+            Ask::Voice { channel, ticket } => self.voice((seat, key), channel, &ticket)?,
+            Ask::Face(face) => self.face(key, face)?,
             Ask::Ping => reply(Tell::Pong),
         }
         Ok(())

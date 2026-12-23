@@ -7,7 +7,7 @@ mod hub;
 mod store;
 mod visit;
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,6 +64,7 @@ impl Server {
             (None, Some(error)) => return Err(error.into()),
             (None, None) => return Err("sem rede".into()),
         };
+        threads.extend(relay(&hub, places, address.port()));
         let sweeper = hub.clone();
         threads.push(thread::spawn(move || {
             while !sweeper.is_closed.load(Ordering::Relaxed) {
@@ -81,6 +82,27 @@ impl Server {
             thread::park();
         }
     }
+}
+
+/// A mesma porta, em UDP. Sem ela, o resto do servidor continua.
+fn relay(hub: &Arc<Hub>, places: &[IpAddr], port: u16) -> Vec<JoinHandle<()>> {
+    if hub.switch.is_none() {
+        return Vec::new();
+    }
+    let open = |ip: &IpAddr| {
+        let socket = UdpSocket::bind(SocketAddr::new(*ip, port)).ok()?;
+        socket.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
+        Some(socket)
+    };
+    let sockets: Arc<Vec<_>> = Arc::new(places.iter().filter_map(open).collect());
+    if sockets.is_empty() {
+        eprintln!("a porta {port} em UDP está em uso: a voz só vai direto");
+    }
+    let start = |at| {
+        let (sockets, hub) = (sockets.clone(), hub.clone());
+        thread::spawn(move || visit::relay(&sockets, at, &hub))
+    };
+    (0..sockets.len()).map(start).collect()
 }
 
 impl Drop for Server {

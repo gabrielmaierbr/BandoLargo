@@ -188,23 +188,30 @@ impl Line {
     }
 
     fn take<T: DeserializeOwned>(&mut self) -> io::Result<Option<Packet<T>>> {
-        let Some(head) = self.arrived.first_chunk::<HEAD>() else { return Ok(None) };
-        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let kind = head[4];
-        if len > MOST {
-            return Err(ErrorKind::InvalidData.into());
+        loop {
+            let Some(head) = self.arrived.first_chunk::<HEAD>() else { return Ok(None) };
+            let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+            let kind = head[4];
+            if len > MOST {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            if self.arrived.len() < HEAD + len {
+                return Ok(None);
+            }
+            let rest = self.arrived.split_off(HEAD + len);
+            let mut packet = std::mem::replace(&mut self.arrived, rest);
+            let content = packet.split_off(HEAD);
+            return Ok(Some(match kind {
+                TEXT => match serde_json::from_slice(&content) {
+                    Ok(message) => Packet::Message(message),
+                    // Algo que só uma versão mais nova diz.
+                    Err(error) if error.is_data() => continue,
+                    Err(error) => return Err(error.into()),
+                },
+                DATA => Packet::Data(content),
+                _ => return Err(ErrorKind::InvalidData.into()),
+            }));
         }
-        if self.arrived.len() < HEAD + len {
-            return Ok(None);
-        }
-        let rest = self.arrived.split_off(HEAD + len);
-        let mut packet = std::mem::replace(&mut self.arrived, rest);
-        let content = packet.split_off(HEAD);
-        Ok(Some(match kind {
-            TEXT => Packet::Message(serde_json::from_slice(&content)?),
-            DATA => Packet::Data(content),
-            _ => return Err(ErrorKind::InvalidData.into()),
-        }))
     }
 
     /// Espera o próximo pacote por até `limit`.

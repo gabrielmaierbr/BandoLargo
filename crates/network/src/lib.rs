@@ -20,6 +20,7 @@ mod pace;
 mod peer;
 mod photo;
 mod proof;
+mod relay;
 mod room;
 mod seal;
 mod snapshot;
@@ -30,8 +31,8 @@ mod wire;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
-    Codec, Invite, Keeping, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, clean_name,
-    clean_text,
+    Codec, Invite, Keeping, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, Ticket,
+    clean_name, clean_text,
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
@@ -42,6 +43,7 @@ pub use meeting::{check as check_meeting, is_open};
 pub use stamp::{STAMP_KEY, Stamp, hash, link, stamp};
 
 pub use proof::{Content, Proof, Statement};
+pub use relay::RelayPass;
 pub use room::{MediaSender, Room};
 pub use snapshot::{
     About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,
@@ -130,4 +132,8 @@ pub struct Network {
     pub pair: bool,
     /// A porta do amigo para quem liguei, no lugar da sala.
     pub door: Option<Arc<Door>>,
+    /// Em um canal de um servidor, só estas pessoas entram, e precisam provar quem são.
+    pub only: Option<Vec<PublicKey>>,
+    /// O repasse pelo servidor, para quando a ligação direta não se forma.
+    pub relay: Option<RelayPass>,
 }

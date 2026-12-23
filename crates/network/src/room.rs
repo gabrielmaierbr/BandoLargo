@@ -279,6 +279,11 @@ impl Room {
         self.command(Command::Block(blocked));
     }
 
+    /// Quem pode estar neste canal de um servidor, e a senha de agora.
+    pub fn set_only(&self, all: Vec<PublicKey>, secret: String) {
+        self.command(Command::Only(all, secret));
+    }
+
     /// Troca a minha foto para todos, com a versão animada, se houver. `None` a tira.
     pub fn set_photo(&self, photo: Photo, motion: Photo) {
         self.command(Command::Photo(photo, motion));

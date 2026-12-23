@@ -27,6 +27,8 @@ pub struct Setup {
     pub file_mb: u64,
     /// Somando todos os arquivos, em GB.
     pub total_gb: u64,
+    /// Repassa a voz entre duas redes que não se ligam direto. Gasta a internet daqui.
+    pub relay: bool,
 }
 
 impl Default for Setup {
@@ -39,6 +41,7 @@ impl Default for Setup {
             approval: true,
             file_mb: 100,
             total_gb: 20,
+            relay: true,
         }
     }
 }

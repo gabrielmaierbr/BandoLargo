@@ -9,16 +9,18 @@ mod key;
 mod line;
 mod message;
 mod setup;
+mod switch;
 
 pub use address::{Address, PORT};
-pub use client::{Client, Event, Pages, Phase, State, download, upload};
+pub use client::{Client, Event, Pages, Phase, State, download, fetch, upload, upload_bytes};
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
-    Ask, Attached, Channel, Hello, Limits, Member, Post, Purpose, Refusal, Role, Said, Tell,
-    Trouble, VERSION, clean_title,
+    Ask, Attached, Channel, Face, Hello, Limits, Member, Post, Purpose, Refusal, Role, Said, Tell,
+    Trouble, VERSION, VoiceChannel, clean_title,
 };
 
 pub use setup::Setup;
+pub use switch::Switch;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

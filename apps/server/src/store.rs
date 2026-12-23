@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use bandolargo_hub::{Attached, Channel, Member, Post, Result, Role, Said};
+use bandolargo_hub::{Attached, Channel, Face, Member, Post, Result, Role, Said, VoiceChannel};
 use bandolargo_protocol::PublicKey;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS attached (
     position INTEGER NOT NULL, sha256 TEXT NOT NULL REFERENCES files (sha256),
     name TEXT NOT NULL, PRIMARY KEY (message, position)) STRICT;
 CREATE INDEX IF NOT EXISTS by_file ON attached (sha256);
+CREATE TABLE IF NOT EXISTS voices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, secret TEXT NOT NULL,
+    pass TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS faces (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
+    still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS learn AFTER INSERT ON messages BEGIN
@@ -139,14 +145,51 @@ impl Store {
 
     /// Quem está dentro, ou quem espera.
     pub fn members(&self, waiting: bool) -> Answer<Vec<Member>> {
-        let query = "SELECT key, name, role FROM members WHERE state = ? ORDER BY since, key";
+        let query = "SELECT key, name, role, still, motion FROM members LEFT JOIN faces USING (key) \
+            WHERE state = ? ORDER BY since, key";
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([i64::from(!waiting)], |row| {
             let key: Option<PublicKey> = row.get::<_, String>(0)?.parse().ok();
             let (name, role) = (row.get(1)?, role_of(row.get(2)?));
-            Ok(key.map(|key| Member { key, name, role, online: false }))
+            let (still, motion): (Option<String>, _) = (row.get(3)?, row.get(4)?);
+            let face = still.map(|still| Face { still, motion });
+            Ok(key.map(|key| Member { key, name, role, online: false, face }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()
+    }
+
+    pub fn set_face(&self, key: PublicKey, face: Option<&Face>) -> Answer<()> {
+        let key = key.to_string();
+        let Some(face) = face else {
+            return self.0.execute("DELETE FROM faces WHERE key = ?", [key]).map(drop);
+        };
+        let query = "INSERT INTO faces VALUES (?1, ?2, ?3) \
+            ON CONFLICT DO UPDATE SET still = ?2, motion = ?3";
+        self.0.execute(query, params![key, face.still, face.motion]).map(drop)
+    }
+
+    /// Sem ninguém dentro: quem está em cada um não se grava.
+    pub fn voices(&self) -> Answer<Vec<VoiceChannel>> {
+        let query = "SELECT id, name, secret, pass FROM voices ORDER BY id";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let (id, name, secret, pass) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            Ok(VoiceChannel { id, name, secret, pass, people: Vec::new() })
+        })?;
+        rows.collect()
+    }
+
+    pub fn add_voice(&self, name: &str, secret: &str, pass: &str) -> Answer<()> {
+        let query = "INSERT INTO voices (name, secret, pass) VALUES (?, ?, ?)";
+        self.0.execute(query, [name, secret, pass]).map(drop)
+    }
+
+    pub fn set_voice_secret(&self, id: i64, secret: &str) -> Answer<()> {
+        self.0.execute("UPDATE voices SET secret = ? WHERE id = ?", params![secret, id]).map(drop)
+    }
+
+    pub fn drop_voice(&self, id: i64) -> Answer<bool> {
+        Ok(self.0.execute("DELETE FROM voices WHERE id = ?", [id])? > 0)
     }
 
     pub fn channels(&self) -> Answer<Vec<Channel>> {
@@ -315,7 +358,8 @@ impl Store {
     /// ainda pode ser citado.
     pub fn drop_loose_files(&self, now: u64, patience: u64) -> Answer<Vec<String>> {
         let query = "DELETE FROM files WHERE arrived <= ? \
-            AND sha256 NOT IN (SELECT sha256 FROM attached) RETURNING sha256";
+            AND sha256 NOT IN (SELECT sha256 FROM attached UNION SELECT still FROM faces \
+            UNION SELECT motion FROM faces WHERE motion IS NOT NULL) RETURNING sha256";
         let mut query = self.0.prepare(query)?;
         let rows = query.query_map([signed(now.saturating_sub(patience))], |row| row.get(0))?;
         rows.collect()

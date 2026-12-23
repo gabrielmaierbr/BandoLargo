@@ -7,11 +7,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use bandolargo_hub::Switch;
 use bandolargo_meeting_point as meeting_point;
-use bandolargo_network::{End, Event, Network, Path, Room, Sink};
+use bandolargo_network::{End, Event, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket};
 
 /// Os dois servidores que contam como somos vistos.
 const OUTSIDE: [&str; 2] = ["203.0.113.1:3478", "203.0.113.2:3478"];
+
+/// O servidor de um grupo, com o repasse.
+const RELAY: &str = "203.0.113.9:47800";
 
 /// Como o roteador escolhe a porta de fora.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,7 +103,12 @@ struct World {
 }
 
 impl World {
-    fn start(kinds: [Kind; 2], seed: u64) -> Self {
+    fn start(kinds: [Kind; 2], seed: u64, tickets: [Ticket; 2]) -> Self {
+        let mut switch = Switch::default();
+        for (at, ticket) in tickets.into_iter().enumerate() {
+            switch.admit(ticket, PublicKey([at as u8; 32]), 1, Instant::now());
+        }
+        let relay: SocketAddr = RELAY.parse().unwrap();
         let mut homes = [Home::new(kinds[0], 1, seed), Home::new(kinds[1], 2, seed ^ 0xBAD0)];
         let doors = [0, 1].map(|at: usize| homes[at].door.local_addr().unwrap());
         let running = Arc::new(AtomicBool::new(true));
@@ -118,6 +127,12 @@ impl World {
                     let from = homes[at].leave(inside, to);
                     if servers.contains(&to) {
                         homes[at].arrive(from.port(), to, &answer(data, from));
+                    } else if to == relay {
+                        if let Some((to, data)) = switch.pass(from, data, Instant::now())
+                            && let Some(home) = homes.iter().find(|home| home.ip == to.ip())
+                        {
+                            home.arrive(to.port(), relay, &data);
+                        }
                     } else if let Some(home) = homes.iter().find(|home| home.ip == to.ip()) {
                         home.arrive(to.port(), from, data);
                     }
@@ -147,13 +162,25 @@ impl Sink for Counter {
     }
 }
 
-/// Quanto demorou até a voz chegar, ou por que não chegou.
 fn talk(kinds: [Kind; 2], seed: u64) -> Result<Duration, End> {
-    let (world, meeting) = (World::start(kinds, seed), meeting_point::Server::start());
+    talk_until(kinds, seed, None).map(|(time, _)| time)
+}
+
+/// Quanto demorou até a voz chegar, ou por que não chegou. Com um caminho, há o repasse, e espera
+/// também a conversa passar por ele.
+fn talk_until(
+    kinds: [Kind; 2],
+    seed: u64,
+    path: Option<Path>,
+) -> Result<(Duration, Duration), End> {
+    let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
+    let world = World::start(kinds, seed, tickets);
+    let meeting = meeting_point::Server::start();
     let network = |at: usize| Network {
         meeting: vec![meeting.address.clone()],
         stun: OUTSIDE.map(str::to_owned).to_vec(),
         gateway: Some(world.doors[at]),
+        relay: path.map(|_| RelayPass { server: RELAY.into(), ticket: tickets[at] }),
         ..Network::default()
     };
     let heard = Arc::new(AtomicU32::new(0));
@@ -164,7 +191,7 @@ fn talk(kinds: [Kind; 2], seed: u64) -> Result<Duration, End> {
     let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
     let limit = Instant::now() + Duration::from_secs(50);
     let invite = loop {
-        assert!(Instant::now() < limit, "sem convite");
+        assert!(limit - Instant::now() > Duration::from_secs(40), "sem convite");
         match host.snapshot().invite {
             Some(invite) => break invite,
             None => thread::sleep(Duration::from_millis(20)),
@@ -172,7 +199,7 @@ fn talk(kinds: [Kind; 2], seed: u64) -> Result<Duration, End> {
     };
     let started = Instant::now();
     let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
-    let mut over = None;
+    let (mut over, mut first) = (None, None);
     let result = loop {
         assert!(Instant::now() < limit, "{:?}", guest.snapshot());
         while let Some(event) = guest.poll() {
@@ -184,8 +211,12 @@ fn talk(kinds: [Kind; 2], seed: u64) -> Result<Duration, End> {
             break Err(end);
         }
         if heard.load(Ordering::Relaxed) >= 20 {
-            assert_eq!(host.snapshot().people[0].path, Some(Path::Internet));
-            break Ok(started.elapsed());
+            let first = *first.get_or_insert_with(|| started.elapsed());
+            let paths = [&host, &guest].map(|it| it.snapshot().people[0].path);
+            if paths == [Some(path.unwrap_or(Path::Internet)); 2] {
+                break Ok((first, started.elapsed()));
+            }
+            assert!(path.is_some(), "{paths:?}");
         }
         guest.media().voice(bandolargo_clock::now(), &[1; 40]);
         thread::sleep(Duration::from_millis(20));
@@ -214,6 +245,27 @@ fn a_shifty_router_meets_a_steady_one() {
 #[test]
 fn two_shifty_routers_say_why() {
     assert_eq!(talk([Kind::Shifty(60_000); 2], 17), Err(End::NoDirectPath));
+}
+
+/// O servidor do grupo liga na hora quem não se ligaria nunca.
+#[test]
+fn the_group_server_joins_two_shifty_routers() {
+    let (first, _) = talk_until([Kind::Shifty(60_000); 2], 19, Some(Path::Relayed)).unwrap();
+    assert!(first < Duration::from_secs(4), "{first:?}");
+}
+
+/// Com ele a voz começa logo, e passa a ir direto quando dá.
+#[test]
+fn a_direct_path_is_taken_as_soon_as_there_is_one() {
+    let runs = [([Kind::Steady; 2], 23, 6), ([Kind::Steady, Kind::Shifty(6000)], 29, 30)];
+    let runs = runs.map(|(kinds, seed, most)| {
+        thread::spawn(move || {
+            let (first, direct) = talk_until(kinds, seed, Some(Path::Internet)).unwrap();
+            println!("voz em {first:?}, direto em {direct:?}");
+            assert!(first < Duration::from_secs(4) && direct < Duration::from_secs(most));
+        })
+    });
+    runs.into_iter().for_each(|run| run.join().unwrap());
 }
 
 /// Com todas as portas em jogo. Conta quantas vezes dá certo, e em quanto tempo.

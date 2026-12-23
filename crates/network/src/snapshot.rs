@@ -32,6 +32,8 @@ pub enum Phase {
 pub enum Path {
     Local,
     Internet,
+    /// Pelo servidor do grupo.
+    Relayed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

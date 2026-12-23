@@ -1,14 +1,15 @@
 //! Um servidor de verdade neste computador, com gente entrando pela rede.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Address, Ask, Attached, Channel, Client, Event, Key, Phase, Post, Refusal, Role, Setup, State,
-    Trouble, download, upload,
+    Address, Ask, Attached, Channel, Client, Event, Face, Key, Phase, Post, Refusal, Role, Setup,
+    State, Trouble, download, fetch, upload, upload_bytes,
 };
+use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
 use bandolargo_server::Server;
 
 /// Só para este computador: para a rede toda, o Windows perguntaria do firewall.
@@ -353,6 +354,102 @@ fn who_leaves_can_take_the_words_along() {
     until(&ana, "esquecer", |it| texts(it, 1).is_empty() && it.members.len() == 1);
 }
 
+#[test]
+fn voice_channels_show_who_is_there_and_shut_out_who_left() {
+    let place = Place::new("voz");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
+        .map(|(number, name)| enter(&server, number, name, None));
+    for client in [&ana, &bia, &leo] {
+        until(client, "ver o canal de voz", |it| it.voices.len() == 1 && it.relay);
+    }
+    bia.ask(Ask::NewVoice { name: "meu".into() });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::NewVoice { name: "jogos".into() });
+    until(&bia, "ver o novo", |it| it.voices.len() == 2);
+    let (first, second) = bia.with(|it| (it.voices[0].id, it.voices[1].id));
+
+    let tickets = [(); 3].map(|()| Ticket::random().unwrap());
+    let sit = |client: &Client, channel, ticket: Ticket| {
+        client.ask(Ask::Voice { channel, ticket: ticket.to_string() });
+    };
+    sit(&ana, Some(first), tickets[0]);
+    sit(&bia, Some(first), tickets[1]);
+    sit(&leo, Some(second), tickets[2]);
+    let people = |it: &State| it.voices.iter().map(|it| it.people.len()).collect::<Vec<_>>();
+    until(&leo, "ver quem está em cada um", |it| people(it) == [2, 1]);
+    sit(&leo, Some(99), tickets[2]);
+    assert_eq!(trouble(&leo), Trouble::Gone);
+
+    // O repasse, pela mesma porta em UDP: só entre os do mesmo canal.
+    let sockets = [(); 3].map(|()| {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.connect(server.address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
+        socket
+    });
+    let hear = |at: usize| {
+        let mut buffer = [0; 100];
+        sockets[at].recv(&mut buffer).ok().map(|len| buffer[..len].to_vec())
+    };
+    for (socket, ticket) in sockets.iter().zip(&tickets) {
+        socket.send(&ticket.hello()).unwrap();
+    }
+    assert!((0..3).all(|at| hear(at) == Some(READY_WORD.to_vec())));
+    let to = |at: usize| wrap_relayed(tickets[at].number(), b"voz");
+    sockets[0].send(&to(1)).unwrap();
+    assert_eq!(hear(1), Some(wrap_relayed(tickets[0].number(), b"voz")));
+    sockets[0].send(&to(2)).unwrap();
+    assert_eq!(hear(2), None);
+
+    // Quem é banido perde a voz, e a senha que ele conhecia muda.
+    let secret = ana.with(|it| it.voices[0].secret.clone());
+    ana.ask(Ask::Ban { key: key(2).public(), on: true });
+    until(&ana, "Bia sair do canal", |it| people(it) == [1, 1] && it.voices[0].secret != secret);
+    sockets[0].send(&to(1)).unwrap();
+    assert_eq!(hear(1), None);
+
+    // Religado, quem estava continua no canal, com o mesmo bilhete. Apagado, o canal não volta.
+    ana.ask(Ask::DropVoice { id: second });
+    until(&leo, "o canal sumir", |it| it.voices.len() == 1);
+    let port = server.address.port();
+    drop(server);
+    until(&ana, "cair", |it| it.phase == Phase::Lost && people(it) == [0]);
+    let _server = start(&place.0, &Setup { port, ..setup }).unwrap();
+    until(&ana, "voltar ao canal", |it| it.phase == Phase::Open && people(it) == [1]);
+    sockets[0].send(&tickets[0].hello()).unwrap();
+    assert_eq!(hear(0), Some(READY_WORD.to_vec()));
+}
+
+#[test]
+fn faces_go_to_everyone_and_leave_with_their_owner() {
+    let place = Place::new("fotos");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let (ana, bia) = (enter(&server, 1, "Ana", None), enter(&server, 2, "Bia", None));
+    until(&ana, "ver a Bia", |it| it.members.len() == 2);
+    let (address, known) = (address(&server), setup.key().unwrap().public());
+    let send = |number, data: &[u8]| upload_bytes((&address, &key(number), known), data).unwrap();
+    let (still, motion) = (vec![1; 9_000], vec![2; Face::MOST_MOTION as usize]);
+    let face = Face { still: send(2, &still), motion: Some(send(2, &motion)) };
+    // Grande demais para uma foto, ou que nunca chegou.
+    bia.ask(Ask::Face(Some(Face { still: send(2, &motion), motion: None })));
+    assert_eq!(trouble(&bia), Trouble::TooBig);
+    bia.ask(Ask::Face(Some(Face { still: "0".repeat(64), motion: None })));
+    assert_eq!(trouble(&bia), Trouble::Gone);
+    bia.ask(Ask::Face(Some(face.clone())));
+    let of_bia = |it: &State| it.members.iter().find(|it| it.name == "Bia")?.face.clone();
+    until(&ana, "ver a foto", |it| of_bia(it) == Some(face.clone()));
+    let me = key(1);
+    let get = |hash: &str, most| fetch((&address, &me, known), hash, most);
+    assert_eq!(get(&face.still, Face::MOST_STILL).unwrap(), still);
+    assert_eq!(get(face.motion.as_ref().unwrap(), Face::MOST_MOTION).unwrap(), motion);
+    assert!(get(face.motion.as_ref().unwrap(), 1000).is_err());
+    bia.ask(Ask::Face(None));
+    until(&ana, "a foto sair", |it| of_bia(it).is_none());
+}
+
 /// Contra um servidor já ligado, como o do Docker: `BANDO_SERVIDOR=127.0.0.1:47800`, com a pessoa
 /// de teste como dona, por `BANDO_CODIGO`.
 #[test]
@@ -365,6 +462,15 @@ fn a_running_server_answers() {
     until(&ana, "abrir", |it| it.pages.get(&1).is_some_and(|it| it.ready));
     let before = ana.with(|it| texts(it, 1).len());
     println!("mensagens de antes: {before}");
+    // O repasse da voz, pela porta em UDP.
+    until(&ana, "ver o canal de voz", |it| !it.voices.is_empty());
+    let (channel, ticket) = (ana.with(|it| it.voices[0].id), Ticket::random().unwrap());
+    ana.ask(Ask::Voice { channel: Some(channel), ticket: ticket.to_string() });
+    until(&ana, "entrar na voz", |it| it.voices[0].people.len() == 1);
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    socket.send_to(&ticket.hello(), std::env::var("BANDO_SERVIDOR").unwrap()).unwrap();
+    assert_eq!(socket.recv(&mut [0; 9]).unwrap(), 1, "a porta UDP responde");
     say(&ana, 1, 1, "olá do teste");
     until(&ana, "chegar", |it| texts(it, 1).len() == before + 1);
 }

@@ -6,6 +6,7 @@ mod control;
 mod file;
 mod greeting;
 mod invite;
+mod relay;
 mod who;
 
 pub use control::{Codec, Control, Keeping, Member, PeerId, Signed, Stream};
@@ -14,4 +15,7 @@ pub use greeting::{
     Approach, MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, clean_name, clean_text,
 };
 pub use invite::{Invite, group_letters, is_local, random_secret, same_secret};
+pub use relay::{
+    Number, READY_WORD, Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed,
+};
 pub use who::PublicKey;

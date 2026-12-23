@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::net::{IpAddr, TcpListener};
+use std::net::{IpAddr, TcpListener, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,7 +15,7 @@ use bandolargo_hub::{
 use rustls::ServerConfig;
 
 use crate::files::is_hash;
-use crate::hub::{Hub, lock, now};
+use crate::hub::{Hub, Seat, lock, now};
 use crate::store::Standing;
 
 /// Intervalo entre as olhadas em quem chega. Parado, o servidor quase não usa processador.
@@ -87,6 +87,20 @@ pub fn receive(listener: &TcpListener, hub: &Arc<Hub>, config: &Arc<ServerConfig
     }
 }
 
+/// Leva os pacotes de voz de quem não se liga direto. `at` é qual das portas esta thread atende.
+pub fn relay(sockets: &[UdpSocket], at: usize, hub: &Hub) {
+    let Some(switch) = &hub.switch else { return };
+    let mut buffer = [0; 2048];
+    while !hub.closing() {
+        // Um erro é a pausa para ver se acabou, ou um aviso de que alguém não estava mais lá.
+        let Ok((len, from)) = sockets[at].recv_from(&mut buffer) else { continue };
+        let passed = lock(switch).pass((at, from), &buffer[..len], Instant::now());
+        if let Some(((to, address), data)) = passed {
+            let _ = sockets[to].send_to(&data, address);
+        }
+    }
+}
+
 fn visit(line: &mut Line, hub: &Hub) -> Result<()> {
     let Packet::Message(hello) = line.wait::<Hello>(GREETING)? else {
         return Err("não se apresentou".into());
@@ -96,16 +110,16 @@ fn visit(line: &mut Line, hub: &Hub) -> Result<()> {
         return Ok(());
     }
     match hello.purpose {
-        Purpose::Talk { code } => talk(line, hub, &hello.name, code.as_deref()),
+        Purpose::Talk { ref code } => talk(line, hub, &hello, code.as_deref()),
         Purpose::Upload { sha256, size } => upload(line, hub, &sha256, size),
         Purpose::Download { sha256, from } => download(line, hub, &sha256, from),
     }
 }
 
-fn talk(line: &mut Line, hub: &Hub, name: &str, code: Option<&str>) -> Result<()> {
+fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let me = line.other;
-    match hub.greet(me, name, code) {
+    match hub.greet(me, &hello.name, code) {
         Ok(Standing::Banned) => return Ok(line.send(&Tell::Refused(Refusal::Banned))?),
         Ok(Standing::Waiting) => line.send(&Tell::Waiting { server: hub.name() })?,
         Ok(Standing::In(role)) => match hub.welcome(role) {
@@ -116,7 +130,8 @@ fn talk(line: &mut Line, hub: &Hub, name: &str, code: Option<&str>) -> Result<()
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (out, waiting) = sync_channel(QUEUE);
-    hub.sit(id, me, (out, line.bell()));
+    let (bell, knows_voice) = (line.bell(), hello.voice);
+    hub.sit(id, Seat { key: me, out, bell, knows_voice, voice: None });
     let result = (|| {
         let (mut heard, mut left, mut counted) = (Instant::now(), BURST, Instant::now());
         while !hub.closing() {
@@ -143,7 +158,7 @@ fn talk(line: &mut Line, hub: &Hub, name: &str, code: Option<&str>) -> Result<()
             let answer = if left < 0.0 {
                 Err(Trouble::TooFast)
             } else {
-                hub.answer(me, ask, &mut |tell| replies.push(tell))
+                hub.answer((id, me), ask, &mut |tell| replies.push(tell))
             };
             for tell in replies {
                 line.send(&tell)?;

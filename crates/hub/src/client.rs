@@ -16,7 +16,7 @@ use bandolargo_protocol::PublicKey;
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Hello, Key, Limits, Line, Member, Post, Purpose,
-    Refusal, Result, Role, Said, Tell, Trouble, VERSION, connect,
+    Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -73,6 +73,12 @@ pub struct State {
     pub role: Role,
     pub limits: Option<Limits>,
     pub channels: Vec<Channel>,
+    /// Vazio também em um servidor de antes deles.
+    pub voices: Vec<VoiceChannel>,
+    /// O servidor repassa a voz quando a ligação direta não se forma.
+    pub relay: bool,
+    /// O canal de voz em que estou, e o meu bilhete. Conta de novo quando a ligação volta.
+    voice: Option<(i64, String)>,
     pub members: Vec<Member>,
     pub waiting: Vec<Member>,
     pub pages: HashMap<i64, Pages>,
@@ -152,6 +158,9 @@ impl Client {
             state.version += 1;
             state.unsent.push((*ticket, post.clone()));
         }
+        if let Ask::Voice { channel, ticket } = &ask {
+            lock(&self.state).voice = channel.map(|channel| (channel, ticket.clone()));
+        }
         let _ = self.asks.send(ask);
         self.ring();
     }
@@ -208,6 +217,7 @@ impl Worker {
                 state.version += 1;
                 state.phase = if state.server.is_empty() { Phase::Connecting } else { Phase::Lost };
                 state.members.iter_mut().for_each(|member| member.online = false);
+                state.voices.iter_mut().for_each(|voice| voice.people.clear());
             }
             let until = Instant::now() + Duration::from_secs(RETRY[tries.min(RETRY.len() - 1)]);
             while Instant::now() < until && !self.is_closed() {
@@ -237,7 +247,7 @@ impl Worker {
         lock(&self.state).key = Some(line.other);
         *lock(&self.bell) = Some(line.bell());
         let purpose = Purpose::Talk { code: self.code.clone() };
-        line.send(&Hello { version: VERSION, name: self.name.clone(), purpose })?;
+        line.send(&Hello { version: VERSION, name: self.name.clone(), purpose, voice: true })?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
         while !self.is_closed() {
             loop {
@@ -289,6 +299,9 @@ impl Worker {
                 for (ticket, post) in state.unsent.clone() {
                     line.send(&Ask::Say { ticket, post })?;
                 }
+                if let Some((channel, ticket)) = state.voice.clone() {
+                    line.send(&Ask::Voice { channel: Some(channel), ticket })?;
+                }
             }
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
             Tell::Refused(why) => state.phase = Phase::Refused(why),
@@ -303,6 +316,7 @@ impl Worker {
                 state.pages.retain(|id, _| channels.iter().any(|channel| channel.id == *id));
                 state.channels = channels;
             }
+            Tell::Voices { all, relay } => (state.voices, state.relay) = (all, relay),
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,
             Tell::Said { said, ticket } => {
@@ -372,7 +386,7 @@ fn begin(
     purpose: Purpose,
 ) -> Result<(Line, u64)> {
     let mut line = connect(address, me, Some(known))?;
-    line.send(&Hello { version: VERSION, name: String::new(), purpose })?;
+    line.send(&Hello { version: VERSION, name: String::new(), purpose, voice: true })?;
     match line.wait::<Tell>(ANSWER)? {
         Packet::Message(Tell::Ready { from }) => Ok((line, from)),
         Packet::Message(Tell::Sorry { why, .. }) => Err(format!("{why:?}").into()),
@@ -427,6 +441,45 @@ pub fn upload(
     }
     line.close();
     Ok(Attached { sha256, name, size })
+}
+
+/// Manda algo pequeno, como uma foto de perfil. Devolve o resumo.
+///
+/// # Errors
+/// Quando o servidor não aceita ou a ligação cai.
+pub fn upload_bytes(place: (&Address, &Key, PublicKey), data: &[u8]) -> Result<String> {
+    let (hash, size) = (sha256(data), data.len() as u64);
+    let (mut line, at) = begin(place, Purpose::Upload { sha256: hash.clone(), size })?;
+    if at < size {
+        for piece in data[usize::try_from(at)?..].chunks(PIECE) {
+            line.send_data(piece)?;
+        }
+        let Packet::Message(Tell::Done) = line.wait::<Tell>(ANSWER)? else {
+            return Err("não chegou inteiro".into());
+        };
+    }
+    line.close();
+    Ok(hash)
+}
+
+/// Recebe algo pequeno, de até `most` bytes.
+///
+/// # Errors
+/// Quando não existe mais, é grande demais ou não confere.
+pub fn fetch(place: (&Address, &Key, PublicKey), hash: &str, most: u64) -> Result<Vec<u8>> {
+    let (mut line, _) = begin(place, Purpose::Download { sha256: hash.to_owned(), from: 0 })?;
+    let mut all = Vec::new();
+    while sha256(&all) != hash {
+        let Packet::Data(data) = line.wait::<Tell>(ANSWER)? else {
+            return Err("não existe mais".into());
+        };
+        all.extend(data);
+        if all.len() as u64 > most {
+            return Err("grande demais".into());
+        }
+    }
+    line.close();
+    Ok(all)
 }
 
 /// Recebe um arquivo em `path`. O que já veio de outra vez não vem de novo.

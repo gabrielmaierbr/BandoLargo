@@ -7,11 +7,12 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::is_local;
+use bandolargo_protocol::{is_local, number_of};
 use str0m::Candidate;
 
 use crate::holes::{self, HOLES};
 use crate::node::Command;
+use crate::relay::Relay;
 use crate::traversal::{GATHER_LIMIT, Traversal};
 use crate::wire::Wire;
 use crate::{Network, Result};
@@ -27,6 +28,7 @@ pub struct Sockets {
     main: SocketAddr,
     /// Quem conta como nos veem de fora. O primeiro também mantém o caminho aberto.
     outside: Vec<Traversal>,
+    relay: Option<Relay>,
     /// Portas abertas à espera de que alguém acerte uma. Ver [`crate::holes`].
     holes: Vec<Wire>,
     /// Quando as portas acima foram usadas pela última vez.
@@ -91,6 +93,7 @@ impl Sockets {
             sockets,
             main,
             outside: Vec::new(),
+            relay: None,
             holes: Vec::new(),
             dug_at: Instant::now(),
             found: HashMap::new(),
@@ -107,17 +110,26 @@ impl Sockets {
         let Some(wire) = self.sockets.get(&self.main) else { return };
         self.outside =
             network.stun.iter().filter_map(|server| Traversal::open(self.main, server)).collect();
+        let pass = network.relay.as_ref();
+        self.relay = pass.and_then(|pass| Relay::open(self.main, pass));
         if wire.set_read_timeout(Some(Duration::from_millis(50))).is_err() {
             return;
         }
         let mut limit = Instant::now() + GATHER_LIMIT;
         let mut buffer = [0; 2048];
         let mut is_seen = false;
-        while Instant::now() < limit && self.outside.iter().any(|it| it.public.is_none()) {
-            self.outside.iter_mut().for_each(|it| it.insist(wire));
-            if let Ok((len, from)) = wire.recv_from(&mut buffer)
-                && let Some(asked) = self.outside.iter_mut().find(|it| it.owns(from))
-            {
+        while Instant::now() < limit
+            && (self.outside.iter().any(|it| it.public.is_none())
+                || self.relay.as_ref().is_some_and(|it| !it.is_ready))
+        {
+            self.outside.iter_mut().filter(|it| it.public.is_none()).for_each(|it| it.insist(wire));
+            if let Some(relay) = &mut self.relay {
+                relay.keep(wire);
+            }
+            let Ok((len, from)) = wire.recv_from(&mut buffer) else { continue };
+            if let Some(relay) = self.relay.as_mut().filter(|it| it.owns(from)) {
+                relay.receive(&buffer[..len]);
+            } else if let Some(asked) = self.outside.iter_mut().find(|it| it.owns(from)) {
                 asked.receive(&buffer[..len]);
                 if !is_seen && asked.public.is_some() {
                     is_seen = true;
@@ -145,6 +157,9 @@ impl Sockets {
         for outside in self.public() {
             all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
         }
+        if let Some(relay) = self.relay.as_ref().filter(|it| it.is_ready) {
+            all.push(Candidate::relayed(relay.address, self.main, "udp")?);
+        }
         Ok(all)
     }
 
@@ -160,6 +175,16 @@ impl Sockets {
 
     pub fn send(&self, source: SocketAddr, destination: SocketAddr, data: &[u8]) {
         if self.unplugged {
+            return;
+        }
+        if let Some(relay) = self.relay.as_ref().filter(|it| it.address == source) {
+            if let Some(wire) = self.sockets.get(&self.main) {
+                relay.send(wire, destination, data);
+            }
+            return;
+        }
+        // Um número do repasse não é um endereço de verdade.
+        if number_of(destination).is_some() {
             return;
         }
         if let Some(wire) = self.sockets.get(&source).or_else(|| self.found.get(&source)) {
@@ -180,6 +205,11 @@ impl Sockets {
         {
             outside.keep(wire);
         }
+        if !self.unplugged
+            && let (Some(relay), Some(wire)) = (&mut self.relay, self.sockets.get(&self.main))
+        {
+            relay.keep(wire);
+        }
     }
 
     /// Fica com o datagrama se ele for de um servidor de fora.
@@ -194,6 +224,18 @@ impl Sockets {
             }
             None => false,
         }
+    }
+
+    /// Abre o que veio pelo repasse: de quem, por qual endereço daqui, e o conteúdo. `None` se o
+    /// datagrama não for dele.
+    pub fn unwrap<'a>(
+        &mut self,
+        from: SocketAddr,
+        data: &'a [u8],
+    ) -> Option<Option<(SocketAddr, SocketAddr, &'a [u8])>> {
+        let relay = self.relay.as_mut().filter(|it| it.owns(from))?;
+        let address = relay.address;
+        Some(relay.receive(data).map(|(who, content)| (who, address, content)))
     }
 
     /// Manda algo a `to` de cada uma de muitas portas. O roteador abre um caminho de volta para
