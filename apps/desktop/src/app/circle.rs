@@ -104,7 +104,7 @@ impl App {
         if self.talking.is_none() {
             return;
         }
-        let place = self.place();
+        let place = self.record_title();
         let Some((_, snapshot)) = line(&self.stage, &self.circle, self.talking) else { return };
         self.talk.journal.start();
         self.talk.journal.follow(&place, &snapshot.people);

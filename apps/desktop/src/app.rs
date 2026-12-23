@@ -67,6 +67,7 @@ use crate::update::{self, Status};
 use crate::watching::next_picture;
 
 mod circle;
+mod places;
 
 pub use circle::to_friend;
 
@@ -121,6 +122,8 @@ pub enum Message {
     ClaimRoom,
     DismissNotice,
     Back,
+    /// Um botão lateral do mouse: verdadeiro para avançar.
+    Go(bool),
     JoinMuted(bool),
     /// Guardar a sala que vou criar.
     KeepRoom(bool),
@@ -260,6 +263,7 @@ pub enum PhotoMessage {
     Remove,
 }
 
+#[derive(Clone)]
 enum Goal {
     Create,
     Join(Invite),
@@ -268,7 +272,7 @@ enum Goal {
 
 enum Stage {
     Home,
-    Lobby(Box<Goal>, Option<Engine>),
+    Lobby(Arc<Goal>, Option<Engine>),
     Call(Box<Call>),
 }
 
@@ -300,6 +304,8 @@ pub struct App {
     /// De quem é a conversa em `talk`, se não for a da sala.
     talking: Option<PublicKey>,
     circle: Circle,
+    /// Por onde a pessoa passou, para voltar e avançar.
+    trail: places::Trail,
     /// Fotos de perfil.
     portraits: Portraits,
     bad_photo: bool,
@@ -458,6 +464,7 @@ impl App {
             talk: Talk::default(),
             talking: None,
             circle: Circle::default(),
+            trail: places::Trail::default(),
             portraits,
             bad_photo: false,
             logs: None,
@@ -548,7 +555,13 @@ impl App {
             (std::mem::discriminant(&app.stage), app.tab.is_some(), app.page.is_some())
         };
         let before = screen(self);
+        // Voltar e avançar cuidam do próprio caminho.
+        let is_step = !matches!(message, Message::Go(_));
+        let (place, was_in_call) = (self.place(), matches!(self.stage, Stage::Call(_)));
         let mut task = self.update(message);
+        if is_step {
+            self.track(place, was_in_call);
+        }
         self.follow_tray();
         // A flutuante só existe durante a chamada.
         if !matches!(self.stage, Stage::Call(_))
@@ -614,6 +627,7 @@ impl App {
             Message::ClaimRoom => self.with_room(bandolargo_network::Room::claim),
             Message::DismissNotice => (self.notice, self.news) = (None, None),
             Message::Back => self.stage = Stage::Home,
+            Message::Go(forward) => return self.go(forward),
             Message::KeepRoom(on) => {
                 self.settings.interface.keep_rooms = on;
                 self.persist();
@@ -1697,7 +1711,7 @@ impl App {
     }
 
     /// Mostrada no registro: a sala, ou que era uma conversa particular.
-    fn place(&self) -> String {
+    fn record_title(&self) -> String {
         match (self.talking, &self.stage) {
             (None, Stage::Call(call)) => call.snapshot.room.clone(),
             _ => self.t().friends.room.to_owned(),
@@ -1705,7 +1719,7 @@ impl App {
     }
 
     fn note(&self, what: What) {
-        self.talk.journal.note(&self.place(), what);
+        self.talk.journal.note(&self.record_title(), what);
     }
 
     /// Como eu apareço no registro.
@@ -2367,7 +2381,7 @@ impl App {
         };
         let audio = &self.settings.audio;
         match Engine::start(audio.input.clone(), audio.output.clone()) {
-            Ok(engine) => self.stage = Stage::Lobby(Box::new(goal), Some(engine)),
+            Ok(engine) => self.stage = Stage::Lobby(Arc::new(goal), Some(engine)),
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
         }
         self.apply_audio();
@@ -2392,7 +2406,7 @@ impl App {
         self.pings = Pings::default();
         self.doubted.clear();
         let room_name = clean_name(&std::mem::take(&mut self.room_name));
-        let call = match *goal {
+        let call = match Arc::unwrap_or_clone(goal) {
             Goal::Join(invite) => Ok(Call::join(engine, invite, &name, muted, self.network())),
             Goal::Reopen(key, about) => {
                 let mut about = about;
@@ -2730,6 +2744,11 @@ impl App {
                 iced::Event::Keyboard(keyboard::Event::ModifiersChanged(now)) => {
                     Some(Message::Ctrl(now.command()))
                 }
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => match button {
+                    iced::mouse::Button::Back => Some(Message::Go(false)),
+                    iced::mouse::Button::Forward => Some(Message::Go(true)),
+                    _ => None,
+                },
                 iced::Event::Window(window::Event::Focused) => Some(Message::Focused(id, true)),
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(id, false)),
                 iced::Event::Window(window::Event::Moved(point)) => Some(Message::Moved(id, point)),
@@ -3085,7 +3104,7 @@ const fn cue_of(change: Change) -> Cue {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::LazyLock;
 
     use bandolargo_meeting_point::Server;
@@ -3093,7 +3112,7 @@ mod tests {
     use super::*;
     use crate::chat::Recipient;
 
-    fn app(name: &str) -> App {
+    pub fn app(name: &str) -> App {
         let mut settings = Settings::default();
         settings.interface.nickname = name.to_owned();
         settings.interface.terms = TERMS;

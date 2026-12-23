@@ -49,6 +49,11 @@ impl Combo {
             && MODIFIERS.iter().zip(self.with).all(|((_, sides), with)| !with || held(*sides))
     }
 
+    /// O botão lateral do mouse, de avançar ou de voltar.
+    pub const fn is_side(&self, forward: bool) -> bool {
+        self.key == if forward { 0x06 } else { 0x05 }
+    }
+
     /// Ctrl com esta letra.
     pub fn is_ctrl_with(&self, letter: char) -> bool {
         self.with == [true, false, false, false] && u32::from(self.key) == u32::from(letter)
