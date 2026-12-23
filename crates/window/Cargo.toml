@@ -10,6 +10,7 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 libc = "0.2"
 png = "0.18"
+zbus = "6"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
@@ -20,6 +21,7 @@ windows = { version = "0.62.2", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Power",
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

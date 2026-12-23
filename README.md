@@ -9,8 +9,9 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Chamada de voz de até 15 pessoas, com convite para colar
 - Compartilhamento de janela, monitor ou região, até 4K e 60 quadros por segundo, com o áudio só do programa escolhido e o tamanho ajustado à conexão
 - Janela flutuante, por cima do jogo, com a tela de alguém ou quem está falando
-- Salas com nome, favoritas, foto de perfil e um código para reconhecer cada pessoa
+- Salas com nome, fixadas na tela inicial, foto de perfil e um código para reconhecer cada pessoa
 - A sala continua quando quem a criou sai ou cai, e reabre outro dia com o mesmo convite. Quem a cria decide se os participantes também podem abri-la
+- A tela do computador não apaga enquanto você assiste ou compartilha
 - Webcam, com prévia antes de aparecer para os outros
 - Telas e câmeras em mosaico: arraste para trocar de lugar, puxe o canto para mudar o tamanho e use o botão direito para as opções
 - Chat de grupo e privado, com imagens, vídeos e prévia dos links na conversa, que não passa por servidor nem é gravado

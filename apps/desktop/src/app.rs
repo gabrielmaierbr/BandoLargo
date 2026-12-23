@@ -18,7 +18,7 @@ use bandolargo_network::{
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
 use bandolargo_video::{Film, PLAYS_FILMS};
-use bandolargo_window::{Pasted, Tray, TrayEvent};
+use bandolargo_window::{Awake, Keeper, Pasted, Tray, TrayEvent};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::operation;
@@ -317,6 +317,8 @@ pub struct App {
     maximized: bool,
     /// A janela principal. Só falta nos testes.
     main: Option<window::Id>,
+    /// O que esta chamada não deixa dormir. Sem o segundo, o sistema não aceitou.
+    awake: Option<(Awake, Option<Keeper>)>,
     /// Ícone ao lado do relógio. `None` onde não há esse lugar.
     tray: Option<Tray>,
     float: Option<window::Id>,
@@ -439,6 +441,7 @@ impl App {
             full_screen: None,
             maximized: false,
             main: None,
+            awake: None,
             tray: None,
             float: None,
             float_place: None,
@@ -1971,14 +1974,17 @@ impl App {
             // Quem já se sabe que é o dono não muda porque outro anfitrião disse.
             owner: old.owner.clone().or_else(|| snapshot.owner.map(|key| key.to_string())),
             only_owner,
-            passing,
+            // Fixada, ela fica mesmo que desta vez fosse só de passagem.
+            passing: passing && !old.favorite,
         };
         self.saved_as = Some(room.key.clone());
         let before = rooms.clone();
         if let Some(index) = position {
             rooms.remove(index);
         }
-        rooms.insert(0, room);
+        // Uma fixada continua no lugar dela. As recentes começam pela última.
+        let place = position.filter(|_| room.favorite).unwrap_or(0);
+        rooms.insert(place, room);
         self.settings.sort_rooms();
         if self.settings.rooms != before {
             self.persist();
@@ -2060,6 +2066,7 @@ impl App {
     /// Volta ao início. `for_all` encerra a sala dos outros também.
     fn close_call(&mut self, for_all: bool) {
         self.remember_room(true);
+        self.awake = None;
         self.copied = None;
         self.question = None;
         self.leave_menu = false;
@@ -2095,6 +2102,7 @@ impl App {
         self.follow_call();
         self.remember_room(false);
         self.refresh_tiles();
+        self.follow_awake();
         let files = self.follow_files();
         if std::mem::take(&mut self.outdated) {
             self.downloads = true;
@@ -2108,6 +2116,23 @@ impl App {
             return Task::batch([files, self.set_full_screen(false)]);
         }
         files
+    }
+
+    /// Quem assiste ou compartilha pode passar horas sem tocar no mouse.
+    fn wants_awake(&self) -> Option<Awake> {
+        let Stage::Call(call) = &self.stage else { return None };
+        let is_video = |tile: &Tile| tile.owner != Owner::Me && tile.screen.is_some();
+        let is_playing = || self.showing.as_ref().is_some_and(|film| !film.state().paused);
+        let is_seen = call.sharing().is_some() || self.tiles.iter().any(is_video) || is_playing();
+        Some(if is_seen { Awake::Screen } else { Awake::Computer })
+    }
+
+    fn follow_awake(&mut self) {
+        let wanted = self.wants_awake();
+        if self.awake.as_ref().map(|(level, _)| *level) != wanted {
+            // O novo pedido vem antes de soltar o antigo.
+            self.awake = wanted.map(|level| (level, Keeper::new(level)));
+        }
     }
 
     fn follow_call(&mut self) {
@@ -3111,6 +3136,10 @@ mod tests {
             // Quem transmite vê o que está mandando, ao vivo.
             let mine = ana.tiles[0].screen.as_ref().expect("sem prévia").stats();
             println!("  a prévia de quem envia: {mine:?}");
+            assert_eq!(
+                (ana.wants_awake(), leo.wants_awake()),
+                (Some(Awake::Screen), Some(Awake::Screen))
+            );
             assert!(mine.fps > 20.0 && mine.size.1 <= 720, "{mine:?}");
         }
         photo(&ana, "enviando");
@@ -3147,6 +3176,13 @@ mod tests {
         });
         send(&mut ana, ShareMessage::Stop);
         until([&mut ana, &mut leo], "fim", |ana, leo| ana.tiles.is_empty() && leo.tiles.is_empty());
+        // Só com a voz, a tela pode apagar, e o computador não dorme.
+        assert_eq!(
+            (ana.wants_awake(), leo.wants_awake()),
+            (Some(Awake::Computer), Some(Awake::Computer))
+        );
+        let _ = leo.update(Message::Leave);
+        assert!(leo.awake.is_none() && leo.wants_awake().is_none());
     }
 
     /// Compartilha para uma sala cheia. Antes, abrir o jogo simulado, em 1440p, e compilar as

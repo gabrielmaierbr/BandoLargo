@@ -317,7 +317,7 @@ pub struct SavedRoom {
     pub last: u64,
     /// Convite e senha. Em memória, o texto. No arquivo, cifrado.
     pub key: String,
-    /// Fica no topo e nunca dá lugar a outra.
+    /// Fixada: fica até a pessoa tirar, e nunca dá lugar a outra.
     pub favorite: bool,
     /// Chave de quem a criou.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -339,7 +339,7 @@ impl SavedRoom {
         self.key.ends_with(" -")
     }
 
-    /// Quantas salas, e quantas pessoas de cada uma.
+    /// Quantas salas recentes, e quantas pessoas de cada uma. As fixadas não têm limite.
     pub const MOST: usize = 12;
     pub const MOST_PEOPLE: usize = 14;
 }
@@ -413,10 +413,11 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Favoritas no topo, cada grupo na ordem em que estava, sem passar do limite.
+    /// Fixadas no topo, cada grupo na ordem em que estava. Só as recentes têm limite.
     pub fn sort_rooms(&mut self) {
         self.rooms.sort_by_key(|room| !room.favorite);
-        self.rooms.truncate(SavedRoom::MOST);
+        let fixed = self.rooms.iter().filter(|room| room.favorite).count();
+        self.rooms.truncate(fixed + SavedRoom::MOST);
     }
 }
 
@@ -699,6 +700,31 @@ mod tests {
         assert_eq!(rooms(), first, "regravou sem mudar");
         assert_eq!(store.load(), settings);
         fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn fixed_rooms_never_give_way() {
+        let room = |number: usize, favorite| SavedRoom {
+            name: number.to_string(),
+            favorite,
+            ..SavedRoom::default()
+        };
+        let rooms = (0..60).map(|number| room(number, number % 3 == 0)).collect();
+        let mut settings = Settings { rooms, ..Settings::default() };
+        settings.sort_rooms();
+        let names = |rooms: &[SavedRoom]| -> Vec<usize> {
+            rooms.iter().map(|room| room.name.parse().unwrap()).collect()
+        };
+        let (fixed, recent) = settings.rooms.split_at(20);
+        assert_eq!(names(fixed), (0..60).step_by(3).collect::<Vec<_>>());
+        assert_eq!(names(recent), (0..60).filter(|it| it % 3 != 0).take(12).collect::<Vec<_>>());
+        // Muitas recentes depois, continuam as mesmas, na mesma ordem.
+        for number in 100..200 {
+            settings.rooms.insert(0, room(number, false));
+            settings.sort_rooms();
+        }
+        assert_eq!(names(&settings.rooms[..20]), (0..60).step_by(3).collect::<Vec<_>>());
+        assert_eq!(settings.rooms.len(), 20 + SavedRoom::MOST);
     }
 
     #[test]

@@ -145,15 +145,29 @@ impl<'a> Home<'a> {
         hint(toggle(face, choose), self.t.settings.photo_choose, hint::Side::Above)
     }
 
-    /// Salas em que a pessoa já esteve, para voltar sem convite.
+    /// Salas em que a pessoa já esteve, para voltar sem convite: as que ela fixou e as últimas.
     fn saved(self) -> Element<'a, Message> {
         let t = &self.t.home;
-        let head = column![Self::heading(Icon::People, t.rooms), widgets::quiet(t.rooms_text)];
-        let rooms = self.rooms.iter().enumerate();
-        let list = rooms.fold(column![].spacing(12), |list, (index, room)| {
+        let fixed = self.rooms.iter().filter(|room| room.favorite).count();
+        let words = if fixed == 0 { t.fixed_none } else { t.fixed_text };
+        let recent = (fixed < self.rooms.len())
+            .then(|| self.group((Icon::Clock, t.recent), t.recent_text, false));
+        column![self.group((Icon::Star, t.fixed), words, true)].push(recent).spacing(16).into()
+    }
+
+    fn group(
+        self,
+        (icon, label): (Icon, &'a str),
+        words: &'a str,
+        favorite: bool,
+    ) -> Element<'a, Message> {
+        let head = column![Self::heading(icon, label), widgets::quiet(words)].spacing(4);
+        // O lugar na lista inteira é o que as mensagens usam.
+        let rooms = self.rooms.iter().enumerate().filter(|(_, room)| room.favorite == favorite);
+        let content = rooms.fold(column![head].spacing(12), |list, (index, room)| {
             list.push(divider()).push(self.room(index, room))
         });
-        card(column![head.spacing(4), list].spacing(16)).width(Fill).into()
+        card(content).width(Fill).into()
     }
 
     fn room(self, index: usize, room: &'a SavedRoom) -> Element<'a, Message> {

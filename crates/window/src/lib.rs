@@ -6,6 +6,14 @@
 use std::path::PathBuf;
 
 #[cfg(windows)]
+mod awake;
+#[cfg(windows)]
+pub use awake::Keeper;
+#[cfg(not(windows))]
+mod linux_awake;
+#[cfg(not(windows))]
+pub use linux_awake::Keeper;
+#[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
 pub use clipboard::{copy, paste};
@@ -34,6 +42,15 @@ mod tray;
 pub use linux_tray::Tray;
 #[cfg(windows)]
 pub use tray::Tray;
+
+/// O que não pode dormir enquanto um [`Keeper`] existir.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Awake {
+    /// O computador, para a chamada não cair. A tela apaga como sempre.
+    Computer,
+    /// O computador e a tela.
+    Screen,
+}
 
 /// Imagem para copiar: linhas de cima para baixo, em vermelho, verde, azul e transparência.
 #[derive(Clone, Debug)]

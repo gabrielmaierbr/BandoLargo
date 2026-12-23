@@ -622,6 +622,7 @@ dependencies = [
  "libc",
  "png 0.18.1",
  "windows 0.62.2",
+ "zbus 6.8.0",
 ]
 
 [[package]]

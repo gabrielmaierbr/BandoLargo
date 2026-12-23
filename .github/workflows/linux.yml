@@ -52,6 +52,9 @@ jobs:
       - name: Testes de teclas
         if: success() || failure()
         run: xvfb-run -a cargo test --locked -p bandolargo-hotkeys -- --ignored --nocapture
+      - name: Tela acesa
+        if: success() || failure()
+        run: dbus-run-session -- cargo test --locked -p bandolargo-window desktop_is_asked -- --ignored --nocapture
       - name: Testes de som
         if: success() || failure()
         run: cargo test --locked -p bandolargo-audio -- --ignored --nocapture --test-threads 1

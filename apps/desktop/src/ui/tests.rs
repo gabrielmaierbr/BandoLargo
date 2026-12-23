@@ -907,6 +907,12 @@ fn main_buttons_are_reachable(language: Language) {
         let tall = Size::new(size.width, 900.0);
         let sent = click(view(None), tall, t.home.reopen);
         assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
+        // Fixadas e recentes ficam separadas, e cada botão sabe de qual sala é.
+        let both = Home { rooms: &saved[..2], ..home(t) }.view();
+        let mut both = simulate(both, tall);
+        assert!(both.find(t.home.fixed).is_ok() && both.find(t.home.recent).is_ok());
+        let sent = click(Home { rooms: &saved[1..2], ..home(t) }.view(), tall, t.home.reopen);
+        assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
         let locked = || Home { rooms: &saved[2..], ..home(t) }.view();
         assert!(simulate(locked(), tall).find(t.home.reopen).is_err(), "só quem criou reabre");
         let sent = click(view(None), tall, t.home.forget);
@@ -1131,6 +1137,8 @@ fn photos() {
     let saved = saved_rooms();
     let returning = Home { invite: "", rooms: &saved, forgetting: Some(2), ..home(pt) };
     photo("inicio-salas", true, USUAL, returning.view());
+    let recent = Home { invite: "", rooms: &saved[1..], ..home(es) };
+    photo("inicio-sem-fixadas", false, USUAL, recent.view());
     let back = Lobby { creating: false, back_to: Some("Sala de Bia"), ..lobby(es, &devices) };
     photo("lobby-volta", false, USUAL, back.view());
     for tab in Tab::ALL {
