@@ -52,7 +52,7 @@ Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, 
 
 Um [ponto de encontro](meeting-point), com outro de reserva, apresenta quem tem o convite a quem criou a sala, e os amigos uns aos outros. Ele recebe os pedidos lacrados e não vê senha, voz nem tela. Depois disso, a chamada vai direto entre os computadores. O programa não abre portas nem pede permissão ao firewall.
 
-O que cada parte enxerga e salva está na [política de privacidade](PRIVACY.md). As regras de uso estão nos [termos](TERMS.md).
+O que cada parte enxerga e salva está na [política de privacidade](PRIVACY.md). As regras de uso estão nos [termos](TERMS.md). Há uma página [para autoridades](AUTHORITIES.md).
 
 ## Compilar
 
@@ -73,7 +73,7 @@ cargo test --workspace
 
 ## Licença
 
-[GPL-3.0](LICENSE). Quem distribuir uma versão modificada precisa oferecer o código dela com a mesma licença. Os componentes de terceiros estão em [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+[GPL-3.0](LICENSE). Quem distribuir uma versão modificada precisa oferecer o código dela com a mesma licença, e usar [outro nome e outra marca](TRADEMARK.md). Os componentes de terceiros estão em [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 
 ---
 

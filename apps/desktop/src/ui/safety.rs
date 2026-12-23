@@ -279,6 +279,7 @@ mod tests {
             include_str!("../../../../TERMS.md"),
             include_str!("../../../../PRIVACY.md"),
             include_str!("../../../../README.md"),
+            include_str!("../../../../AUTHORITIES.md"),
         ];
         for document in documents {
             assert!(document.contains("6 meses") && !document.contains("30 dias"));

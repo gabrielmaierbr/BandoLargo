@@ -28,10 +28,10 @@ O autor do projeto não recebe nem consegue ler nada disso. Veja a [política de
 
 O programa é oferecido como está, sem garantia, conforme a [licença GPL-3.0](LICENSE). Ele depende da sua internet e de servidores gratuitos, que podem parar.
 
-O código é aberto: quem usa uma versão modificada por outra pessoa não tem a garantia de que ela cumpre estes termos.
+O código é aberto: quem usa uma versão modificada por outra pessoa não tem a garantia de que ela cumpre estes termos. Só a versão oficial pode usar o [nome e a marca](TRADEMARK.md) BandoLargo.
 
 ## Contato
 
 Pela [página do projeto](https://github.com/gabrielmaierbr/BandoLargo/issues). Ela é pública: não escreva dados pessoais nem detalhes de uma denúncia. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
 
-Autoridades podem usar o mesmo contato. O autor não tem o conteúdo das conversas nem a lista de quem usa o programa: o registro existe só nos computadores de quem participou, e é neles que uma investigação o encontra.
+Autoridades podem usar o mesmo contato, e encontram o que precisam saber em [Para autoridades](AUTHORITIES.md). O autor não tem o conteúdo das conversas nem a lista de quem usa o programa: o registro existe só nos computadores de quem participou, e é neles que uma investigação o encontra.
