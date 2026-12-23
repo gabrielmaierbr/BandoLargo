@@ -164,6 +164,29 @@ impl Scaler {
         Ok(Raw { data: &self.small, pitch: size.0 as usize * 4, size, order: raw.order })
     }
 
+    /// Recorta, reduz para `size` e copia para `target`, em RGBA.
+    pub fn copy(
+        &mut self,
+        raw: Raw<'_>,
+        region: Option<Region>,
+        size: (u32, u32),
+        target: &mut [u8],
+    ) -> Result<()> {
+        let small = self.scale(raw.crop(area(region, raw.size)), size)?;
+        let width = size.0 as usize * 4;
+        for (line, target) in (0..size.1).zip(target.chunks_exact_mut(width)) {
+            let from = small.row(line).as_chunks::<4>().0;
+            for (to, from) in target.as_chunks_mut::<4>().0.iter_mut().zip(from) {
+                let [a, b, c, _] = *from;
+                *to = match small.order {
+                    Order::Bgrx => [c, b, a, 255],
+                    Order::Rgbx => [a, b, c, 255],
+                };
+            }
+        }
+        Ok(())
+    }
+
     /// Recorta, reduz para o tamanho de `target` e converte para BT.709, na faixa de vídeo.
     pub fn convert(
         &mut self,

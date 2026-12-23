@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::Screen;
+
 pub use bandolargo_protocol::Codec;
 
 /// Monitor ou janela, pelo identificador do sistema.
@@ -83,6 +85,8 @@ pub struct Broadcast {
     /// Em bits por segundo.
     pub bitrate: u32,
     pub device: Device,
+    /// Onde a própria pessoa vê o que está mandando.
+    pub mirror: Option<Arc<Screen>>,
 }
 
 impl Broadcast {
@@ -90,6 +94,21 @@ impl Broadcast {
     pub fn output(&self) -> (u32, u32) {
         self.quality.output(region_size(self.region, self.source.size))
     }
+}
+
+/// O maior tamanho com a mesma forma que cabe em `limit`, sem aumentar e sem lado ímpar.
+pub fn reduced((width, height): (u32, u32), limit: (u32, u32)) -> (u32, u32) {
+    let (w, h) = (u64::from(width.max(1)), u64::from(height.max(1)));
+    let (most_w, most_h) = (u64::from(limit.0), u64::from(limit.1));
+    let (w, h) = if w <= most_w && h <= most_h {
+        (w, h)
+    } else if w * most_h > h * most_w {
+        (most_w, h * most_w / w)
+    } else {
+        (w * most_h / h, most_h)
+    };
+    let even = |side: u64| u32::try_from(side).unwrap_or(2).max(2) & !1;
+    (even(w), even(h))
 }
 
 /// Tamanho da parte escolhida.

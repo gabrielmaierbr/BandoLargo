@@ -3,24 +3,27 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, HALFTONE, HBITMAP,
-    HDC, HGDIOBJ, HMONITOR, MONITORINFO, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode,
-    StretchBlt,
+    HDC, HGDIOBJ, HMONITOR, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow, ReleaseDC,
+    SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
+    EnumChildWindows, GetClassNameW, GetForegroundWindow, GetWindowDisplayAffinity,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, WDA_EXCLUDEFROMCAPTURE, WindowFromPoint,
 };
 use windows::core::BOOL;
 use windows_capture::monitor::Monitor;
 use windows_capture::window::Window;
 
+use crate::gpu::Area;
 use crate::{Preview, Source, SourceId};
 
 /// Menor que isto é aviso ou janela auxiliar.
@@ -109,6 +112,91 @@ pub fn measure(id: SourceId) -> Option<(u32, u32)> {
             size(frame(window)?)
         }
     }
+}
+
+/// Monitor em que a janela está. `None` se ela não existe mais ou está minimizada.
+pub fn monitor_of(window: isize) -> Option<isize> {
+    let window = HWND(window as *mut c_void);
+    // SAFETY: consultas sobre uma janela que pode até já ter fechado.
+    unsafe {
+        if IsIconic(window).as_bool() {
+            return None;
+        }
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);
+        (!monitor.is_invalid()).then_some(monitor.0 as isize)
+    }
+}
+
+/// Se a janela tomou o monitor só para si, sem passar pelo Windows.
+pub fn is_exclusive(window: isize) -> bool {
+    // SAFETY: consultas sem parâmetros além da janela, que só é comparada.
+    unsafe {
+        GetForegroundWindow().0 as isize == window
+            && SHQueryUserNotificationState() == Ok(QUNS_RUNNING_D3D_FULL_SCREEN)
+    }
+}
+
+/// Onde a janela está no monitor dela, em pontos, se nada a cobre.
+///
+/// Serve para recortá-la da imagem do monitor sem mostrar outra coisa.
+pub fn clear_area(window: isize) -> Option<Area> {
+    let monitor = HMONITOR(monitor_of(window)? as *mut c_void);
+    let window = HWND(window as *mut c_void);
+    let area = frame(window)?;
+    let mut info =
+        MONITORINFO { cbSize: u32::try_from(size_of::<MONITORINFO>()).ok()?, ..Default::default() };
+    // SAFETY: a estrutura informa o próprio tamanho.
+    unsafe { GetMonitorInfoW(monitor, &raw mut info) }.ok().ok()?;
+    let whole = info.rcMonitor;
+    let visible = RECT {
+        left: area.left.max(whole.left),
+        top: area.top.max(whole.top),
+        right: area.right.min(whole.right),
+        bottom: area.bottom.min(whole.bottom),
+    };
+    let (width, height) = size(visible).filter(|size| size.0 > 1 && size.1 > 1)?;
+    if !is_uncovered(window, visible) {
+        return None;
+    }
+    let x = u32::try_from(visible.left - whole.left).ok()?;
+    let y = u32::try_from(visible.top - whole.top).ok()?;
+    Some(Area { x, y, width, height })
+}
+
+/// Confere pontos espalhados pela área. O que o mouse atravessa, como o contador de quadros de um
+/// programa, não conta como cobrir.
+fn is_uncovered(window: HWND, area: RECT) -> bool {
+    const COLUMNS: i32 = 24;
+    const ROWS: i32 = 14;
+    let process = |window| {
+        let mut process = 0;
+        // SAFETY: o destino vive durante a chamada.
+        unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
+        process
+    };
+    let owner = process(window);
+    let mut last = window;
+    (0..ROWS * COLUMNS).all(|index| {
+        let (column, row) = (index % COLUMNS, index / COLUMNS);
+        let at = POINT {
+            x: area.left + (area.right - area.left) * (column * 2 + 1) / (COLUMNS * 2),
+            y: area.top + (area.bottom - area.top) * (row * 2 + 1) / (ROWS * 2),
+        };
+        // SAFETY: consulta. A janela devolvida só é comparada.
+        let found = unsafe { WindowFromPoint(at) };
+        // Quase sempre é a mesma do ponto anterior.
+        let is_fine = found == last || process(found) == owner || is_left_out(found);
+        last = if is_fine { found } else { last };
+        is_fine
+    })
+}
+
+/// Janelas nossas que nenhuma captura mostra, como a flutuante.
+fn is_left_out(window: HWND) -> bool {
+    let mut affinity = 0;
+    // SAFETY: o destino vive durante a chamada.
+    unsafe { GetWindowDisplayAffinity(window, &raw mut affinity) }.is_ok()
+        && affinity == WDA_EXCLUDEFROMCAPTURE.0
 }
 
 /// Programa de verdade por trás da janela. Os da loja do Windows aparecem dentro de uma moldura

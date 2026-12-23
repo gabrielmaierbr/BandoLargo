@@ -14,6 +14,8 @@ mod encoder;
 #[cfg(windows)]
 mod gpu;
 #[cfg(windows)]
+mod mirror;
+#[cfg(windows)]
 mod nvenc;
 mod pace;
 #[cfg(windows)]

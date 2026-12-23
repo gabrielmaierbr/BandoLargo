@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 use std::mem::ManuallyDrop;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use windows::Win32::Foundation::{HMODULE, LUID, RECT};
@@ -26,9 +27,11 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIFactory4,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIDevice, IDXGIFactory4,
 };
 use windows::core::{Error, Interface, Result};
+
+use crate::texture::{SharedTexture, TextureRing};
 
 /// Permite usar o mesmo dispositivo na captura e no codificador.
 pub fn share_between_threads(context: &ID3D11DeviceContext) -> Result<()> {
@@ -154,6 +157,104 @@ impl Bridge {
         }
         self.converter.convert(&self.arrived, 0, nv12)
     }
+}
+
+/// Leva a tela a outro dispositivo da mesma placa, sem passar pela memória, e a converte lá.
+pub struct Link {
+    source: ID3D11DeviceContext,
+    target: ID3D11Device,
+    ring: TextureRing,
+    opened: Vec<(u64, ID3D11Texture2D)>,
+    /// A última entregue. Só volta a ser escrita quando a seguinte já tiver sido lida.
+    current: Option<Arc<SharedTexture>>,
+    converter: Converter,
+    size: (u32, u32),
+}
+
+impl Link {
+    pub fn new(
+        (source_device, source): (&ID3D11Device, &ID3D11DeviceContext),
+        (target, context): (&ID3D11Device, &ID3D11DeviceContext),
+        framing: Framing,
+    ) -> Result<Self> {
+        Ok(Self {
+            source: source.clone(),
+            target: target.clone(),
+            ring: TextureRing::new(source_device, source)?,
+            opened: Vec::new(),
+            current: None,
+            converter: Converter::to_nv12(target, context, framing)?,
+            size: framing.input,
+        })
+    }
+
+    /// Entrega `screen`, da placa de origem, em `nv12`, do dispositivo de destino.
+    pub fn carry(&mut self, screen: &ID3D11Texture2D, nv12: &ID3D11Texture2D) -> Result<()> {
+        let (right, bottom) = self.size;
+        let area = D3D11_BOX { right, bottom, back: 1, ..Default::default() };
+        let source = &self.source;
+        let shared = self.ring.write(self.size, |to| {
+            let area = Some(&raw const area);
+            // SAFETY: a área cabe nas duas texturas.
+            unsafe { source.CopySubresourceRegion(to, 0, 0, 0, 0, screen, 0, area) };
+            Ok(())
+        })?;
+        let shared = shared.ok_or_else(Error::empty)?;
+        let known = self.opened.iter().position(|(id, _)| *id == shared.id);
+        let index = match known {
+            Some(index) => index,
+            None => {
+                self.opened.push((shared.id, shared.open_on(&self.target)?));
+                self.opened.len() - 1
+            }
+        };
+        self.converter.convert(&self.opened[index].1, 0, nv12)?;
+        self.current = Some(shared);
+        Ok(())
+    }
+}
+
+/// Textura que o processador consegue ler.
+pub fn create_readable(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
+    let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
+    create_texture(device, size, DXGI_FORMAT_B8G8R8A8_UNORM, (D3D11_USAGE_STAGING, 0, read))
+}
+
+/// Se `lines` linhas espalhadas por `screen` são todas pretas. `readable` precisa ter a mesma
+/// largura e essa altura.
+pub fn is_black(
+    context: &ID3D11DeviceContext,
+    screen: &ID3D11Texture2D,
+    readable: &ID3D11Texture2D,
+    (width, height): (u32, u32),
+    lines: u32,
+) -> Result<bool> {
+    // SAFETY: cada linha cabe nas duas texturas. A memória mapeada tem `lines` linhas de
+    // `RowPitch` bytes e só é lida até `Unmap`.
+    unsafe {
+        for line in 0..lines {
+            let top = height * (line * 2 + 1) / (lines * 2);
+            let area = D3D11_BOX { left: 0, top, front: 0, right: width, bottom: top + 1, back: 1 };
+            let area = Some(&raw const area);
+            context.CopySubresourceRegion(readable, 0, 0, line, 0, screen, 0, area);
+        }
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        context.Map(readable, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
+        let is_black = (0..lines as usize).all(|line| {
+            let start = mapped.pData.cast::<u8>().add(line * mapped.RowPitch as usize);
+            let row = std::slice::from_raw_parts(start, width as usize * 4);
+            row.as_chunks::<4>().0.iter().all(|pixel| pixel[..3] == [0, 0, 0])
+        });
+        context.Unmap(readable, 0);
+        Ok(is_black)
+    }
+}
+
+/// Identifica a placa de um dispositivo.
+pub fn card_of(device: &ID3D11Device) -> Result<i64> {
+    // SAFETY: consulta ao próprio dispositivo.
+    let luid = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.AdapterLuid };
+    Ok((i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart))
 }
 
 /// Lê quadros NV12 da placa para a memória, em BGRA.
@@ -324,6 +425,18 @@ impl Converter {
             context.VideoProcessorSetOutputBackgroundColor(processor, true, &raw const black);
         }
         Ok(converter)
+    }
+
+    /// Do codificador (NV12) para a janela (RGB), inteira e em outro tamanho.
+    pub fn to_smaller_rgb(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        from: (u32, u32),
+        to: (u32, u32),
+    ) -> Result<Self> {
+        let rgb = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        let yuv = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+        Self::new(device, context, (from, yuv), (to, rgb))
     }
 
     /// Do decodificador (NV12) para a janela (RGB). `coded` pode ter sobras nas bordas de

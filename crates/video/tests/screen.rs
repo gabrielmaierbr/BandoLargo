@@ -28,7 +28,8 @@ fn watch(
     let total = bytes.clone();
     let bitrate = quality.bitrate(source.size, codec);
     let (source, codecs) = (source.clone(), vec![codec]);
-    let wanted = Broadcast { source, region, quality, codecs, bitrate, device };
+    let mirror = None;
+    let wanted = Broadcast { source, region, quality, codecs, bitrate, device, mirror };
     let publisher = Publisher::start(wanted, move |encoded| {
         let index = counter.fetch_add(1, Ordering::Relaxed);
         total.fetch_add(encoded.data.len() as u64, Ordering::Relaxed);
@@ -192,6 +193,7 @@ fn high_resolutions_and_several_screens() {
             codecs: vec![codec],
             bitrate: quality.bitrate(source.size, codec),
             device: Device::Automatic,
+            mirror: None,
         };
         let publisher = Publisher::start(wanted, move |encoded| {
             let is_keyframe = frames.fetch_add(1, Ordering::Relaxed) == 0;

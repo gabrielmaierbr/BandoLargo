@@ -12,9 +12,10 @@ use super::camera::Camera;
 use super::cast::Cast;
 use super::codec::Encoder;
 use super::picks;
-use super::picture::{Planar, Raw, Scaler};
+use super::picture::{Planar, Raw, Ring, Scaler};
+use crate::codec::reduced;
 use crate::pace::{Decision, Pacer};
-use crate::{Broadcast, Codec, Device, Encoded, Region, Result, Stats};
+use crate::{Broadcast, Codec, Device, Encoded, Frame, Region, Result, Screen, Stats};
 
 /// Uma sendo codificada, na fila, segurada, guardada e uma de folga.
 const PICTURES: usize = 5;
@@ -44,6 +45,7 @@ pub struct Intake {
     region: Option<Region>,
     pacer: Pacer,
     scaler: Scaler,
+    mirror: Option<Mirror>,
 }
 
 impl Drop for Intake {
@@ -57,14 +59,20 @@ impl Intake {
         messages: Sender<Message>,
         (output, fps): ((u32, u32), u32),
         region: Option<Region>,
+        mirror: Option<Arc<Screen>>,
     ) -> (Self, Sender<Planar>) {
         let (returns, returned) = channel();
         let (pacer, scaler) = (Pacer::new(fps), Scaler::default());
-        (Self { messages, returned, created: 0, output, region, pacer, scaler }, returns)
+        let mirror = mirror.map(|screen| Mirror::new(screen, output));
+        let created = 0;
+        (Self { messages, returned, created, output, region, pacer, scaler, mirror }, returns)
     }
 
     pub fn push(&mut self, raw: Raw<'_>) {
         let arrived = Instant::now();
+        if let Some(mirror) = &mut self.mirror {
+            mirror.show(raw, self.region);
+        }
         let mut planar = match self.returned.try_recv() {
             Ok(planar) => planar,
             Err(_) if self.created < PICTURES => {
@@ -84,6 +92,42 @@ impl Intake {
             Decision::Send => Message::Picture(picture),
             Decision::HoldUntil(until) => Message::Late(picture, until),
         });
+    }
+}
+
+/// O que está sendo enviado, para a própria pessoa ver.
+struct Mirror {
+    screen: Arc<Screen>,
+    ring: Ring,
+    scaler: Scaler,
+    size: (u32, u32),
+    next: Instant,
+}
+
+impl Mirror {
+    /// Basta para reconhecer o que os outros veem, sem pesar no processador.
+    const LARGEST: (u32, u32) = (960, 540);
+    const INTERVAL: Duration = Duration::from_millis(66);
+
+    fn new(screen: Arc<Screen>, sent: (u32, u32)) -> Self {
+        let (ring, scaler) = (Ring::new(), Scaler::default());
+        Self { screen, ring, scaler, size: reduced(sent, Self::LARGEST), next: Instant::now() }
+    }
+
+    fn show(&mut self, raw: Raw<'_>, region: Option<Region>) {
+        let now = Instant::now();
+        if now < self.next {
+            return;
+        }
+        self.next = now + Self::INTERVAL;
+        let (scaler, size) = (&mut self.scaler, self.size);
+        // Uma falha aqui só deixa a prévia parada.
+        if let Ok(Some(texture)) =
+            self.ring.write(size, |target| scaler.copy(raw, region, size, target))
+        {
+            let frame = Frame { size, texture, captured_at: clock::now() };
+            self.screen.publish(frame, Duration::ZERO);
+        }
     }
 }
 
@@ -126,7 +170,7 @@ impl Publisher {
                 intake.push(raw);
             })))
         };
-        Self::run(format, region, open, on_frame)
+        Self::run(format, (region, wanted.mirror), open, on_frame)
     }
 
     /// O mesmo, com a imagem da webcam. `None` enquanto ela não abriu.
@@ -143,12 +187,12 @@ impl Publisher {
             shared.connect(intake);
             Ok(None)
         };
-        Some(Self::run(format, None, open, on_frame))
+        Some(Self::run(format, (None, None), open, on_frame))
     }
 
     fn run(
         format: Format,
-        region: Option<Region>,
+        (region, mirror): (Option<Region>, Option<Arc<Screen>>),
         open: impl FnOnce(Intake) -> Result<Option<Cast>> + Send + 'static,
         on_frame: impl FnMut(Encoded) + Send + 'static,
     ) -> Self {
@@ -156,7 +200,8 @@ impl Publisher {
         let ended: Arc<Mutex<Option<Option<String>>>> = Arc::default();
         let stats = Arc::<Mutex<Stats>>::default();
         let stopping = Arc::new(AtomicBool::new(false));
-        let (intake, returns) = Intake::new(messages.clone(), (format.output, format.fps), region);
+        let (intake, returns) =
+            Intake::new(messages.clone(), (format.output, format.fps), region, mirror);
         let (end, stop, measures) = (ended.clone(), stopping.clone(), stats.clone());
         let thread = thread::spawn(move || {
             let result = open(intake).and_then(|cast| {

@@ -87,6 +87,7 @@ mod tests {
         ] {
             let quality = Quality { height, fps: 60 };
             let screen = Arc::new(Screen::default());
+            let mine = Arc::new(Screen::default());
             let sent = Arc::new(AtomicU32::new(0));
             let count = sent.clone();
             let viewer = Viewer::start(screen.clone(), || {});
@@ -98,6 +99,7 @@ mod tests {
                 codecs: vec![Codec::Av1, Codec::H264],
                 bitrate: 4_000_000,
                 device: Device::Automatic,
+                mirror: Some(mine.clone()),
             };
             assert_eq!(wanted.output(), size);
             let publisher = Publisher::start(wanted, move |encoded| {
@@ -118,6 +120,11 @@ mod tests {
             let red = &frame.texture.pixels()[corner..corner + 3];
             assert!(red[0].abs_diff(220) < 12 && red[1] < 14 && red[2] < 14, "{red:?}");
             assert!(screen.stats().fps > 45.0);
+            // A própria pessoa vê o mesmo, reduzido.
+            let frame = mine.latest().expect("sem prévia");
+            assert!(frame.size.0 <= 960 && frame.size.1 <= 540, "{:?}", frame.size);
+            let end = frame.size.0 as usize * 4;
+            assert_eq!(frame.texture.pixels()[end - 4..end], [220, 0, 0, 255]);
             // Um pedido durante a transmissão, e a taxa.
             publisher.set_bitrate(1_000_000);
             publisher.request_keyframe();
@@ -132,6 +139,7 @@ mod tests {
             codecs: vec![Codec::H264],
             bitrate: 1_000_000,
             device: Device::Automatic,
+            mirror: None,
         };
         let publisher = Publisher::start(gone, |_| {});
         sleep(Duration::from_millis(200));

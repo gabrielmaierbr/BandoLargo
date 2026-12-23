@@ -16,7 +16,9 @@ use crate::capture::{Capture, Request};
 use crate::encoder::{Encoder, Message, Settings};
 use crate::gpu::{adapters, create_device, dedicated_beside_integrated};
 use crate::timer::PreciseTimer;
-use crate::{Broadcast, Codec, Device, Encoded, Region, Result, Source, Stats, capture, decoder};
+use crate::{
+    Broadcast, Codec, Device, Encoded, Region, Result, Screen, Source, Stats, capture, decoder,
+};
 
 /// Placa dedicada ao lado de uma integrada. A resposta não muda enquanto o programa roda.
 fn dedicated() -> Option<i64> {
@@ -70,7 +72,7 @@ impl Publisher {
             bitrate: wanted.bitrate,
             device: wanted.device,
         };
-        Self::run(format, Origin::Screen(wanted.source, wanted.region), on_frame)
+        Self::run(format, Origin::Screen(wanted.source, wanted.region, wanted.mirror), on_frame)
     }
 
     /// O mesmo, com a imagem da webcam. `None` enquanto ela não abriu.
@@ -145,7 +147,7 @@ struct Format {
 
 /// De onde a imagem vem.
 enum Origin {
-    Screen(Source, Option<Region>),
+    Screen(Source, Option<Region>, Option<Arc<Screen>>),
     Camera(Arc<camera::Shared>),
 }
 
@@ -249,9 +251,10 @@ impl Job {
     fn intake(&self, target: Option<capture::Device>) -> Result<Intake> {
         let (output, fps) = (self.format.output, self.format.fps);
         match &self.origin {
-            Origin::Screen(source, region) => {
+            Origin::Screen(source, region, mirror) => {
                 let (region, hertz) = (*region, source.hertz);
-                let request = Request { source: source.id, region, output, fps, hertz, target };
+                let (source, mirror) = (source.id, mirror.clone());
+                let request = Request { source, region, output, fps, hertz, target, mirror };
                 Capture::start(request, self.messages.clone()).map(Intake::Screen)
             }
             Origin::Camera(shared) => {

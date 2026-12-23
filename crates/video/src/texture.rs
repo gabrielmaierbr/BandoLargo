@@ -13,8 +13,8 @@ use windows::Win32::Foundation::{GENERIC_ALL, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_FENCE_FLAG_NONE,
     D3D11_RESOURCE_MISC_SHARED, D3D11_RESOURCE_MISC_SHARED_NTHANDLE, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11Device5, ID3D11DeviceContext, ID3D11DeviceContext4,
-    ID3D11Fence, ID3D11Texture2D,
+    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11Device1, ID3D11Device5, ID3D11DeviceContext,
+    ID3D11DeviceContext4, ID3D11Fence, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIResource1;
@@ -30,6 +30,15 @@ const TIMEOUT_MS: u32 = 1000;
 pub struct SharedTexture {
     pub id: u64,
     handle: OwnedHandle,
+}
+
+impl SharedTexture {
+    /// A mesma textura, em outro dispositivo da mesma placa.
+    pub fn open_on(&self, device: &ID3D11Device) -> Result<ID3D11Texture2D> {
+        let device: ID3D11Device1 = device.cast()?;
+        // SAFETY: o identificador fica aberto enquanto `self` existir.
+        unsafe { device.OpenSharedResource1(HANDLE(self.handle.as_raw_handle())) }
+    }
 }
 
 struct Slot {
