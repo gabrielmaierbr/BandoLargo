@@ -56,6 +56,9 @@ pub fn preview(source: &Source, limit: (u32, u32)) -> Option<Preview> {
     preview
 }
 
+/// Aqui quem codifica é o processador, e sair no meio não prende nada.
+pub const fn settle(_: std::time::Duration) {}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -148,6 +151,3 @@ mod tests {
         assert!(matches!(publisher.ended(), Some(Some(_))));
     }
 }
-
-/// Aqui quem codifica é o processador, e sair no meio não prende nada.
-pub const fn settle(_: std::time::Duration) {}
