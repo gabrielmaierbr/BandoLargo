@@ -535,6 +535,26 @@ impl Store {
         Some(new.to_owned())
     }
 
+    /// O segredo da identidade em uso. `None` antes da primeira.
+    pub fn secret(&self) -> Option<String> {
+        let file: IdentityFile = self.read("identity");
+        let mut known = file.secrets.iter().map(|hidden| secret::unprotect(hidden));
+        known.find(|secret| !secret.is_empty())
+    }
+
+    /// Passa a usar a identidade deste segredo. A que estava em uso continua guardada, atrás dela.
+    pub fn adopt(&self, new: &str) -> io::Result<()> {
+        let mut file: IdentityFile = self.read("identity");
+        file.secrets.retain(|hidden| secret::unprotect(hidden) != new);
+        let hidden = secret::protect(new);
+        if hidden.is_empty() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        file.secrets.insert(0, hidden);
+        fs::create_dir_all(&self.0)?;
+        self.write("identity", &file)
+    }
+
     /// A foto desta pessoa, pequena, em JPEG.
     pub fn photo(&self) -> Option<Vec<u8>> {
         fs::read(self.path("photo", "jpg")).ok()

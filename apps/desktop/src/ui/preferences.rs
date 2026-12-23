@@ -18,10 +18,10 @@ use super::safety::{POLICY, Safety};
 use super::share::{self, ShareMessage};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
-    action, alert, avatar, caption, card, columns, field, input, option, scroll, segmented, select,
-    shorten, slide, small, title,
+    action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
+    select, shorten, slide, small, title,
 };
-use crate::app::{Message, PhotoMessage};
+use crate::app::{Carry, CarryMessage, Message, PhotoMessage};
 use crate::portraits::Portraits;
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
@@ -119,6 +119,7 @@ pub struct Preferences<'a> {
     /// Resultado do último teste.
     pub servers_test: Option<&'a ServersTest>,
     pub nat: Option<NatTest>,
+    pub carrying: &'a Carry,
     pub safety: Safety<'a>,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
@@ -217,7 +218,51 @@ impl<'a> Preferences<'a> {
             let words = column![caption(f.your_id), code, caption(f.id_hint)].spacing(4);
             card(row![words.width(Fill), copy].spacing(16).align_y(Center)).width(Fill).into()
         });
-        Self::page(title(t.profile), is_wide, [vec![who.into()], id.into_iter().collect()])
+        let right = id.into_iter().chain([self.carry()]).collect();
+        Self::page(title(t.profile), is_wide, [vec![who.into()], right])
+    }
+
+    /// Sair deste computador com o perfil, ou chegar com ele.
+    fn carry(self) -> Element<'a, Message> {
+        let (t, send) = (&self.t.settings, Message::Carry);
+        let head = text(t.carry).size(14).font(super::fonts::SEMIBOLD);
+        let content = match self.carrying {
+            Carry::Idle => {
+                let import = (!self.in_call).then(|| send(CarryMessage::Import));
+                column![head].push(footer(
+                    action(t.carry_in, Kind::Secondary, theme::LARGE).on_press_maybe(import),
+                    action(t.carry_out, Kind::Secondary, theme::LARGE)
+                        .on_press(send(CarryMessage::Export)),
+                ))
+            }
+            Carry::Saved { code, copied } => {
+                let f = &self.t.friends;
+                let label = if *copied { f.copied } else { f.copy };
+                let words = column![
+                    caption(t.carry_code),
+                    text(code).size(18).font(super::fonts::BOLD),
+                    caption(t.carry_note).style(theme::tinted(|c| c.warning)),
+                ];
+                column![head, words.spacing(4)].push(footer(
+                    action(t.back, Kind::Quiet, theme::MEDIUM).on_press(send(CarryMessage::Close)),
+                    action(label, Kind::Primary, theme::MEDIUM).on_press(send(CarryMessage::Copy)),
+                ))
+            }
+            Carry::Opening { code, is_wrong, .. } => {
+                let typed = input(t.carry_code, code, move |code| send(CarryMessage::Code(code)))
+                    .on_submit(send(CarryMessage::Open));
+                let wrong =
+                    is_wrong.then(|| caption(t.carry_wrong).style(theme::tinted(|c| c.danger)));
+                let open =
+                    (!code.trim().is_empty() && !self.in_call).then(|| send(CarryMessage::Open));
+                column![head, typed].push(wrong).push(footer(
+                    action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
+                        .on_press(send(CarryMessage::Close)),
+                    action(t.carry_in, Kind::Primary, theme::LARGE).on_press_maybe(open),
+                ))
+            }
+        };
+        card(content.spacing(12)).width(Fill).into()
     }
 
     fn voice(self, is_wide: bool) -> Element<'a, Message> {

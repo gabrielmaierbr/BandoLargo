@@ -21,13 +21,20 @@ const TOO_MUCH = 4002;
 const EXPIRED = 4003;
 const HOST_GONE = 4004;
 
+/**
+ * Carimbo de horário: assina que um resumo (SHA-256) já existia agora. Nada é guardado, e o resumo
+ * não revela o que foi resumido. Só existe com a chave no segredo `STAMP_KEY`.
+ */
+const STAMP = /^\/v1\/stamp\/([0-9a-f]{64})$/;
 const PATH = /^\/v1\/room\/([0-9a-f]{64})$/;
 const OWNER = /^[0-9a-f]{64}$/;
 
 export default {
   async fetch(request, env) {
-    const path = PATH.exec(new URL(request.url).pathname);
-    if (!path || request.headers.get("Upgrade") !== "websocket") {
+    const { pathname } = new URL(request.url);
+    const path = PATH.exec(pathname);
+    const hash = STAMP.exec(pathname);
+    if ((!path && !hash) || request.headers.get("Upgrade") !== "websocket") {
       return new Response("Ponto de encontro do BandoLargo\n", { status: path ? 426 : 200 });
     }
     // A Cloudflare sempre informa o endereço. Só em testes neste computador ele é local.
@@ -36,9 +43,31 @@ export default {
     if (!isTest && !(await env.LIMIT.limit({ key: visitor })).success) {
       return new Response(null, { status: 429 });
     }
+    if (hash) return stamp(env, hash[1]);
     return env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(request);
   },
 };
+
+async function stamp(env, hash) {
+  const headers = { "X-Bando": "1", "Cache-Control": "no-store" };
+  if (env.STAMP_KEY) {
+    const now = String(Date.now());
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      { ...JSON.parse(env.STAMP_KEY), key_ops: ["sign"] },
+      "Ed25519",
+      false,
+      ["sign"],
+    );
+    const signed = new TextEncoder().encode(`BandoLargo carimbo 1\0${now}\0${hash}`);
+    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, signed));
+    headers["X-Bando-Time"] = now;
+    headers["X-Bando-Signature"] = [...signature]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return new Response(null, { status: 404, headers });
+}
 
 export class Room extends DurableObject {
   constructor(ctx, env) {

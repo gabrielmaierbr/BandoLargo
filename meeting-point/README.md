@@ -18,4 +18,8 @@ npx.cmd wrangler deploy --config wrangler.reserva.jsonc
 
 Quem distribuir uma versão própria precisa publicar os seus e trocar a lista. O domínio precisa estar ativo na conta da Cloudflare: veja `routes`.
 
+## Carimbo de horário
+
+`/v1/stamp/<sha256>` devolve a hora e uma assinatura Ed25519, nos cabeçalhos, e não guarda nada. Só funciona com a chave privada, em formato JWK, no segredo `STAMP_KEY` de cada servidor. A pública fica em `crates/network/src/stamp.rs`. Sem a chave, o resto funciona igual.
+
 As mesmas regras existem em Rust, em `crates/meeting-point`, só para os testes. Ao mudar um, mudar o outro.

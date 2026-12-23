@@ -461,6 +461,18 @@ pub fn is_open(servers: &[String], secret: &str) -> Option<bool> {
     })
 }
 
+/// A hora e a assinatura deste resumo, nos cabeçalhos de uma recusa. `None` se o servidor não carimba.
+pub fn stamp(server: &str, hash: &str) -> Option<(u64, String)> {
+    let request = address(server, &format!("stamp/{hash}")).into_client_request().ok()?;
+    let Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) =
+        call(server, request).ok()?
+    else {
+        return None;
+    };
+    let header = |name| answer.headers().get(name)?.to_str().ok().map(str::to_owned);
+    Some((header("X-Bando-Time")?.parse().ok()?, header("X-Bando-Signature")?))
+}
+
 /// Confere se o servidor existe e é um ponto de encontro. Demora até alguns segundos.
 pub fn check(server: &str) -> bool {
     let server = server.to_owned();

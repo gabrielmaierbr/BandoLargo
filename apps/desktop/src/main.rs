@@ -33,5 +33,6 @@ fn main() -> iced::Result {
     graphics::prefer_direct3d12();
     let result = bootstrap::run();
     bandolargo_video::settle(std::time::Duration::from_secs(3));
+    journal::settle(std::time::Duration::from_secs(3));
     result
 }

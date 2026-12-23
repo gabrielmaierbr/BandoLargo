@@ -49,6 +49,7 @@ Qualquer participante pode gerar, pelo programa, um arquivo HTML com a conversa,
 - **Assinatura:** cada mensagem leva uma assinatura Ed25519 do computador que a escreveu. O fim do arquivo traz a chave pública, a assinatura e o texto assinado, para a perícia conferir sem depender do programa.
 - **O que ela prova:** que a mensagem saiu do computador com aquela chave e não foi alterada. Não prova quem o estava usando.
 - **IP, porta e hora:** permitem pedir a identificação do assinante à operadora de internet. As horas são do relógio do computador que gerou o arquivo, com o fuso indicado.
+- **Carimbo de horário:** nas versões 0.12.0 ou mais novas, os servidores assinam a hora em que o registro já existia, pelo relógio deles. O fim do arquivo traz as assinaturas e como conferir. Os servidores não guardam nada sobre isso.
 - **Código do computador:** 12 letras calculadas da chave, como `ABCD-EFGH-JKLM`. É também o ID usado na lista de amigos.
 
 ## Pedidos ao autor

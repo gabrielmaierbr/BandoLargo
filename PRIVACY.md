@@ -20,6 +20,8 @@ Dois servidores, um principal e um de reserva, apresentam quem tem o convite a q
 | **Base legal** | Execução do serviço pedido por você (LGPD, art. 7º, V) e segurança (art. 7º, IX) |
 | **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. Não há registro de visitas |
 
+Os servidores também **carimbam a hora** do registro das conversas. O seu computador manda só um resumo (SHA-256), que não revela o conteúdo, e recebe a hora assinada. Nada disso fica salvo neles.
+
 ## Outros serviços
 
 - **Cloudflare:** hospeda os dois servidores e responde ao seu computador qual é o seu IP público, para a ligação direta funcionar.
@@ -73,6 +75,7 @@ Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você ac
 A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apagar os seus dados. Como eles ficam com você, dá para fazer isso sem pedir a ninguém:
 
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
+- **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
 - **Corrigir:** nome e foto em Preferências, Meu perfil.
 - **Apagar o registro:** feche o programa e apague a pasta `Record`, dentro de `Data`. Não há botão para isso, para ninguém perder uma prova sem querer.
 - **Apagar tudo:** feche o programa e apague a pasta `Data`.

@@ -64,6 +64,11 @@ impl Record {
         file.write_all(format!("{sealed}\n").as_bytes())
     }
 
+    /// Quanto o registro ocupa, em bytes.
+    pub fn size(&self) -> u64 {
+        self.files().iter().filter_map(|path| Some(fs::metadata(path).ok()?.len())).sum()
+    }
+
     /// Todas as linhas, da mais antiga à mais nova. As estragadas ficam de fora.
     pub fn read(&self) -> Vec<String> {
         let texts = self.files().into_iter().filter_map(|path| fs::read_to_string(path).ok());

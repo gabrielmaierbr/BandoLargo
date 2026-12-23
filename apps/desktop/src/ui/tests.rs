@@ -33,7 +33,7 @@ use super::stage::{Owner, StageMessage, Tile};
 use super::theme::{Kind, Tone};
 use super::toast::{self, Toast};
 use super::{fonts, theme};
-use crate::app::{DeviceChoice, Message, Question};
+use crate::app::{Carry, CarryMessage, DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::friends::{Circle, Doubt, Live, Trouble};
 use crate::pictures::Picture;
@@ -494,7 +494,7 @@ fn threat() -> (crate::journal::CallLog, crate::journal::Who) {
     let entries = [What::Here(leo.clone()), What::Here(bia), said.clone(), said];
     let entries = entries.into_iter().map(entry).collect();
     let call = 1_790_000_000_000;
-    (CallLog { call, room: "Sala de Gabriel".into(), entries }, leo)
+    (CallLog { call, room: "Sala de Gabriel".into(), entries, lines: Vec::new() }, leo)
 }
 
 fn with_friends<'a>(t: &'static Texts, circle: &'a Circle) -> Element<'a, Message> {
@@ -554,6 +554,38 @@ fn friends_are_reachable() {
                 |it: &Message| matches!(it, Message::Friend(key, ChatMessage::Send) if *key == leo);
             assert!(sent.iter().any(is_it), "{sent:?}");
         }
+    }
+}
+
+/// Levar o perfil para outro computador, passo a passo, nos três idiomas.
+#[test]
+fn a_profile_leaves_and_arrives_by_the_buttons() {
+    let (devices, sounds) = (choices(), Sounds::default());
+    let tall = Size::new(1280.0, 900.0);
+    let saved = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false };
+    let opening = |code: &str| {
+        let file = std::sync::Arc::default();
+        Carry::Opening { file, code: code.into(), is_wrong: false }
+    };
+    for language in Language::ALL {
+        let t = language.texts();
+        let press = |carrying: &Carry, in_call, label: &str| {
+            let page = preferences(t, Tab::Profile, &sounds, &devices);
+            click(Preferences { carrying, in_call, ..page }.view(), tall, label)
+        };
+        let s = &t.settings;
+        let sent = press(&Carry::Idle, false, s.carry_out);
+        assert!(matches!(sent[..], [Message::Carry(CarryMessage::Export)]), "{sent:?}");
+        let sent = press(&Carry::Idle, false, s.carry_in);
+        assert!(matches!(sent[..], [Message::Carry(CarryMessage::Import)]), "{sent:?}");
+        // Em uma chamada, ninguém troca de identidade.
+        assert!(press(&Carry::Idle, true, s.carry_in).is_empty());
+        assert!(press(&opening(""), false, s.carry_in).is_empty());
+        let sent = press(&opening("K7QW"), false, s.carry_in);
+        assert!(matches!(sent[..], [Message::Carry(CarryMessage::Open)]), "{sent:?}");
+        let page =
+            Preferences { carrying: &saved, ..preferences(t, Tab::Profile, &sounds, &devices) };
+        assert!(simulate(page.view(), tall).find("K7QW-MRT4-XH2P-ZN8C").is_ok());
     }
 }
 
@@ -736,6 +768,7 @@ fn preferences<'a>(
         recording: None,
         robbed: None,
         nat: None,
+        carrying: &Carry::Idle,
         devices: lobby(t, devices),
         video: video(),
         cards: &[],
@@ -1323,6 +1356,7 @@ fn every_label_fits_its_fixed_button() {
         labels.push((s.profile, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.push((t.about.see_policy, theme::LARGE, 14.0, BOLD, 0.0));
         labels.push((s.firewall_allow, theme::LARGE, 14.0, BOLD, 0.0));
+        labels.extend([s.carry_in, s.carry_out].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend([s.firewall_open, s.check].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(
             [f.not_now, f.join, t.update.install, t.update.get, r.accept, r.refuse]
@@ -1455,6 +1489,13 @@ fn photos() {
         ..preferences(es, Tab::Profile, &sounds, &devices)
     };
     photo("pref-perfil-min-es", false, SMALLEST, mine.view());
+    let carried = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false };
+    let file = std::sync::Arc::default();
+    let opening = Carry::Opening { file, code: "K7QW".into(), is_wrong: true };
+    let page =
+        |t, carrying| Preferences { carrying, ..preferences(t, Tab::Profile, &sounds, &devices) };
+    photo("pref-perfil-salvo", true, USUAL, page(pt, &carried).view());
+    photo("pref-perfil-abrindo-en", false, USUAL, page(en, &opening).view());
     photo("inicio-sem-nome", true, USUAL, Home { nickname: "", welcome: true, ..home(pt) }.view());
     let about = preferences(pt, Tab::Updates, &sounds, &devices);
     let about = Preferences { update: &ready, in_call: true, ..about };

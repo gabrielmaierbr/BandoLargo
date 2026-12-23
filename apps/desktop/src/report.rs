@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::{Content, Proof, code};
+use bandolargo_network::{Content, Proof, PublicKey, STAMP_KEY, code, hash};
 
 use crate::journal::{CallLog, Entry, What, Who};
 
@@ -145,11 +145,36 @@ pub fn page(t: &Texts, log: &CallLog, about: &Who, now: u64) -> String {
         safe(s.doc_technical),
         safe(s.doc_technical_text)
     ));
+    let stamps = log.stamps();
     for proof in proofs {
         add(&safe(&serde_json::to_string(proof).unwrap_or_default()));
         add("\n");
     }
-    add("</pre></body></html>\n");
+    add("</pre>");
+    if !stamps.is_empty() {
+        add(&format!("<h2>{}</h2><p>{}</p><table>", safe(s.doc_stamps), safe(s.doc_stamps_text)));
+        for (lines, stamp) in &stamps {
+            let covers = (s.doc_stamp_covers)(&lines.to_string());
+            add(&format!("<tr><td>{}</td><td>{}</td></tr>", when(stamp.at), safe(&covers)));
+        }
+        add("</table><pre>");
+        // O que não tem a ver com a denúncia vai só como resumo, para a conta fechar.
+        let own = log.entries.iter().filter(|it| !matches!(it.what, What::Stamped { .. }));
+        for (entry, line) in own.zip(&log.lines) {
+            if belongs(entry, about) {
+                add(&safe(line));
+            } else {
+                add(&format!("sha256:{}", PublicKey(hash(line.as_bytes()))));
+            }
+            add("\n");
+        }
+        for (lines, stamp) in stamps {
+            add(&safe(&format!("{lines} {}", serde_json::to_string(stamp).unwrap_or_default())));
+            add("\n");
+        }
+        add(&format!("Ed25519: {STAMP_KEY}</pre>"));
+    }
+    add("</body></html>\n");
     out
 }
 
@@ -202,7 +227,8 @@ mod tests {
             what,
         };
         let entries = entries.into_iter().map(entry).collect();
-        let log = CallLog { call: 1_790_000_000_000, room: "Sala".into(), entries };
+        let (room, lines) = ("Sala".into(), Vec::new());
+        let log = CallLog { call: 1_790_000_000_000, room, entries, lines };
         for language in Language::ALL {
             let page = page(language.texts(), &log, &eve, 1_790_000_100_000);
             assert!(!page.contains("<script") && page.contains("&lt;script&gt;alert(1)"));

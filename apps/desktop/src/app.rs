@@ -70,11 +70,13 @@ use crate::update::{self, Status};
 use crate::watching::next_picture;
 
 mod alerts;
+mod carry;
 mod circle;
 mod places;
 
 use alerts::Called;
 pub use alerts::Told;
+pub use carry::{Carry, CarryMessage};
 pub use circle::to_friend;
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
@@ -142,6 +144,7 @@ pub enum Message {
     RoomsOpen(HashSet<String>),
     CheckNat,
     NatChecked(Nat),
+    Carry(CarryMessage),
     Back,
     /// Um botão lateral do mouse: verdadeiro para avançar.
     Go(bool),
@@ -324,6 +327,7 @@ pub struct App {
     open_rooms: HashSet<String>,
     rooms_seen: Option<Instant>,
     nat: Option<NatTest>,
+    carrying: Carry,
     inputs: Vec<DeviceChoice>,
     outputs: Vec<DeviceChoice>,
     copied: Option<Instant>,
@@ -467,7 +471,7 @@ impl App {
         app.tray = tray;
         app.focused = visible;
         app.portraits.is_still = !visible;
-        app.talk.journal = Journal::open();
+        app.talk.journal = Journal::open(app.servers.clone());
         let back = app.resume();
         (app, Task::batch(start).chain(back))
     }
@@ -498,6 +502,7 @@ impl App {
             open_rooms: HashSet::new(),
             rooms_seen: None,
             nat: None,
+            carrying: Carry::default(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             copied: None,
@@ -682,6 +687,7 @@ impl App {
                 return in_background(check_nat)
                     .and_then(|nat| Task::done(Message::NatChecked(nat)));
             }
+            Message::Carry(message) => return self.carry(message),
             Message::NatChecked(nat) => self.nat = Some(NatTest::Done(nat)),
             Message::Back => self.stage = Stage::Home,
             Message::Go(forward) => return self.go(forward),
@@ -2207,6 +2213,7 @@ impl App {
         self.tab = None;
         self.welcome &= self.settings.interface.nickname.trim().is_empty();
         self.servers_test = None;
+        self.carrying = Carry::Idle;
         self.logs = None;
         self.persist();
     }
@@ -2617,6 +2624,8 @@ impl App {
         let friends =
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         self.follow_calls();
+        self.talk.journal.stamp(false);
+        self.circle.lives.values().for_each(|live| live.talk.journal.stamp(false));
         self.follow_portraits();
         self.remember_room(false);
         self.refresh_tiles();
@@ -3076,6 +3085,7 @@ impl App {
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
                 servers_test: self.servers_test.as_ref(),
                 nat: self.nat,
+                carrying: &self.carrying,
                 safety: Safety {
                     calls: self.logs.as_deref(),
                     blocked: &self.blocked,
