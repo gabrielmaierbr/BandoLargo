@@ -3,7 +3,10 @@
 //! Das chamadas, guarda só o que é preciso para voltar às salas, com as senhas cifradas.
 
 mod place;
+mod record;
 mod secret;
+
+pub use record::Record;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -46,6 +49,8 @@ pub struct Interface {
     pub guests_reopen: bool,
     /// Buscar o título e a imagem dos links que mando no chat.
     pub link_previews: bool,
+    /// Última versão dos termos de uso que a pessoa aceitou.
+    pub terms: u32,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
@@ -74,6 +79,7 @@ impl Default for Interface {
             keep_rooms: true,
             guests_reopen: false,
             link_previews: true,
+            terms: 0,
             resume: None,
         }
     }
@@ -331,6 +337,9 @@ pub struct KnownPerson {
     /// Última vez, em segundos desde 1970.
     pub last: u64,
     pub volume: u16,
+    /// Não a ouço, não a leio e não a vejo.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blocked: bool,
 }
 
 impl KnownPerson {
@@ -339,7 +348,7 @@ impl KnownPerson {
 
 impl Default for KnownPerson {
     fn default() -> Self {
-        Self { key: String::new(), name: String::new(), last: 0, volume: 100 }
+        Self { key: String::new(), name: String::new(), last: 0, volume: 100, blocked: false }
     }
 }
 
@@ -429,6 +438,11 @@ impl Store {
 
     pub fn at(data: &Path) -> Self {
         Self(data.join("Settings"))
+    }
+
+    /// A pasta `Data`, com tudo o que o programa guarda.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.0.parent().map(Path::to_owned)
     }
 
     /// Arquivo ausente vira o padrão. Um que não dá para ler é guardado com outro nome, para
@@ -599,6 +613,7 @@ mod tests {
                 keep_rooms: false,
                 guests_reopen: true,
                 link_previews: false,
+                terms: 1,
                 resume: Some(Resume { room: 2, muted: true, deafened: false }),
             },
             audio: Audio {
@@ -652,6 +667,7 @@ mod tests {
                 name: "Bia".into(),
                 last: 3,
                 volume: 140,
+                blocked: true,
             }],
         };
         store.save(&settings).unwrap();

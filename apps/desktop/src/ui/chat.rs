@@ -16,6 +16,7 @@ use super::cover::cover;
 use super::files::Files;
 use super::hint::{self, hint};
 use super::icons::Icon;
+use super::menu::{self, Target};
 use super::theme::{self, Kind};
 use super::widgets::{caption, input, quiet, select, title};
 use super::{files, fonts, widgets};
@@ -117,7 +118,11 @@ impl<'a> ChatView<'a> {
         if has_files {
             return bubble.into();
         }
-        mouse_area(bubble).on_press(copy).interaction(mouse::Interaction::Pointer).into()
+        let bubble = mouse_area(bubble).on_press(copy).interaction(mouse::Interaction::Pointer);
+        match line.author {
+            Author::Peer(id) => menu::spot(bubble, Target::Said(id)),
+            Author::Me(_) => bubble.into(),
+        }
     }
 
     /// O texto, com os links sublinhados, e a prévia do primeiro.

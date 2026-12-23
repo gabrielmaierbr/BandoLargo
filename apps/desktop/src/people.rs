@@ -1,6 +1,6 @@
 //! Reconhece as pessoas de uma chamada para outra, pela chave que cada uma prova ter.
 
-use bandolargo_network::Person;
+use bandolargo_network::{Person, PublicKey};
 use bandolargo_storage::{Audio, KnownPerson};
 
 /// Quem acabou de provar quem é.
@@ -33,10 +33,42 @@ pub fn meet(
         None => Meeting::New,
     };
     // O volume que valia para o apelido passa a ser da pessoa.
+    let blocked = old.as_ref().is_some_and(|known| known.blocked);
     let volume = old.map_or_else(|| audio.volume_of(&person.name), |known| known.volume);
-    people.insert(0, KnownPerson { key, name: person.name.clone(), last: now, volume });
-    people.truncate(KnownPerson::MOST);
+    people.insert(0, KnownPerson { key, name: person.name.clone(), last: now, volume, blocked });
+    // Um bloqueio não some com o tempo, nem conhecendo muita gente.
+    let mut room = KnownPerson::MOST;
+    people.retain(|known| {
+        room = room.saturating_sub(usize::from(!known.blocked));
+        known.blocked || room > 0
+    });
     Some(meeting)
+}
+
+pub fn is_blocked(people: &[KnownPerson], person: &Person) -> bool {
+    find(people, person).is_some_and(|known| known.blocked)
+}
+
+/// As chaves de quem está bloqueado, com o último nome.
+pub fn blocked(people: &[KnownPerson]) -> Vec<(PublicKey, String)> {
+    let blocked = people.iter().filter(|known| known.blocked);
+    blocked.filter_map(|known| Some((known.key.parse().ok()?, known.name.clone()))).collect()
+}
+
+/// `now` em segundos desde 1970. Quem ainda não era conhecido passa a ser.
+pub fn set_blocked(
+    people: &mut Vec<KnownPerson>,
+    (key, name): (PublicKey, &str),
+    on: bool,
+    now: u64,
+) {
+    let key = key.to_string();
+    if let Some(known) = people.iter_mut().find(|known| known.key == key) {
+        known.blocked = on;
+    } else if on {
+        let (name, usual) = (name.to_owned(), KnownPerson::default());
+        people.insert(0, KnownPerson { key, name, last: now, blocked: true, ..usual });
+    }
 }
 
 pub fn volume_of(people: &[KnownPerson], audio: &Audio, person: &Person) -> u16 {
@@ -55,9 +87,31 @@ pub fn set_volume_of(people: &mut [KnownPerson], audio: &mut Audio, person: &Per
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_network::{PeerId, PublicKey};
+    use bandolargo_network::PeerId;
 
     use super::*;
+
+    #[test]
+    fn blocks_outlive_every_new_friend() {
+        let person = |key: [u8; 2]| Person {
+            identity: Some(PublicKey(std::array::from_fn(|at| key[at % 2]))),
+            ..crate::ui::tests::person(PeerId(1), "Eva")
+        };
+        let (mut people, audio) = (Vec::new(), Audio::default());
+        let eve = person([255, 255]);
+        meet(&mut people, &eve, &audio, 1);
+        set_blocked(&mut people, (eve.identity.unwrap(), "Eva"), true, 1);
+        for number in 0..=250 {
+            meet(&mut people, &person([number, 1]), &audio, 2);
+        }
+        assert!(is_blocked(&people, &eve) && people.len() <= KnownPerson::MOST + 1);
+        assert_eq!(blocked(&people), [(eve.identity.unwrap(), "Eva".to_owned())]);
+        // De volta, continua bloqueada até a pessoa decidir o contrário.
+        meet(&mut people, &eve, &audio, 3);
+        assert!(is_blocked(&people, &eve));
+        set_blocked(&mut people, (eve.identity.unwrap(), ""), false, 4);
+        assert!(!is_blocked(&people, &eve) && blocked(&people).is_empty());
+    }
 
     #[test]
     fn people_are_recognized_by_key_and_not_by_name() {

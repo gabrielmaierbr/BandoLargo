@@ -20,6 +20,7 @@ pub mod motion;
 pub mod preferences;
 pub mod reach;
 mod region;
+pub mod safety;
 pub mod screen;
 pub mod share;
 pub mod stage;

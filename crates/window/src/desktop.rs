@@ -3,11 +3,12 @@
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{FILETIME, HWND, POINT, RECT, SYSTEMTIME};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
@@ -23,13 +24,34 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, w};
 
-use crate::{Size, WorkArea};
+use crate::{Moment, Size, WorkArea};
 
 /// Hora e minuto no relógio da pessoa.
 pub fn local_time() -> Option<(u16, u16)> {
     // SAFETY: sem parâmetros. Devolve uma cópia.
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     Some((now.wHour, now.wMinute))
+}
+
+/// Este instante, em segundos desde 1970, no relógio da pessoa.
+pub fn local_moment(seconds: u64) -> Option<Moment> {
+    // O Windows conta em décimos de microssegundo, desde 1601.
+    let ticks = seconds.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
+    let then = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut universal, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    // SAFETY: os três vivem durante as chamadas.
+    unsafe {
+        FileTimeToSystemTime(&raw const then, &raw mut universal).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &raw const universal, &raw mut local).ok()?;
+    }
+    Some(Moment {
+        year: local.wYear.into(),
+        month: local.wMonth.into(),
+        day: local.wDay.into(),
+        hour: local.wHour.into(),
+        minute: local.wMinute.into(),
+        second: local.wSecond.into(),
+    })
 }
 
 /// Pasta de downloads da pessoa, mesmo que ela a tenha mudado de lugar.

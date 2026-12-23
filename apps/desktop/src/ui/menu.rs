@@ -35,6 +35,8 @@ pub enum Target {
     Person(PeerId),
     /// Arquivo do chat.
     File(FileId),
+    /// Mensagem desta pessoa no chat.
+    Said(PeerId),
 }
 
 impl Target {

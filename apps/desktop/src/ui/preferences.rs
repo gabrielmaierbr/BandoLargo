@@ -11,6 +11,7 @@ use super::frame::bar;
 use super::icons::Icon;
 use super::lobby::{self, Lobby};
 use super::motion::enter;
+use super::safety::Safety;
 use super::share::{self, ShareMessage};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
@@ -31,7 +32,7 @@ const WIDEST: f32 = 1760.0;
 
 const SOURCE: &str = "https://github.com/gabrielmaierbr/BandoLargo";
 const NEWS: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases/latest";
-const TROUBLE: &str = "https://github.com/gabrielmaierbr/BandoLargo/issues";
+pub const TROUBLE: &str = "https://github.com/gabrielmaierbr/BandoLargo/issues";
 
 /// O teste dos servidores, pedido pela pessoa.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,19 +50,21 @@ pub enum Tab {
     Sounds,
     Look,
     Connection,
+    Privacy,
     Updates,
     About,
 }
 
 impl Tab {
     /// Do que mais se muda durante uma chamada ao que quase nunca se muda. Abre na primeira.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Voice,
         Self::Keys,
         Self::Stream,
         Self::Sounds,
         Self::Look,
         Self::Connection,
+        Self::Privacy,
         Self::Updates,
         Self::About,
     ];
@@ -100,6 +103,7 @@ pub struct Preferences<'a> {
     pub previews: bool,
     /// Resultado do último teste.
     pub servers_test: Option<&'a ServersTest>,
+    pub safety: Safety<'a>,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
 }
@@ -118,6 +122,7 @@ impl<'a> Preferences<'a> {
                 Tab::Sounds => (Icon::Sound, t.sounds),
                 Tab::Look => (Icon::Gear, t.look),
                 Tab::Connection => (Icon::Pulse, t.connection),
+                Tab::Privacy => (Icon::Shield, self.t.safety.tab),
                 Tab::Updates => (Icon::Refresh, self.t.update.tab),
                 Tab::About => (Icon::Heart, self.t.about.tab),
             };
@@ -136,6 +141,9 @@ impl<'a> Preferences<'a> {
                 Tab::Stream => self.stream(is_wide),
                 Tab::Look => self.look(is_wide),
                 Tab::Connection => self.connection(is_wide),
+                Tab::Privacy => {
+                    Self::page(title(self.t.safety.tab), is_wide, self.safety.cards(self.t))
+                }
                 Tab::Updates => self.updates(is_wide),
                 Tab::About => self.about(is_wide),
             };

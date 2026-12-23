@@ -21,16 +21,16 @@ pub use clipboard::{copy, paste};
 mod desktop;
 #[cfg(windows)]
 pub use desktop::{
-    downloads, hide_from_capture, local_time, open_file, open_link, open_page, primary, reveal,
-    wants_animations, wants_contrast,
+    downloads, hide_from_capture, local_moment, local_time, open_file, open_link, open_page,
+    primary, reveal, wants_animations, wants_contrast,
 };
 
 #[cfg(not(windows))]
 mod linux;
 #[cfg(not(windows))]
 pub use linux::{
-    copy, downloads, hide_from_capture, local_time, open_file, open_link, open_page, paste, reveal,
-    wants_animations, wants_contrast,
+    copy, downloads, hide_from_capture, local_moment, local_time, open_file, open_link, open_page,
+    paste, reveal, wants_animations, wants_contrast,
 };
 mod instance;
 pub use instance::Instance;
@@ -42,6 +42,31 @@ mod tray;
 pub use linux_tray::Tray;
 #[cfg(windows)]
 pub use tray::Tray;
+
+/// Um instante no relógio da pessoa.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub year: i64,
+    pub month: i64,
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+    pub second: i64,
+}
+
+impl Moment {
+    /// Diferença para a hora universal, em minutos. `seconds` são os de 1970 até este instante.
+    pub fn offset(self, seconds: u64) -> i64 {
+        let year = self.year - i64::from(self.month <= 2);
+        let (era, year_of_era) = (year.div_euclid(400), year.rem_euclid(400));
+        let shifted = (self.month + 9) % 12;
+        let day_of_year = (153 * shifted + 2) / 5 + self.day - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        let days = era * 146_097 + day_of_era - 719_468;
+        let local = days * 86_400 + self.hour * 3600 + self.minute * 60 + self.second;
+        (local - seconds.cast_signed()).div_euclid(60)
+    }
+}
 
 /// O que não pode dormir enquanto um [`Keeper`] existir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +181,18 @@ impl WorkArea {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_clock_agrees_with_the_universal_one() {
+        for seconds in [0, 951_782_400, 1_790_000_000, 1_798_761_599] {
+            let moment = local_moment(seconds).unwrap();
+            // Todo fuso do mundo fica entre -12 e +14 horas, em quartos de hora.
+            let offset = moment.offset(seconds);
+            assert!((-720..=840).contains(&offset) && offset % 15 == 0, "{moment:?} {offset}");
+        }
+        let noon = Moment { year: 2026, month: 9, day: 21, hour: 11, minute: 13, second: 20 };
+        assert_eq!(noon.offset(1_790_000_000), -180);
+    }
 
     /// Altura da barra de tarefas do Windows 11, em pixels lógicos.
     const TASKBAR: f32 = 48.0;

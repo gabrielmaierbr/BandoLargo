@@ -34,7 +34,7 @@ use crate::app::{Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::film::Showing;
-use crate::people::volume_of;
+use crate::people::{is_blocked, volume_of};
 use crate::ping::Pings;
 use crate::portraits::Portraits;
 use crate::shortcuts::{Action as Shortcut, name};
@@ -225,10 +225,14 @@ impl<'a> CallView<'a> {
         Some(view.into())
     }
 
+    fn who(self, id: PeerId) -> Option<&'a Person> {
+        self.snapshot.people.iter().find(|person| person.id == id)
+    }
+
     fn option_list(self, target: Target) -> Option<(String, Vec<Item<'a>>)> {
         Some(match target {
             Target::Person(id) => {
-                let person = self.snapshot.people.iter().find(|person| person.id == id)?;
+                let person = self.who(id)?;
                 (person.name.clone(), self.person_options(person))
             }
             Target::Tile(owner) => {
@@ -237,7 +241,18 @@ impl<'a> CallView<'a> {
             }
             Target::File(id) => {
                 let file = self.chat.file(id)?;
-                (widgets::shorten(&file.name, 28), self.files().options(file))
+                let mut options = self.files().options(file);
+                let owner = id.owner.and_then(|id| self.who(id));
+                options.extend(
+                    owner.map(|person| {
+                        Item::Danger(self.t.safety.report, Message::Report(person.id))
+                    }),
+                );
+                (widgets::shorten(&file.name, 28), options)
+            }
+            Target::Said(id) => {
+                let person = self.who(id)?;
+                (person.name.clone(), self.safety_options(person).into())
             }
         })
     }
@@ -260,7 +275,19 @@ impl<'a> CallView<'a> {
             }
             items.push(Item::Danger(t.remove, Message::Ask(Question::Remove(person.id))));
         }
+        items.extend(self.safety_options(person));
         items
+    }
+
+    /// Bloquear e denunciar.
+    fn safety_options(self, person: &'a Person) -> [Item<'a>; 2] {
+        let s = &self.t.safety;
+        let block = if is_blocked(self.known, person) {
+            Item::Action(s.unblock, Message::Unblock(person.id))
+        } else {
+            Item::Danger(s.block, Message::Ask(Question::Block(person.id)))
+        };
+        [block, Item::Danger(s.report, Message::Report(person.id))]
     }
 
     /// Ver ou deixar de ver a tela e a câmera desta pessoa.
@@ -850,6 +877,8 @@ impl<'a> CallView<'a> {
             .doubted
             .contains(&person.id)
             .then(|| caption(t.doubt_short).style(theme::tinted(|c| c.warning)));
+        let blocked = is_blocked(self.known, person)
+            .then(|| caption(self.t.safety.is_blocked).style(theme::tinted(|c| c.danger)));
         let code = person.identity.map(|key| caption((t.their_code)(&code(key))));
         let name = row![text(&person.name).size(14).font(fonts::BOLD)]
             .push(person.is_host.then(|| caption(t.host)))
@@ -865,7 +894,7 @@ impl<'a> CallView<'a> {
         let voice = voice_of(person, self.speaking);
         let who = row![
             avatar(&person.name, index, 36.0, voice, self.portraits.of(Some(person.id))),
-            column![name, caption(state)].push(code).push(doubt).spacing(2)
+            column![name, caption(state)].push(code).push(doubt).push(blocked).spacing(2)
         ]
         .spacing(10)
         .align_y(Center);
@@ -902,9 +931,13 @@ impl<'a> CallView<'a> {
         let (heading, detail, yes) = match question {
             Question::EndRoom => (t.end_title.to_owned(), t.end_text, t.end),
             Question::Remove(id) => {
-                let person = self.snapshot.people.iter().find(|person| person.id == id);
-                let name = person.map_or("", |person| &person.name);
+                let name = self.who(id).map_or("", |person| &person.name);
                 ((t.remove_title)(name), t.remove_text, t.remove)
+            }
+            Question::Block(id) => {
+                let s = &self.t.safety;
+                let name = self.who(id).map_or("", |person| &person.name);
+                ((s.block_title)(name), s.block_text, s.block)
             }
         };
         let heading = row![

@@ -11,9 +11,9 @@ use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    About, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, MEETING_POINTS,
-    Network, PeerId, PublicKey, Refusal, STUN, Stream, TransferState, Turn, check_meeting,
-    clean_file_name, clean_name, code, size_of,
+    About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey,
+    MEETING_POINTS, Network, PeerId, Person, Proof, PublicKey, Refusal, STUN, Stream,
+    TransferState, Turn, check_meeting, clean_file_name, clean_name, code, size_of,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
@@ -32,11 +32,13 @@ use crate::call::Call;
 use crate::camera::MyCamera;
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, MOST_FILES, Volume};
 use crate::film::Showing;
-use crate::people::{Meeting, meet, set_volume_of, volume_of};
+use crate::journal::{self, CallLog, Journal, What, Who, calls};
+use crate::people::{Meeting, blocked, is_blocked, meet, set_blocked, set_volume_of, volume_of};
 use crate::pictures::{self, Album, Picture, is_picture, load, pixels};
 use crate::ping::Pings;
 use crate::portraits::{self, Cut, Draft, Portraits};
 use crate::preview;
+use crate::report;
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
 use crate::tray;
@@ -52,6 +54,7 @@ use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
 use crate::ui::preferences::{Preferences, ServersTest, Tab};
 use crate::ui::reach::{behind, walk};
+use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
 use crate::ui::theme::{self, Tone};
@@ -61,6 +64,8 @@ use crate::watching::next_picture;
 
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
+/// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
+const TERMS: u32 = 1;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// Quanto tempo o botão mostra “Copiado”.
@@ -150,6 +155,10 @@ pub enum Message {
     /// Abre ou fecha o painel ao lado.
     ToggleSide(Side),
     Chat(ChatMessage),
+    Safety(SafetyMessage),
+    Unblock(PeerId),
+    /// Prepara uma denúncia contra alguém desta sala.
+    Report(PeerId),
     /// Um arquivo passa por cima da janela, ou saiu.
     Dragging(bool),
     /// Um arquivo foi solto na janela.
@@ -219,6 +228,7 @@ pub enum Message {
 pub enum Question {
     EndRoom,
     Remove(PeerId),
+    Block(PeerId),
 }
 
 /// O que a pessoa vai fazer depois de conferir o microfone.
@@ -285,6 +295,15 @@ pub struct App {
     /// Fotos de perfil.
     portraits: Portraits,
     bad_photo: bool,
+    /// Registro das conversas.
+    journal: Journal,
+    /// O que há nele, enquanto a página está aberta.
+    logs: Option<Vec<CallLog>>,
+    erasing: bool,
+    /// Denúncia sendo preparada.
+    report: Option<ReportDraft>,
+    /// Quem está bloqueado, para mostrar.
+    blocked: Vec<(PublicKey, String)>,
     /// Foto escolhida, e a parte dela que vai ficar.
     cropping: Option<(Arc<Draft>, Cut)>,
     /// Os outros vão poder abrir a sala que estou criando ou abrindo.
@@ -384,12 +403,14 @@ impl App {
         let mut app = Self::new(settings, store, Some(cues));
         app.main = Some(main);
         app.tray = tray::open(app.t());
+        app.journal = Journal::open();
         let back = app.resume();
         (app, Task::batch(start).chain(back))
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
         let identity = identity(store.as_ref()).map(Arc::new);
+        let people_blocked = blocked(&settings.people);
         let mut portraits = Portraits::default();
         portraits.set(None, store.as_ref().and_then(Store::photo).map(Into::into));
         let chosen = settings.interface.language.as_deref().and_then(Language::from_locale);
@@ -421,6 +442,11 @@ impl App {
             showing: None,
             portraits,
             bad_photo: false,
+            journal: Journal::default(),
+            logs: None,
+            erasing: false,
+            report: None,
+            blocked: people_blocked,
             cropping: None,
             guests_open: false,
             dropping: false,
@@ -717,6 +743,7 @@ impl App {
                     self.close_call(true);
                 }
                 Some(Question::Remove(id)) => self.with_room(|room| room.remove(id)),
+                Some(Question::Block(id)) => self.block(id, true),
                 None => {}
             },
             Message::ToggleSide(side) => {
@@ -732,6 +759,12 @@ impl App {
                 }
             }
             Message::Chat(message) => return self.write(message),
+            Message::Safety(message) => return self.safety(message),
+            Message::Unblock(id) => self.block(id, false),
+            Message::Report(id) => {
+                let about = self.journal.who(id).cloned();
+                return self.safety(SafetyMessage::Report(self.journal.call, about));
+            }
             Message::Dragging(on) => self.dropping = on,
             Message::Dropped(path) => {
                 self.dropping = false;
@@ -759,6 +792,9 @@ impl App {
             Message::Tab(tab) => {
                 self.stop_recording();
                 self.tab = Some(tab);
+                if tab == Tab::Privacy {
+                    return self.read_record();
+                }
             }
             Message::PushToTalk(on) => {
                 self.settings.shortcuts.push_to_talk = on;
@@ -1231,6 +1267,11 @@ impl App {
                         std::mem::take(&mut self.chat.files)
                     {
                         let file = call.room().offer_file(id, path.clone(), size, number);
+                        if let Some(who) = self.myself() {
+                            let to = id.and_then(|id| self.journal.who(id).cloned());
+                            let (number, name) = (file.number, name.clone());
+                            self.note(What::File { who, to, number, name, size });
+                        }
                         if number == 0 {
                             number = file.number;
                         }
@@ -1555,6 +1596,153 @@ impl App {
         Task::batch(std::mem::take(&mut self.arrived).into_iter().map(open))
     }
 
+    fn note(&self, what: What) {
+        if let Stage::Call(call) = &self.stage {
+            self.journal.note(&call.snapshot.room, what);
+        }
+    }
+
+    /// Como eu apareço no registro.
+    fn myself(&self) -> Option<Who> {
+        let key = self.identity.as_ref()?.key();
+        let name = self.settings.interface.nickname.clone();
+        Some(Who { name, key: Some(key), address: None, mine: true })
+    }
+
+    /// Também o que vem de quem está bloqueado: não aparece, mas pode servir de prova.
+    fn note_said(&self, from: PeerId, private: bool, text: String, proof: Option<Box<Proof>>) {
+        if let Some(who) = self.journal.who(from).cloned() {
+            let to = private.then(|| self.myself()).flatten();
+            self.note(What::Said { who, to, text, proof });
+        }
+    }
+
+    /// Lê o registro para mostrar na página.
+    fn read_record(&mut self) -> Task<Message> {
+        (self.logs, self.erasing) = (None, false);
+        let Some(record) = self.journal.record.clone() else {
+            self.logs = Some(Vec::new());
+            return Task::none();
+        };
+        in_background(move || calls(&record))
+            .and_then(|logs| Task::done(Message::Safety(SafetyMessage::Read(logs))))
+    }
+
+    fn block(&mut self, id: PeerId, on: bool) {
+        let Stage::Call(call) = &self.stage else { return };
+        let Some(person) = call.snapshot.people.iter().find(|person| person.id == id) else {
+            return;
+        };
+        let Some(key) = person.identity else {
+            self.news = Some((self.t().safety.block_old.to_owned(), Instant::now()));
+            return;
+        };
+        let name = person.name.clone();
+        self.set_blocked(key, &name, on);
+    }
+
+    fn set_blocked(&mut self, key: PublicKey, name: &str, on: bool) {
+        set_blocked(&mut self.settings.people, (key, name), on, now());
+        self.blocked = blocked(&self.settings.people);
+        let keys: Vec<_> = self.blocked.iter().map(|(key, _)| *key).collect();
+        self.with_room(|room| room.set_blocked(keys));
+        self.persist();
+    }
+
+    fn safety(&mut self, message: SafetyMessage) -> Task<Message> {
+        match message {
+            SafetyMessage::Read(logs) => self.logs = Some(logs),
+            SafetyMessage::AskErase(on) => self.erasing = on,
+            SafetyMessage::Erase => {
+                if let Some(record) = &self.journal.record {
+                    let _ = record.erase();
+                }
+                return self.read_record();
+            }
+            SafetyMessage::OpenFolder => {
+                if let Some(folder) = self.store.as_ref().and_then(Store::folder) {
+                    bandolargo_window::reveal(&folder);
+                }
+            }
+            SafetyMessage::Report(call, about) => {
+                let Some(record) = self.journal.record.clone() else { return Task::none() };
+                // Do disco, e não da tela: é o que vai para o arquivo.
+                return in_background(move || {
+                    calls(&record).into_iter().find(|log| log.call == call).map(Box::new)
+                })
+                .map(move |log| {
+                    let about = about.clone();
+                    Message::Safety(SafetyMessage::Prepared(log.flatten(), about))
+                });
+            }
+            SafetyMessage::Prepared(None, _) => {
+                self.news = Some((self.t().safety.report_empty.to_owned(), Instant::now()));
+            }
+            SafetyMessage::Prepared(Some(log), about) => {
+                let others = log.others();
+                let known = about.and_then(|about| others.iter().find(|who| who.is(&about)));
+                if let Some(about) = known.or(others.first()).cloned() {
+                    let blocks = about.key.is_some();
+                    self.report = Some(ReportDraft { log: *log, about, blocks });
+                }
+            }
+            SafetyMessage::About(about) => {
+                if let Some(draft) = &mut self.report {
+                    draft.blocks &= about.key.is_some();
+                    draft.about = about;
+                }
+            }
+            SafetyMessage::AlsoBlock(on) => {
+                if let Some(draft) = &mut self.report {
+                    draft.blocks = on && draft.about.key.is_some();
+                }
+            }
+            SafetyMessage::Save => {
+                let Some(draft) = &self.report else { return Task::none() };
+                let page = report::page(self.t(), &draft.log, &draft.about, journal::now());
+                let chosen = dialog(self.main, |dialog| {
+                    let dialog = dialog.set_file_name("denuncia-bandolargo.html");
+                    dialog.add_filter("HTML", &["html"]).save_file()
+                });
+                return chosen.then(move |file| {
+                    let Some(path) = file.map(|file| file.path().to_owned()) else {
+                        return Task::done(Message::Safety(SafetyMessage::Saved(None)));
+                    };
+                    let page = page.clone();
+                    in_background(move || {
+                        let done = std::fs::write(&path, page).is_ok();
+                        if done {
+                            bandolargo_window::reveal(&path);
+                        }
+                        done
+                    })
+                    .map(|done| Message::Safety(SafetyMessage::Saved(Some(done == Some(true)))))
+                });
+            }
+            // Desistiu de escolher onde salvar.
+            SafetyMessage::Saved(None) => {}
+            SafetyMessage::Saved(Some(false)) => {
+                self.news = Some((self.t().safety.report_failed.to_owned(), Instant::now()));
+            }
+            SafetyMessage::Saved(Some(true)) => {
+                self.news = Some((self.t().safety.report_saved.to_owned(), Instant::now()));
+                if let Some(ReportDraft { about, blocks: true, .. }) = self.report.take()
+                    && let Some(key) = about.key
+                {
+                    self.set_blocked(key, &about.name, true);
+                }
+            }
+            SafetyMessage::Cancel => self.report = None,
+            SafetyMessage::Unblock(key) => self.set_blocked(key, "", false),
+            SafetyMessage::AcceptTerms => {
+                self.settings.interface.terms = TERMS;
+                self.persist();
+            }
+            SafetyMessage::RefuseTerms => return self.quit(),
+        }
+        Task::none()
+    }
+
     fn hear_message(
         &mut self,
         (from, number): (PeerId, u32),
@@ -1564,6 +1752,9 @@ impl App {
     ) {
         let Stage::Call(call) = &self.stage else { return };
         let person = call.snapshot.people.iter().find(|person| person.id == from);
+        if person.is_some_and(|person| is_blocked(&self.settings.people, person)) {
+            return;
+        }
         let name = person.map(|person| person.name.clone()).unwrap_or_default();
         let sent = file.as_ref().map(|(_, name, _)| (self.t().files.sent_you)(name));
         let file = file.map(|(id, file, size)| {
@@ -1686,7 +1877,10 @@ impl App {
     fn refresh_tiles(&mut self) {
         self.tiles.clear();
         let Stage::Call(call) = &self.stage else { return };
-        let people = &call.snapshot.people;
+        let known = &self.settings.people;
+        let is_shown = |person: &&Person| !is_blocked(known, person);
+        let people: Vec<_> = call.snapshot.people.iter().filter(is_shown).cloned().collect();
+        let people = &people;
         self.faces.clear();
         let mine = call.camera().filter(|camera| camera.on_air);
         self.faces.extend(mine.map(|camera| Face { id: None, screen: camera.screen.clone() }));
@@ -1772,7 +1966,7 @@ impl App {
             self.menu = None;
             return Task::none();
         }
-        if self.cropping.take().is_some() {
+        if self.report.take().is_some() || self.cropping.take().is_some() {
             return Task::none();
         }
         if self.full_screen.is_some() {
@@ -1804,6 +1998,7 @@ impl App {
         self.stop_recording();
         self.tab = None;
         self.servers_test = None;
+        (self.logs, self.erasing) = (None, false);
         self.persist();
     }
 
@@ -1818,6 +2013,7 @@ impl App {
         let filled = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         Network {
             identity: self.identity.clone(),
+            blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             photo: self.portraits.mine(),
             reduced: 0,
             stun: Some(STUN.to_owned()),
@@ -2068,6 +2264,7 @@ impl App {
         };
         let muted = self.settings.audio.join_muted;
         (self.saved_as, self.invited, self.created) = (None, false, false);
+        self.journal.begin();
         self.met.clear();
         self.pings = Pings::default();
         self.doubted.clear();
@@ -2187,14 +2384,27 @@ impl App {
         let Stage::Call(call) = &mut self.stage else { return };
         call.follow_key();
         let events = call.refresh();
+        let known = &self.settings.people;
+        let hidden = call.snapshot.people.iter().filter(|person| is_blocked(known, person));
+        let hidden: Vec<_> = hidden.map(|person| (person.id, person.watched)).collect();
+        for (id, watched) in hidden {
+            for feed in Feed::ALL.into_iter().filter(|feed| watched[*feed]) {
+                call.watch(feed, id, false);
+            }
+        }
         call.follow_reductions();
         let trouble = call.follow_share();
         let video = &self.settings.video;
         let camera_trouble = call.follow_camera(video.upload * 1_000_000, &share::device(video));
         self.speaking.clear();
         let people = &call.snapshot.people;
+        self.journal.follow(&call.snapshot.room, people);
         self.pings.follow(people, Instant::now());
-        self.portraits.follow(people);
+        // De quem está bloqueado não aparece nem a foto.
+        let known = &self.settings.people;
+        let shown: Vec<_> =
+            people.iter().filter(|person| !is_blocked(known, person)).cloned().collect();
+        self.portraits.follow(&shown);
         for person in people {
             if person.identity.is_none() || !self.met.insert(person.id) {
                 continue;
@@ -2208,10 +2418,12 @@ impl App {
         }
         for person in people {
             // Quem entra já chega no volume de sempre.
-            call.set_voice_volume(
-                person.id,
-                volume_of(&self.settings.people, &self.settings.audio, person),
-            );
+            let volume = if is_blocked(&self.settings.people, person) {
+                0
+            } else {
+                volume_of(&self.settings.people, &self.settings.audio, person)
+            };
+            call.set_voice_volume(person.id, volume);
         }
         self.speaking.extend(people.iter().map(|p| p.id).filter(|id| call.is_speaking(*id)));
         if let Some(trouble) = trouble {
@@ -2239,7 +2451,12 @@ impl App {
                 Event::KeyframeWanted(_) => {}
                 Event::Entered => self.play(Cue::CallJoinSelf),
                 Event::Joined(_) => self.play(Cue::CallJoinPeer),
-                Event::Left(_) => self.play(Cue::CallLeavePeer),
+                Event::Left(id) => {
+                    if let Stage::Call(call) = &self.stage {
+                        self.journal.left(&call.snapshot.room, id);
+                    }
+                    self.play(Cue::CallLeavePeer);
+                }
                 Event::Over(end) => {
                     if end == End::Removed {
                         // O que está guardado não abre mais nada.
@@ -2258,14 +2475,30 @@ impl App {
                     self.close_call(false);
                     return;
                 }
-                Event::Said { from, number, text, private } => {
+                Event::Said { from, number, text, private, proof } => {
+                    self.note_said(from, private, text.clone(), proof);
                     self.hear_message((from, number), text, private, None);
                 }
+                Event::Spoke { to, proof } => {
+                    if let (Content::Text(text), Some(who)) =
+                        (proof.statement.content.clone(), self.myself())
+                    {
+                        let to = to.and_then(|to| self.journal.who(to).cloned());
+                        self.note(What::Said { who, to, text, proof: Some(proof) });
+                    }
+                }
+                Event::FileProven { proof, .. } => self.note(What::Proven(proof)),
                 Event::Previewed { from, number, preview } => {
                     self.chat.show_preview(Some(from), number, &preview);
                 }
                 Event::FileOffered { id, name, size, private, group } => {
                     if let Some(from) = id.owner {
+                        let who = self.journal.who(from).cloned();
+                        let to = private.then(|| self.myself()).flatten();
+                        if let Some(who) = who {
+                            let (number, name) = (id.number, name.clone());
+                            self.note(What::File { who, to, number, name, size });
+                        }
                         let said = (from, if group == 0 { id.number } else { group });
                         self.hear_message(said, String::new(), private, Some((id, name, size)));
                     }
@@ -2481,9 +2714,17 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let is_cropping = self.cropping.is_some();
-        let crop = self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut));
-        let screen = iced::widget::stack![behind(is_cropping, self.screen())].push(crop).into();
+        let needs_terms = self.settings.interface.terms < TERMS;
+        // Uma de cada vez, da mais urgente à menos.
+        let above = if needs_terms {
+            Some(safety::terms(self.t(), self.tone().is_dark()))
+        } else if let Some(draft) = &self.report {
+            Some(safety::report(self.t(), draft))
+        } else {
+            self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut))
+        };
+        let screen =
+            iced::widget::stack![behind(above.is_some(), self.screen())].push(above).into();
         if frame::IS_OURS && self.full_screen.is_none() {
             iced::widget::stack![screen, frame::around(self.maximized)].into()
         } else {
@@ -2518,6 +2759,11 @@ impl App {
                 previews: self.settings.interface.link_previews,
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
                 servers_test: self.servers_test.as_ref(),
+                safety: Safety {
+                    calls: self.logs.as_deref(),
+                    erasing: self.erasing,
+                    blocked: &self.blocked,
+                },
                 show_level: self.engine().is_some(),
             }
             .view();
@@ -2688,6 +2934,7 @@ mod tests {
     fn app(name: &str) -> App {
         let mut settings = Settings::default();
         settings.interface.nickname = name.to_owned();
+        settings.interface.terms = TERMS;
         let mut app = App::new(settings, None, None);
         // Nada dos testes passa pelos servidores do projeto.
         static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
@@ -2746,6 +2993,90 @@ mod tests {
         assert!(app.bad_invite);
         let _ = app.update(Message::PrepareJoin);
         assert!(app.bad_invite && matches!(app.stage, Stage::Home));
+    }
+
+    /// O que se escreve fica nos dois computadores, com a assinatura de quem escreveu, e uma pessoa
+    /// bloqueada some da vista e da sala.
+    #[test]
+    #[ignore = "usa o microfone deste computador"]
+    fn what_was_said_can_be_reported_and_people_blocked() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let home = std::env::temp_dir().join(format!("bando-denuncia-{}", std::process::id()));
+        for (app, name) in [(&mut ana, "ana"), (&mut leo, "leo")] {
+            app.journal.record = Some(bandolargo_storage::Record::at(&home.join(name)));
+        }
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.key.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let join = |leo: &mut App| {
+            let _ = leo.update(Message::Pasted(Some(invite.clone())));
+            let _ = leo.update(Message::PrepareJoin);
+            let _ = leo.update(Message::Enter);
+        };
+        join(&mut leo);
+        let knows = |app: &App| call(app).snapshot.people.iter().any(|it| it.identity.is_some());
+        until([&mut ana, &mut leo], "provas", |ana, leo| knows(ana) && knows(leo));
+        let write = |app: &mut App, text: &str| {
+            let _ = app.update(Message::Chat(ChatMessage::Draft(text.into())));
+            let _ = app.update(Message::Chat(ChatMessage::Send));
+        };
+        write(&mut leo, "vou te achar <b>");
+        until([&mut ana, &mut leo], "ameaça", |ana, _| !ana.chat.lines.is_empty());
+        write(&mut ana, "pare com isso");
+        let print = home.join("print.png");
+        image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 90])).save(&print).unwrap();
+        let _ = leo.update(Message::Chat(ChatMessage::Attached(vec![attachment(print).unwrap()])));
+        write(&mut leo, "");
+        let logs = |app: &App| calls(app.journal.record.as_ref().unwrap());
+        let proofs = |app: &App| {
+            let logs = logs(app);
+            let entries = logs.into_iter().flat_map(|log| log.entries);
+            entries
+                .filter_map(|entry| match entry.what {
+                    What::Said { proof, .. } => proof,
+                    What::Proven(proof) => Some(proof),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        until([&mut ana, &mut leo], "registro", |ana, leo| {
+            proofs(ana).len() == 3 && proofs(leo).len() == 3
+        });
+        // Os dois têm as mesmas provas, e todas conferem.
+        assert!(proofs(&ana).iter().all(|proof| proof.is_valid()));
+        assert!(proofs(&ana).iter().all(|proof| proofs(&leo).contains(proof)));
+        let log = logs(&ana).remove(0);
+        let about = log.others().remove(0);
+        assert!(about.name == "Leo" && about.address.is_some() && about.key.is_some());
+        let page = report::page(ana.t(), &log, &about, journal::now());
+        let signed = page.matches(ana.t().safety.doc_signed).count();
+        assert!(signed >= 3 && page.contains("vou te achar &lt;b&gt;"), "{signed}");
+        assert!(page.contains("print.png") && page.contains("SHA-256: "));
+
+        // Bloqueado por quem abriu a sala, ele sai, e não volta.
+        let id = call(&ana).snapshot.people[0].id;
+        let _ = ana.update(Message::Ask(Question::Block(id)));
+        let _ = ana.update(Message::Confirm);
+        until([&mut ana, &mut leo], "saiu", |ana, leo| {
+            call(ana).snapshot.people.is_empty() && leo.notice.is_some()
+        });
+        join(&mut leo);
+        until([&mut ana, &mut leo], "recusado", |_, leo| matches!(leo.stage, Stage::Home));
+        assert_eq!(leo.notice.as_deref(), Some(leo.t().end.denied));
+        // Desbloqueado, entra. Bloqueando quem abriu a sala, só some da minha vista.
+        let key = ana.blocked[0].0;
+        let _ = ana.update(Message::Safety(SafetyMessage::Unblock(key)));
+        join(&mut leo);
+        until([&mut ana, &mut leo], "voltou", |ana, leo| knows(ana) && knows(leo));
+        let _ = leo.update(Message::Ask(Question::Block(call(&leo).snapshot.people[0].id)));
+        let _ = leo.update(Message::Confirm);
+        let (before, kept) = (leo.chat.lines.len(), proofs(&leo).len());
+        write(&mut ana, "oi?");
+        until([&mut ana, &mut leo], "guardada", |_, leo| proofs(leo).len() > kept);
+        assert!(leo.chat.lines.len() == before && call(&leo).snapshot.people.len() == 1);
+        drop((ana, leo));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// Um programa cria, o outro entra, os dois saem, e o convidado abre a sala outra vez.

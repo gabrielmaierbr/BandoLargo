@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{Pasted, Pixels, folders};
+use crate::{Moment, Pasted, Pixels, folders};
 
 /// Hora e minuto no relógio da pessoa.
 pub fn local_time() -> Option<(u16, u16)> {
@@ -18,6 +18,27 @@ pub fn local_time() -> Option<(u16, u16)> {
         parts
     };
     Some((parts.tm_hour.try_into().ok()?, parts.tm_min.try_into().ok()?))
+}
+
+/// Este instante, em segundos desde 1970, no relógio da pessoa.
+pub fn local_moment(seconds: u64) -> Option<Moment> {
+    let then = libc::time_t::try_from(seconds).ok()?;
+    // SAFETY: `localtime_r` só escreve em `parts`, que começa zerado e vive durante a chamada.
+    let parts = unsafe {
+        let mut parts = std::mem::zeroed();
+        if libc::localtime_r(&raw const then, &raw mut parts).is_null() {
+            return None;
+        }
+        parts
+    };
+    Some(Moment {
+        year: i64::from(parts.tm_year) + 1900,
+        month: i64::from(parts.tm_mon) + 1,
+        day: parts.tm_mday.into(),
+        hour: parts.tm_hour.into(),
+        minute: parts.tm_min.into(),
+        second: parts.tm_sec.into(),
+    })
 }
 
 /// Pasta de downloads da pessoa, no idioma dela.

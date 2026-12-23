@@ -25,6 +25,7 @@ use super::home::Home;
 use super::lobby::Lobby;
 use super::menu::{Menu, Target};
 use super::preferences::{Preferences, ServersTest, Tab};
+use super::safety::{self, Safety};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
 use super::stage::{Owner, StageMessage, Tile};
 use super::theme::Tone;
@@ -141,6 +142,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         connected: true,
         returning: false,
         path: Some(Path::Local),
+        address: None,
         mic_muted: false,
         deafened: false,
         reduced: 0,
@@ -417,6 +419,46 @@ fn films_chat() -> (Chat, Vec<Transfer>) {
     (chat, transfers)
 }
 
+/// Uma conversa guardada em que Leo ameaça.
+fn threat() -> (crate::journal::CallLog, crate::journal::Who) {
+    use crate::journal::{CallLog, Entry, What, Who};
+    let leo = Who {
+        name: "Leo".into(),
+        key: Some(PublicKey([5; 32])),
+        address: Some("200.1.2.3:50123".into()),
+        mine: false,
+    };
+    let said = What::Said { who: leo.clone(), to: None, text: "…".into(), proof: None };
+    let bia = Who { name: "Bia".into(), key: Some(PublicKey([6; 32])), ..leo.clone() };
+    let entry =
+        |what| Entry { at: 1_790_000_000_000, call: 1, room: "Sala de Gabriel".into(), what };
+    let entries = [What::Here(leo.clone()), What::Here(bia), said.clone(), said];
+    let entries = entries.into_iter().map(entry).collect();
+    let call = 1_790_000_000_000;
+    (CallLog { call, room: "Sala de Gabriel".into(), entries }, leo)
+}
+
+/// Os termos e a denúncia se resolvem na menor janela, nos três idiomas.
+#[test]
+fn safety_dialogs_are_reachable() {
+    use super::safety::SafetyMessage as Said;
+    let (log, about) = threat();
+    let draft = safety::Draft { log, about, blocks: true };
+    for language in Language::ALL {
+        let t = language.texts();
+        for size in [SMALLEST, USUAL] {
+            let sent = click(safety::terms(t, true), size, t.safety.accept);
+            assert!(matches!(sent[..], [Message::Safety(Said::AcceptTerms)]), "{sent:?}");
+            let sent = click(safety::terms(t, true), size, t.safety.leave);
+            assert!(matches!(sent[..], [Message::Safety(Said::RefuseTerms)]), "{sent:?}");
+            let sent = click(safety::report(t, &draft), size, t.safety.report_save);
+            assert!(matches!(sent[..], [Message::Safety(Said::Save)]), "{sent:?}");
+            let sent = click(safety::report(t, &draft), size, t.actions.cancel);
+            assert!(matches!(sent[..], [Message::Safety(Said::Cancel)]), "{sent:?}");
+        }
+    }
+}
+
 /// Uma mensagem de Leo com texto e três imagens, e uma minha com quatro, que Bia ainda recebe.
 fn groups_chat() -> (Chat, Vec<Transfer>) {
     let (mut chat, _) = files_chat();
@@ -537,6 +579,7 @@ fn preferences<'a>(
         to_tray: Some(true),
         previews: true,
         servers_test: None,
+        safety: Safety { calls: Some(&[]), erasing: false, blocked: &[] },
         show_level: true,
     }
 }
@@ -1098,6 +1141,13 @@ fn every_label_fits_its_fixed_button() {
         labels.push((x.settings, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.push((t.update.tab, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.push((t.about.tab, 206.0, 13.0, SEMIBOLD, 25.0));
+        let y = &t.safety;
+        labels.push((y.tab, 206.0, 13.0, SEMIBOLD, 25.0));
+        labels
+            .extend([y.accept, y.report_save, y.block].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
+        labels.push((y.leave, theme::MEDIUM, 14.0, BOLD, 0.0));
+        let safe = [y.record_erase, y.report, y.unblock, y.open_folder];
+        labels.extend(safe.map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
         labels
             .extend([t.update.check, t.update.install].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(large.map(|label| (label, theme::LARGE, 14.0, BOLD, 0.0)));
@@ -1307,6 +1357,22 @@ fn photos() {
     let view =
         CallView { dark: false, side: Some(Side::Chat), chat: &files, ..call(es, &sharing, &[]) };
     photo("arquivos-min-es", false, SMALLEST, view.view());
+    // Privacidade, denúncia e termos.
+    let (log, about) = threat();
+    let logs = [log.clone(), crate::journal::CallLog { room: "Toca".into(), ..log.clone() }];
+    let blocked = [(PublicKey([9; 32]), "Eva".to_owned())];
+    let filled = Safety { calls: Some(&logs), erasing: true, blocked: &blocked };
+    let page =
+        |t, safety| Preferences { safety, ..preferences(t, Tab::Privacy, &net, &sounds, &devices) };
+    photo("privacidade", true, Size::new(1280.0, 1000.0), page(pt, filled).view());
+    photo("privacidade-larga", true, WIDE, page(pt, filled).view());
+    let nothing = Safety { calls: Some(&[]), erasing: false, blocked: &[] };
+    photo("privacidade-min-es", false, SMALLEST, page(es, nothing).view());
+    let draft = safety::Draft { log, about, blocks: true };
+    photo("denuncia", true, USUAL, safety::report(pt, &draft));
+    photo("denuncia-min-es", false, SMALLEST, safety::report(es, &draft));
+    photo("termos", true, USUAL, safety::terms(pt, true));
+    photo("termos-min-es", false, SMALLEST, safety::terms(es, false));
     // Texto e imagens em uma mensagem só, e as que ainda não foram, à vista antes de enviar.
     let (mut group, transfers) = groups_chat();
     let grouped = Snapshot { transfers, ..room(4) };
