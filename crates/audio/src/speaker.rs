@@ -75,6 +75,27 @@ mod tests {
     use super::*;
     use crate::codec::VoiceEncoder;
 
+    /// Vogais: cordas vocais a 130 Hz, com as ressonâncias da boca e sílabas.
+    fn voice(peak: f32, from: usize, samples: &mut [f32]) {
+        use std::f32::consts::TAU;
+        #[allow(clippy::cast_precision_loss)]
+        for (index, sample) in samples.iter_mut().enumerate() {
+            let time = (from + index) as f32 / 48_000.0;
+            let pitch = 130.0 * time + 1.2 * (TAU * 2.1 * time).sin();
+            let open = |center: f32, width: f32, tone: f32| {
+                (-((tone * 130.0 - center) / width).powi(2)).exp()
+            };
+            let tones = (1..30_u8).map(f32::from).map(|tone| {
+                let shape = open(600.0, 180.0, tone)
+                    + 0.6 * open(1_300.0, 200.0, tone)
+                    + 0.3 * open(2_600.0, 300.0, tone);
+                shape * (TAU * tone * pitch).sin()
+            });
+            let syllable = (TAU * 3.5 * time).sin().mul_add(0.5, 0.6).clamp(0.0, 1.0);
+            *sample = peak * 0.25 * syllable * tones.sum::<f32>();
+        }
+    }
+
     /// Quem fala baixo e quem fala alto chegam parecidos ao ouvido. Desligado, cada um como veio.
     #[test]
     fn everyone_sounds_alike() {
@@ -88,14 +109,12 @@ mod tests {
             let mut last = 0.0;
             for sequence in 0..400_u16 {
                 let mut block = Block { len: FRAME, ..Block::empty() };
-                for (index, sample) in (0_u16..).zip(&mut block.samples[..FRAME]) {
-                    let time = f32::from(index) / 48_000.0;
-                    *sample = peak * (std::f32::consts::TAU * 200.0 * time).sin();
-                }
+                voice(peak, usize::from(sequence) * FRAME, &mut block.samples[..FRAME]);
                 let packet = encoder.encode(&block).unwrap().to_vec();
                 speaker.play(sequence.into(), &packet, 0);
                 let block = played.pop().unwrap();
-                last = block.samples().iter().fold(0.0_f32, |most, sample| most.max(sample.abs()));
+                let most = block.samples().iter().fold(0.0_f32, |most, one| most.max(one.abs()));
+                last = if sequence < 350 { 0.0 } else { most.max(last) };
             }
             last
         };
