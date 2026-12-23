@@ -18,7 +18,7 @@ use bandolargo_network::{
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
 use bandolargo_video::{Film, PLAYS_FILMS};
-use bandolargo_window::{Tray, TrayEvent};
+use bandolargo_window::{Pasted, Tray, TrayEvent};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::operation;
@@ -35,7 +35,7 @@ use crate::film::Showing;
 use crate::people::{Meeting, meet, set_volume_of, volume_of};
 use crate::pictures::{self, Album, Picture, is_picture, load, pixels};
 use crate::ping::Pings;
-use crate::portraits::{self, Portraits};
+use crate::portraits::{self, Cut, Draft, Portraits};
 use crate::preview;
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
@@ -43,6 +43,7 @@ use crate::tray;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
 use crate::ui::chat::FIELD;
+use crate::ui::crop;
 use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::home::Home;
@@ -50,7 +51,7 @@ use crate::ui::lobby::Lobby;
 use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
 use crate::ui::preferences::{Preferences, Tab};
-use crate::ui::reach::walk;
+use crate::ui::reach::{behind, walk};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
 use crate::ui::theme::{self, Tone};
@@ -209,6 +210,7 @@ pub enum Message {
     AutoUpdate(bool),
     LookForUpdate,
     Updated(Status),
+    DownloadUpdate,
     InstallUpdate,
     /// Chegou uma imagem nova: basta redesenhar.
     Picture,
@@ -227,6 +229,12 @@ pub enum Question {
 pub enum PhotoMessage {
     Choose,
     Picked(PathBuf),
+    /// Aberta, à espera do recorte.
+    Opened(Option<Arc<Draft>>),
+    Cut(Cut),
+    Cancel,
+    /// Fica com a parte escolhida.
+    Use,
     /// Pronta para mandar, ou não deu.
     Made(Option<Vec<u8>>),
     Remove,
@@ -279,6 +287,8 @@ pub struct App {
     /// Fotos de perfil.
     portraits: Portraits,
     bad_photo: bool,
+    /// Foto escolhida, e a parte dela que vai ficar.
+    cropping: Option<(Arc<Draft>, Cut)>,
     /// Os outros vão poder abrir a sala que estou criando ou abrindo.
     guests_open: bool,
     /// Um arquivo está sendo arrastado sobre a janela.
@@ -347,6 +357,8 @@ pub struct App {
     /// Saindo da sala só para trocar de versão.
     updating: bool,
     update: Status,
+    /// Baixar assim que achar, sem a pessoa pedir.
+    downloads: bool,
     /// Alguém na sala tem outra versão: vale procurar já.
     outdated: bool,
     /// Ainda sem apelido gravado.
@@ -408,6 +420,7 @@ impl App {
             showing: None,
             portraits,
             bad_photo: false,
+            cropping: None,
             guests_open: false,
             dropping: false,
             news: None,
@@ -448,6 +461,7 @@ impl App {
             created: false,
             updating: false,
             update: Status::default(),
+            downloads: true,
             outdated: false,
         }
     }
@@ -871,11 +885,22 @@ impl App {
                 self.settings.interface.auto_update = on;
                 self.persist();
                 if on {
+                    self.downloads = true;
                     return self.look_for_update();
                 }
             }
-            Message::LookForUpdate => return self.look_for_update(),
-            Message::Updated(status) => self.update = status,
+            // Quem pediu decide se baixa. Sozinho, o programa já emenda uma coisa na outra.
+            Message::LookForUpdate => {
+                self.downloads = false;
+                return self.look_for_update();
+            }
+            Message::Updated(status) => {
+                self.update = status;
+                if self.downloads && matches!(self.update, Status::Found(_)) {
+                    return self.download_update();
+                }
+            }
+            Message::DownloadUpdate => return self.download_update(),
             Message::InstallUpdate => {
                 self.persist();
                 let ready = update::updater().filter(|updater| updater.ready().is_some());
@@ -1110,11 +1135,19 @@ impl App {
     }
 
     fn look_for_update(&mut self) -> Task<Message> {
-        if matches!(self.update, Status::Checking | Status::Ready(_)) {
+        let is_busy =
+            matches!(self.update, Status::Checking | Status::Downloading(..) | Status::Ready(_));
+        if is_busy {
             return Task::none();
         }
         self.update = Status::Checking;
         in_background(update::look).and_then(|status| Task::done(Message::Updated(status)))
+    }
+
+    fn download_update(&mut self) -> Task<Message> {
+        let Status::Found(version) = &self.update else { return Task::none() };
+        self.update = Status::Downloading(version.clone(), 0);
+        in_background(update::download).and_then(|status| Task::done(Message::Updated(status)))
     }
 
     fn frame(&mut self, message: FrameMessage) -> Task<Message> {
@@ -1266,6 +1299,30 @@ impl App {
                 // O disco pode demorar a responder.
                 return in_background(move || paths.into_iter().filter_map(attachment).collect())
                     .and_then(|files| Task::done(Message::Chat(ChatMessage::Attached(files))));
+            }
+            ChatMessage::Paste => {
+                let is_busy = self.tab.is_some() || self.page.is_some() || self.cropping.is_some();
+                if is_busy || !matches!(self.stage, Stage::Call(_)) {
+                    return Task::none();
+                }
+                let Some(folder) = self.album.place_pasted() else { return Task::none() };
+                return in_background(move || match bandolargo_window::paste() {
+                    Some(Pasted::Files(paths)) => {
+                        paths.into_iter().filter_map(attachment).collect()
+                    }
+                    Some(picture) => {
+                        let path = pictures::keep_pasted(picture, &folder);
+                        path.and_then(attachment).into_iter().collect()
+                    }
+                    None => Vec::new(),
+                })
+                .and_then(|files: Vec<Attachment>| {
+                    // Sem nada além de texto, quem cola é o campo de escrever.
+                    if files.is_empty() {
+                        return Task::none();
+                    }
+                    Task::done(Message::Chat(ChatMessage::Attached(files)))
+                });
             }
             ChatMessage::Attached(files) => {
                 if files.is_empty() {
@@ -1661,6 +1718,9 @@ impl App {
             self.menu = None;
             return Task::none();
         }
+        if self.cropping.take().is_some() {
+            return Task::none();
+        }
         if self.full_screen.is_some() {
             return self.set_full_screen(false);
         }
@@ -1819,10 +1879,25 @@ impl App {
                 });
             }
             PhotoMessage::Picked(path) => {
-                return in_background(move || portraits::make(&path))
+                return in_background(move || portraits::open(&path).map(Arc::new))
+                    .map(|draft| Message::Photo(PhotoMessage::Opened(draft.flatten())));
+            }
+            PhotoMessage::Opened(Some(draft)) => {
+                self.bad_photo = false;
+                self.cropping = Some((draft, Cut::default()));
+            }
+            PhotoMessage::Cut(cut) => {
+                if let Some((_, now)) = &mut self.cropping {
+                    *now = cut;
+                }
+            }
+            PhotoMessage::Cancel => self.cropping = None,
+            PhotoMessage::Use => {
+                let Some((draft, cut)) = self.cropping.take() else { return Task::none() };
+                return in_background(move || portraits::make(&draft, cut))
                     .map(|photo| Message::Photo(PhotoMessage::Made(photo.flatten())));
             }
-            PhotoMessage::Made(None) => {
+            PhotoMessage::Opened(None) | PhotoMessage::Made(None) => {
                 self.bad_photo = true;
                 self.news = Some((self.t().settings.photo_bad.to_owned(), Instant::now()));
             }
@@ -2008,11 +2083,15 @@ impl App {
     }
 
     fn tick(&mut self) -> Task<Message> {
+        if let Status::Downloading(_, percent) = &mut self.update {
+            *percent = update::progress();
+        }
         self.follow_call();
         self.remember_room(false);
         self.refresh_tiles();
         let files = self.follow_files();
         if std::mem::take(&mut self.outdated) {
+            self.downloads = true;
             return Task::batch([files, self.look_for_update()]);
         }
         if !self.arrived.is_empty() {
@@ -2196,6 +2275,15 @@ impl App {
             keys,
             window::close_requests().map(Message::CloseWindow),
             iced::event::listen_with(|event, _, id| match event {
+                // Também com o cursor no campo de escrever, que só sabe colar texto.
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    repeat: false,
+                    ..
+                }) if modifiers.command() && matches!(key.as_ref(), Key::Character("v" | "V")) => {
+                    Some(Message::Chat(ChatMessage::Paste))
+                }
                 iced::Event::Keyboard(keyboard::Event::ModifiersChanged(now)) => {
                     Some(Message::Ctrl(now.command()))
                 }
@@ -2226,7 +2314,8 @@ impl App {
             let wait = if self.update == Status::Failed { update::RETRY } else { update::EVERY };
             all.push(iced::time::every(wait).map(|_| Message::LookForUpdate));
         }
-        if !matches!(self.stage, Stage::Home) {
+        let is_downloading = matches!(self.update, Status::Downloading(..));
+        if is_downloading || !matches!(self.stage, Stage::Home) {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
         }
         if matches!(self.stage, Stage::Call(_)) && self.recording.is_none() && !shortcuts.is_empty()
@@ -2319,7 +2408,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let screen = self.screen();
+        let is_cropping = self.cropping.is_some();
+        let crop = self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut));
+        let screen = iced::widget::stack![behind(is_cropping, self.screen())].push(crop).into();
         if frame::IS_OURS && self.full_screen.is_none() {
             iced::widget::stack![screen, frame::around(self.maximized)].into()
         } else {

@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use bandolargo_network::{FileId, clean_file_name};
-use bandolargo_window::Pixels;
+use bandolargo_window::{Pasted, Pixels};
 use iced::widget::image::Handle;
-use image::codecs::{gif::GifDecoder, jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder};
+use image::codecs::{
+    bmp::BmpDecoder, gif::GifDecoder, jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder,
+};
 use image::imageops::{self, FilterType};
 use image::{
     AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
@@ -87,6 +89,8 @@ pub fn is_picture(name: &str) -> bool {
 pub struct Album {
     folder: Option<PathBuf>,
     used: u64,
+    /// Quantas imagens colei.
+    pasted: u32,
 }
 
 impl Album {
@@ -102,6 +106,14 @@ impl Album {
         let place = self.place(id, name)?;
         self.used += size;
         Some(place)
+    }
+
+    /// Uma pasta só para uma imagem colada por mim.
+    pub fn place_pasted(&mut self) -> Option<PathBuf> {
+        self.pasted += 1;
+        // O dono zero nunca é uma pessoa da sala, e nesta conta não há outro.
+        let id = FileId { owner: None, number: u32::MAX - self.pasted };
+        self.place(id, "imagem.png")?.parent().map(Path::to_owned)
     }
 
     /// Um lugar só para este arquivo, com o nome dele: é o nome que aparece ao colar em outro lugar.
@@ -258,6 +270,41 @@ pub fn pixels(path: &Path) -> Option<Pixels> {
     Some(Pixels { size: picture.dimensions(), rgba: picture.into_raw() })
 }
 
+/// Uma imagem colada vira um arquivo do chat, em PNG. Uma enorme vai em JPEG, para chegar sozinha
+/// aos outros. Demora um pouco: chame fora da janela.
+pub fn keep_pasted(pasted: Pasted, folder: &Path) -> Option<PathBuf> {
+    let picture = match pasted {
+        Pasted::Files(_) => return None,
+        Pasted::Png(data) => {
+            let mut reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Png);
+            reader.limits(limits());
+            reader.decode().ok()?
+        }
+        Pasted::Bitmap(data) => {
+            let decoder = BmpDecoder::new_without_file_header(Cursor::new(data)).ok()?;
+            DynamicImage::from_decoder(decoder).ok()?
+        }
+        Pasted::Pixels(Pixels { size, rgba }) => {
+            DynamicImage::ImageRgba8(RgbaImage::from_raw(size.0, size.1, rgba)?)
+        }
+    };
+    let mut picture = picture.into_rgba8();
+    // Muitos programas deixam a transparência toda zerada, sem querer dizer nada com isso.
+    if picture.pixels().all(|pixel| pixel.0[3] == 0) {
+        picture.pixels_mut().for_each(|pixel| pixel.0[3] = 255);
+    }
+    fs::create_dir_all(folder).ok()?;
+    let path = folder.join("imagem.png");
+    picture.save_with_format(&path, ImageFormat::Png).ok()?;
+    if fs::metadata(&path).ok()?.len() <= LARGEST_FILE {
+        return Some(path);
+    }
+    let _ = fs::remove_file(path);
+    let path = folder.join("imagem.jpg");
+    fs::write(&path, jpeg(&picture, usize::try_from(LARGEST_FILE).ok()?)?).ok()?;
+    Some(path)
+}
+
 /// Em JPEG, com até `most` bytes.
 pub fn jpeg(picture: &RgbaImage, most: usize) -> Option<Vec<u8>> {
     // O JPEG não tem transparência. Sobre preto, um recorte ficaria com letras sumidas no escuro.
@@ -331,6 +378,26 @@ mod tests {
         GifEncoder::new(fs::File::create(&path).unwrap()).encode_frames([one]).unwrap();
         assert!(matches!(load(&path), Some(Picture::Ready(_, (20, 10)))));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn pasted_pictures_become_files() {
+        let folder = std::env::temp_dir().join(format!("bando-colar-{}", std::process::id()));
+        // Como o Windows entrega: de baixo para cima, em azul, verde e vermelho, sem transparência.
+        let mut dib = Vec::new();
+        for word in [40_u32, 2, 2, 1 | (32 << 16), 0, 16, 0, 0, 0, 0] {
+            dib.extend(word.to_le_bytes());
+        }
+        dib.extend([0, 0, 255, 0, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 0]);
+        let path = keep_pasted(Pasted::Bitmap(dib), &folder).unwrap();
+        assert_eq!(path.file_name().unwrap(), "imagem.png");
+        let picture = image::open(&path).unwrap().into_rgba8();
+        assert_eq!((picture[(0, 0)].0, picture[(1, 1)].0), ([0, 0, 255, 255], [255, 0, 0, 255]));
+        let half = Pixels { size: (1, 1), rgba: vec![9, 8, 7, 100] };
+        let path = keep_pasted(Pasted::Pixels(half), &folder).unwrap();
+        assert_eq!(image::open(path).unwrap().into_rgba8()[(0, 0)].0, [9, 8, 7, 100]);
+        assert!(keep_pasted(Pasted::Png(b"nada".to_vec()), &folder).is_none());
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

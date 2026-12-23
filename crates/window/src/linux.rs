@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{Pixels, folders};
+use crate::{Pasted, Pixels, folders};
 
 /// Hora e minuto no relógio da pessoa.
 pub fn local_time() -> Option<(u16, u16)> {
@@ -39,6 +39,23 @@ pub fn reveal(path: &Path) {
 /// Abre um arquivo no programa que a pessoa usa para ele. Só para tipos que não executam nada.
 pub fn open_file(path: &Path) {
     open(path.as_os_str());
+}
+
+/// Os arquivos ou a imagem que a pessoa copiou. Com texto junto, `None`: quem cola espera o texto.
+pub fn paste() -> Option<Pasted> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    if let Ok(files) = clipboard.get().file_list()
+        && !files.is_empty()
+    {
+        return Some(Pasted::Files(files));
+    }
+    if clipboard.get_text().is_ok_and(|text| !text.is_empty()) {
+        return None;
+    }
+    let picture = clipboard.get_image().ok()?;
+    let side = |side: usize| u32::try_from(side).ok();
+    let size = (side(picture.width)?, side(picture.height)?);
+    Some(Pasted::Pixels(Pixels { size, rgba: picture.bytes.into_owned() }))
 }
 
 /// O arquivo ou, quando há, a imagem dele: aqui só cabe um dos dois.

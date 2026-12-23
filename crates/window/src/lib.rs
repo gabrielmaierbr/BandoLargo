@@ -3,10 +3,12 @@
 //!
 //! Tudo em pixels lógicos: em 125%, uma tela de 1920 × 1080 mede 1536 × 864.
 
+use std::path::PathBuf;
+
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
-pub use clipboard::copy;
+pub use clipboard::{copy, paste};
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
@@ -19,7 +21,7 @@ pub use desktop::{
 mod linux;
 #[cfg(not(windows))]
 pub use linux::{
-    copy, downloads, hide_from_capture, local_time, open_file, open_link, open_page, reveal,
+    copy, downloads, hide_from_capture, local_time, open_file, open_link, open_page, paste, reveal,
     wants_animations, wants_contrast,
 };
 mod instance;
@@ -38,6 +40,17 @@ pub use tray::Tray;
 pub struct Pixels {
     pub size: (u32, u32),
     pub rgba: Vec<u8>,
+}
+
+/// O que há para colar, além de texto.
+#[derive(Debug)]
+pub enum Pasted {
+    Files(Vec<PathBuf>),
+    /// Um arquivo PNG inteiro.
+    Png(Vec<u8>),
+    /// Um BMP sem o cabeçalho de arquivo, como o Windows guarda.
+    Bitmap(Vec<u8>),
+    Pixels(Pixels),
 }
 
 /// Só endereços da web, sem nada que o sistema possa entender como outra coisa.

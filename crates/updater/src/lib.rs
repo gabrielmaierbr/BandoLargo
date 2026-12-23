@@ -16,7 +16,7 @@ mod package;
 
 use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -205,6 +205,9 @@ fn digest(path: &Path) -> io::Result<String> {
     }
 }
 
+/// A versão mais nova, com o texto e a assinatura como vieram.
+type Description = (Manifest, Vec<u8>, Vec<u8>);
+
 /// Onde procurar e guardar atualizações.
 #[derive(Debug, Clone)]
 pub struct Updater {
@@ -264,16 +267,29 @@ impl Updater {
             .into()
     }
 
-    /// Procura uma versão mais nova e a deixa pronta. Devolve qual é, se houver.
+    /// Se há uma versão mais nova, e qual é. Não baixa nada.
     ///
     /// # Errors
     /// Quando o GitHub não responde, ou o que ele entrega não confere.
-    pub fn fetch(&self) -> Result<Option<String>> {
+    pub fn check(&self) -> Result<Option<String>> {
+        let (manifest, ..) = self.description(&Self::agent())?;
+        Ok(manifest.is_newer_than(&self.current).then_some(manifest.version))
+    }
+
+    /// Até a 0.7.0, a descrição ia junto de cada lançamento. Continua valendo como reserva.
+    fn description(&self, agent: &Agent) -> Result<Description> {
+        self.newest(agent, &self.news)
+            .or_else(|_| self.newest(agent, &format!("{}/latest/download", self.releases)))
+    }
+
+    /// Baixa a versão mais nova e a deixa pronta. Devolve qual é, se houver. `progress` recebe
+    /// quantos bytes já vieram, e de quantos.
+    ///
+    /// # Errors
+    /// Quando o GitHub não responde, ou o que ele entrega não confere.
+    pub fn fetch(&self, progress: &dyn Fn(u64, u64)) -> Result<Option<String>> {
         let agent = Self::agent();
-        // Até a 0.7.0, a descrição ia junto de cada lançamento. Continua valendo como reserva.
-        let (manifest, text, signature) = self
-            .newest(&agent, &self.news)
-            .or_else(|_| self.newest(&agent, &format!("{}/latest/download", self.releases)))?;
+        let (manifest, text, signature) = self.description(&agent)?;
         if !manifest.is_newer_than(&self.current) {
             return Ok(None);
         }
@@ -289,7 +305,7 @@ impl Updater {
             self.clear();
         }
         fs::create_dir_all(&self.folder)?;
-        self.download(&agent, (&manifest.version, package.size), &partial)?;
+        self.download(&agent, (&manifest.version, package.size), &partial, progress)?;
         if !package.matches(&partial) {
             let _ = fs::remove_file(&partial);
             return Err("o arquivo baixado não confere".into());
@@ -302,7 +318,7 @@ impl Updater {
     }
 
     /// A descrição da versão mais nova que está em `place`, conferida, com o texto e a assinatura.
-    fn newest(&self, agent: &Agent, place: &str) -> Result<(Manifest, Vec<u8>, Vec<u8>)> {
+    fn newest(&self, agent: &Agent, place: &str) -> Result<Description> {
         let small = |name: &str| -> Result<Vec<u8>> {
             let mut answer = agent.get(format!("{place}/{name}")).call()?;
             Ok(answer.body_mut().with_config().limit(MAX_MANIFEST).read_to_vec()?)
@@ -312,7 +328,13 @@ impl Updater {
     }
 
     /// Completa `partial`, em quantas conexões for preciso. Fechar o programa não perde nada.
-    fn download(&self, agent: &Agent, (version, size): (&str, u64), partial: &Path) -> Result<()> {
+    fn download(
+        &self,
+        agent: &Agent,
+        (version, size): (&str, u64),
+        partial: &Path,
+        progress: &dyn Fn(u64, u64),
+    ) -> Result<()> {
         let name = self.system.package(version);
         let address = format!("{}/download/v{}/{name}", self.releases, version);
         let mut file = OpenOptions::new().create(true).append(true).open(partial)?;
@@ -334,7 +356,18 @@ impl Updater {
                     let left = size + 1 - file.metadata()?.len();
                     let mut body = answer.body_mut().as_reader().take(left);
                     // O que chegou antes de um erro já está no arquivo.
-                    if let Err(error) = io::copy(&mut body, &mut file) {
+                    let mut block = vec![0; 64 * 1024];
+                    let mut here = file.metadata()?.len();
+                    let end = loop {
+                        match body.read(&mut block) {
+                            Ok(0) => break Ok(()),
+                            Ok(len) => file.write_all(&block[..len])?,
+                            Err(error) => break Err(error),
+                        }
+                        here = file.metadata().map_or(here, |about| about.len());
+                        progress(here.min(size), size);
+                    };
+                    if let Err(error) = end {
                         failure = Some(error.into());
                     }
                 }
@@ -601,7 +634,10 @@ mod tests {
         fs::write(home.join("LICENSE"), "licença velha").unwrap();
         fs::create_dir_all(home.join("Data/Settings")).unwrap();
         fs::write(home.join("Data/Settings/audio.toml"), "meu").unwrap();
-        assert_eq!(updater.fetch().unwrap().as_deref(), Some("0.10.0"));
+        // Procurar não baixa nada.
+        assert_eq!(updater.check().unwrap().as_deref(), Some("0.10.0"));
+        assert!(updater.ready().is_none() && !updater.folder.exists());
+        assert_eq!(updater.fetch(&|_, _| ()).unwrap().as_deref(), Some("0.10.0"));
         assert_eq!(updater.ready().as_deref(), Some("0.10.0"));
         updater.swap().unwrap();
         assert_eq!(fs::read(&updater.program).unwrap(), b"programa novo");
@@ -619,7 +655,7 @@ mod tests {
         let mine = updater.program.with_file_name("Meu Bando.AppImage");
         fs::rename(&updater.program, &mine).unwrap();
         let updater = Updater { program: mine, ..updater.clone() };
-        assert_eq!(updater.fetch().unwrap().as_deref(), Some("0.5.0"));
+        assert_eq!(updater.fetch(&|_, _| ()).unwrap().as_deref(), Some("0.5.0"));
         updater.swap().unwrap();
         assert_eq!(fs::read(&updater.program).unwrap(), b"appimage novo");
         assert!(!updater.program.with_file_name("BandoLargo.AppImage").exists());
@@ -655,12 +691,16 @@ mod tests {
         // Parte já tinha vindo antes de o programa fechar.
         fs::write(&partial, &program[..1_000]).unwrap();
         let wanted = ("0.3.0", promised.size);
-        updater.download(&Updater::agent(), wanted, &partial).unwrap();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let progress = |here, all| seen.borrow_mut().push((here, all));
+        updater.download(&Updater::agent(), wanted, &partial, &progress).unwrap();
+        let seen = seen.into_inner();
+        assert!(seen.is_sorted() && seen.len() > 3 && seen.last() == Some(&(5_000, 5_000)));
         assert!(promised.matches(&partial));
         // Um servidor sem nada desiste, sem apagar o que já veio.
         let gone = Updater { releases: "http://127.0.0.1:9".into(), ..updater.clone() };
         fs::write(&partial, &program[..1_000]).unwrap();
-        assert!(gone.download(&Updater::agent(), wanted, &partial).is_err());
+        assert!(gone.download(&Updater::agent(), wanted, &partial, &|_, _| ()).is_err());
         assert_eq!(fs::metadata(&partial).unwrap().len(), 1_000);
     }
 
@@ -668,14 +708,15 @@ mod tests {
     #[test]
     fn release_page_is_the_second_place_to_look() {
         let Scene { updater, .. } = &scene("reserva", "0.3.0", true, GOOD);
-        assert_eq!(updater.fetch().unwrap().as_deref(), Some("0.3.0"));
+        assert_eq!(updater.fetch(&|_, _| ()).unwrap().as_deref(), Some("0.3.0"));
     }
 
     #[test]
     fn same_or_older_version_is_ignored() {
         for version in ["0.2.0", "0.1.9"] {
             let Scene { updater, .. } = &scene(version, version, true, GOOD);
-            assert_eq!(updater.fetch().unwrap(), None);
+            assert_eq!(updater.check().unwrap(), None);
+            assert_eq!(updater.fetch(&|_, _| ()).unwrap(), None);
             assert!(!updater.folder.exists());
         }
     }
@@ -683,20 +724,20 @@ mod tests {
     #[test]
     fn forged_or_damaged_releases_are_refused() {
         let Scene { updater, .. } = &scene("ladrao", "0.3.0", false, GOOD);
-        assert!(updater.fetch().unwrap_err().to_string().contains("assinatura"));
+        assert!(updater.fetch(&|_, _| ()).unwrap_err().to_string().contains("assinatura"));
         for (name, delivered) in [
             ("troca", &b"programa ruim"[..]),
             ("corte", b"programa"),
             ("sobra", b"programa novo e mais"),
         ] {
             let Scene { updater, .. } = &scene(name, "0.3.0", true, delivered);
-            assert!(updater.fetch().is_err(), "{name}");
+            assert!(updater.fetch(&|_, _| ()).is_err(), "{name}");
             assert!(updater.ready().is_none() && updater.swap().is_err());
             assert_eq!(fs::read(&updater.program).unwrap(), b"programa velho");
         }
         // Trocado na pasta depois de baixado.
         let Scene { updater, .. } = &scene("pasta", "0.3.0", true, GOOD);
-        updater.fetch().unwrap();
+        updater.fetch(&|_, _| ()).unwrap();
         fs::write(updater.folder.join(PACKAGE), b"pacote ruim").unwrap();
         assert!(updater.swap().is_err());
         assert_eq!(fs::read(&updater.program).unwrap(), b"programa velho");
@@ -743,12 +784,12 @@ mod tests {
             let key = unhex(KEY).unwrap();
             let places = (NEWS.to_owned(), RELEASES);
             let updater = Updater::at(places, key, "0.0.1", (system, program.clone())).unwrap();
-            let version = updater.fetch().unwrap().expect("nenhuma versão publicada");
+            let version = updater.fetch(&|_, _| ()).unwrap().expect("nenhuma versão publicada");
             updater.swap().unwrap();
             let size = fs::metadata(&program).unwrap().len();
             println!("{system:?}: versão {version}, {size} bytes");
             let same = Updater { current: version, ..updater };
-            assert_eq!(same.fetch().unwrap(), None);
+            assert_eq!(same.fetch(&|_, _| ()).unwrap(), None);
         }
         fs::remove_dir_all(folder).unwrap();
     }
@@ -766,6 +807,6 @@ mod tests {
         )
         .unwrap();
         // Esse projeto não tem `update.json`: o que importa é chegar lá.
-        assert!(updater.fetch().unwrap_err().to_string().contains("404"));
+        assert!(updater.fetch(&|_, _| ()).unwrap_err().to_string().contains("404"));
     }
 }

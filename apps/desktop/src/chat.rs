@@ -157,6 +157,8 @@ pub enum ChatMessage {
     /// Escolhidos ou soltos na janela.
     Picked(Vec<PathBuf>),
     Attached(Vec<Attachment>),
+    /// Ctrl+V: a imagem ou os arquivos copiados viram anexos.
+    Paste,
     /// Tira o anexo nesta posição.
     Detach(usize),
     /// Pergunta onde salvar.

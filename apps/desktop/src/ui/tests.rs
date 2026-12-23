@@ -271,6 +271,21 @@ fn portraits() -> &'static Portraits {
     })
 }
 
+/// Uma foto deitada, com um círculo claro fora do meio.
+fn draft() -> crate::portraits::Draft {
+    let path = std::env::temp_dir().join(format!("bando-recorte-{}.png", std::process::id()));
+    image::RgbImage::from_fn(900, 600, |x, y| {
+        let away = (f64::from(x) - 560.0).hypot(f64::from(y) - 240.0);
+        let shade = u8::try_from(y / 4).unwrap();
+        if away < 110.0 { image::Rgb([250, 220, 120]) } else { image::Rgb([30, 60 + shade, 140]) }
+    })
+    .save(&path)
+    .unwrap();
+    let draft = crate::portraits::open(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    draft
+}
+
 fn silent_chat() -> &'static Chat {
     static CHAT: std::sync::OnceLock<Chat> = std::sync::OnceLock::new();
     CHAT.get_or_init(Chat::default)
@@ -666,6 +681,40 @@ fn links_answer_to_the_mouse() {
     assert!(is_link(&sent), "{sent:?}");
     let sent = press(None, (1030.0, 143.0));
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Copy(0))]), "{sent:?}");
+}
+
+/// Arrastar e girar a roda escolhem a parte da foto, e os botões decidem.
+#[test]
+fn photo_is_cropped_with_the_mouse() {
+    use crate::app::PhotoMessage;
+    use crate::portraits::Cut;
+    use iced::mouse::{Button, Event::ButtonPressed, Event::CursorMoved, Event::WheelScrolled};
+    let t = Language::PortugueseBrazil.texts();
+    let (draft, cut) = (draft(), Cut { zoom: 200, ..Cut::default() });
+    let middle = iced::Point::new(640.0, 340.0);
+    let play = |steps: &[(iced::Point, iced::mouse::Event)]| {
+        let mut screen = simulate(super::crop::view(t, &draft, cut), USUAL);
+        for (at, event) in steps {
+            screen.point_at(*at);
+            let _ = screen.simulate([iced::Event::Mouse(*event)]);
+        }
+        screen.into_messages().collect::<Vec<_>>()
+    };
+    let to = iced::Point::new(700.0, 340.0);
+    let sent = play(&[(middle, ButtonPressed(Button::Left)), (to, CursorMoved { position: to })]);
+    // Para a direita, aparece o que estava à esquerda.
+    let [Message::Photo(PhotoMessage::Cut(now))] = sent[..] else { panic!("{sent:?}") };
+    assert!(now.x < 0.5 && (now.y - 0.5).abs() < 0.001, "{now:?}");
+    let delta = iced::mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 };
+    let sent = play(&[(middle, WheelScrolled { delta })]);
+    assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Cut(Cut { zoom: 210, .. }))]));
+    for size in [USUAL, SMALLEST] {
+        let view = || super::crop::view(t, &draft, cut);
+        let sent = click(view(), size, t.settings.photo_use);
+        assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Use)]), "{sent:?}");
+        let sent = click(view(), size, t.actions.cancel);
+        assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Cancel)]), "{sent:?}");
+    }
 }
 
 /// Por cima de um vídeo do chat: o meio toca, o canto salva e o botão direito abre as opções.
@@ -1100,6 +1149,17 @@ fn photos() {
     let about = preferences(pt, Tab::Updates, &net, &sounds, &devices);
     let about = Preferences { update: &ready, in_call: true, ..about };
     photo("pref-sobre", true, USUAL, about.view());
+    for (name, status) in [
+        ("versao-achada", Status::Found("0.9.0".into())),
+        ("versao-vindo", Status::Downloading("0.9.0".into(), 42)),
+    ] {
+        let page = preferences(pt, Tab::Updates, &net, &sounds, &devices);
+        photo(name, true, USUAL, Preferences { update: &status, ..page }.view());
+    }
+    let draft = draft();
+    let cut = crate::portraits::Cut { x: 0.62, y: 0.4, zoom: 160 };
+    photo("recorte", true, USUAL, super::crop::view(pt, &draft, cut));
+    photo("recorte-min-es", false, SMALLEST, super::crop::view(es, &draft, cut));
     let notice = Some(es.end.unreachable);
     photo(
         "inicio-min-es",

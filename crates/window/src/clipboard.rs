@@ -1,26 +1,32 @@
 //! Copia um arquivo, e a imagem que há nele, para colar em qualquer programa.
 #![allow(unsafe_code)]
 
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::ffi::OsString;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::Graphics::Gdi::{BI_BITFIELDS, BITMAPV5HEADER};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_DIBV5, CF_HDROP};
-use windows::Win32::UI::Shell::DROPFILES;
-use windows::core::Result;
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
+use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::UI::Shell::{DROPFILES, DragQueryFileW, HDROP};
+use windows::core::{Result, w};
 
-use crate::Pixels;
+use crate::{Pasted, Pixels};
 
 /// Outro programa pode estar com a área de transferência aberta por um instante.
 const TRIES: u32 = 10;
 const PAUSE: Duration = Duration::from_millis(20);
+/// Uma imagem colada maior que isto não é aberta.
+const MOST: usize = 512 * 1024 * 1024;
 /// `LCS_sRGB`, com as letras na ordem em que o Windows as guarda.
 const SRGB: u32 = 0x7352_4742;
 
@@ -59,6 +65,68 @@ pub fn copy(path: &Path, picture: Option<&Pixels>) -> bool {
         picture.map_or(Ok(()), |picture| put(CF_DIBV5.0, &bitmap(picture)))
     };
     copy().is_ok()
+}
+
+/// Os arquivos ou a imagem que a pessoa copiou. Com texto junto, `None`: quem cola espera o texto.
+pub fn paste() -> Option<Pasted> {
+    let _open = Open::new().ok()?;
+    let has = |format: u32| {
+        // SAFETY: só consulta.
+        unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+    };
+    if has(CF_HDROP.0.into()) {
+        return files().filter(|files| !files.is_empty()).map(Pasted::Files);
+    }
+    if has(CF_UNICODETEXT.0.into()) {
+        return None;
+    }
+    // SAFETY: o texto vive durante a chamada.
+    let png = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    if png != 0
+        && has(png)
+        && let Some(data) = take(png)
+    {
+        return Some(Pasted::Png(data));
+    }
+    // Das duas versões, o Windows converte uma na outra. Esta traz a transparência.
+    [CF_DIBV5, CF_DIB].into_iter().find_map(|format| {
+        let format = format.0.into();
+        has(format).then(|| take(format)).flatten().map(Pasted::Bitmap)
+    })
+}
+
+/// Uma cópia do que há neste formato.
+fn take(format: u32) -> Option<Vec<u8>> {
+    // SAFETY: a área está aberta. A memória é do Windows, e só é lida entre `Lock` e `Unlock`,
+    // dentro do tamanho que ele informa.
+    unsafe {
+        let memory = HGLOBAL(GetClipboardData(format).ok()?.0);
+        let size = GlobalSize(memory);
+        if size == 0 || size > MOST {
+            return None;
+        }
+        let start = GlobalLock(memory).cast::<u8>();
+        if start.is_null() {
+            return None;
+        }
+        let data = std::slice::from_raw_parts(start, size).to_vec();
+        let _ = GlobalUnlock(memory);
+        Some(data)
+    }
+}
+
+fn files() -> Option<Vec<PathBuf>> {
+    // SAFETY: a área está aberta, e cada texto é lido com o tamanho pedido antes.
+    unsafe {
+        let list = HDROP(GetClipboardData(CF_HDROP.0.into()).ok()?.0);
+        let count = DragQueryFileW(list, u32::MAX, None);
+        let name = |index| {
+            let mut name = vec![0; DragQueryFileW(list, index, None) as usize + 1];
+            let len = DragQueryFileW(list, index, Some(&mut name)) as usize;
+            PathBuf::from(OsString::from_wide(&name[..len]))
+        };
+        Some((0..count).map(name).collect())
+    }
 }
 
 fn put(format: u16, data: &[u8]) -> Result<()> {
@@ -145,12 +213,9 @@ mod tests {
     fn what_is_copied_can_be_pasted() {
         use windows::Win32::Foundation::GENERIC_ALL;
         use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
-        use windows::Win32::System::DataExchange::GetClipboardData;
-        use windows::Win32::System::Ole::CF_DIB;
         use windows::Win32::System::StationsAndDesktops::{
             CreateWindowStationW, SetProcessWindowStation,
         };
-        use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
         // SAFETY: a estação vive até o fim do processo, e os dados são lidos com ela aberta.
         unsafe {
@@ -159,7 +224,7 @@ mod tests {
             let picture = Pixels { size: (2, 1), rgba: vec![255, 0, 0, 255, 0, 0, 255, 255] };
             let path = Path::new("C:\\Jogos\\ação 🐱.png");
             assert!(copy(path, Some(&picture)));
-            let _open = Open::new().unwrap();
+            let open = Open::new().unwrap();
             let files = HDROP(GetClipboardData(CF_HDROP.0.into()).unwrap().0);
             assert_eq!(DragQueryFileW(files, u32::MAX, None), 1);
             let mut name = [0; 260];
@@ -169,6 +234,19 @@ mod tests {
             let old = GetClipboardData(CF_DIB.0.into()).unwrap();
             let head = GlobalLock(HGLOBAL(old.0)).cast::<BITMAPINFOHEADER>();
             assert_eq!(((*head).biWidth, (*head).biHeight), (2, 1));
+            let _ = GlobalUnlock(HGLOBAL(old.0));
+            drop(open);
+            // Arquivos vêm antes da imagem que há neles.
+            assert!(matches!(paste(), Some(Pasted::Files(files)) if files == [path]));
+            let only = |format: u16, data: &[u8]| {
+                let _open = Open::new().unwrap();
+                EmptyClipboard().unwrap();
+                put(format, data).unwrap();
+            };
+            only(CF_DIBV5.0, &bitmap(&picture));
+            assert!(matches!(paste(), Some(Pasted::Bitmap(data)) if data[0] == 124));
+            only(CF_UNICODETEXT.0, &[b'o', 0, b'i', 0, 0, 0]);
+            assert!(paste().is_none(), "o texto é do campo de escrever");
         }
     }
 }

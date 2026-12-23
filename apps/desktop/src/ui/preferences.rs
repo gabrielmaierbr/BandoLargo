@@ -3,7 +3,7 @@
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_storage::{Network, Shortcuts, Sounds, ThemeChoice, Video};
-use iced::widget::{column, container, responsive, row, space, text};
+use iced::widget::{column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
 use super::frame::bar;
@@ -350,6 +350,10 @@ impl<'a> Preferences<'a> {
             Status::Checking => Some(t.checking.to_owned()),
             Status::Latest => Some(t.latest.to_owned()),
             Status::Failed => Some(t.failed.to_owned()),
+            Status::Found(version) => Some((t.found)(version)),
+            Status::Downloading(version, percent) => {
+                Some((t.downloading)(version, &percent.to_string()))
+            }
             Status::Ready(version) => Some((t.ready)(version)),
             Status::NotInstalled => Some(t.not_installed.to_owned()),
         };
@@ -358,6 +362,10 @@ impl<'a> Preferences<'a> {
             Status::Ready(_) => {
                 action(t.install, Kind::Primary, theme::LARGE).on_press(Message::InstallUpdate)
             }
+            Status::Found(_) => {
+                action(t.get, Kind::Primary, theme::LARGE).on_press(Message::DownloadUpdate)
+            }
+            Status::Downloading(..) => action(t.getting, Kind::Secondary, theme::LARGE),
             status => action(t.check, Kind::Secondary, theme::LARGE)
                 .on_press_maybe((*status != Status::Checking).then_some(Message::LookForUpdate)),
         };
@@ -370,6 +378,12 @@ impl<'a> Preferences<'a> {
         let comes_back = (is_ready && self.in_call).then(|| caption(t.comes_back));
         let updates = column![version]
             .push(status.map(|status| text(status).size(14)))
+            .push(match self.update {
+                Status::Downloading(_, percent) => Some(
+                    progress_bar(0.0..=100.0, f32::from(*percent)).girth(6).style(theme::meter),
+                ),
+                _ => None,
+            })
             .push(comes_back)
             .push(option(t.auto, t.auto_hint, self.auto_update, Message::AutoUpdate))
             .spacing(16);

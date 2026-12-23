@@ -70,6 +70,12 @@ impl<'a> Home<'a> {
                     alert(|c| c.warning, "", notice, Some(ok))
                 }))
                 .push(match self.update {
+                    Status::Found(version) => {
+                        let get = action(self.t.update.get, Kind::Secondary, theme::LARGE)
+                            .on_press(Message::DownloadUpdate);
+                        let words = (self.t.update.found)(version);
+                        Some(alert(|c| c.info, "", words, Some(get)))
+                    }
                     Status::Ready(version) => {
                         let install = action(self.t.update.install, Kind::Secondary, theme::LARGE)
                             .on_press(Message::InstallUpdate);

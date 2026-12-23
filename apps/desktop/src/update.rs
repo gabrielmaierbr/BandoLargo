@@ -1,5 +1,6 @@
 //! Versões novas do programa: procurar, avisar e trocar.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use bandolargo_updater::Updater;
@@ -52,16 +53,44 @@ pub enum Status {
     Checking,
     Latest,
     Failed,
+    /// Há uma mais nova, que a pessoa pode baixar.
+    Found(String),
+    /// Vindo, em porcentagem.
+    Downloading(String, u8),
+    /// Baixada e conferida: falta reiniciar.
     Ready(String),
     NotInstalled,
 }
 
-/// Procura e baixa. Pode levar minutos.
+/// Só procura.
 pub fn look() -> Status {
-    match updater().map(|updater| updater.fetch()) {
-        None => Status::Unavailable,
-        Some(Ok(None)) => Status::Latest,
-        Some(Ok(Some(version))) => Status::Ready(version),
-        Some(Err(_)) => Status::Failed,
+    let Some(updater) = updater() else { return Status::Unavailable };
+    match updater.check() {
+        Ok(None) => Status::Latest,
+        Ok(Some(version)) if updater.ready().as_ref() == Some(&version) => Status::Ready(version),
+        Ok(Some(version)) => Status::Found(version),
+        Err(_) => Status::Failed,
+    }
+}
+
+/// Quanto já veio, em porcentagem.
+static PROGRESS: AtomicU8 = AtomicU8::new(0);
+
+pub fn progress() -> u8 {
+    PROGRESS.load(Ordering::Relaxed)
+}
+
+/// Baixa a versão mais nova. Pode levar minutos.
+pub fn download() -> Status {
+    let Some(updater) = updater() else { return Status::Unavailable };
+    PROGRESS.store(0, Ordering::Relaxed);
+    let progress = |here: u64, all: u64| {
+        let part = u8::try_from(here * 100 / all.max(1)).unwrap_or(100);
+        PROGRESS.store(part, Ordering::Relaxed);
+    };
+    match updater.fetch(&progress) {
+        Ok(None) => Status::Latest,
+        Ok(Some(version)) => Status::Ready(version),
+        Err(_) => Status::Failed,
     }
 }
