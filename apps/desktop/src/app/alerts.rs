@@ -6,6 +6,7 @@ use bandolargo_network::{Invite, Phase, PublicKey};
 use bandolargo_window::Firewall;
 
 use super::{App, Goal, Message, Stage};
+use crate::ui::icons::Icon;
 use crate::ui::theme::Kind;
 use crate::ui::toast::Toast;
 use crate::update::Status;
@@ -44,6 +45,7 @@ impl App {
             let answer = |yes| Message::AnswerCall(called.key, yes);
             all.push(
                 Toast::new(|c| c.success, (f.calls_you)(&called.name, &called.room))
+                    .icon(Icon::Friend)
                     .action(f.not_now, Kind::Secondary, answer(false))
                     .action(f.join, Kind::Open, answer(true)),
             );
@@ -57,6 +59,7 @@ impl App {
             let answer = |yes| Message::Decide(arrival.id, yes);
             all.push(
                 Toast::new(|c| c.info, (t.room.wants_in)(&arrival.name))
+                    .icon(Icon::Enter)
                     .action(t.room.refuse, Kind::Secondary, answer(false))
                     .action(t.room.accept, Kind::Primary, answer(true)),
             );
@@ -65,7 +68,7 @@ impl App {
             all.push(Toast::new(|c| c.warning, notice).close(Message::DismissNotice));
         }
         if let Some((news, _)) = &self.news {
-            all.push(Toast::new(|c| c.info, news).close(Message::DismissNotice));
+            all.push(Toast::new(|c| c.info, news).icon(Icon::Chat).close(Message::DismissNotice));
         }
         let still = [self.call_alerts(), self.other_alerts()];
         all.extend(still.into_iter().flatten().filter_map(|(told, toast)| {
@@ -133,7 +136,8 @@ impl App {
                 _ => None,
             };
             all.extend(update.map(|(version, words, label, message)| {
-                let toast = Toast::new(|c| c.info, words).action(label, Kind::Primary, message);
+                let toast = Toast::new(|c| c.info, words).icon(Icon::Refresh);
+                let toast = toast.action(label, Kind::Primary, message);
                 (Some(Told::Update(version.clone())), toast)
             }));
         }

@@ -483,7 +483,7 @@ pub(crate) static TEXTS: Texts = Texts {
         terms_intro: "BandoLargo es gratuito y está hecho para hablar con quienes conoces. Al usarlo, aceptas esto:",
         terms_crime: "Nada de delitos, amenazas, acoso o contenido ilegal. Quien lo usa responde por lo que hace.",
         terms_record: "Los mensajes y la IP de cada participante quedan 6 meses en el equipo de todos en la conversación, y pueden servir de prueba.",
-        terms_direct: "La voz, las pantallas y las cámaras van directas entre los equipos, y el programa no las graba. Quienes están en la sala y tus amigos pueden ver tu IP.",
+        terms_direct: "La voz, las pantallas y las cámaras van cifradas, directas entre los equipos o por un retransmisor, y el programa no las graba. Quienes están en la sala y tus amigos pueden ver tu IP.",
         terms_age: "Los menores de 18 años solo pueden usarlo con autorización de un responsable.",
         accept: "Leí y acepto",
         leave: "Salir",

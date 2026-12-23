@@ -18,6 +18,7 @@ const MOST: usize = 3;
 
 pub struct Toast<'a> {
     pub color: Pick,
+    pub icon: Icon,
     pub text: String,
     /// O que dá para fazer, do menos ao mais provável.
     pub actions: Vec<(&'a str, Kind, Message)>,
@@ -27,7 +28,12 @@ pub struct Toast<'a> {
 
 impl<'a> Toast<'a> {
     pub fn new(color: Pick, text: impl Into<String>) -> Self {
-        Self { color, text: text.into(), actions: Vec::new(), close: None }
+        Self { color, icon: Icon::Warning, text: text.into(), actions: Vec::new(), close: None }
+    }
+
+    pub const fn icon(mut self, icon: Icon) -> Self {
+        self.icon = icon;
+        self
     }
 
     pub fn action(mut self, label: &'a str, kind: Kind, message: Message) -> Self {
@@ -50,7 +56,7 @@ impl<'a> Toast<'a> {
                 .on_press(message)
         });
         let words = text(self.text).size(13).font(fonts::MEDIUM).width(Fill);
-        let head = row![icons::icon(Icon::Warning, 16.0, self.color), words].push(close);
+        let head = row![icons::icon(self.icon, 16.0, self.color), words].push(close);
         let actions = (!self.actions.is_empty()).then(|| {
             let buttons = self.actions.into_iter().map(|(label, kind, message)| {
                 small(label, kind, theme::MEDIUM).on_press(message).into()

@@ -20,7 +20,7 @@ window() { xdotool search --sync --onlyvisible --name BandoLargo | head -1; }
 echo "== abre e guarda os dados ao lado"
 place="$home/Meu Bando"; mkdir -p "$place"; cp "$real" "$place/Bando.AppImage"
 mkdir -p "$place/Data/Settings"
-printf 'version = 2\nterms = 2\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' \
+printf 'version = 2\nterms = 3\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$place/Data/Settings/interface.toml"
 "$place/Bando.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
 timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma janela"
@@ -42,10 +42,10 @@ echo "== outra pessoa entra na mesma sala"
 press 1210 26; invite=$(xclip -selection clipboard -o)
 [[ "$invite" == BANDO-* ]] || fail "não copiou o convite"
 other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"
-printf 'version = 2\nterms = 2\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
+printf 'version = 2\nterms = 3\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
 "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
-sleep 6; press 411 247; press 366 338; sleep 2; photo amiga-antes; press 960 592
+sleep 6; press 411 447; press 366 537; sleep 2; photo amiga-antes; press 960 592
 for _ in $(seq 30); do [ -s "$place/Data/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
 grep -q Amiga "$place/Data/Settings/people.toml" || fail "a primeira não viu a segunda"
@@ -64,7 +64,7 @@ fi
 
 echo "== troca a si mesmo"
 swap="$home/troca"; mkdir -p "$swap/Data/Settings"; cp "$old" "$swap/Outro nome.AppImage"
-printf 'version = 2\nterms = 2\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"
+printf 'version = 2\nterms = 3\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"
 cmp -s "$old" "$real" && fail "as duas versões são iguais"
 python3 "$root/tools/release-server.py" "$release" "$version" & server=$!
 trap 'kill $server' EXIT; sleep 1
@@ -82,12 +82,12 @@ pkill -f "Outro nome.AppImage" || true; sleep 2
 
 echo "== troca no meio de uma chamada, e volta a ela"
 call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Bando.AppImage"
-printf 'version = 2\nterms = 2\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"
+printf 'version = 2\nterms = 3\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"
 "$call/Bando.AppImage" &
-# O aviso de versão pronta empurra o resto da tela: esperar por ele deixa os botões no lugar certo.
+# Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/Data/Update/update.json" ] && break; sleep 0.5; done
 [ -e "$call/Data/Update/update.json" ] || fail "não baixou"
-sleep 4; press 831 408; sleep 2; press 960 592; sleep 8; press 893 758; press 112 420; sleep 1; photo atualizar-na-chamada
+sleep 4; press 831 537; sleep 2; press 960 592; sleep 8; press 893 758; press 112 420; sleep 1; photo atualizar-na-chamada
 press 855 156
 for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"

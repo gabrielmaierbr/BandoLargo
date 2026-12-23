@@ -485,7 +485,7 @@ pub(crate) static TEXTS: Texts = Texts {
         terms_intro: "O BandoLargo é gratuito e feito para conversar com quem você conhece. Ao usar, você concorda com isto:",
         terms_crime: "Nada de crimes, ameaças, assédio ou conteúdo ilegal. Quem usa responde pelo que faz.",
         terms_record: "As mensagens e o IP de cada participante ficam 6 meses no computador de todos na conversa, e podem servir de prova.",
-        terms_direct: "Voz, telas e câmeras vão direto entre os computadores, e o programa não as grava. Quem está na sala e os seus amigos podem ver o seu IP.",
+        terms_direct: "Voz, telas e câmeras vão cifradas, direto entre os computadores ou por um retransmissor, e o programa não as grava. Quem está na sala e os seus amigos podem ver o seu IP.",
         terms_age: "Menores de 18 anos só podem usar com autorização de um responsável.",
         accept: "Li e aceito",
         leave: "Sair",

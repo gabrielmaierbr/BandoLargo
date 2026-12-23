@@ -1,8 +1,8 @@
 # Política de privacidade
 
-Vale desde 23 de dezembro de 2026, para o BandoLargo 0.10.0 ou mais novo. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
+Vale desde 23 de dezembro de 2026, para o BandoLargo 0.11.0 ou mais novo. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
 
-**Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai direto entre os computadores, cifrada. O que fica salvo fica no seu computador e no de quem conversou com você, por 6 meses.
+**Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai cifrada de um computador ao outro, direto sempre que a rede deixa. O que fica salvo fica no seu computador e no de quem conversou com você, por 6 meses.
 
 ## Quem é o responsável
 
@@ -22,7 +22,7 @@ Dois servidores, um principal e um de reserva, apresentam quem tem o convite a q
 
 ## Outros serviços
 
-- **Cloudflare:** hospeda os dois servidores e responde ao seu computador qual é o seu IP público, para a ligação direta funcionar.
+- **Cloudflare:** hospeda os dois servidores e responde ao seu computador qual é o seu IP público, para a ligação direta funcionar. Quando as redes de duas pessoas não se ligam direto, a chamada entre elas passa por um **retransmissor** da Cloudflare. Ela continua cifrada de ponta a ponta: o retransmissor vê os IPs, os horários e a quantidade de dados, e não o conteúdo.
 - **GitHub:** o programa procura versões novas ao abrir e a cada seis horas. Dá para desligar em Preferências, Atualizações.
 - **Sites dos links que você manda:** o seu computador abre a página para montar a prévia, como se você a visitasse. Quem recebe não se conecta ao site. Dá para desligar em Preferências, Conexão.
 
@@ -30,7 +30,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto e do ID. Entre apenas em salas de gente em quem você confia.
+Voz, tela, câmera, mensagens e arquivos vão cifrados de um computador ao outro, direto ou pelo retransmissor. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto e do ID. Entre apenas em salas de gente em quem você confia.
 
 No computador de cada participante ficam salvos, por **6 meses**:
 
@@ -47,6 +47,7 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a lista de amigos ligada:
 
 - **Os seus amigos** veem quando você está com o programa aberto, e os computadores de vocês ficam ligados direto. Por isso, **eles podem ver o seu IP mesmo fora de uma sala**.
+- **Um amigo** pode chamar você para a sala em que ele está.
 - **Quem só tem o seu ID** pode mandar um pedido, e consegue descobrir se o programa está aberto. Não vê o seu IP nem o seu nome.
 - As mensagens vão direto entre os dois computadores e ficam no registro dos dois, por 6 meses.
 

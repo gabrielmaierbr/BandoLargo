@@ -87,7 +87,7 @@ const MOST_ROOMS: usize = 15;
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
 /// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
-const TERMS: u32 = 2;
+const TERMS: u32 = 3;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// E o das fotos de perfil, que ficam à vista o tempo todo.
@@ -3506,6 +3506,58 @@ pub mod tests {
         assert!(ana.settings.friends.is_empty() && ana.circle.lives.is_empty());
         drop((ana, leo));
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Um chama o outro pela lista de amigos, e a sala aparece aberta para quem saiu dela.
+    #[test]
+    #[ignore = "usa o microfone deste computador"]
+    fn a_friend_is_called_into_the_room() {
+        use crate::ui::friends::FriendsMessage as Said;
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        for app in [&mut ana, &mut leo] {
+            let _ = app.update(Message::Friends(Said::Enable(true)));
+        }
+        let id = |app: &App| app.code.clone().unwrap();
+        let key = |app: &App| app.identity.as_ref().unwrap().key();
+        let _ = ana.update(Message::Friends(Said::Draft(id(&leo))));
+        let _ = ana.update(Message::Friends(Said::Add));
+        until([&mut ana, &mut leo], "pedido", |_, leo| leo.settings.friends.len() == 1);
+        let _ = leo.update(Message::Friends(Said::Answer(id(&ana), true)));
+        let (a, l) = (key(&ana), key(&leo));
+        let online = |app: &App, key| app.circle.lives.get(&key).is_some_and(|it| it.is_online());
+        until([&mut ana, &mut leo], "online", |ana, leo| online(ana, l) && online(leo, a));
+        // Fora de uma sala não há para onde chamar.
+        let _ = ana.update(Message::Friends(Said::Invite(l)));
+        assert!(ana.calling.is_empty());
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.key.is_some());
+        let _ = ana.update(Message::Friends(Said::Invite(l)));
+        until([&mut ana, &mut leo], "chamado", |ana, leo| {
+            leo.called.len() == 1 && ana.calling.is_empty() && ana.news.is_some()
+        });
+        let _ = leo.update(Message::AnswerCall(a, true));
+        assert!(matches!(leo.stage, Stage::Lobby(..)) && leo.called.is_empty());
+        let _ = leo.update(Message::Enter);
+        until([&mut ana, &mut leo], "juntos", |ana, leo| {
+            [ana, leo].iter().all(|app| call(app).snapshot.people.iter().any(|it| it.connected))
+        });
+        // Quem já está na sala não é incomodado.
+        let _ = ana.update(Message::Friends(Said::Invite(l)));
+        until([&mut ana, &mut leo], "respondido", |ana, _| ana.calling.is_empty());
+        assert!(leo.called.is_empty());
+        // Leo sai, e a sala segue aberta com Ana.
+        until([&mut ana, &mut leo], "salva", |_, leo| leo.settings.rooms.len() == 1);
+        leo.close_call(false);
+        let secret = |app: &App| {
+            let key: RoomKey = app.settings.rooms[0].key.parse().unwrap();
+            key.invite.secret
+        };
+        assert_eq!(is_open(&leo.servers, &secret(&leo)), Some(true));
+        ana.close_call(true);
+        until([&mut ana, &mut leo], "vazia", |_, leo| {
+            is_open(&leo.servers, &secret(leo)) == Some(false)
+        });
     }
 
     /// Um programa cria, o outro entra, os dois saem, e o convidado abre a sala outra vez.

@@ -1,12 +1,12 @@
 # Para autoridades
 
-Informações para polícia, Ministério Público e Judiciário sobre o BandoLargo, versão 0.10.0 ou mais nova.
+Informações para polícia, Ministério Público e Judiciário sobre o BandoLargo, versão 0.11.0 ou mais nova.
 
 **Em resumo:** as conversas e os IPs de quem participou ficam salvos nos computadores dos próprios participantes, por 6 meses. O autor do projeto não os recebe e não tem como lê-los nem entregá-los.
 
 ## O que é o programa
 
-Um programa gratuito e de código aberto para conversar por voz, tela, câmera e texto, feito por uma pessoa física, sem fins comerciais. Não há cadastro, conta, e-mail nem telefone. A comunicação vai direto entre os computadores, cifrada.
+Um programa gratuito e de código aberto para conversar por voz, tela, câmera e texto, feito por uma pessoa física, sem fins comerciais. Não há cadastro, conta, e-mail nem telefone. A comunicação vai cifrada de um computador ao outro, direto ou, quando a rede não permite, por um retransmissor da Cloudflare, que não tem como ler o conteúdo.
 
 ## O que o autor não tem
 
@@ -19,7 +19,7 @@ Um programa gratuito e de código aberto para conversar por voz, tela, câmera e
 
 Dois servidores, hospedados na Cloudflare, apresentam os computadores uns aos outros na entrada de uma sala ou entre amigos. Eles veem o IP de quem se conecta enquanto a conexão existe, e **não o salvam**. Fica salva só uma marca técnica de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha.
 
-A Cloudflare pode ter registros técnicos próprios, aos quais o autor não tem acesso.
+A Cloudflare pode ter registros técnicos próprios, também do retransmissor, aos quais o autor não tem acesso.
 
 O funcionamento pode ser conferido no [código dos servidores](meeting-point/src/index.js).
 
