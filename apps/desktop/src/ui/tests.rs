@@ -145,6 +145,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         path: Some(Path::Local),
         mic_muted: false,
         deafened: false,
+        reduced: 0,
         round_trip: std::time::Duration::from_millis(14),
         voice_received: 100,
         voice_lost: 0,
@@ -227,6 +228,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         copied: false,
         question: None,
         leave_menu: false,
+        audio_menu: false,
         side: None,
         chat: silent_chat(),
         showing: None,
@@ -804,6 +806,9 @@ fn main_buttons_are_reachable(language: Language) {
                 assert_eq!(click(view(), size, label).len(), 1, "{label}");
             }
         }
+        let lower = CallView { audio_menu: true, ..call(t, &full, &[]) };
+        let sent = click(lower.view(), size, &(t.room.reduce)("50"));
+        assert!(matches!(sent[..], [Message::Reduce(50)]), "{sent:?}");
         let menu = CallView { leave_menu: true, ..call(t, &full, &[]) };
         let sent = click(menu.view(), size, t.room.end);
         assert!(matches!(sent[..], [Message::Ask(Question::EndRoom), ..]), "{sent:?}");
@@ -1045,6 +1050,21 @@ fn photos() {
         ..call(pt, &some, &speaking)
     };
     photo("chamada-volume", true, USUAL, louder.view());
+    // Eu e a segunda pessoa com o áudio reduzido, e o menu que faz isso.
+    let mut lower = room(4);
+    lower.people[1].reduced = 75;
+    lower.people[1].returning = false;
+    lower.people[1].connected = true;
+    let mut mute = MuteState::default();
+    mute.reduce(50);
+    let sharing = Some(Some(false));
+    let tiles_now = tiles();
+    let view = CallView { mute, sharing, audio_menu: true, ..call(pt, &lower, &[]) };
+    photo("audio-reduzido", true, USUAL, view.view());
+    let view = CallView { mute, sharing, tiles: &tiles_now, ..call(pt, &lower, &[]) };
+    photo("audio-reduzido-palco", true, USUAL, view.view());
+    let view = CallView { dark: false, mute, sharing, audio_menu: true, ..call(es, &lower, &[]) };
+    photo("audio-reduzido-min-es", false, SMALLEST, view.view());
     let mut chat = busy_chat();
     chat.write("Mensagem que estou escrevendo");
     let late = Snapshot { undelivered: vec![(1, PeerId(1))], ..room(4) };

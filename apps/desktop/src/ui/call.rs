@@ -6,13 +6,13 @@ use bandolargo_i18n::Texts;
 use bandolargo_network::{
     Action, Arrival, Blocked, Feed, Path, PeerId, Person, Phase, Reach, Snapshot, clean_name, code,
 };
-use bandolargo_session::MuteState;
+use bandolargo_session::{CUTS, MuteState};
 use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, opaque, responsive, row, space, stack, text};
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 
-use super::button::{Button, button, mark};
+use super::button::{Button, Joint, button, mark};
 use super::camera::{CameraMessage, CameraPage, CameraView};
 use super::chat::ChatView;
 use super::files::Files;
@@ -24,7 +24,7 @@ use super::menu::{self, Item, Menu, Target, spot, with_menu};
 use super::motion::{enter, unfold};
 use super::reach::behind;
 use super::share::ShareMessage;
-use super::stage::{self, Owner, Stage, StageMessage, voice_of};
+use super::stage::{self, Owner, Stage, StageMessage, Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, alert, avatar, caption, card, footer, scroll, small, title, with_icon,
@@ -42,7 +42,7 @@ use crate::shortcuts::{Action as Shortcut, name};
 /// Abaixo desta largura o painel do lado passa por cima do palco.
 const NARROW: f32 = 960.0;
 /// Abaixo desta, a barra de controles estreita, e os dois últimos ficam só com o ícone.
-const WIDE_DOCK: f32 = 1072.0;
+const WIDE_DOCK: f32 = 1110.0;
 const LOW: f32 = 560.0;
 const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
@@ -89,6 +89,8 @@ pub struct CallView<'a> {
     pub copied: bool,
     pub question: Option<Question>,
     pub leave_menu: bool,
+    /// Escolhendo quanto reduzir o áudio total.
+    pub audio_menu: bool,
     pub side: Option<Side>,
     pub chat: &'a Chat,
     /// O vídeo do chat que está tocando.
@@ -150,7 +152,10 @@ impl<'a> CallView<'a> {
             let above = above.map(|side| container(opaque(self.panel(side))).align_right(Fill));
             let middle = stack![row![middle].push(beside).height(Fill)].push(above);
             let page = column![self.top(), self.notices(), middle, self.dock(size)];
-            stack![page].push(self.leave_menu.then(|| self.menu(size))).into()
+            stack![page]
+                .push(self.leave_menu.then(|| self.menu(size)))
+                .push(self.audio_menu.then(|| self.reductions(size)))
+                .into()
         });
         // A mesma árvore com e sem pergunta: ao fechar, o foco e a rolagem estão onde estavam.
         let enlarged = self.files().enlarged();
@@ -185,8 +190,7 @@ impl<'a> CallView<'a> {
     }
 
     fn my_voice(self) -> Voice {
-        let muted = self.mute.is_mic_muted() || self.mute.is_deafened();
-        Voice::of(self.am_speaking, muted)
+        Status::mine(self.mute).voice(self.am_speaking)
     }
 
     fn stage(self) -> Stage<'a> {
@@ -196,6 +200,7 @@ impl<'a> CallView<'a> {
             snapshot: self.snapshot,
             speaking: self.speaking,
             mine_voice: self.my_voice(),
+            mute: self.mute,
             portraits: self.portraits,
             tiles: self.tiles,
             focus: self.focus,
@@ -346,22 +351,26 @@ impl<'a> CallView<'a> {
         let share =
             with_icon(Icon::Screen, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
                 .on_press(Message::Share(ShareMessage::Open));
+        let has_sound = self.sharing.flatten().is_some();
+        let share = share.joint(if has_sound { Joint::Start } else { Joint::Alone });
+        // Mesclado ao outro, mas de outra cor: um mexe na transmissão, e o outro, só no som dela.
         let sound = self.sharing.flatten().map(|muted| {
             let (icon, kind, why) = if muted {
                 (Icon::SoundOff, Kind::Muted, t.unmute_sound)
             } else {
-                (Icon::Sound, Kind::Selected, t.mute_sound)
+                (Icon::Sound, Kind::Media, t.mute_sound)
             };
             let face = iced::widget::center(mark(icon, 17.0));
             let button = button(face)
                 .kind(kind)
+                .joint(Joint::End)
                 .padding(0)
                 .width(theme::CONTROL_LARGE)
                 .height(theme::CONTROL_LARGE)
                 .on_press(Message::Share(ShareMessage::ToggleSound));
             hinted(button, why)
         });
-        row![share].push(sound).spacing(4).into()
+        row![share].push(sound).spacing(Joint::GAP).into()
     }
 
     fn entering(self) -> Element<'a, Message> {
@@ -560,7 +569,8 @@ impl<'a> CallView<'a> {
 
     fn me(self, size: Size) -> Element<'a, Message> {
         let host = self.snapshot.is_host.then_some(self.t.room.host);
-        let status = (self.mute.is_mic_muted(), self.mute.is_deafened());
+        let status = Status::mine(self.mute);
+        let cut = status.reduced.to_string();
         Tile {
             name: self.nickname,
             index: 0,
@@ -570,6 +580,7 @@ impl<'a> CallView<'a> {
             ping: None,
             waiting: None,
             status,
+            reduced: (status.reduced > 0).then(|| (self.t.room.reduced_me)(&cut)),
             size,
             volume: None,
         }
@@ -589,7 +600,9 @@ impl<'a> CallView<'a> {
             } else {
                 self.t.room.connecting
             }),
-            status: (person.mic_muted, person.deafened),
+            status: Status::of(person),
+            reduced: (person.reduced > 0)
+                .then(|| (self.t.room.reduced_them)(&person.reduced.to_string())),
             size,
             volume: Some((volume_of(self.known, self.audio, person), self.t.room.volume_hint)),
         };
@@ -621,11 +634,26 @@ impl<'a> CallView<'a> {
         } else {
             media(Icon::MicOff, t.mic_muted, Kind::Muted).on_press(Message::ToggleMic).into()
         };
-        let all = if deafened {
-            media(Icon::HeadphonesOff, t.all_muted, Kind::Muted)
+        let cut = self.mute.cut();
+        let (icon, label, kind) = if deafened {
+            (Icon::HeadphonesOff, t.all_muted.to_owned(), Kind::Muted)
+        } else if cut > 0 {
+            (Icon::Headphones, (t.all_reduced)(&cut.to_string()), Kind::Reduced)
         } else {
-            media(Icon::Headphones, t.all, Kind::Media)
+            (Icon::Headphones, t.all.to_owned(), Kind::Media)
         };
+        let all = with_icon(icon, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE));
+        let more = button(iced::widget::center(mark(Icon::ChevronUp, 16.0)))
+            .kind(if cut > 0 { Kind::Reduced } else { kind })
+            .joint(Joint::End)
+            .padding(0)
+            .width(CHEVRON)
+            .height(theme::CONTROL_LARGE)
+            .on_press(Message::AudioMenu);
+        let more: Element<'_, Message> =
+            if self.audio_menu { more.into() } else { hinted(more, t.reduce_more) };
+        let all = all.joint(Joint::Start).on_press(Message::ToggleDeafen);
+        let all = row![all, more].spacing(Joint::GAP);
         // Sem espaço, estes dois ficam só com o ícone, e o nome aparece com o mouse em cima.
         let extra = |icon, label, kind, message| {
             if is_wide {
@@ -648,7 +676,7 @@ impl<'a> CallView<'a> {
         let leave = action(t.leave, Kind::Secondary, theme::SMALL).height(theme::CONTROL_LARGE);
         let controls = row![
             mic,
-            all.on_press(Message::ToggleDeafen),
+            all,
             extra(Icon::Camera, camera, kind, Message::Camera(CameraMessage::Toggle)),
             self.share(width),
             extra(Icon::Gear, t.settings, Kind::Media, Message::OpenSettings),
@@ -681,27 +709,71 @@ impl<'a> CallView<'a> {
         let end = action(self.t.room.end, Kind::Danger, theme::LARGE)
             .on_press(Message::Ask(Question::EndRoom));
         let menu = opaque(unfold(1.0, container(end).padding(8).style(theme::panel)));
+        let place = container(menu).align_right(self.dock_width(size));
+        Self::above_dock(place.into(), size, Message::LeaveMenu)
+    }
+
+    /// Menu logo acima da barra. Clicar fora fecha.
+    fn above_dock(place: Element<'a, Message>, size: Size, close: Message) -> Element<'a, Message> {
         let below = if size.height < LOW { 74.0 } else { 86.0 };
+        let place = container(place)
+            .center_x(Fill)
+            .align_bottom(Fill)
+            .padding(Padding::default().bottom(below));
+        mouse_area(place).on_press(close).into()
+    }
+
+    /// A barra de controles, para alinhar um menu com um botão dela.
+    fn dock_width(self, size: Size) -> f32 {
         let is_wide = size.width >= WIDE_DOCK;
         let media = if is_wide { theme::MEDIA } else { theme::MEDIA_NARROW };
         let extra = if is_wide { theme::MEDIA } else { theme::CONTROL_LARGE };
-        // Mesma largura da barra, para alinhar pela direita dela.
-        let sound = if self.sharing.flatten().is_some() { theme::CONTROL_LARGE + 4.0 } else { 0.0 };
-        let width = 2.0 * media
+        let sound = match self.sharing.flatten() {
+            Some(_) => theme::CONTROL_LARGE + Joint::GAP,
+            None => 0.0,
+        };
+        let end = if self.can_end() { CHEVRON + 8.0 } else { 0.0 };
+        2.0 * media
+            + CHEVRON
+            + Joint::GAP
             + 2.0 * extra
             + media.max(theme::SHARE_NARROW)
             + sound
             + 8.0
             + theme::SMALL
-            + CHEVRON
-            + 7.0 * 8.0
-            + 24.0;
-        let place = container(menu).align_right(width);
-        let place = container(place)
-            .center_x(Fill)
-            .align_bottom(Fill)
-            .padding(Padding::default().bottom(below));
-        mouse_area(place).on_press(Message::LeaveMenu).into()
+            + end
+            + 6.0 * 8.0
+            + 24.0
+    }
+
+    /// Reduzir o áudio total sem silenciar, logo acima dele.
+    fn reductions(self, size: Size) -> Element<'a, Message> {
+        let t = &self.t.room;
+        let cut = self.mute.cut();
+        let item = |label: String, kind, by| {
+            let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+            button(container(label).center_y(Fill))
+                .kind(kind)
+                .padding([0, 12])
+                .width(Fill)
+                .height(34)
+                .on_press(Message::Reduce(by))
+                .into()
+        };
+        let choices = CUTS.map(|by| {
+            let kind = if by == cut { Kind::Reduced } else { Kind::Quiet };
+            item((t.reduce)(&by.to_string()), kind, by)
+        });
+        let usual = (cut > 0).then(|| item(t.reduce_off.to_owned(), Kind::Quiet, 0));
+        let list = column(choices.into_iter().chain(usual)).spacing(2);
+        let media = if size.width >= WIDE_DOCK { theme::MEDIA } else { theme::MEDIA_NARROW };
+        let width = media + Joint::GAP + CHEVRON;
+        let menu = container(list).padding(6).width(width).style(theme::panel);
+        let menu = opaque(unfold(1.0, menu));
+        let place = container(menu)
+            .width(self.dock_width(size))
+            .padding(Padding::ZERO.left(12.0 + media + 8.0));
+        Self::above_dock(place.into(), size, Message::AudioMenu)
     }
 
     fn panel(self, side: Side) -> Element<'a, Message> {
@@ -790,6 +862,9 @@ impl<'a> CallView<'a> {
         let name = row![text(&person.name).size(14).font(fonts::BOLD)]
             .push(person.is_host.then(|| caption(t.host)))
             .push(is_owner.then(|| caption(t.owner)))
+            .push((person.reduced > 0).then(|| {
+                caption(format!("−{}%", person.reduced)).style(theme::tinted(|c| c.warning))
+            }))
             .push(space::horizontal())
             .push(icons::icon(Icon::Sound, 13.0, |c| c.secondary))
             .push(caption(format!("{percent}%")))
@@ -895,8 +970,9 @@ struct Tile<'a> {
     /// Latência em milissegundos, e o que ela quer dizer.
     ping: Option<(u32, &'a str)>,
     waiting: Option<&'a str>,
-    /// Microfone mudo e áudio total desligado.
-    status: (bool, bool),
+    status: Status,
+    /// O que quer dizer a redução, se houver.
+    reduced: Option<String>,
     size: Size,
     /// Dos outros, e como mudar. O meu fica em Opções.
     volume: Option<(u16, &'a str)>,
@@ -918,7 +994,14 @@ impl<'a> Tile<'a> {
             let mark = icons::icon(icon, 14.0, color);
             container(mark).padding(5).style(theme::badge(color))
         };
-        let (muted, deafened) = self.status;
+        let Status { muted, deafened, reduced } = self.status;
+        let reduced = self.reduced.map(|why| {
+            let words = caption(format!("−{reduced}%")).style(theme::tinted(|c| c.warning));
+            let mark = icons::icon(Icon::Headphones, 14.0, |c| c.warning);
+            let badge = row![].push((!tiny).then_some(mark)).push(widgets::level(words));
+            let badge = container(badge.spacing(5).align_y(Center)).padding([4, 7]);
+            hint(badge.style(theme::badge(|c| c.warning)), why, hint::Side::Above)
+        });
         let ping = self.ping.filter(|_| !tiny).map(|(ping, why)| {
             let color: Pick = match ping {
                 0..GOOD_PING => |c| c.success,
@@ -949,7 +1032,8 @@ impl<'a> Tile<'a> {
             .font(fonts::BOLD)
             .wrapping(text::Wrapping::None);
         let name = row![name, space::horizontal(),]
-            .push(deafened.then(|| status(Icon::HeadphonesOff, |c| c.warning)))
+            .push(reduced)
+            .push(deafened.then(|| status(Icon::HeadphonesOff, |c| c.danger)))
             .push((muted && !deafened).then(|| status(Icon::MicOff, |c| c.danger)))
             .spacing(6)
             .align_y(Bottom);

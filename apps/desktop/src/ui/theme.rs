@@ -238,6 +238,8 @@ pub enum Kind {
     Danger,
     /// Controle desligado de propósito, como o microfone mudo.
     Muted,
+    /// Controle ligado, mas reduzido de propósito, como o áudio total mais baixo.
+    Reduced,
     /// Opção escolhida entre várias.
     Selected,
     /// Bloqueado por outro controle.
@@ -314,6 +316,10 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             let fill = c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 });
             (fill, c.danger, c.danger_hover, c.danger_hover)
         }
+        Kind::Reduced => {
+            let fill = c.warning.scale_alpha(if hovered { 0.24 } else { 0.14 });
+            (fill, c.warning, c.warning, c.warning)
+        }
         Kind::Locked => (c.inset, c.edge, c.muted, c.muted),
         Kind::Selected => {
             let fill = c.accent.scale_alpha(if hovered { 0.22 } else { 0.14 });
@@ -387,13 +393,16 @@ pub enum Voice {
     Speaking,
     /// Com o microfone ou tudo desligado.
     Muted,
+    /// Com o próprio áudio reduzido, e calado agora.
+    Reduced,
 }
 
 impl Voice {
-    pub const fn of(speaking: bool, muted: bool) -> Self {
-        match (muted, speaking) {
-            (true, _) => Self::Muted,
-            (_, true) => Self::Speaking,
+    pub const fn of(speaking: bool, muted: bool, reduced: bool) -> Self {
+        match (muted, speaking, reduced) {
+            (true, ..) => Self::Muted,
+            (_, true, _) => Self::Speaking,
+            (.., true) => Self::Reduced,
             _ => Self::Quiet,
         }
     }
@@ -403,11 +412,13 @@ impl Voice {
             Self::Quiet => quiet,
             Self::Speaking => c.success,
             Self::Muted => c.danger,
+            Self::Reduced => c.warning,
         }
     }
 }
 
-/// Cartão de uma pessoa. Quem fala ganha contorno verde, e quem está mudo, vermelho.
+/// Cartão de uma pessoa. O contorno é verde para quem fala, vermelho para quem está mudo e amarelo
+/// para quem reduziu o próprio áudio.
 pub fn tile(voice: Voice) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);

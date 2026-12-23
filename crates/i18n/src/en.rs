@@ -129,6 +129,16 @@ pub(crate) static TEXTS: Texts = Texts {
         mic_missing: "No mic",
         all: "All audio",
         all_muted: "All muted",
+        all_reduced: |a0| format!("Audio −{a0}%"),
+        reduce_more: "Turn down without muting",
+        reduce: |a0| format!("Turn down {a0}%"),
+        reduce_off: "Normal volume",
+        reduced_me: |a0| format!("You hear and speak {a0}% quieter. The others can see this."),
+        reduced_them: |a0| {
+            format!(
+                "This person turned their own audio down by {a0}%: they hear and speak quieter. No need to change their volume."
+            )
+        },
         settings: "Options",
         leave: "Leave",
         end_title: "End the call for everyone?",

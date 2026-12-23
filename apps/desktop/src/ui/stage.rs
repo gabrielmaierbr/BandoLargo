@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::{Feed, PeerId, Person, Snapshot, Stream};
+use bandolargo_session::MuteState;
 use bandolargo_video::{Screen, Stats};
 use iced::widget::image::{self, Handle};
 use iced::widget::{column, container, mouse_area, responsive, row, space, stack, text};
@@ -61,7 +62,48 @@ pub fn is_talking(person: &Person, speaking: &[PeerId]) -> bool {
 }
 
 pub fn voice_of(person: &Person, speaking: &[PeerId]) -> Voice {
-    Voice::of(is_talking(person, speaking), person.mic_muted || person.deafened)
+    Status::of(person).voice(is_talking(person, speaking))
+}
+
+/// O que cada pessoa fez com o próprio som.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Status {
+    pub muted: bool,
+    pub deafened: bool,
+    /// Em porcentagem.
+    pub reduced: u8,
+}
+
+impl Status {
+    pub const fn of(person: &Person) -> Self {
+        let Person { mic_muted: muted, deafened, reduced, .. } = *person;
+        Self { muted, deafened, reduced }
+    }
+
+    pub const fn mine(mute: MuteState) -> Self {
+        Self { muted: mute.is_mic_muted(), deafened: mute.is_deafened(), reduced: mute.cut() }
+    }
+
+    pub const fn voice(self, speaking: bool) -> Voice {
+        Voice::of(speaking, self.muted || self.deafened, self.reduced > 0)
+    }
+
+    /// Ícone de mudo e quanto foi reduzido, em uma linha pequena.
+    pub fn marks<'a>(self) -> Option<Element<'a, Message>> {
+        let icon = match self {
+            Self { deafened: true, .. } => Some(Icon::HeadphonesOff),
+            Self { muted: true, .. } => Some(Icon::MicOff),
+            _ => None,
+        };
+        let icon = icon.map(|icon| icons::icon(icon, 14.0, |c| c.danger));
+        let reduced = (self.reduced > 0).then(|| {
+            caption(format!("−{}%", self.reduced))
+                .style(theme::tinted(|c| c.warning))
+                .wrapping(text::Wrapping::None)
+        });
+        (icon.is_some() || reduced.is_some())
+            .then(|| row![].push(reduced).push(icon).spacing(6).align_y(Center).into())
+    }
 }
 
 /// Câmera à vista. Sem `id`, a minha.
@@ -114,6 +156,7 @@ pub struct Stage<'a> {
     pub snapshot: &'a Snapshot,
     pub speaking: &'a [PeerId],
     pub mine_voice: Voice,
+    pub mute: MuteState,
     pub portraits: &'a Portraits,
     pub tiles: &'a [Tile],
     pub focus: Option<Owner>,
@@ -206,11 +249,11 @@ impl<'a> Stage<'a> {
             .style(theme::plain(back));
         let title = self.title(owner, &tile.name);
         let title = text(title).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-        let mark = person.and_then(|person| match (person.deafened, person.mic_muted) {
-            (true, _) => Some(icons::icon(Icon::HeadphonesOff, 14.0, |c| c.warning)),
-            (_, true) => Some(icons::icon(Icon::MicOff, 14.0, |c| c.danger)),
-            _ => None,
-        });
+        let status = match owner {
+            Owner::Camera(None) | Owner::Person(None) => Status::mine(self.mute),
+            _ => person.map(Status::of).unwrap_or_default(),
+        };
+        let mark = status.marks();
         let sound = tile.volume.map(|percent| {
             let percent = caption(format!("{percent}%")).wrapping(text::Wrapping::None);
             row![icons::icon(Icon::Sound, 14.0, |c| c.secondary), percent]
@@ -332,22 +375,17 @@ impl<'a> Stage<'a> {
         #[allow(clippy::cast_precision_loss)]
         let count = (self.snapshot.people.len() + 1) as f32;
         let each = ((width + STRIP_GAP) / count - STRIP_GAP).min(180.0);
-        let me = (None, self.nickname, self.mine_voice, false, false);
+        let me = (None, self.nickname, self.mine_voice, Status::mine(self.mute));
         let others = self.snapshot.people.iter().map(|person| {
             let voice = voice_of(person, self.speaking);
-            (Some(person.id), person.name.as_str(), voice, person.mic_muted, person.deafened)
+            (Some(person.id), person.name.as_str(), voice, Status::of(person))
         });
         let people = std::iter::once(me).chain(others).enumerate();
-        let cards = people.map(|(index, (id, name, voice, muted, deafened))| {
-            let mark = if deafened {
-                Some(icons::icon(Icon::HeadphonesOff, 14.0, |c| c.warning))
-            } else {
-                muted.then(|| icons::icon(Icon::MicOff, 14.0, |c| c.danger))
-            };
+        let cards = people.map(|(index, (id, name, voice, status))| {
             let words = text(name).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
             let picture = avatar(name, index, 32.0, voice, self.portraits.of(id));
             let content = row![picture, container(words).width(Fill).clip(true)]
-                .push(mark)
+                .push(status.marks())
                 .spacing(8)
                 .align_y(Center);
             let card = container(content)

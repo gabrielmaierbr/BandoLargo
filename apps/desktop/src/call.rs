@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume};
+use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume, kept};
 use bandolargo_network::{
     About, Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
 };
@@ -18,8 +18,9 @@ use crate::watching::Screens;
 /// Quanto a voz continua saindo depois de soltar a tecla de falar.
 const TAIL: Duration = Duration::from_millis(200);
 
-/// Quanto cada pessoa fala, e o volume escolhido para ela.
-type Voices = Arc<Mutex<HashMap<PeerId, (Level, Volume)>>>;
+/// Quanto cada pessoa fala, o volume escolhido para ela, e o que ela deixou do próprio áudio.
+type Voice = (Level, Volume, Volume);
+type Voices = Arc<Mutex<HashMap<PeerId, Voice>>>;
 
 /// Chamada em andamento. Descartar sai da sala e fecha o microfone.
 pub struct Call {
@@ -66,23 +67,23 @@ impl Sink for Incoming {
     }
 }
 
-fn lock(voices: &Voices) -> MutexGuard<'_, HashMap<PeerId, (Level, Volume)>> {
+fn lock(voices: &Voices) -> MutexGuard<'_, HashMap<PeerId, Voice>> {
     voices.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn sinks(speakers: Speakers, voices: Voices, screens: Screens) -> Sinks {
     Box::new(move |id| {
         let level = Level::default();
-        let volume = {
+        let (volume, kept) = {
             // Quem volta depois de uma queda continua no volume em que estava.
             let mut voices = lock(&voices);
             let voice = voices.entry(id).or_default();
             voice.0 = level.clone();
-            voice.1.clone()
+            (voice.1.clone(), voice.2.clone())
         };
         Box::new(Incoming {
             id,
-            voice: speakers.add(level, volume).ok(),
+            voice: speakers.add(level, volume, kept).ok(),
             speakers: speakers.clone(),
             sound: None,
             screens: screens.clone(),
@@ -238,8 +239,18 @@ impl Call {
 
     /// De 0 a 200.
     pub fn set_voice_volume(&self, person: PeerId, percent: u16) {
-        if let Some((_, volume)) = lock(&self.voices).get(&person) {
+        if let Some((_, volume, _)) = lock(&self.voices).get(&person) {
             volume.set_percent(percent);
+        }
+    }
+
+    /// Quanto cada pessoa reduziu o próprio áudio.
+    pub fn follow_reductions(&self) {
+        let voices = lock(&self.voices);
+        for person in &self.snapshot.people {
+            if let Some((.., own)) = voices.get(&person.id) {
+                own.set(kept(person.reduced));
+            }
         }
     }
 
@@ -305,6 +316,13 @@ impl Call {
         change
     }
 
+    /// Reduz o que ouço e o que falo. Os outros ficam sabendo.
+    pub fn reduce(&mut self, cut: u8) {
+        self.mute.reduce(cut);
+        self.engine.reduce(self.mute.cut());
+        self.room.set_reduced(self.mute.cut());
+    }
+
     pub fn set_push_to_talk(&mut self, on: bool) {
         self.mute.set_push_to_talk(on);
         self.talk_until = None;
@@ -347,7 +365,7 @@ impl Call {
     }
 
     pub fn is_speaking(&self, id: PeerId) -> bool {
-        lock(&self.voices).get(&id).is_some_and(|(level, _)| level.is_speaking())
+        lock(&self.voices).get(&id).is_some_and(|(level, ..)| level.is_speaking())
     }
 
     pub fn am_speaking(&self) -> bool {

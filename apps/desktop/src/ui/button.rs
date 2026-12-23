@@ -25,6 +25,29 @@ pub fn button<'a, Message>(content: impl Into<Element<'a, Message>>) -> Button<'
         width: Length::Shrink,
         height: Length::Shrink,
         padding: Padding::ZERO,
+        joint: Joint::Alone,
+    }
+}
+
+/// Dois botões que formam um só: cada um tem cantos retos do lado em que encosta no outro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joint {
+    Alone,
+    Start,
+    End,
+}
+
+impl Joint {
+    /// Fresta entre os dois.
+    pub const GAP: f32 = 2.0;
+
+    fn corners(self, radius: f32) -> border::Radius {
+        let flat = 2.0;
+        match self {
+            Self::Alone => radius.into(),
+            Self::Start => border::Radius::new(radius).right(flat),
+            Self::End => border::Radius::new(radius).left(flat),
+        }
     }
 }
 
@@ -35,9 +58,15 @@ pub struct Button<'a, Message> {
     width: Length,
     height: Length,
     padding: Padding,
+    joint: Joint,
 }
 
 impl<Message> Button<'_, Message> {
+    pub const fn joint(mut self, joint: Joint) -> Self {
+        self.joint = joint;
+        self
+    }
+
     pub const fn kind(mut self, kind: Kind) -> Self {
         self.kind = kind;
         self
@@ -270,7 +299,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         let look = change.now();
         let quad = renderer::Quad {
             bounds: layout.bounds(),
-            border: border::rounded(self.kind.radius()).width(EDGE).color(look.edge),
+            border: border::rounded(self.joint.corners(self.kind.radius()))
+                .width(EDGE)
+                .color(look.edge),
             ..renderer::Quad::default()
         };
         renderer.fill_quad(quad, look.fill);

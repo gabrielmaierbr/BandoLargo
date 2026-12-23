@@ -60,6 +60,7 @@ pub enum Command {
     AskKeyframe(Feed, PeerId),
     Plays(Vec<Codec>),
     Photo(Photo),
+    Reduce(u8),
     /// O que compartilho e a taxa desejada.
     Share(Feed, Option<Stream>, u32),
     Watch(Feed, PeerId, bool),
@@ -318,6 +319,9 @@ impl Node {
     fn connected(&mut self, id: PeerId) {
         let (mic, all) = self.muted;
         self.send(id, &Control::Muted { mic, all });
+        if self.network.reduced > 0 {
+            self.send(id, &Control::Reduced(self.network.reduced));
+        }
         if self.network.photo.is_some() {
             self.send(id, &photo::message(&self.network.photo));
         }
@@ -373,6 +377,11 @@ impl Node {
             Control::Muted { mic, all } => {
                 if let Some(peer) = self.peer(from) {
                     (peer.mic_muted, peer.deafened) = (mic, all);
+                }
+            }
+            Control::Reduced(cut) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.reduced = if cut < 100 { cut } else { 0 };
                 }
             }
             Control::Photo(text) => {
@@ -534,6 +543,10 @@ impl Node {
                     peer.ask_keyframe(feed);
                 }
             }
+            Command::Reduce(cut) => {
+                self.network.reduced = cut;
+                self.broadcast(&Control::Reduced(cut));
+            }
             Command::Photo(photo) => {
                 self.broadcast(&photo::message(&photo));
                 self.network.photo = photo;
@@ -597,6 +610,7 @@ impl Node {
                 returning: self.continuity.is_missing(member.id),
                 mic_muted: peer.is_some_and(|peer| peer.mic_muted),
                 deafened: peer.is_some_and(|peer| peer.deafened),
+                reduced: peer.map_or(0, |peer| peer.reduced),
                 round_trip: peer.map_or(Duration::ZERO, |peer| peer.round_trip),
                 path: peer.and_then(|peer| peer.path),
                 voice_received: peer.map_or(0, |peer| peer.voice_received),

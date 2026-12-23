@@ -7,7 +7,12 @@ pub struct MuteState {
     deafened: bool,
     /// No modo de apertar para falar, se a tecla está apertada.
     push: Option<bool>,
+    /// Quanto o áudio total está reduzido, em porcentagem.
+    cut: u8,
 }
+
+/// As reduções que se pode escolher.
+pub const CUTS: [u8; 3] = [25, 50, 75];
 
 /// O que um comando mudou. Cada mudança toca um som só.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +25,7 @@ pub enum Change {
 
 impl MuteState {
     pub const fn new(mic_muted: bool) -> Self {
-        Self { mic_muted, deafened: false, push: None }
+        Self { mic_muted, deafened: false, push: None, cut: 0 }
     }
 
     /// `None` com o áudio total desligado: o microfone fica bloqueado até ele voltar.
@@ -68,6 +73,15 @@ impl MuteState {
         self.push
     }
 
+    /// Reduz o que se ouve e o que se fala, sem silenciar. A mesma de novo, ou zero, volta ao normal.
+    pub const fn reduce(&mut self, cut: u8) {
+        self.cut = if self.cut == cut || cut > 99 { 0 } else { cut };
+    }
+
+    pub const fn cut(self) -> u8 {
+        self.cut
+    }
+
     pub const fn is_deafened(self) -> bool {
         self.deafened
     }
@@ -112,6 +126,21 @@ mod tests {
         assert!(state.sends_voice());
         state.hold_to_talk(false);
         assert!(state.sends_voice());
+    }
+
+    #[test]
+    fn reducing_is_not_muting() {
+        let mut state = MuteState::default();
+        state.reduce(50);
+        assert!(state.cut() == 50 && state.sends_voice() && !state.is_mic_muted());
+        // Silenciar tudo e voltar não esquece a redução.
+        state.toggle_deafen();
+        state.toggle_deafen();
+        assert_eq!(state.cut(), 50);
+        state.reduce(75);
+        assert_eq!(state.cut(), 75);
+        state.reduce(75);
+        assert_eq!(state, MuteState::default());
     }
 
     #[test]

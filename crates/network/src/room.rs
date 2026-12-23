@@ -227,6 +227,11 @@ impl Room {
         self.command(Command::Remove(person));
     }
 
+    /// Conta a todos quanto reduzi o meu áudio total, em porcentagem.
+    pub fn set_reduced(&self, cut: u8) {
+        self.command(Command::Reduce(cut));
+    }
+
     /// Troca a minha foto para todos. `None` a tira.
     pub fn set_photo(&self, photo: Photo) {
         self.command(Command::Photo(photo));

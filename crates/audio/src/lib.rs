@@ -19,7 +19,7 @@ mod speaker;
 
 pub use clip::{Clip, ClipFeed};
 pub use cues::{Cue, Cues};
-pub use engine::{Engine, Speakers, Stats};
+pub use engine::{Engine, Speakers, Stats, kept};
 pub use level::Level;
 pub use platform::{Device, Flow, Heard, Playing, devices, playing};
 pub use player::{MAX_VOLUME, Volume};

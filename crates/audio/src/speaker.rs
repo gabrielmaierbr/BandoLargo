@@ -8,6 +8,7 @@ use crate::codec::VoiceDecoder;
 use crate::engine::FRAME;
 use crate::level::Level;
 use crate::microphone::{Leveler, Settings};
+use crate::player::Volume;
 
 /// Perdas maiores que isto viram silêncio, em vez de voz inventada.
 const MAX_CONCEALED: u64 = 5;
@@ -19,18 +20,26 @@ pub struct Speaker {
     level: Level,
     /// Traz a voz ao volume das outras. O som de uma tela fica como veio.
     leveler: Option<Leveler>,
+    /// Quanto a pessoa deixou do próprio áudio. Ela já o manda reduzido.
+    kept: Volume,
 }
 
 impl Speaker {
     /// `channels` é 1 para voz e 2 para o som da tela.
     pub(crate) fn new(ready: Producer<Block>, level: Level, channels: usize) -> Result<Self> {
         let decoder = VoiceDecoder::new(channels)?;
-        Ok(Self { decoder, ready, next: None, level, leveler: None })
+        Ok(Self { decoder, ready, next: None, level, leveler: None, kept: Volume::default() })
     }
 
     /// Com o ganho automático de quem ouve, que pode ser desligado a qualquer momento.
     pub(crate) fn leveled(mut self, settings: Settings) -> Self {
         self.leveler = Some(Leveler::new(settings));
+        self
+    }
+
+    /// Com a redução que a própria pessoa escolheu, e que o ganho automático não pode desfazer.
+    pub(crate) fn reduced(mut self, kept: Volume) -> Self {
+        self.kept = kept;
         self
     }
 
@@ -53,10 +62,14 @@ impl Speaker {
     fn push(&mut self, block: opus::Result<Block>) {
         // Um pacote estragado não pode derrubar a chamada.
         if let Ok(mut block) = block {
+            // Para o medidor e o ganho, vale a voz como ela seria sem a redução.
+            let kept = self.kept.get().max(0.01);
+            block.scale(1.0 / kept);
             self.level.measure(block.samples());
             if let Some(leveler) = &mut self.leveler {
                 leveler.process(&mut block);
             }
+            block.scale(kept);
             let _ = self.ready.push(block);
         }
     }
@@ -99,17 +112,19 @@ mod tests {
     /// Quem fala baixo e quem fala alto chegam parecidos ao ouvido. Desligado, cada um como veio.
     #[test]
     fn everyone_sounds_alike() {
-        let heard = |peak: f32, automatic: bool| {
+        let heard = |peak: f32, automatic: bool, kept: f32| {
             let (ready, mut played) = RingBuffer::new(64);
             let settings = Settings::default();
             settings.automatic.store(automatic, std::sync::atomic::Ordering::Relaxed);
             let speaker = Speaker::new(ready, Level::default(), 1).unwrap();
-            let mut speaker = speaker.leveled(settings);
+            let volume = Volume::default();
+            volume.set(kept);
+            let mut speaker = speaker.leveled(settings).reduced(volume);
             let mut encoder = VoiceEncoder::new(64_000).unwrap();
             let mut last = 0.0;
             for sequence in 0..400_u16 {
                 let mut block = Block { len: FRAME, ..Block::empty() };
-                voice(peak, usize::from(sequence) * FRAME, &mut block.samples[..FRAME]);
+                voice(peak * kept, usize::from(sequence) * FRAME, &mut block.samples[..FRAME]);
                 let packet = encoder.encode(&block).unwrap().to_vec();
                 speaker.play(sequence.into(), &packet, 0);
                 let block = played.pop().unwrap();
@@ -118,9 +133,12 @@ mod tests {
             }
             last
         };
-        let (quiet, loud) = (heard(0.02, true), heard(0.5, true));
+        let (quiet, loud) = (heard(0.02, true, 1.0), heard(0.5, true, 1.0));
         assert!(quiet > 0.12 && loud / quiet < 1.5, "{quiet} e {loud}");
-        assert!(heard(0.02, false) < 0.04);
+        assert!(heard(0.02, false, 1.0) < 0.04);
+        // Quem reduziu o próprio áudio continua reduzido, mesmo com o ganho ligado.
+        let reduced = heard(0.5, true, 0.25);
+        assert!((0.18..0.32).contains(&(reduced / loud)), "{reduced} de {loud}");
     }
 
     #[test]

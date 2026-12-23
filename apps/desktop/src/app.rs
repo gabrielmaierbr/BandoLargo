@@ -133,6 +133,9 @@ pub enum Message {
     Leave,
     /// Abre ou fecha o menu ao lado de Sair.
     LeaveMenu,
+    AudioMenu,
+    /// Reduz o áudio total nesta porcentagem, sem silenciar. Zero volta ao normal.
+    Reduce(u8),
     /// Pergunta antes de algo sem volta.
     Ask(Question),
     /// Desiste da pergunta.
@@ -256,6 +259,7 @@ pub struct App {
     copied: Option<Instant>,
     question: Option<Question>,
     leave_menu: bool,
+    audio_menu: bool,
     /// Painel à vista ao lado do palco.
     side: Option<Side>,
     chat: Chat,
@@ -389,6 +393,7 @@ impl App {
             copied: None,
             question: None,
             leave_menu: false,
+            audio_menu: false,
             side: None,
             chat: Chat::default(),
             album: Album::default(),
@@ -666,6 +671,13 @@ impl App {
                 self.close_call(false);
             }
             Message::LeaveMenu => self.leave_menu = !self.leave_menu,
+            Message::AudioMenu => self.audio_menu = !self.audio_menu,
+            Message::Reduce(cut) => {
+                self.audio_menu = false;
+                if let Stage::Call(call) = &mut self.stage {
+                    call.reduce(cut);
+                }
+            }
             Message::Ask(question) => {
                 self.leave_menu = false;
                 self.question = Some(question);
@@ -1620,6 +1632,7 @@ impl App {
         if self.chat.enlarged.take().is_some()
             || self.question.take().is_some()
             || std::mem::take(&mut self.leave_menu)
+            || std::mem::take(&mut self.audio_menu)
             || self.side.take().is_some()
         {
             return Task::none();
@@ -1656,6 +1669,7 @@ impl App {
             internet: net.internet,
             identity: self.identity.clone(),
             photo: self.portraits.mine(),
+            reduced: 0,
             stun: filled(&net.stun),
             turn: filled(&net.turn_server).map(|server| Turn {
                 server,
@@ -1930,6 +1944,7 @@ impl App {
         self.copied = None;
         self.question = None;
         self.leave_menu = false;
+        self.audio_menu = false;
         self.side = None;
         // O vídeo solta o arquivo antes de a pasta ser apagada.
         self.showing = None;
@@ -1982,6 +1997,7 @@ impl App {
         let Stage::Call(call) = &mut self.stage else { return };
         call.follow_key();
         let events = call.refresh();
+        call.follow_reductions();
         let trouble = call.follow_share();
         let video = &self.settings.video;
         let camera_trouble = call.follow_camera(video.upload * 1_000_000, &share::device(video));
@@ -2345,6 +2361,7 @@ impl App {
                 copied: self.copied.is_some(),
                 question: self.question,
                 leave_menu: self.leave_menu,
+                audio_menu: self.audio_menu,
                 side: self.side,
                 chat: &self.chat,
                 showing: self.showing.as_ref(),

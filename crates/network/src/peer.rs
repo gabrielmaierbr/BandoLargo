@@ -56,6 +56,7 @@ pub struct Peer {
     pub watches_me: Each<bool>,
     pub plays: Vec<Codec>,
     pub photo: Photo,
+    pub reduced: u8,
     /// Quem ela provou ser.
     pub identity: Option<PublicKey>,
     pub prints: Prints,
@@ -123,6 +124,7 @@ impl Peer {
             watches_me: Each::default(),
             plays: Vec::new(),
             photo: None,
+            reduced: 0,
             identity: None,
             prints: Prints::default(),
             rtc,

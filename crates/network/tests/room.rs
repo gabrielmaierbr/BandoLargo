@@ -580,6 +580,15 @@ fn photos_reach_everyone_and_change_during_the_call() {
     sees(&leo, "Ana", &photo(1));
     sees(&leo, "Bia", &photo(2));
     sees(&ana, "Leo", &None);
+    // Quanto cada um reduziu o próprio áudio também chega a todos, até a quem entra depois.
+    bia.room.set_reduced(50);
+    let late = join("Duda", network());
+    for friend in [&ana, &leo, &late] {
+        until("redução", || {
+            let people = friend.room.snapshot().people;
+            people.iter().any(|it| it.name == "Bia" && it.reduced == 50).then_some(())
+        });
+    }
     leo.room.set_photo(photo(3));
     bia.room.set_photo(None);
     sees(&ana, "Leo", &photo(3));

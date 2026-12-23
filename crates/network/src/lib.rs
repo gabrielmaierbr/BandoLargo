@@ -91,6 +91,8 @@ pub struct Network {
     pub identity: Option<Arc<Identity>>,
     /// A minha foto, já pequena. Veja [`MOST_PHOTO`].
     pub photo: Photo,
+    /// Quanto reduzi o meu áudio total, em porcentagem.
+    pub reduced: u8,
     /// `servidor:porta` que conta qual é o nosso endereço público. Só é usado em chamadas que
     /// passam pela internet.
     pub stun: Option<String>,

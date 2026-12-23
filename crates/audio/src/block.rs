@@ -24,6 +24,12 @@ impl Block {
     pub fn samples(&self) -> &[f32] {
         &self.samples[..self.len]
     }
+
+    pub fn scale(&mut self, by: f32) {
+        for sample in &mut self.samples[..self.len] {
+            *sample *= by;
+        }
+    }
 }
 
 pub fn samples_to_nanos(samples: usize) -> u64 {

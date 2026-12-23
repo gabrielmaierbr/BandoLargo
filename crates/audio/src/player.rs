@@ -146,6 +146,8 @@ pub(crate) struct Mixer {
     players: Vec<Player>,
     /// De tudo que vem da chamada.
     pub volume: Volume,
+    /// O que sobra dela com o áudio total reduzido.
+    pub kept: Volume,
 }
 
 impl Mixer {
@@ -160,7 +162,7 @@ impl Mixer {
             player.mix(output, channels, plays_at, audible);
         }
         self.players.retain(|player| !player.is_over());
-        let volume = self.volume.get();
+        let volume = self.volume.get() * self.kept.get();
         for sample in output {
             *sample = soften(*sample * volume);
         }

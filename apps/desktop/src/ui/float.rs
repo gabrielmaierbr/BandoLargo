@@ -13,7 +13,7 @@ use super::button::{button, mark};
 use super::frame;
 use super::icons::Icon;
 use super::reach::behind;
-use super::stage::{Face, Owner, Tile, is_talking, voice_of};
+use super::stage::{Face, Owner, Status, Tile, is_talking, voice_of};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{avatar, shorten};
 use super::{fonts, screen};
@@ -102,8 +102,7 @@ impl<'a> Float<'a> {
 
     /// Eu e os outros, com quem fala em destaque.
     fn people(self) -> Element<'a, Message> {
-        let muted = self.mute.is_mic_muted() || self.mute.is_deafened();
-        let me = (None, self.nickname, Voice::of(self.am_speaking, muted));
+        let me = (None, self.nickname, Status::mine(self.mute).voice(self.am_speaking));
         let others = self.snapshot.people.iter();
         let others =
             others.map(|person| (Some(person.id), &*person.name, voice_of(person, self.speaking)));

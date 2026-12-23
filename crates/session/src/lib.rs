@@ -2,4 +2,4 @@
 
 mod mute;
 
-pub use mute::{Change, MuteState};
+pub use mute::{CUTS, Change, MuteState};

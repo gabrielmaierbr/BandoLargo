@@ -43,6 +43,8 @@ struct Shared {
     even: Arc<AtomicBool>,
     cleaning: Switches,
     counters: Arc<Counters>,
+    /// O que sobra da minha voz com o áudio total reduzido.
+    kept: Volume,
 }
 
 /// Medidas da voz recebida.
@@ -139,6 +141,13 @@ impl Engine {
         lock(&self.shared.mixer).volume.set_percent(percent);
     }
 
+    /// Reduz o que se ouve da chamada e a própria voz, em porcentagem. Zero não reduz nada.
+    pub fn reduce(&self, cut: u8) {
+        let kept = kept(cut);
+        self.shared.kept.set(kept);
+        lock(&self.shared.mixer).kept.set(kept);
+    }
+
     /// Traz as vozes de todos ao mesmo volume.
     pub fn set_even_voices(&self, on: bool) {
         self.shared.even.store(on, Ordering::Relaxed);
@@ -191,14 +200,15 @@ impl Drop for Engine {
 pub struct Speakers(Arc<Shared>);
 
 impl Speakers {
-    /// `level` acompanha o quanto essa pessoa fala, e `volume` é o que se escolhe para ela.
+    /// `level` acompanha o quanto essa pessoa fala, `volume` é o que se escolhe para ela, e `kept`,
+    /// quanto ela mesma deixou do próprio áudio.
     ///
     /// # Errors
     /// Quando o decodificador de voz não abre.
-    pub fn add(&self, level: Level, volume: Volume) -> Result<Speaker> {
+    pub fn add(&self, level: Level, volume: Volume, kept: Volume) -> Result<Speaker> {
         let (ready, to_play) = RingBuffer::new(64);
         let settings = Settings { automatic: self.0.even.clone(), ..Settings::default() };
-        let speaker = Speaker::new(ready, level, 1)?.leveled(settings);
+        let speaker = Speaker::new(ready, level, 1)?.leveled(settings).reduced(kept);
         let player = Player::new(to_play, self.0.counters.clone(), MARGIN);
         lock(&self.0.mixer).add(player.with_volume(volume));
         Ok(speaker)
@@ -216,6 +226,11 @@ impl Speakers {
         lock(&self.0.mixer).add(player.stereo(volume));
         Ok(speaker)
     }
+}
+
+/// O que sobra depois de reduzir `cut` por cento.
+pub fn kept(cut: u8) -> f32 {
+    f32::from(100 - cut.min(99)) / 100.0
 }
 
 fn push(
@@ -247,6 +262,8 @@ fn encode(
             cleaner.process(&mut block);
             leveler.process(&mut block);
             shared.mic_level.measure(block.samples());
+            let kept = shared.kept.get();
+            block.scale(kept);
             // Mudo: nada do microfone sai deste computador.
             if !shared.sending.load(Ordering::Relaxed) {
                 continue;

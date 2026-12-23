@@ -125,6 +125,8 @@ pub enum Control {
     },
     /// Foto de quem envia, em base64. Vazia, não há.
     Photo(String),
+    /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
+    Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
     Identity {
         key: PublicKey,
@@ -183,6 +185,7 @@ mod tests {
                 keeping: Keeping::Owner,
             },
             Control::Photo("QUJD".into()),
+            Control::Reduced(50),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::File(FileNote::Digest { number: 1, digest: [255; 32] }),
