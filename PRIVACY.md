@@ -1,39 +1,80 @@
-# Privacidade
+# Política de privacidade
 
-O BandoLargo não tem conta, propaganda nem coleta de uso. Este texto diz o que cada parte consegue ver.
+Vale desde 23 de dezembro de 2026, para o BandoLargo 0.9.0 ou mais novo. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
+
+**Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai direto entre os computadores, cifrada. O que fica guardado fica no seu computador e no de quem estava na sala, por 30 dias.
+
+## Quem é o responsável
+
+O autor do projeto, [@gabrielmaierbr](https://github.com/gabrielmaierbr), pessoa física, sem fins comerciais. O contato é a [página do projeto](https://github.com/gabrielmaierbr/BandoLargo/issues). Ela é pública: não escreva dados pessoais nela. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
+
+## O que passa pelos servidores do projeto
+
+Dois servidores, um principal e um de reserva, apresentam quem tem o convite a quem abriu a sala. Eles não recebem voz, tela, câmera, mensagens nem arquivos.
+
+| | |
+|---|---|
+| **O que veem** | O IP de quem se conecta, um número de sala que não revela o convite, os horários e o tamanho das mensagens de entrada |
+| **O que não veem** | A senha do convite, apelidos e o conteúdo dos pedidos, que chegam cifrados |
+| **Para quê** | Ligar as pessoas que pediram para entrar na mesma sala, e barrar excesso de conexões |
+| **Base legal** | Execução do serviço pedido por você (LGPD, art. 7º, V) e segurança (art. 7º, IX) |
+| **O que guardam** | Só uma marca de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha. Não há registro de visitas |
+
+## Outros serviços
+
+- **Cloudflare:** hospeda os dois servidores e responde ao seu computador qual é o seu IP público, para a ligação direta funcionar.
+- **GitHub:** o programa procura versões novas ao abrir e a cada seis horas. Dá para desligar em Preferências, Atualizações.
+- **Sites dos links que você manda:** o seu computador abre a página para montar a prévia, como se você a visitasse. Quem recebe não se conecta ao site. Dá para desligar em Preferências, Conexão.
+
+Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas deles.
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifradas. Para isso, as pessoas da sala recebem o endereço de rede (IP) umas das outras. Entre apenas em salas de gente em quem você confia, ou use um retransmissor (TURN).
+Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**. Entre apenas em salas de gente em quem você confia.
 
-## Como um amigo é reconhecido
+Cada participante guarda no próprio computador, por **30 dias**:
 
-Na primeira vez, o programa cria uma chave só deste computador, com a parte secreta cifrada. Quem está na sua chamada recebe a parte pública, e com ela sabe, da próxima vez, que é você, mesmo com outro apelido. Ela não vai para nenhum servidor. Para deixar de ser reconhecido, apague `Data/Settings/identity.toml`: o programa cria outra.
+- as mensagens do chat, quem as escreveu e a hora;
+- quem entrou e saiu, com apelido, código do computador, IP e porta;
+- o nome, o tamanho e o resumo (SHA-256) dos arquivos enviados, nunca o conteúdo.
 
-## Ponto de encontro
+Mensagens particulares ficam só nos dois computadores da conversa. **Para quê:** para quem sofrer uma ameaça ou um crime ter como provar (LGPD, art. 7º, VI). O autor do projeto não tem acesso. O que cada pessoa faz com a cópia dela é responsabilidade dela.
 
-Apresenta quem tem o convite a quem criou a sala. O que vem configurado roda na Cloudflare, por conta do autor do projeto.
+Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permite conferir depois que a mensagem saiu dali e não foi alterada.
 
-- **Vê:** o IP de quem se conecta, um número de sala que não revela o convite, os horários e o tamanho das mensagens.
-- **Não vê:** a senha do convite, apelidos, voz, tela nem o conteúdo dos pedidos.
-- **Guarda:** só a marca de quem criou a sala, apagada cerca de dez minutos depois que ela fecha. Não há registro de visitas no servidor. A Cloudflare trata os dados de conexão conforme a política dela.
+## O que fica no seu computador
 
-Dá para usar outro ou nenhum, em Preferências, Conexão.
+Tudo fica na pasta `Data`, ao lado do programa:
 
-## Servidor STUN
+- **Preferências:** apelido, foto, idioma, tema, aparelhos de som e qualidade.
+- **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
+- **Pessoas com quem você falou:** último apelido, data, volume, código e se está bloqueada.
+- **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 30 dias.
+- **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
-Conta ao programa qual é o seu IP público, em chamadas pela internet. O padrão é o da Cloudflare, e dá para trocar.
+No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê. Se a pasta do programa não aceitar escrita, os dados ficam em `~/.local/share/BandoLargo`.
 
-## Links no chat
+Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB do chat, que chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
 
-Quando você manda um link, o seu computador abre a página para montar a prévia: esse site vê o seu IP, como se você a visitasse. O título e a imagem vão prontos aos outros, e quem recebe não se conecta ao site até abrir o link. Links para aparelhos da sua rede não são abertos. Dá para desligar em Preferências, Conexão.
+## Seus direitos
 
-## Atualizações
+A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apagar os seus dados. Como eles ficam com você, dá para fazer isso sem pedir a ninguém:
 
-O programa procura versões novas no GitHub ao abrir e a cada seis horas. O GitHub vê o seu IP. Dá para desligar em Preferências, Atualizações.
+- **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
+- **Corrigir:** apelido e foto em Preferências, Aparência e idioma.
+- **Apagar o registro:** Preferências, Privacidade, Apagar registro.
+- **Apagar tudo:** feche o programa e apague a pasta `Data`.
 
-## No seu computador
+Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 30 dias. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
 
-As preferências ficam na pasta `Data`, ao lado do programa: apelido, idioma, tema, aparelhos de som, qualidade e servidores. A senha do TURN fica cifrada. As salas em que você esteve ficam em “Minhas salas”, com o nome da sala, os apelidos e a data. O convite e a senha delas ficam cifrados, e “Esquecer” apaga tudo. As pessoas com quem você falou ficam em `people.toml`, com o último apelido, a data, o volume que você escolheu e o código de cada uma. Apagar esse arquivo esquece todas. Voz, tela, câmera e mensagens não são gravadas. Um arquivo só é recebido se você aceitar, e fica na pasta que você escolher. A exceção são as imagens de até 10 MB do chat, que chegam sozinhas para aparecer na conversa: ficam em uma pasta temporária e são apagadas quando você sai da sala. A última pasta usada fica nas preferências. A câmera só liga quando você clica, e a prévia só você vê.
+## Crianças e adolescentes
 
-No Windows, quem cifra é o próprio sistema, e só a sua conta consegue abrir. No Linux, é uma chave guardada em `~/.config/BandoLargo/key`, que só a sua conta lê: copiar a pasta `Data` para outro computador não leva as senhas junto. Se a pasta do programa não aceitar escrita, os dados ficam em `~/.local/share/BandoLargo`.
+O programa não é feito para crianças. Menores de 18 anos só podem usar com autorização e acompanhamento de um responsável.
+
+## Segurança
+
+A chamada é cifrada entre os computadores, os convites passam lacrados pelos servidores, e as atualizações são assinadas. Se houver um incidente que possa causar dano, o autor avisa na página do projeto e comunica a ANPD.
+
+## Mudanças
+
+A história deste texto fica no [repositório](https://github.com/gabrielmaierbr/BandoLargo/commits/main/PRIVACY.md). Mudanças importantes aparecem no programa antes de você continuar usando.

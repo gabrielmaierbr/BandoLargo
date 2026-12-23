@@ -10,6 +10,12 @@ npx.cmd wrangler login
 npx.cmd wrangler deploy
 ```
 
-O último comando mostra o endereço, como `bandolargo.seu-nome.workers.dev`. Coloque-o em Preferências, Conexão, Ponto de encontro. Só quem cria a sala precisa dele: os outros o recebem no convite.
+O programa usa dois, um principal e um de reserva, na lista `MEETING_POINTS` de `crates/network/src/lib.rs`. O anfitrião atende nos dois, e quem entra usa o que responder. Publicar o de reserva:
 
-Para usar um domínio seu, ele precisa estar ativo na sua conta da Cloudflare. Veja `routes` em `wrangler.jsonc`.
+```powershell
+npx.cmd wrangler deploy --config wrangler.reserva.jsonc
+```
+
+Quem distribuir uma versão própria precisa publicar os seus e trocar a lista. O domínio precisa estar ativo na conta da Cloudflare: veja `routes`.
+
+As mesmas regras existem em Rust, em `crates/meeting-point`, só para os testes. Ao mudar um, mudar o outro.
