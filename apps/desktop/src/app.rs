@@ -3130,12 +3130,16 @@ mod tests {
         }
         assert!(!ana.tiles[0].reduced);
 
-        // Sem ninguém assistindo, para de codificar. Voltando, recomeça.
+        // Sem ninguém assistindo, espera um pouco quem volta logo e só então para de codificar.
         let owner = call(&leo).snapshot.people[0].id;
         let _ = leo.update(Message::Stage(StageMessage::Watch(Feed::Screen, owner, false)));
-        until([&mut ana, &mut leo], "pausa", |ana, _| {
-            call(ana).sharing().is_some_and(|sharing| sharing.stats().is_none())
+        let left = Instant::now();
+        let is_paused = |ana: &App| call(ana).sharing().is_some_and(|it| it.stats().is_none());
+        until([&mut ana, &mut leo], "espera", |ana, _| {
+            assert!(!is_paused(ana), "parou cedo: {:?}", left.elapsed());
+            left.elapsed() > Duration::from_secs(10)
         });
+        until([&mut ana, &mut leo], "pausa", |ana, _| is_paused(ana));
         let _ = leo.update(Message::Stage(StageMessage::Watch(Feed::Screen, owner, true)));
         until([&mut ana, &mut leo], "volta", |_, leo| {
             let screen = leo.tiles.first().and_then(|tile| tile.screen.as_ref());
