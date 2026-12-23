@@ -22,6 +22,7 @@ use super::camera::{CameraMessage, CameraPage};
 use super::float::Float;
 use super::home::Home;
 use super::lobby::Lobby;
+use super::menu::{Menu, Target};
 use super::preferences::{Preferences, Tab};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
 use super::stage::{Owner, StageMessage, Tile};
@@ -29,6 +30,7 @@ use super::theme::Tone;
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
+use crate::pictures::Picture;
 use crate::ping::Pings;
 use crate::shortcuts::Action;
 use crate::update::Status;
@@ -214,10 +216,9 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         news: None,
         dropping: false,
         audio: audio(),
-        volume_of: None,
+        menu: None,
         tiles: &[],
         focus: None,
-        faces: &[],
         camera_on: false,
         camera: None,
         video: video(),
@@ -261,7 +262,9 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
         |owner: Option<PeerId>, number, name: &str, size, states: &[(u32, u64, TransferState)]| {
             let id = FileId { owner, number };
             let from = "Leo".to_owned();
-            let file = Some(FileCard { id, name: name.to_owned(), size, from: from.clone() });
+            let card =
+                FileCard { id, name: name.to_owned(), size, from: from.clone(), picture: None };
+            let file = Some(card);
             let author = owner.map_or(Author::Me(number), Author::Peer);
             let (time, at) = (Some((21, 4)), std::time::Instant::now());
             let name = if owner.is_some() { from } else { String::new() };
@@ -413,6 +416,10 @@ fn share<'a>(t: &'static Texts, page: &'a Page) -> Share<'a> {
 const STREAM: Stream = Stream { size: (2560, 1440), fps: 60, has_sound: true };
 
 /// As duas primeiras pessoas compartilham, e eu também.
+fn screen_volume(owner: Owner) -> Option<u16> {
+    (owner == Owner::Peer(PeerId(0))).then_some(80)
+}
+
 fn tiles() -> Vec<Tile> {
     let tile = |owner, name: &str, screen| Tile {
         owner,
@@ -422,13 +429,84 @@ fn tiles() -> Vec<Tile> {
         picture: (owner == Owner::Me).then(|| picture((480, 270))),
         viewers: 0,
         reduced: false,
-        volume: 0.8,
+        volume: screen_volume(owner),
+        size: 1.0,
     };
     vec![
         tile(Owner::Peer(PeerId(0)), "Leo", Some(Arc::default())),
         tile(Owner::Peer(PeerId(1)), "Bia", None),
         tile(Owner::Me, "", None),
     ]
+}
+
+/// Eventos do mouse no palco, um depois do outro.
+fn mouse(tiles: &[Tile], steps: &[(f32, f32, Option<iced::mouse::Event>)]) -> Vec<Message> {
+    let snapshot = room(4);
+    let t = Language::PortugueseBrazil.texts();
+    let view = CallView { tiles, ..call(t, &snapshot, &[]) }.view();
+    let mut screen = simulate(view, USUAL);
+    for (x, y, event) in steps {
+        let at = iced::Point::new(*x, *y);
+        screen.point_at(at);
+        let moved = iced::mouse::Event::CursorMoved { position: at };
+        let _ = screen.simulate([iced::Event::Mouse(moved)]);
+        let _ = screen.simulate(event.map(iced::Event::Mouse));
+    }
+    screen.into_messages().collect()
+}
+
+#[test]
+fn stage_is_arranged_with_the_mouse() {
+    use iced::mouse::{Button, Event::ButtonPressed, Event::ButtonReleased};
+    let tiles = tiles();
+    let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
+    // Leo à esquerda, Bia à direita e a minha embaixo, como na foto “palco”.
+    let (leo, mine) = ((420.0, 120.0), (640.0, 480.0));
+    let sent = mouse(&tiles, &[(leo.0, leo.1, down), (leo.0 + 2.0, leo.1, up)]);
+    let first = Owner::Peer(PeerId(0));
+    assert!(
+        matches!(sent[..], [Message::Stage(StageMessage::Focus(Some(owner)))] if owner == first),
+        "{sent:?}"
+    );
+    let sent = mouse(&tiles, &[(leo.0, leo.1, down), (500.0, 300.0, None), (mine.0, mine.1, up)]);
+    assert!(
+        matches!(sent[..], [Message::Stage(StageMessage::Swap(one, Owner::Me))] if one == first),
+        "{sent:?}"
+    );
+    // Soltar fora de todas não muda nada, e nem conta como clique.
+    assert!(mouse(&tiles, &[(leo.0, leo.1, down), (20.0, 400.0, up)]).is_empty());
+    // Pelo canto, ela cresce.
+    let corner = (626.0, 338.0);
+    let sent = mouse(&tiles, &[(corner.0, corner.1, down), (corner.0 + 200.0, corner.1, up)]);
+    assert!(
+        matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
+            if owner == first && size > 1.3 && size < 1.6),
+        "{sent:?}"
+    );
+    let right = Some(ButtonPressed(Button::Right));
+    let sent = mouse(&tiles, &[(leo.0, leo.1, right)]);
+    assert!(
+        matches!(sent[..], [Message::Menu(Some(Menu { target: Target::Tile(owner), at: Some(_) }))]
+            if owner == first),
+        "{sent:?}"
+    );
+    // “Assistir” não amplia nem arrasta.
+    let sent = mouse(&tiles, &[(865.0, 192.0, down), (865.0, 192.0, up)]);
+    assert!(
+        matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
+        "{sent:?}"
+    );
+}
+
+/// O som de quem acabou de se silenciar pode ainda estar chegando.
+#[test]
+fn muted_people_never_light_up() {
+    use super::stage::is_talking;
+    let (speaking, leo) = ([PeerId(1)], person(PeerId(1), "Leo"));
+    assert!(is_talking(&leo, &speaking));
+    assert!(!is_talking(&Person { mic_muted: true, ..leo.clone() }, &speaking));
+    assert!(!is_talking(&Person { deafened: true, ..leo.clone() }, &speaking));
+    assert!(!is_talking(&Person { connected: false, ..leo }, &speaking));
 }
 
 #[test]
@@ -466,10 +544,34 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
             let name = (t.share.their_screen)("Leo");
             let sent = click(view(None), size, &name);
             assert!(matches!(sent[..], [Message::Stage(StageMessage::Focus(Some(_)))]));
-            let sent = click(view(Some(leo)), size, t.share.mosaic);
-            assert!(matches!(sent[..], [Message::Stage(StageMessage::Focus(None))]));
-            let sent = click(view(Some(leo)), size, t.share.full);
-            assert!(matches!(sent[..], [Message::Stage(StageMessage::FullScreen(true))]));
+            // Em destaque, clicar volta. O resto fica no botão direito.
+            let sent = click(view(Some(leo)), size, &name);
+            assert!(matches!(sent[..], [Message::Stage(StageMessage::Focus(None))]), "{sent:?}");
+            let options = |target, focus, label| {
+                let menu = Some(Menu { target, at: Some(iced::Point::new(size.width, 9.0)) });
+                let sharing = Some(Some(false));
+                let view =
+                    CallView { tiles: &tiles, focus, menu, sharing, ..call(t, &snapshot, &[]) };
+                let mut sent = click(view.view(), size, label);
+                match (sent.pop(), sent.pop()) {
+                    (Some(Message::Chosen(message)), None) => *message,
+                    other => panic!("“{label}”: {other:?}"),
+                }
+            };
+            let on = Target::Tile(leo);
+            let sent = options(on, None, t.share.full);
+            assert!(matches!(sent, Message::Stage(StageMessage::Fill(owner)) if owner == leo));
+            let sent = options(on, Some(leo), t.share.mosaic);
+            assert!(matches!(sent, Message::Stage(StageMessage::Focus(None))));
+            let sent = options(on, None, t.share.unwatch);
+            assert!(matches!(
+                sent,
+                Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(0), false))
+            ));
+            let sent = options(Target::Tile(Owner::Me), None, t.share.stop);
+            assert!(matches!(sent, Message::Share(ShareMessage::Stop)));
+            let sent = options(Target::Person(PeerId(0)), None, t.room.remove);
+            assert!(matches!(sent, Message::Ask(Question::Remove(PeerId(0)))));
         }
         let full = CallView {
             tiles: &tiles,
@@ -558,21 +660,11 @@ fn main_buttons_are_reachable(language: Language) {
         let open = || CallView { side: Some(Side::People), ..call(t, &one, &[]) }.view();
         let sent = click(open(), size, t.room.remove);
         assert!(matches!(sent[..], [Message::Ask(Question::Remove(_))]), "{sent:?}");
-        assert!(matches!(
-            click(call(t, &one, &[]).view(), USUAL, "160%")[..],
-            [Message::ShowVolume(PeerId(0))]
-        ));
+        // O volume aparece, e só muda pelas opções.
+        assert!(click(call(t, &one, &[]).view(), USUAL, "160%").is_empty());
         let sent = click(open(), size, t.room.make_host);
         assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
-        for tab in [
-            Tab::Voice,
-            Tab::Sounds,
-            Tab::Keys,
-            Tab::Stream,
-            Tab::Look,
-            Tab::Connection,
-            Tab::About,
-        ] {
+        for tab in Tab::ALL {
             let sounds = Sounds::default();
             let net = Network::default();
             let view = preferences(t, tab, &net, &sounds, &devices).view();
@@ -747,7 +839,11 @@ fn photos() {
     let light = CallView { dark: false, copied: true, ..call(es, &alone, &[]) };
     photo("vazia-min-es", false, SMALLEST, light.view());
     photo("chamada", true, USUAL, call(pt, &some, &speaking).view());
-    let louder = CallView { volume_of: Some(PeerId(0)), ..call(pt, &some, &speaking) };
+    let menu = |target, x, y| Some(Menu { target, at: Some(iced::Point::new(x, y)) });
+    let louder = CallView {
+        menu: menu(Target::Person(PeerId(0)), 700.0, 330.0),
+        ..call(pt, &some, &speaking)
+    };
     photo("chamada-volume", true, USUAL, louder.view());
     let mut chat = busy_chat();
     chat.write("Mensagem que estou escrevendo");
@@ -758,6 +854,18 @@ fn photos() {
     let sharing = Snapshot { transfers, ..room(4) };
     let view = CallView { side: Some(Side::Chat), chat: &files, ..call(pt, &sharing, &[]) };
     photo("arquivos", true, Size::new(1280.0, 1000.0), view.view());
+    // Imagens aparecem na conversa, sem precisar aceitar.
+    let mut album = files_chat().0;
+    album.lines.drain(..2);
+    for (line, size) in album.lines.iter_mut().zip([(480, 270), (300, 900)]) {
+        let file = line.file.as_mut().unwrap();
+        file.picture = Some(Picture::Ready(picture(size), size));
+    }
+    let view = CallView { side: Some(Side::Chat), chat: &album, ..call(pt, &sharing, &[]) };
+    photo("imagens", true, USUAL, view.view());
+    album.enlarged = album.lines[1].file.as_ref().map(|file| file.id);
+    let view = CallView { side: Some(Side::Chat), chat: &album, ..call(pt, &sharing, &[]) };
+    photo("imagens-ampliada", true, USUAL, view.view());
     files.lines.drain(..3);
     for (name, size) in [("mapa.zip", 50_541_363), ("anotações da campanha.txt", 1_200)] {
         files.files.push(Attachment { path: name.into(), name: name.into(), size });
@@ -881,6 +989,37 @@ fn photos() {
     let leo = Some(Owner::Peer(PeerId(0)));
     photo("palco-destaque", true, USUAL, staged(leo, &shown).view());
     photo("palco-destaque-min", true, SMALLEST, staged(leo, &shown).view());
+    let options =
+        CallView { menu: menu(Target::Tile(Owner::Me), 1270.0, 700.0), ..staged(None, &watched) };
+    photo("palco-opcoes", true, USUAL, options.view());
+    let options = CallView {
+        menu: menu(Target::Tile(Owner::Peer(PeerId(0))), 400.0, 200.0),
+        ..staged(leo, &shown)
+    };
+    photo("palco-opcoes-min", true, SMALLEST, options.view());
+    let mut sized = tiles();
+    sized[0].size = 2.4;
+    let camera = |owner, name: &str| Tile {
+        owner,
+        name: name.into(),
+        volume: Some(100),
+        ..tiles().remove(1)
+    };
+    let extra = [
+        camera(Owner::Camera(None), "Gabriel"),
+        camera(Owner::Camera(Some(PeerId(2))), "Ana Clara"),
+    ];
+    sized.extend(extra.clone());
+    photo("palco-tamanhos", true, USUAL, staged(None, &sized).view());
+    let mut faces = extra.to_vec();
+    faces.extend(
+        [(0, "Leo"), (1, "Bia"), (3, "Mateus")].map(|(id, name)| Tile {
+            screen: None,
+            ..camera(Owner::Person(Some(PeerId(id))), name)
+        }),
+    );
+    let only = CallView { sharing: None, camera_on: true, ..staged(None, &faces) };
+    photo("palco-cameras", true, USUAL, only.view());
     let mine = CallView { dark: false, sharing: Some(Some(true)), ..staged(None, &watched[2..]) };
     photo("palco-minha", false, USUAL, mine.view());
     let full = CallView { full_screen: Some(true), ..staged(leo, &shown) };

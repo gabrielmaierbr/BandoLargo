@@ -2,15 +2,22 @@
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, FileTrouble, Snapshot, Transfer, TransferState, is_program};
-use iced::widget::{column, progress_bar, row, space, text};
-use iced::{Center, Element, Fill};
+use iced::widget::image::{self, Handle};
+use iced::widget::{column, container, mouse_area, opaque, progress_bar, row, space, text};
+use iced::{Center, ContentFit, Element, Fill, mouse};
 
 use super::icons::{self, Icon};
+use super::reach::toggle;
 use super::theme::{self, Kind};
 use super::widgets::{caption, small};
 use super::{fonts, widgets};
 use crate::app::Message;
 use crate::chat::{ChatMessage, FileCard};
+use crate::pictures::Picture;
+
+/// Espaço do cartão, e o máximo que uma imagem ocupa da conversa.
+const WIDTH: f32 = 246.0;
+const TALLEST: f32 = 280.0;
 
 /// Aceitar, ao lado de Recusar, na largura do painel.
 pub const ACCEPT: f32 = 132.0;
@@ -43,6 +50,9 @@ pub fn card<'a>(t: &'a Texts, file: &'a FileCard, snapshot: &'a Snapshot) -> Ele
         icons::icon(Icon::File, 22.0, |c| c.secondary),
         column![name.wrapping(text::Wrapping::WordOrGlyph), caption(detail)].width(Fill)
     ];
+    if let Some(Picture::Ready(handle, size)) = &file.picture {
+        return picture(t, file, handle, *size, snapshot);
+    }
     let transfers: Vec<_> = snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
     let body = match (file.id.owner, transfers.first()) {
         (Some(_), Some(transfer)) => received(t, file, transfer, snapshot),
@@ -51,6 +61,59 @@ pub fn card<'a>(t: &'a Texts, file: &'a FileCard, snapshot: &'a Snapshot) -> Ele
         (_, None) => caption(t.files.waiting).into(),
     };
     column![head.spacing(8).align_y(Center), body].spacing(8).into()
+}
+
+/// A própria imagem. Clicar amplia.
+fn picture<'a>(
+    t: &'a Texts,
+    file: &'a FileCard,
+    handle: &Handle,
+    (width, height): (u32, u32),
+    snapshot: &'a Snapshot,
+) -> Element<'a, Message> {
+    #[allow(clippy::cast_precision_loss)]
+    let shape = height as f32 / width.max(1) as f32;
+    // As muito altas são cortadas no cartão, e inteiras ao ampliar.
+    let tall = (WIDTH * shape).clamp(40.0, TALLEST);
+    let image = image::Image::new(handle.clone())
+        .width(Fill)
+        .height(tall)
+        .content_fit(if WIDTH * shape > TALLEST { ContentFit::Cover } else { ContentFit::Contain })
+        .border_radius(theme::SMALL_RADIUS);
+    let open = send(ChatMessage::Enlarge(Some(file.id)));
+    let image = toggle(
+        mouse_area(image).on_press(open.clone()).interaction(mouse::Interaction::Pointer),
+        open,
+    );
+    let name = caption(widgets::shorten(&file.name, 20)).wrapping(text::Wrapping::None);
+    let below = match file.id.owner {
+        Some(_) => {
+            let save = small(t.files.save, Kind::Secondary, theme::SMALL)
+                .on_press(send(ChatMessage::Accept(file.id)));
+            row![name, space::horizontal(), save].align_y(Center).into()
+        }
+        None => {
+            let mine = snapshot.transfers.iter().filter(|it| it.id == file.id);
+            let mine: Vec<_> = mine.collect();
+            let kept = mine.iter().filter(|it| it.state == TransferState::Kept).count();
+            // Depois que todos receberam, sobra só a imagem.
+            if kept == mine.len() {
+                Element::from(name)
+            } else {
+                column![name, sent(t, file, &mine, snapshot)].spacing(6).into()
+            }
+        }
+    };
+    column![image, below].spacing(6).into()
+}
+
+/// A imagem inteira, por cima de tudo. Clicar volta.
+pub fn enlarged<'a>(handle: &Handle) -> Element<'a, Message> {
+    let image = image::Image::new(handle.clone()).content_fit(ContentFit::ScaleDown);
+    let close = send(ChatMessage::Enlarge(None));
+    let back = mouse_area(container(image).center(Fill).padding(24).style(theme::veil));
+    let back = back.on_press(close.clone()).interaction(mouse::Interaction::Pointer);
+    toggle(opaque(back), close)
 }
 
 fn stop(t: &Texts, id: FileId) -> Element<'_, Message> {
@@ -95,6 +158,8 @@ fn received<'a>(
     let id = file.id;
     let person = snapshot.people.iter().find(|person| person.id == transfer.peer);
     match &transfer.state {
+        // Uma imagem já está a caminho.
+        TransferState::Offered if file.picture.is_some() => caption(f.waiting).into(),
         TransferState::Offered => {
             let warning = is_program(&file.name)
                 .then(|| caption(f.program).style(theme::tinted(|c| c.warning)));

@@ -21,11 +21,11 @@ use windows_capture::window::Window;
 
 use crate::encoder::{Frame, Message};
 use crate::gpu::{
-    Area, Bridge, Converter, Framing, Link, Pool, card_of, create_readable, is_black,
-    share_between_threads,
+    Area, Bridge, Converter, Framing, Link, Miniature, Pool, card_of, share_between_threads,
 };
 use crate::mirror::Mirror;
 use crate::pace::{Decision, Pacer, capture_interval};
+use crate::texture::{End, Marks};
 use crate::{Region, Result, Screen, SourceId, sources as window};
 
 /// Uma em cada etapa: codificando, na fila, segurada, guardada e duas de folga.
@@ -37,9 +37,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_millis(500);
 /// Quanto o monitor ainda espera depois que ela volta ao normal.
 const GIVE_UP: Duration = Duration::from_secs(3);
-/// Intervalo para procurar o preto, e quantas linhas da imagem olhar.
+/// Intervalo para procurar o preto, e para notar que ele acabou.
 const SAMPLE_EVERY: Duration = Duration::from_millis(250);
-const LINES: u32 = 16;
+const SAMPLE_BLACK: Duration = Duration::from_millis(30);
 
 type HandlerError = Box<dyn Error + Send + Sync>;
 /// Dispositivo e contexto do Direct3D.
@@ -352,9 +352,7 @@ impl GraphicsCaptureApiHandler for Handler {
         let area = match &mut self.role {
             Role::Monitor => area_of(self.region, size),
             Role::Window(sampler) => {
-                if let Some(is_black) = sampler.look(raw.as_raw_texture(), size)? {
-                    self.output.is_black.store(is_black, Ordering::Relaxed);
-                }
+                sampler.look(raw.as_raw_texture(), size, &self.output);
                 if !self.output.uses_monitor() {
                     self.output.replaced.store(false, Ordering::Relaxed);
                 } else if self.output.replaced.load(Ordering::Relaxed) {
@@ -386,28 +384,65 @@ impl GraphicsCaptureApiHandler for Handler {
 /// Confere, algumas vezes por segundo, se a janela chega toda preta.
 struct Sampler {
     device: Device,
-    readable: Option<(u32, ID3D11Texture2D)>,
+    marks: Option<Marks>,
+    miniature: Option<((u32, u32), Arc<Miniature>)>,
     next: Option<Instant>,
+    /// Quem espera a placa é outra thread: a captura não pode parar.
+    checks: Option<Sender<(Arc<Miniature>, End)>>,
+    is_busy: Arc<AtomicBool>,
 }
 
 impl Sampler {
     fn new(device: &Device) -> Self {
-        Self { device: device.clone(), readable: None, next: None }
+        let marks = Marks::new(&device.0, &device.1).ok();
+        let (miniature, next, checks) = (None, None, None);
+        Self { device: device.clone(), marks, miniature, next, checks, is_busy: Arc::default() }
     }
 
-    /// `None` quando ainda não é hora.
-    fn look(&mut self, screen: &ID3D11Texture2D, size: (u32, u32)) -> Result<Option<bool>> {
+    /// Pede uma miniatura. A resposta chega a `output` quando a placa terminar.
+    fn look(&mut self, screen: &ID3D11Texture2D, size: (u32, u32), output: &Arc<Output>) {
         let now = Instant::now();
-        if self.next.is_some_and(|next| now < next) {
-            return Ok(None);
+        let is_early = self.next.is_some_and(|next| now < next);
+        if is_early || self.is_busy.load(Ordering::Relaxed) {
+            return;
         }
-        if self.readable.as_ref().is_none_or(|(width, _)| *width != size.0) {
-            self.readable = Some((size.0, create_readable(&self.device.0, (size.0, LINES))?));
-        }
-        let Some((_, readable)) = &self.readable else { return Ok(None) };
-        let is_black = is_black(&self.device.1, screen, readable, size, LINES)?;
         // Preta, qualquer imagem nova pode ser a volta ao normal.
-        self.next = (!is_black).then(|| now + SAMPLE_EVERY);
-        Ok(Some(is_black))
+        let was_black = output.is_black.load(Ordering::Relaxed);
+        self.next = Some(now + if was_black { SAMPLE_BLACK } else { SAMPLE_EVERY });
+        if self.miniature.as_ref().is_none_or(|(input, _)| *input != size) {
+            let made = Miniature::new(&self.device.0, &self.device.1, size).ok();
+            self.miniature = made.map(|made| (size, Arc::new(made)));
+        }
+        let end = match (&self.miniature, &mut self.marks) {
+            (Some((_, miniature)), Some(marks)) => {
+                let end = miniature.take(screen).and_then(|()| marks.end());
+                end.map(|end| (miniature.clone(), end))
+            }
+            _ => return self.give_up(output),
+        };
+        let Ok(check) = end else { return self.give_up(output) };
+        let is_busy = &self.is_busy;
+        let checks = self.checks.get_or_insert_with(|| {
+            // Sem segurar o caminho, que acaba com a captura.
+            let (output, is_busy) = (Arc::downgrade(output), is_busy.clone());
+            let (checks, received) = channel::<(Arc<Miniature>, End)>();
+            thread::spawn(move || {
+                for (miniature, end) in received {
+                    let answer = end.wait().and_then(|()| miniature.is_black());
+                    if let (Ok(is_black), Some(output)) = (answer, output.upgrade()) {
+                        output.is_black.store(is_black, Ordering::Relaxed);
+                    }
+                    is_busy.store(false, Ordering::Relaxed);
+                }
+            });
+            checks
+        });
+        self.is_busy.store(true, Ordering::Relaxed);
+        let _ = checks.send(check);
+    }
+
+    /// Sem como conferir, vale o que a janela mandar.
+    fn give_up(&self, output: &Output) {
+        output.is_black.store(false, Ordering::Relaxed);
     }
 }

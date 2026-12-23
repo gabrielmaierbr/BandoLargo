@@ -23,12 +23,25 @@ use crate::update::{Status, version};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Voice,
-    Sounds,
     Keys,
     Stream,
+    Sounds,
     Look,
     Connection,
     About,
+}
+
+impl Tab {
+    /// Do que mais se muda durante uma chamada ao que quase nunca se muda. Abre na primeira.
+    pub const ALL: [Self; 7] = [
+        Self::Voice,
+        Self::Keys,
+        Self::Stream,
+        Self::Sounds,
+        Self::Look,
+        Self::Connection,
+        Self::About,
+    ];
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -66,16 +79,16 @@ impl<'a> Preferences<'a> {
         let top = row![lobby::back(t.back).on_press(Message::CloseSettings), title(t.title)]
             .spacing(12)
             .align_y(Center);
-        let tabs = [
-            (Tab::Voice, Icon::Mic, t.voice),
-            (Tab::Sounds, Icon::Sound, t.sounds),
-            (Tab::Keys, Icon::Keyboard, self.t.keys.tab),
-            (Tab::Stream, Icon::Screen, self.t.share.settings),
-            (Tab::Look, Icon::Gear, t.look),
-            (Tab::Connection, Icon::Pulse, t.connection),
-            (Tab::About, Icon::Heart, self.t.update.tab),
-        ];
-        let tabs = tabs.into_iter().map(|(tab, icon, label)| {
+        let tabs = Tab::ALL.into_iter().map(|tab| {
+            let (icon, label) = match tab {
+                Tab::Voice => (Icon::Mic, t.voice),
+                Tab::Keys => (Icon::Keyboard, self.t.keys.tab),
+                Tab::Stream => (Icon::Screen, self.t.share.settings),
+                Tab::Sounds => (Icon::Sound, t.sounds),
+                Tab::Look => (Icon::Gear, t.look),
+                Tab::Connection => (Icon::Pulse, t.connection),
+                Tab::About => (Icon::Heart, self.t.update.tab),
+            };
             super::widgets::tab(icon, label, tab == self.tab).on_press(Message::Tab(tab)).into()
         });
         let side = container(column(tabs).spacing(4))

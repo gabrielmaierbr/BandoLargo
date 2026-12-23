@@ -244,8 +244,6 @@ pub enum Kind {
     Locked,
     /// Controle da barra da chamada.
     Media,
-    /// Tela no palco: só a borda acende.
-    Tile,
     /// Minimizar e maximizar.
     Frame,
     /// Fechar a janela.
@@ -314,7 +312,6 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             let ink = when(hovered, c.text, c.secondary);
             (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink, none)
         }
-        Kind::Tile => (c.surface, when(hovered, c.accent, c.edge), c.text, c.text, none),
         Kind::Muted => {
             let fill = c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 });
             (fill, c.danger, c.danger_hover, c.danger_hover, c.danger.scale_alpha(0.18))
@@ -371,12 +368,6 @@ pub fn alert(pick: Pick) -> impl Fn(&Theme) -> container::Style {
             ..container::background(color.scale_alpha(0.15))
         }
     }
-}
-
-/// Fundo cheio para um selo que fica sobre uma imagem, com os mesmos cantos dele.
-pub fn behind_badge(theme: &Theme) -> container::Style {
-    let border = border::rounded(SMALL_RADIUS);
-    container::Style { border, ..container::background(colors(theme).surface) }
 }
 
 /// Selo pequeno.

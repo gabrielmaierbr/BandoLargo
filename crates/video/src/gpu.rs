@@ -1,6 +1,7 @@
 //! Texturas NV12 e conversão de cor na placa de vídeo.
 #![allow(unsafe_code)]
 
+use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,8 +19,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
     D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
     D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, D3D11CreateDevice,
-    ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, ID3D11VideoContext1,
-    ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    ID3D11Device, ID3D11DeviceContext, ID3D11DeviceContext4, ID3D11Fence, ID3D11Multithread,
+    ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor,
+    ID3D11VideoProcessorEnumerator,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_TYPE,
@@ -165,8 +167,10 @@ pub struct Link {
     target: ID3D11Device,
     ring: TextureRing,
     opened: Vec<(u64, ID3D11Texture2D)>,
-    /// A última entregue. Só volta a ser escrita quando a seguinte já tiver sido lida.
-    current: Option<Arc<SharedTexture>>,
+    /// As últimas entregues. Só voltam a ser escritas quando as seguintes já tiverem sido lidas.
+    recent: VecDeque<Arc<SharedTexture>>,
+    /// O contexto de destino, e a marca que ele espera antes de ler.
+    waits: (ID3D11DeviceContext4, ID3D11Fence),
     converter: Converter,
     size: (u32, u32),
 }
@@ -177,12 +181,14 @@ impl Link {
         (target, context): (&ID3D11Device, &ID3D11DeviceContext),
         framing: Framing,
     ) -> Result<Self> {
+        let ring = TextureRing::new(source_device, source)?;
         Ok(Self {
             source: source.clone(),
             target: target.clone(),
-            ring: TextureRing::new(source_device, source)?,
+            waits: (context.cast()?, ring.marks.open_on(target)?),
+            ring,
             opened: Vec::new(),
-            current: None,
+            recent: VecDeque::new(),
             converter: Converter::to_nv12(target, context, framing)?,
             size: framing.input,
         })
@@ -193,13 +199,16 @@ impl Link {
         let (right, bottom) = self.size;
         let area = D3D11_BOX { right, bottom, back: 1, ..Default::default() };
         let source = &self.source;
-        let shared = self.ring.write(self.size, |to| {
+        let written = self.ring.write_later(self.size, |to| {
             let area = Some(&raw const area);
             // SAFETY: a área cabe nas duas texturas.
             unsafe { source.CopySubresourceRegion(to, 0, 0, 0, 0, screen, 0, area) };
             Ok(())
         })?;
-        let shared = shared.ok_or_else(Error::empty)?;
+        // Sem textura livre, a placa está atrasada, e este quadro se perde.
+        let (shared, end) = written.ok_or_else(Error::empty)?;
+        // SAFETY: a marca foi aberta no dispositivo deste contexto.
+        unsafe { self.waits.0.Wait(&self.waits.1, end.value)? };
         let known = self.opened.iter().position(|(id, _)| *id == shared.id);
         let index = match known {
             Some(index) => index,
@@ -209,44 +218,72 @@ impl Link {
             }
         };
         self.converter.convert(&self.opened[index].1, 0, nv12)?;
-        self.current = Some(shared);
+        self.recent.push_back(shared);
+        if self.recent.len() > 2 {
+            self.recent.pop_front();
+        }
         Ok(())
     }
 }
 
 /// Textura que o processador consegue ler.
-pub fn create_readable(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
+fn create_readable(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
     let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
     create_texture(device, size, DXGI_FORMAT_B8G8R8A8_UNORM, (D3D11_USAGE_STAGING, 0, read))
 }
 
-/// Se `lines` linhas espalhadas por `screen` são todas pretas. `readable` precisa ter a mesma
-/// largura e essa altura.
-pub fn is_black(
-    context: &ID3D11DeviceContext,
-    screen: &ID3D11Texture2D,
-    readable: &ID3D11Texture2D,
-    (width, height): (u32, u32),
-    lines: u32,
-) -> Result<bool> {
-    // SAFETY: cada linha cabe nas duas texturas. A memória mapeada tem `lines` linhas de
-    // `RowPitch` bytes e só é lida até `Unmap`.
-    unsafe {
-        for line in 0..lines {
-            let top = height * (line * 2 + 1) / (lines * 2);
-            let area = D3D11_BOX { left: 0, top, front: 0, right: width, bottom: top + 1, back: 1 };
-            let area = Some(&raw const area);
-            context.CopySubresourceRegion(readable, 0, 0, line, 0, screen, 0, area);
+/// Miniatura de uma tela, que o processador consegue ler.
+///
+/// Reduzir pela fila de vídeo da placa é o que não atrasa a transmissão: um jogo pode lotar a fila
+/// 3D, e uma cópia direta da imagem dele fez 60 quadros por segundo virarem 40.
+pub struct Miniature {
+    context: ID3D11DeviceContext,
+    converter: Converter,
+    small: ID3D11Texture2D,
+    readable: ID3D11Texture2D,
+}
+
+impl Miniature {
+    const SIZE: (u32, u32) = (96, 54);
+
+    pub fn new(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        input: (u32, u32),
+    ) -> Result<Self> {
+        let rgb = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        Ok(Self {
+            context: context.clone(),
+            converter: Converter::new(device, context, (input, rgb), (Self::SIZE, rgb))?,
+            small: create_picture(device, Self::SIZE)?,
+            readable: create_readable(device, Self::SIZE)?,
+        })
+    }
+
+    /// Pede a miniatura, sem esperar.
+    pub fn take(&self, screen: &ID3D11Texture2D) -> Result<()> {
+        self.converter.convert(screen, 0, &self.small)?;
+        // SAFETY: as duas têm o mesmo tamanho e formato.
+        unsafe { self.context.CopyResource(&self.readable, &self.small) };
+        Ok(())
+    }
+
+    /// Se ela é toda preta. Só chamar depois que a placa terminar, para não a segurar.
+    pub fn is_black(&self) -> Result<bool> {
+        let (width, height) = (Self::SIZE.0 as usize, Self::SIZE.1 as usize);
+        // SAFETY: a memória mapeada tem `height` linhas de `RowPitch` bytes e só é lida até
+        // `Unmap`.
+        unsafe {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&self.readable, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
+            let is_black = (0..height).all(|line| {
+                let start = mapped.pData.cast::<u8>().add(line * mapped.RowPitch as usize);
+                let row = std::slice::from_raw_parts(start, width * 4);
+                row.as_chunks::<4>().0.iter().all(|pixel| pixel[..3].iter().all(|part| *part < 2))
+            });
+            self.context.Unmap(&self.readable, 0);
+            Ok(is_black)
         }
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        context.Map(readable, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
-        let is_black = (0..lines as usize).all(|line| {
-            let start = mapped.pData.cast::<u8>().add(line * mapped.RowPitch as usize);
-            let row = std::slice::from_raw_parts(start, width as usize * 4);
-            row.as_chunks::<4>().0.iter().all(|pixel| pixel[..3] == [0, 0, 0])
-        });
-        context.Unmap(readable, 0);
-        Ok(is_black)
     }
 }
 

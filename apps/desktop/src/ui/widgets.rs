@@ -121,7 +121,7 @@ where
     // As setas trocam a opção sem abrir a lista.
     let choose = move |press| {
         let next = match (press, now) {
-            (Press::Use, _) => return None,
+            (Press::Use | Press::Menu, _) => return None,
             (_, None) => 0,
             // Na lista, a seguinte fica embaixo.
             (Press::Less, Some(now)) => now + 1,

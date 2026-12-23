@@ -151,7 +151,7 @@ fn every_screen_works_without_a_mouse() {
             Message::ToggleDeafen,
             Message::Leave,
             Message::LeaveMenu,
-            Message::ShowVolume(_),
+            Message::Menu(Some(_)),
             Message::Ask(Question::Remove(_))
         );
         // Atrás de uma pergunta, nada é alcançado.

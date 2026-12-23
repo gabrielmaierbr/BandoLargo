@@ -41,6 +41,8 @@ impl Focusable for Focus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
     Use,
+    /// Abrir as opções: a tecla de menu, ou Shift com F10.
+    Menu,
     Less,
     More,
 }
@@ -60,6 +62,15 @@ impl Focus {
                 self.0 = false;
                 shell.request_redraw();
                 None
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(key),
+                modifiers,
+                ..
+            }) if (*key == Named::ContextMenu && modifiers.is_empty())
+                || (*key == Named::F10 && *modifiers == keyboard::Modifiers::SHIFT) =>
+            {
+                Some(Press::Menu)
             }
             Event::Keyboard(keyboard::Event::KeyPressed { key, repeat, modifiers, .. })
                 if modifiers.is_empty() =>
@@ -114,7 +125,7 @@ pub fn toggle<'a, Message: Clone + 'a>(
 pub fn step<T: Copy + Into<f64>>(value: T, press: Press, by: f64, limits: (T, T)) -> Option<f64> {
     let (now, low, high) = (value.into(), limits.0.into(), limits.1.into());
     let next = match press {
-        Press::Use => return None,
+        Press::Use | Press::Menu => return None,
         Press::Less => (now - by).max(low),
         Press::More => (now + by).min(high),
     };

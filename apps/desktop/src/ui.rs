@@ -11,6 +11,8 @@ pub mod frame;
 pub mod home;
 pub mod icons;
 pub mod lobby;
+pub mod menu;
+pub mod mosaic;
 pub mod motion;
 pub mod preferences;
 pub mod reach;

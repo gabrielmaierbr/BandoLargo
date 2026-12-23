@@ -157,6 +157,7 @@ pub struct RoomTexts {
     pub entering: &'static str,
     pub waiting: &'static str,
     pub person_volume: fn(&str) -> String,
+    pub volume_hint: &'static str,
     pub people_button: &'static str,
     pub returning: &'static str,
     pub reconnecting_title: &'static str,
@@ -367,6 +368,12 @@ pub struct ShareTexts {
     pub watch: &'static str,
     pub unwatch: &'static str,
     pub mosaic: &'static str,
+    pub expand: &'static str,
+    pub usual_size: &'static str,
+    pub focus_hint: &'static str,
+    pub change: &'static str,
+    pub sound_off: &'static str,
+    pub sound_on: &'static str,
     pub full: &'static str,
     pub leave_full: &'static str,
     pub volume: &'static str,
@@ -399,6 +406,8 @@ pub struct CameraTexts {
     pub gone: &'static str,
     pub failed: fn(&str) -> String,
     pub theirs: fn(&str) -> String,
+    pub mine: &'static str,
+    pub turn_off: &'static str,
     pub hide: &'static str,
     pub show: &'static str,
 }
@@ -447,6 +456,7 @@ pub struct ChatTexts {
 #[derive(Debug)]
 pub struct FileTexts {
     pub decimal: &'static str,
+    pub save: &'static str,
     pub attach: &'static str,
     pub drop: &'static str,
     pub no_folders: &'static str,

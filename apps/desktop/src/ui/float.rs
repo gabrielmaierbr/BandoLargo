@@ -13,7 +13,7 @@ use super::button::{button, mark};
 use super::frame;
 use super::icons::Icon;
 use super::reach::behind;
-use super::stage::{Face, Owner, Tile};
+use super::stage::{Face, Owner, Tile, is_talking};
 use super::theme::{self, Kind};
 use super::widgets::{avatar, shorten};
 use super::{fonts, screen};
@@ -58,7 +58,8 @@ fn pictures<'a>(
 ) -> impl Iterator<Item = (Owner, &'a Arc<Screen>)> {
     let screens = tiles.iter().filter(|tile| matches!(tile.owner, Owner::Peer(_)));
     let screens = screens.filter_map(|tile| Some((tile.owner, tile.screen.as_ref()?)));
-    let cameras = faces.iter().filter_map(|face| Some((Owner::Camera(face.id?), &face.screen)));
+    let cameras =
+        faces.iter().filter_map(|face| Some((Owner::Camera(Some(face.id?)), &face.screen)));
     screens.chain(cameras)
 }
 
@@ -101,7 +102,7 @@ impl<'a> Float<'a> {
     fn people(self) -> Element<'a, Message> {
         let me = (self.nickname, self.am_speaking);
         let others = self.snapshot.people.iter();
-        let others = others.map(|person| (&*person.name, self.speaking.contains(&person.id)));
+        let others = others.map(|person| (&*person.name, is_talking(person, self.speaking)));
         // Uma sala cheia cabe até na menor janela.
         let (size, gap) = if self.snapshot.people.len() < 10 { (44.0, 10) } else { (28.0, 6) };
         let faces = std::iter::once(me).chain(others).enumerate();
@@ -114,7 +115,7 @@ impl<'a> Float<'a> {
 
     /// Quem está falando, sobre a imagem.
     fn talking(self) -> Element<'a, Message> {
-        let names = self.snapshot.people.iter().filter(|p| self.speaking.contains(&p.id));
+        let names = self.snapshot.people.iter().filter(|person| is_talking(person, self.speaking));
         let names: Vec<_> = names.take(3).map(|person| shorten(&person.name, 14)).collect();
         if names.is_empty() {
             return space().into();
@@ -171,7 +172,8 @@ mod tests {
         let face = |id| Face { id, screen: Arc::default() };
         // A minha câmera não entra: eu já me conheço.
         let faces = [face(None), face(Some(PeerId(1))), face(Some(PeerId(2)))];
-        let (one, two) = (Some(Owner::Camera(PeerId(1))), Some(Owner::Camera(PeerId(2))));
+        let camera = |id| Some(Owner::Camera(Some(PeerId(id))));
+        let (one, two) = (camera(1), camera(2));
         assert_eq!(next(&[], &faces, None), two);
         assert_eq!(next(&[], &faces, one), two);
         assert_eq!(next(&[], &faces, two), one);

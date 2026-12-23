@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::pictures::Picture;
 use crate::ui::widgets::shorten;
 use bandolargo_network::{FileId, MAX_TEXT_LETTERS, PeerId, Snapshot, clean_text};
 
@@ -65,6 +66,8 @@ pub struct FileCard {
     pub size: u64,
     /// Apelido de quem mandou.
     pub from: String,
+    /// Aparece na conversa. `None` para os outros arquivos.
+    pub picture: Option<Picture>,
 }
 
 /// Escolhido, mas ainda não enviado.
@@ -86,6 +89,8 @@ pub struct Chat {
     /// Mensagem que chegou com o painel fechado: quem mandou e o começo do texto.
     preview: Option<(String, String, Instant)>,
     copied: Option<(Instant, Instant)>,
+    /// Imagem ampliada.
+    pub enlarged: Option<FileId>,
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +115,12 @@ pub enum ChatMessage {
     Hold(FileId, bool),
     /// Abre a pasta com o arquivo selecionado.
     Reveal(PathBuf),
+    /// A imagem foi aberta, ou não deu.
+    Drawn(FileId, Option<Picture>),
+    /// A imagem foi copiada para onde a pessoa escolheu, ou não deu.
+    Saved(bool),
+    /// Amplia uma imagem, ou volta.
+    Enlarge(Option<FileId>),
 }
 
 impl Chat {
@@ -133,6 +144,10 @@ impl Chat {
         let text = clean_text(&self.draft);
         let can = !snapshot.people.is_empty() && self.lost_recipient(snapshot).is_none();
         (can && !(text.is_empty() && self.files.is_empty())).then_some(text)
+    }
+
+    pub fn file(&self, id: FileId) -> Option<&FileCard> {
+        self.lines.iter().filter_map(|line| line.file.as_ref()).find(|file| file.id == id)
     }
 
     pub fn add(&mut self, line: Line) {

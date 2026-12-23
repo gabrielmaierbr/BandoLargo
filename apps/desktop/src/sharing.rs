@@ -3,6 +3,7 @@
 //! Só captura e codifica quando alguém assiste. Codifica uma vez, para todos, em um formato que
 //! todos consigam ver.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use bandolargo_audio::ScreenSound;
 use bandolargo_network::{Codec, Feed, Person, Room, Snapshot, Stream};
 use bandolargo_storage::VideoFormat;
 use bandolargo_video::{
-    Broadcast, Device, Publisher, Quality, Region, Source, Stats, measure, region_size,
+    Broadcast, Device, Publisher, Quality, Region, Screen, Source, Stats, measure, region_size,
 };
 use iced::widget::image::Handle;
 
@@ -95,6 +96,8 @@ pub struct Sharing {
     /// Quanto a qualidade foi reduzida para a conexão acompanhar.
     fit: Fit,
     measured: (Instant, (u32, u32)),
+    /// O que está saindo, para a própria pessoa ver.
+    pub mirror: Arc<Screen>,
 }
 
 impl Sharing {
@@ -109,6 +112,7 @@ impl Sharing {
             bitrate: 0,
             fit: Fit::default(),
             measured,
+            mirror: Arc::default(),
         }
     }
 
@@ -205,6 +209,7 @@ impl Sharing {
             codecs: codecs.clone(),
             bitrate,
             device: self.choice.device.clone(),
+            mirror: Some(self.mirror.clone()),
         };
         let media = room.media();
         let publisher = Publisher::start(wanted, move |encoded| {

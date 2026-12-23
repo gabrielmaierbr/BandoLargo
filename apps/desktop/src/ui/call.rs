@@ -19,19 +19,21 @@ use super::chat::ChatView;
 use super::float::FloatMessage;
 use super::frame;
 use super::icons::{self, Icon};
+use super::menu::{self, Item, Menu, Target, spot, with_menu};
 use super::motion::enter;
-use super::reach::{behind, toggle};
+use super::reach::behind;
 use super::share::ShareMessage;
-use super::stage::{self, Face, Owner, Stage, StageMessage, face_of};
+use super::stage::{self, Owner, Stage, StageMessage, is_talking};
 use super::theme::{self, Kind, Pick};
 use super::widgets::{
     action, alert, avatar, caption, card, footer, scroll, small, title, with_icon,
 };
-use super::{fonts, widgets};
+use super::{files, fonts, widgets};
 use crate::app::{Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::people::volume_of;
+use crate::pictures::Picture;
 use crate::ping::Pings;
 use crate::shortcuts::{Action as Shortcut, name};
 
@@ -88,12 +90,11 @@ pub struct CallView<'a> {
     /// Um arquivo está sendo arrastado sobre a janela.
     pub dropping: bool,
     pub audio: &'a Audio,
-    /// De quem o volume está aberto no cartão.
-    pub volume_of: Option<PeerId>,
+    /// Opções abertas de uma tela ou pessoa.
+    pub menu: Option<Menu>,
     /// Telas à vista. Com alguma, o palco muda sozinho.
     pub tiles: &'a [stage::Tile],
     pub focus: Option<Owner>,
-    pub faces: &'a [Face],
     /// A minha câmera está no ar.
     pub camera_on: bool,
     /// Escolhendo a câmera.
@@ -116,7 +117,7 @@ impl<'a> CallView<'a> {
         if let Some(controls) = self.full_screen
             && let Some(view) = screens.full_screen(controls)
         {
-            return view;
+            return stack![behind(self.menu.is_some(), view)].push(self.options()).into();
         }
         let screen = responsive(move |size| {
             let stage: Element<'_, Message> = if self.snapshot.people.is_empty() {
@@ -147,7 +148,14 @@ impl<'a> CallView<'a> {
             if self.leave_menu { stack![page, self.menu(size)].into() } else { page.into() }
         });
         // A mesma árvore com e sem pergunta: ao fechar, o foco e a rolagem estão onde estavam.
-        let is_asking = self.question.is_some() || self.camera.is_some();
+        let enlarged = self.chat.enlarged.and_then(|id| match &self.chat.file(id)?.picture {
+            Some(Picture::Ready(handle, _)) => Some(files::enlarged(handle)),
+            _ => None,
+        });
+        let is_asking = self.question.is_some()
+            || self.camera.is_some()
+            || self.menu.is_some()
+            || enlarged.is_some();
         let screen = stack![behind(is_asking, screen)];
         if self.dropping {
             let words = row![
@@ -160,7 +168,9 @@ impl<'a> CallView<'a> {
         if let Some(question) = self.question {
             return screen.push(self.confirm(question)).into();
         }
-        let Some(page) = self.camera else { return screen.into() };
+        let Some(page) = self.camera else {
+            return screen.push(self.options()).push(enlarged).into();
+        };
         let choosing = CameraView {
             t: self.t,
             page,
@@ -180,8 +190,126 @@ impl<'a> CallView<'a> {
             am_speaking: self.am_speaking,
             tiles: self.tiles,
             focus: self.focus,
-            faces: self.faces,
         }
+    }
+
+    /// As opções abertas, por cima de tudo.
+    fn options(self) -> Option<Element<'a, Message>> {
+        let menu = self.menu?;
+        // Quem saiu da sala, ou uma tela que acabou, leva as opções junto.
+        self.option_list(menu.target)?;
+        let view = responsive(move |size| match self.option_list(menu.target) {
+            Some((title, items)) => menu::view(title, items, menu.at, size),
+            None => space().into(),
+        });
+        Some(view.into())
+    }
+
+    fn option_list(self, target: Target) -> Option<(String, Vec<Item<'a>>)> {
+        Some(match target {
+            Target::Person(id) => {
+                let person = self.snapshot.people.iter().find(|person| person.id == id)?;
+                (person.name.clone(), self.person_options(person))
+            }
+            Target::Tile(owner) => {
+                let tile = self.tiles.iter().find(|tile| tile.owner == owner)?;
+                (self.stage().title(owner, &tile.name), self.tile_options(tile))
+            }
+        })
+    }
+
+    fn person_volume(self, person: &'a Person) -> Item<'a> {
+        let (id, now) = (person.id, volume_of(self.known, self.audio, person));
+        let label = (self.t.room.person_volume)(&widgets::shorten(&person.name, 14));
+        Item::Slider(widgets::volume(label, now, self.audio.limit(), move |percent| {
+            Message::PersonVolume(id, percent)
+        }))
+    }
+
+    fn person_options(self, person: &'a Person) -> Vec<Item<'a>> {
+        let t = &self.t.room;
+        let mut items = vec![self.person_volume(person)];
+        items.extend(self.watch_options(person));
+        if self.snapshot.role().can(Action::RemovePerson) {
+            if person.connected {
+                items.push(Item::Action(t.make_host, Message::MakeHost(person.id)));
+            }
+            items.push(Item::Danger(t.remove, Message::Ask(Question::Remove(person.id))));
+        }
+        items
+    }
+
+    /// Ver ou deixar de ver a tela e a câmera desta pessoa.
+    fn watch_options(self, person: &'a Person) -> impl Iterator<Item = Item<'a>> {
+        let (id, watched) = (person.id, person.watched);
+        let watch = move |feed, on| Message::Stage(StageMessage::Watch(feed, id, on));
+        let (s, c) = (&self.t.share, &self.t.camera);
+        let screen = person.stream.screen.map(|_| {
+            let label = if watched.screen { s.unwatch } else { s.watch };
+            Item::Action(label, watch(Feed::Screen, !watched.screen))
+        });
+        let camera = person.stream.camera.map(|_| {
+            let label = if watched.camera { c.hide } else { c.show };
+            Item::Action(label, watch(Feed::Camera, !watched.camera))
+        });
+        screen.into_iter().chain(camera)
+    }
+
+    fn tile_options(self, tile: &'a stage::Tile) -> Vec<Item<'a>> {
+        let (t, owner) = (&self.t.share, tile.owner);
+        let stage = Message::Stage;
+        let mut items = Vec::new();
+        if let Owner::Camera(Some(id)) = owner
+            && let Some(person) = self.snapshot.people.iter().find(|person| person.id == id)
+        {
+            items.push(self.person_volume(person));
+        }
+        if let (Owner::Peer(id), Some(volume)) = (owner, tile.volume) {
+            items.push(Item::Slider(widgets::volume(t.volume, volume, 100, move |percent| {
+                Message::Stage(StageMessage::Volume(id, f32::from(percent) / 100.0))
+            })));
+        }
+        let is_full = self.full_screen.is_some();
+        if is_full {
+            items.push(Item::Action(t.leave_full, stage(StageMessage::FullScreen(false))));
+        } else if self.focus == Some(owner) {
+            items.push(Item::Action(t.mosaic, stage(StageMessage::Focus(None))));
+        } else {
+            items.push(Item::Action(t.expand, stage(StageMessage::Focus(Some(owner)))));
+        }
+        // A minha em tela cheia mostraria a si mesma sem fim.
+        if !is_full && owner != Owner::Me && tile.screen.is_some() {
+            items.push(Item::Action(t.full, stage(StageMessage::Fill(owner))));
+        }
+        if !is_full && self.focus.is_none() && (tile.size - 1.0).abs() > 0.02 {
+            items.push(Item::Action(t.usual_size, stage(StageMessage::Size(owner, 1.0))));
+        }
+        match owner {
+            Owner::Me => {
+                items.push(Item::Action(t.change, Message::Share(ShareMessage::Open)));
+                if let Some(muted) = self.sharing.flatten() {
+                    let label = if muted { t.sound_on } else { t.sound_off };
+                    items.push(Item::Action(label, Message::Share(ShareMessage::ToggleSound)));
+                }
+                items.push(Item::Danger(t.stop, Message::Share(ShareMessage::Stop)));
+            }
+            Owner::Peer(id) => {
+                let on = tile.screen.is_none();
+                let label = if on { t.watch } else { t.unwatch };
+                let watch = StageMessage::Watch(Feed::Screen, id, on);
+                items.push(Item::Action(label, stage(watch)));
+            }
+            Owner::Camera(None) => {
+                let off = Message::Camera(CameraMessage::Toggle);
+                items.push(Item::Danger(self.t.camera.turn_off, off));
+            }
+            Owner::Camera(Some(id)) => {
+                let hide = StageMessage::Watch(Feed::Camera, id, false);
+                items.push(Item::Action(self.t.camera.hide, stage(hide)));
+            }
+            Owner::Person(_) => {}
+        }
+        items
     }
 
     /// Compartilhar, e o som da tela ao lado enquanto ele estiver sendo enviado.
@@ -420,16 +548,15 @@ impl<'a> CallView<'a> {
             status,
             size,
             volume: None,
-            face: face_of(self.faces, None),
         }
         .view()
     }
 
     fn person(self, index: usize, person: &'a Person, size: Size) -> Element<'a, Message> {
-        Tile {
+        let card = Tile {
             name: &person.name,
             index,
-            speaking: person.connected && self.speaking.contains(&person.id),
+            speaking: is_talking(person, self.speaking),
             badge: person.is_host.then_some(self.t.room.host),
             ping: self.pings.of(person.id).map(|ping| (ping, self.t.room.ping_hint)),
             waiting: (!person.connected).then_some(if person.returning {
@@ -439,16 +566,9 @@ impl<'a> CallView<'a> {
             }),
             status: (person.mic_muted, person.deafened),
             size,
-            volume: Some(TileVolume {
-                id: person.id,
-                label: (self.t.room.person_volume)(&person.name),
-                percent: volume_of(self.known, self.audio, person),
-                limit: self.audio.limit(),
-                open: self.volume_of == Some(person.id),
-            }),
-            face: face_of(self.faces, Some(person.id)),
-        }
-        .view()
+            volume: Some((volume_of(self.known, self.audio, person), self.t.room.volume_hint)),
+        };
+        with_menu(card.view(), Target::Person(person.id))
     }
 
     fn dock(self, size: Size) -> Element<'a, Message> {
@@ -598,7 +718,9 @@ impl<'a> CallView<'a> {
         let people = self.snapshot.people.iter().enumerate();
         let people = people.map(|(index, person)| self.entry(index + 1, person));
         let count = (self.snapshot.people.len() + 1).to_string();
+        let hint = (!self.snapshot.people.is_empty()).then(|| caption(t.volume_hint));
         let content = column![title(t.people_button), caption((t.people)(&count))]
+            .push(hint)
             .spacing(4)
             .push(space::vertical().height(8))
             .push(column(people).spacing(8))
@@ -632,6 +754,7 @@ impl<'a> CallView<'a> {
             _ => t.connecting.to_owned(),
         };
         let is_owner = person.identity.is_some() && person.identity == self.snapshot.owner;
+        let percent = volume_of(self.known, self.audio, person);
         let doubt = self
             .doubted
             .contains(&person.id)
@@ -640,9 +763,12 @@ impl<'a> CallView<'a> {
         let name = row![text(&person.name).size(14).font(fonts::BOLD)]
             .push(person.is_host.then(|| caption(t.host)))
             .push(is_owner.then(|| caption(t.owner)))
-            .spacing(8)
+            .push(space::horizontal())
+            .push(icons::icon(Icon::Sound, 13.0, |c| c.secondary))
+            .push(caption(format!("{percent}%")))
+            .spacing(6)
             .align_y(Center);
-        let speaking = person.connected && self.speaking.contains(&person.id);
+        let speaking = is_talking(person, self.speaking);
         let who = row![
             avatar(&person.name, index, 36.0, speaking),
             column![name, caption(state)].push(code).push(doubt).spacing(2)
@@ -671,17 +797,10 @@ impl<'a> CallView<'a> {
             ]
             .spacing(8)
         });
-        let volume = widgets::volume(
-            (t.person_volume)(&person.name),
-            volume_of(self.known, self.audio, person),
-            self.audio.limit(),
-            |percent| Message::PersonVolume(person.id, percent),
-        );
-        container(column![who, volume].push(screen).push(camera).push(actions).spacing(10))
-            .padding(10)
-            .width(Fill)
-            .style(theme::panel)
-            .into()
+        let target = Target::Person(person.id);
+        let who = with_menu(container(who).width(Fill), target);
+        let content = column![who].push(screen).push(camera).push(actions).spacing(10);
+        spot(container(content).padding(10).width(Fill).style(theme::panel), target)
     }
 
     fn confirm(self, question: Question) -> Element<'a, Message> {
@@ -752,42 +871,25 @@ struct Tile<'a> {
     /// Microfone mudo e áudio total desligado.
     status: (bool, bool),
     size: Size,
-    /// Dos outros. O meu fica em Opções.
-    volume: Option<TileVolume>,
-    /// Câmera ligada, no lugar das iniciais.
-    face: Option<&'a Face>,
+    /// Dos outros, e como mudar. O meu fica em Opções.
+    volume: Option<(u16, &'a str)>,
 }
 
 /// Até aqui, conversar é como estar ao lado. Daqui ao segundo, dá para notar. Acima, atrapalha.
 const GOOD_PING: u32 = 80;
 const BAD_PING: u32 = 180;
 
-struct TileVolume {
-    id: PeerId,
-    label: String,
-    percent: u16,
-    limit: u16,
-    open: bool,
-}
-
 impl<'a> Tile<'a> {
     fn view(self) -> Element<'a, Message> {
         let small = self.size.height < 150.0;
         let tiny = self.size.height < 90.0;
-        // Os selos são quase transparentes. Sobre a imagem, precisam de um fundo.
-        let has_face = self.face.is_some();
-        let over = move |badge: iced::widget::Container<'a, Message, iced::Theme>| {
-            let back =
-                if has_face { theme::behind_badge } else { |_: &iced::Theme| Default::default() };
-            container(badge).style(back)
-        };
         let label = |text: &'a str, color: Pick| {
             let words = widgets::caption(text).style(theme::tinted(color));
-            over(container(words).padding([4, 8]).style(theme::badge(color)))
+            container(words).padding([4, 8]).style(theme::badge(color))
         };
         let status = |icon, color: Pick| {
             let mark = icons::icon(icon, 14.0, color);
-            over(container(mark).padding(5).style(theme::badge(color)))
+            container(mark).padding(5).style(theme::badge(color))
         };
         let (muted, deafened) = self.status;
         let ping = self.ping.filter(|_| !tiny).map(|(ping, hint)| {
@@ -797,7 +899,7 @@ impl<'a> Tile<'a> {
                 _ => |c| c.danger,
             };
             let words = caption(format!("{ping} ms")).style(theme::tinted(color));
-            let ping = over(container(words).padding([4, 7]).style(theme::badge(color)));
+            let ping = container(words).padding([4, 7]).style(theme::badge(color));
             let hint = container(text(hint).size(12)).padding(8).max_width(260).style(theme::panel);
             tooltip(ping, hint, tooltip::Position::Top).gap(8)
         });
@@ -808,45 +910,25 @@ impl<'a> Tile<'a> {
             .push((!small).then(|| self.waiting.map(|text| label(text, |c| c.warning))).flatten())
             .push((small && self.waiting.is_some()).then(|| status(Icon::Pulse, |c| c.warning)));
         // No cartão pequeno não cabe. Ali o volume fica em Pessoas.
-        let volume = self.volume.filter(|_| !small);
-        let top = top
-            .push(volume.as_ref().map(|volume| {
-                let percent =
-                    caption(format!("{}%", volume.percent)).style(theme::tinted(|c| c.text));
-                button(iced::widget::center(
-                    row![mark(Icon::Sound, 14.0), widgets::level(percent)]
-                        .spacing(5)
-                        .align_y(Center),
-                ))
-                .kind(if volume.open { Kind::Selected } else { Kind::Secondary })
-                .width(76)
-                .height(28)
-                .on_press(Message::ShowVolume(volume.id))
-            }))
-            .spacing(6);
-        let slider = volume.filter(|volume| volume.open).map(|volume| {
-            let id = volume.id;
-            let bar = widgets::volume(volume.label, volume.percent, volume.limit, move |percent| {
-                Message::PersonVolume(id, percent)
-            });
-            container(bar).padding([8, 12]).style(theme::panel)
+        let volume = self.volume.filter(|_| !small).map(|(percent, hint)| {
+            let percent = caption(format!("{percent}%")).style(theme::tinted(|c| c.text));
+            let sound = icons::icon(Icon::Sound, 14.0, |c| c.text);
+            let badge = row![sound, widgets::level(percent)].spacing(5).align_y(Center);
+            let badge = container(badge).padding([4, 8]).style(theme::badge(|c| c.secondary));
+            let hint = container(text(hint).size(12)).padding(8).max_width(260).style(theme::panel);
+            tooltip(badge, hint, tooltip::Position::Top).gap(8)
         });
+        let top = top.push(volume).spacing(6);
         let name = text(self.name)
             .size(if tiny { 12 } else { 14 })
             .font(fonts::BOLD)
             .wrapping(text::Wrapping::None);
-        // Sobre a imagem, o apelido precisa de fundo.
-        let name: Element<'_, Message> = if self.face.is_some() {
-            container(name).padding([3, 8]).style(theme::panel).into()
-        } else {
-            name.into()
-        };
         let name = row![name, space::horizontal(),]
             .push(deafened.then(|| status(Icon::HeadphonesOff, |c| c.warning)))
             .push((muted && !deafened).then(|| status(Icon::MicOff, |c| c.danger)))
             .spacing(6)
             .align_y(Bottom);
-        let initials = self.face.is_none().then(|| {
+        let initials = {
             let face = avatar(
                 self.name,
                 self.index,
@@ -865,30 +947,10 @@ impl<'a> Tile<'a> {
             } else {
                 container(face).center(Fill)
             }
-        });
-        // O painel já diz de quem é o volume, por isso fica no lugar do apelido.
-        let bottom: Element<'_, Message> = slider.map_or_else(|| name.into(), Into::into);
-        let content = stack![]
-            .push(initials)
-            .push(column![top, space::vertical(), bottom].width(Fill).height(Fill));
-        let content = container(content).padding(if small { 5 } else { 9 });
-        // A imagem fica dentro da borda, que mostra quem fala. Clicar destaca.
-        let content: Element<'_, Message> = match self.face {
-            Some(face) => {
-                let all = stack![face.view(), content];
-                match face.id {
-                    Some(id) => {
-                        let message = Message::Stage(StageMessage::Focus(Some(Owner::Camera(id))));
-                        let area = mouse_area(all)
-                            .on_press(message.clone())
-                            .interaction(iced::mouse::Interaction::Pointer);
-                        toggle(area, message)
-                    }
-                    None => all.into(),
-                }
-            }
-            None => content.into(),
         };
+        let words = column![top, space::vertical(), name].width(Fill).height(Fill);
+        let content = stack![initials, words];
+        let content = container(content).padding(if small { 5 } else { 9 });
         container(content)
             .padding(3)
             .width(self.size.width)

@@ -39,6 +39,11 @@ impl MyCamera {
         }
     }
 
+    /// O que os outros sabem dela.
+    pub fn stream(&self) -> Option<Stream> {
+        self.announced.map(|(stream, _)| stream)
+    }
+
     pub fn trouble(&self) -> Option<CameraTrouble> {
         self.camera.trouble()
     }

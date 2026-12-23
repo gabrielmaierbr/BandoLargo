@@ -1,0 +1,225 @@
+//! Opções de uma tela, câmera ou pessoa, no botão direito.
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::widget::{Operation, Tree, Widget};
+use iced::advanced::{Clipboard, Shell, overlay, renderer};
+use iced::mouse::{self, Cursor, Interaction};
+use iced::widget::{column, container, mouse_area, opaque, text};
+use iced::{
+    Element, Event, Fill, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
+};
+
+use bandolargo_network::PeerId;
+
+use super::button::button;
+use super::fonts;
+use super::reach::{Press, reach};
+use super::stage::Owner;
+use super::theme::{self, Kind};
+use crate::app::Message;
+
+const WIDTH: f32 = 244.0;
+const ITEM: f32 = 34.0;
+const SLIDER: f32 = 50.0;
+const TITLE: f32 = 26.0;
+const GAP: f32 = 2.0;
+const PADDING: f32 = 8.0;
+/// Distância mínima até a borda da janela.
+const MARGIN: f32 = 8.0;
+
+/// De que são as opções.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Tile(Owner),
+    Person(PeerId),
+}
+
+impl Target {
+    pub const fn of(owner: Owner) -> Self {
+        match owner {
+            Owner::Person(Some(id)) => Self::Person(id),
+            owner => Self::Tile(owner),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Menu {
+    pub target: Target,
+    /// Onde o mouse clicou. Pelo teclado, abre no meio.
+    pub at: Option<Point>,
+}
+
+pub enum Item<'a> {
+    Action(&'a str, Message),
+    /// Encerra algo.
+    Danger(&'a str, Message),
+    Slider(Element<'a, Message>),
+}
+
+/// Um clique fora fecha, e escolher também.
+pub fn view<'a>(
+    title: String,
+    items: Vec<Item<'a>>,
+    at: Option<Point>,
+    window: Size,
+) -> Element<'a, Message> {
+    let mut height = TITLE + 2.0 * PADDING;
+    let mut list = column![
+        container(text(title).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None))
+            .padding([0, 10])
+            .center_y(TITLE)
+            .clip(true)
+    ]
+    .spacing(GAP);
+    for item in items {
+        let (view, tall) = match item {
+            Item::Action(label, message) => (action(label, message, false), ITEM),
+            Item::Danger(label, message) => (action(label, message, true), ITEM),
+            Item::Slider(bar) => (container(bar).padding([0, 10]).center_y(SLIDER).into(), SLIDER),
+        };
+        list = list.push(view);
+        height += tall + GAP;
+    }
+    let menu = container(list).padding(PADDING).width(WIDTH).style(theme::panel);
+    let middle = Point::new((window.width - WIDTH) / 2.0, (window.height - height) / 2.0);
+    let at = at.unwrap_or(middle);
+    let left = at.x.min(window.width - WIDTH - MARGIN).max(MARGIN);
+    let top = at.y.min(window.height - height - MARGIN).max(MARGIN);
+    let place = container(opaque(menu)).padding(Padding::ZERO.left(left).top(top));
+    let close = Message::Menu(None);
+    let back = mouse_area(place.width(Fill).height(Fill));
+    opaque(back.on_press(close.clone()).on_right_press(close))
+}
+
+fn action(label: &str, message: Message, ends: bool) -> Element<'_, Message> {
+    let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+    let label = if ends { label.style(theme::tinted(|c| c.danger)) } else { label };
+    button(container(label).center_y(Fill))
+        .kind(Kind::Quiet)
+        .padding([0, 10])
+        .width(Fill)
+        .height(ITEM)
+        .on_press(Message::Chosen(Box::new(message)))
+        .into()
+}
+
+/// Abre as opções de `target` no botão direito, e no teclado com Enter ou a tecla de menu.
+pub fn with_menu<'a>(
+    content: impl Into<Element<'a, Message>>,
+    target: Target,
+) -> Element<'a, Message> {
+    let spot = Element::new(Spot { content: content.into(), target });
+    let open = Message::Menu(Some(Menu { target, at: None }));
+    reach(spot, move |press| matches!(press, Press::Use | Press::Menu).then(|| open.clone())).into()
+}
+
+/// Só o botão direito.
+pub fn spot<'a>(content: impl Into<Element<'a, Message>>, target: Target) -> Element<'a, Message> {
+    Element::new(Spot { content: content.into(), target })
+}
+
+struct Spot<'a> {
+    content: Element<'a, Message>,
+    target: Target,
+}
+
+impl Widget<Message, Theme, Renderer> for Spot<'_> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits);
+        layout::Node::with_children(child.size(), vec![child])
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let Some(layout) = layout.children().next() else { return };
+        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let Some(inner) = layout.children().next() else { return };
+        let child = self.content.as_widget_mut();
+        let tree = &mut tree.children[0];
+        child.update(tree, event, inner, cursor, renderer, clipboard, shell, viewport);
+        if !shell.is_event_captured()
+            && matches!(event, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)))
+            && let Some(at) = cursor.position_over(layout.bounds())
+        {
+            shell.publish(Message::Menu(Some(Menu { target: self.target, at: Some(at) })));
+            shell.capture_event();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> Interaction {
+        let Some(layout) = layout.children().next() else { return Interaction::None };
+        let child = self.content.as_widget();
+        child.mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+    ) {
+        let Some(layout) = layout.children().next() else { return };
+        let child = self.content.as_widget();
+        child.draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let layout = layout.children().next()?;
+        let child = self.content.as_widget_mut();
+        child.overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+    }
+}
