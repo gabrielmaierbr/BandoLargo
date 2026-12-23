@@ -97,7 +97,9 @@ impl Capture {
     /// Manda os quadros para `frames` até [`Capture::stop`]. Se a fonte sumir, manda
     /// [`Message::End`].
     pub fn start(request: Request, frames: Sender<Message>) -> Result<Self> {
-        if has_yellow_edge()
+        // A duplicação é a única que continua quando um jogo toma o monitor só para si.
+        let is_monitor = matches!(request.source, SourceId::Monitor(_));
+        if (is_monitor || has_yellow_edge())
             // Onde a duplicação não funciona, melhor com a borda do que sem imagem.
             && let Ok(capture) = Self::duplicate(request.clone(), frames.clone())
         {
@@ -130,7 +132,7 @@ impl Capture {
     fn by_windows(request: Request, frames: Sender<Message>) -> Result<Self> {
         let (opened, output) = channel();
         let interval = capture_interval(request.hertz, request.fps);
-        let source = request.source;
+        let (source, region) = (request.source, request.region);
         let start = Start::First { request, frames, opened };
         let control = match source {
             SourceId::Monitor(id) => {
@@ -142,7 +144,7 @@ impl Capture {
         let (device, returns) = (output.device.0.clone(), lock(&output.pool).returns());
         let watch = match source {
             SourceId::Monitor(_) => None,
-            SourceId::Window(id) => Some(watch(id, interval, output)),
+            SourceId::Window(id) => Some(watch(id, region, interval, output)),
         };
         Ok(Self { engine: Engine::Windows { control, watch }, device, returns })
     }
@@ -165,33 +167,92 @@ impl Capture {
     }
 }
 
+/// Quem manda a imagem no lugar da janela.
+enum Stand {
+    Windows(Control),
+    Copy { stopping: Arc<AtomicBool>, thread: JoinHandle<()> },
+}
+
+impl Stand {
+    fn copy(
+        window: isize,
+        monitor: isize,
+        region: Option<Region>,
+        interval: Duration,
+        output: Arc<Output>,
+    ) -> Result<Self> {
+        let source = SourceId::Window(window);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = stopping.clone();
+        let (opened, answer) = channel();
+        let thread = thread::spawn(move || {
+            let copy = Duplicate::open(monitor)
+                .and_then(|duplicate| Copy::new(duplicate, output, source, region, interval, stop));
+            let mut copy = match copy {
+                Ok(copy) => Copy { is_stand: true, ..copy },
+                Err(error) => return drop(opened.send(Err(error.to_string()))),
+            };
+            let _ = opened.send(Ok(()));
+            // O que falhar aqui não derruba a transmissão.
+            let _ = copy.run();
+        });
+        answer.recv()??;
+        Ok(Self::Copy { stopping, thread })
+    }
+
+    fn close(self) {
+        match self {
+            Self::Windows(control) => close(control),
+            Self::Copy { stopping, thread } => {
+                stopping.store(true, Ordering::Relaxed);
+                let _ = thread.join();
+            }
+        }
+    }
+}
+
 /// Um jogo em tela cheia exclusiva entrega a própria janela toda preta, mas aparece no monitor.
 /// Enquanto for assim, a imagem vem dele, recortada na janela. Ao voltar ao normal, volta.
-fn watch(window: isize, interval: Duration, output: Arc<Output>) -> Sender<()> {
+fn watch(
+    window: isize,
+    region: Option<Region>,
+    interval: Duration,
+    output: Arc<Output>,
+) -> Sender<()> {
     let (stop, stopped) = channel();
     thread::spawn(move || {
         let mut since = Instant::now();
-        let mut other: Option<(isize, Control)> = None;
+        let mut other: Option<(isize, Stand)> = None;
         while stopped.recv_timeout(LOOK_EVERY) == Err(RecvTimeoutError::Timeout) {
-            output.exclusive.store(window::is_exclusive(window), Ordering::Relaxed);
+            let is_exclusive = window::is_exclusive(window);
+            output.exclusive.store(is_exclusive, Ordering::Relaxed);
             if output.uses_monitor() == other.is_some() {
                 since = Instant::now();
             }
             let monitor = window::monitor_of(window);
             let has_moved = other.as_ref().is_some_and(|(at, _)| Some(*at) != monitor);
-            if has_moved || (other.is_some() && since.elapsed() > GIVE_UP) {
-                close(other.take());
+            if (has_moved || since.elapsed() > GIVE_UP)
+                && let Some((_, stand)) = other.take()
+            {
+                stand.close();
             }
             if other.is_none() && output.uses_monitor() && since.elapsed() > PATIENCE {
                 since = Instant::now();
-                let start = Start::Instead { window, output: output.clone() };
                 other = monitor.and_then(|id| {
-                    let item = Monitor::from_raw_hmonitor(id as *mut c_void);
-                    Some((id, open(item, interval, start).ok()?))
+                    // A captura comum do monitor para enquanto o jogo o toma.
+                    let copy = || Stand::copy(window, id, region, interval, output.clone()).ok();
+                    let stand = is_exclusive.then(copy).flatten().or_else(|| {
+                        let start = Start::Instead { window, output: output.clone() };
+                        let item = Monitor::from_raw_hmonitor(id as *mut c_void);
+                        open(item, interval, start).ok().map(Stand::Windows)
+                    });
+                    Some((id, stand?))
                 });
             }
         }
-        close(other);
+        if let Some((_, stand)) = other {
+            stand.close();
+        }
     });
     stop
 }
@@ -208,6 +269,8 @@ struct Copy {
     covered: Option<Control>,
     /// Desde quando ela está coberta, ou já não está.
     since: Option<Instant>,
+    /// Só no lugar da captura da janela, enquanto o jogo toma o monitor.
+    is_stand: bool,
 }
 
 impl Copy {
@@ -221,9 +284,30 @@ impl Copy {
         let (region, interval) = (request.region, capture_interval(request.hertz, request.fps));
         let device = duplicate.device.clone();
         let output = Arc::new(Output::new(request, &device, frames, false)?);
-        let painter = Painter::new(output, device)?;
-        let (covered, since) = (None, None);
-        Ok(Self { duplicate, painter, source, region, interval, stopping, covered, since })
+        Self::new(duplicate, output, source, region, interval, stopping)
+    }
+
+    fn new(
+        duplicate: Duplicate,
+        output: Arc<Output>,
+        source: SourceId,
+        region: Option<Region>,
+        interval: Duration,
+        stopping: Arc<AtomicBool>,
+    ) -> Result<Self> {
+        let painter = Painter::new(output, duplicate.device.clone())?;
+        let (covered, since, is_stand) = (None, None, false);
+        Ok(Self {
+            duplicate,
+            painter,
+            source,
+            region,
+            interval,
+            stopping,
+            covered,
+            since,
+            is_stand,
+        })
     }
 
     fn is_stopping(&self) -> bool {
@@ -258,20 +342,28 @@ impl Copy {
                 SourceId::Monitor(_) => Some(area_of(self.region, size)),
                 SourceId::Window(id) => {
                     let area = window::clear_area(id);
-                    self.watch(id, area.is_none());
+                    if !self.is_stand {
+                        self.watch(id, area.is_none());
+                    }
+                    // De volta ao normal, a própria janela já se mostra.
+                    let area =
+                        area.filter(|_| !self.is_stand || self.painter.output.uses_monitor());
                     area.map(|area| part_of(self.region, area).within(size))
                 }
             };
             if let (Some(picture), Some(area)) = (picture, area)
                 && self.covered.is_none()
             {
+                if self.is_stand && self.painter.output.uses_monitor() {
+                    self.painter.output.replaced.store(true, Ordering::Relaxed);
+                }
                 self.painter.send(&picture, size, area)?;
                 // O que mudar enquanto isso vem junto na próxima.
                 thread::sleep(self.interval.saturating_sub(started.elapsed()));
             }
         }
         if let Some(control) = self.covered.take() {
-            close(Some((0, control)));
+            close(control);
         }
         Ok(())
     }
@@ -295,7 +387,7 @@ impl Copy {
         }
         self.since = None;
         if let Some(control) = self.covered.take() {
-            close(Some((id, control)));
+            close(control);
         } else {
             let start = Start::Covered { output: self.painter.output.clone(), region: self.region };
             let item = Window::from_raw_hwnd(id as *mut c_void);
@@ -304,10 +396,8 @@ impl Copy {
     }
 }
 
-fn close(other: Option<(isize, Control)>) {
-    if let Some((_, control)) = other
-        && !control.is_finished()
-    {
+fn close(control: Control) {
+    if !control.is_finished() {
         let _ = control.stop();
     }
 }
@@ -417,6 +507,14 @@ impl Output {
 
     fn uses_monitor(&self) -> bool {
         self.is_black.load(Ordering::Relaxed) || self.exclusive.load(Ordering::Relaxed)
+    }
+
+    /// Outro já manda a imagem no lugar desta captura.
+    fn is_replaced(&self) -> bool {
+        if !self.uses_monitor() {
+            self.replaced.store(false, Ordering::Relaxed);
+        }
+        self.replaced.load(Ordering::Relaxed)
     }
 
     fn send(&self, fill: impl FnOnce(&mut Picture) -> Result<()>) -> Result<()> {
@@ -586,9 +684,7 @@ impl GraphicsCaptureApiHandler for Handler {
             Role::Plain => area_of(self.region, size),
             Role::Window(sampler) => {
                 sampler.look(raw.as_raw_texture(), size, &self.painter.output);
-                if !self.painter.output.uses_monitor() {
-                    self.painter.output.replaced.store(false, Ordering::Relaxed);
-                } else if self.painter.output.replaced.load(Ordering::Relaxed) {
+                if self.painter.output.is_replaced() {
                     return Ok(());
                 }
                 area_of(self.region, size)

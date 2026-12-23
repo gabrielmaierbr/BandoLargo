@@ -50,6 +50,8 @@ pub struct Duplicate {
     drawn: Option<ID3D11Texture2D>,
     /// A primeira notícia costuma ser só do ponteiro, com a imagem ainda vazia.
     is_empty: bool,
+    /// Perdida quantas vezes seguidas, sem nenhuma imagem no meio.
+    losses: u32,
     size: (u32, u32),
     origin: (i32, i32),
     pointer: Pointer,
@@ -103,6 +105,7 @@ impl Duplicate {
             clean: None,
             drawn: None,
             is_empty: true,
+            losses: 0,
             size: (0, 0),
             origin: (area.left, area.top),
             pointer: Pointer::default(),
@@ -156,6 +159,12 @@ impl Duplicate {
     /// Conecta de novo depois de uma troca de modo, ou desiste.
     pub fn recover(&mut self, stop: impl Fn() -> bool) -> Result<()> {
         let started = Instant::now();
+        self.losses += 1;
+        if self.losses > 1 {
+            // Enquanto um jogo troca a resolução, o Windows aceita abrir de novo e derruba em
+            // seguida. Sem pausa, seriam milhares de tentativas por segundo, todas na placa.
+            thread::sleep(RETRY);
+        }
         loop {
             // O monitor pode ter mudado de lugar, ou sumido.
             let again = monitor_output(self.monitor).and_then(|(_, output)| {
@@ -185,7 +194,7 @@ impl Duplicate {
         // cópia já está na fila da placa quando ela é devolvida.
         unsafe {
             match source.AcquireNextFrame(TIMEOUT_MS, &raw mut info, &raw mut resource) {
-                Ok(()) => {}
+                Ok(()) => self.losses = 0,
                 Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok((None, false)),
                 Err(error)
                     if [DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, E_ACCESSDENIED]

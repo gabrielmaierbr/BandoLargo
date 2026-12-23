@@ -67,29 +67,39 @@ fn open() -> SourceId {
     SourceId::Window(window.recv().unwrap())
 }
 
+thread_local! {
+    /// Um só para todas as leituras.
+    static DEVICE: (ID3D11Device, ID3D11DeviceContext) = {
+        let card = preferred_adapter().unwrap();
+        let luid = LUID { LowPart: card as u32, HighPart: (card >> 32) as i32 };
+        // SAFETY: os objetos vivem durante as chamadas.
+        unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory1().unwrap();
+            let adapter: IDXGIAdapter = factory.EnumAdapterByLuid(luid).unwrap();
+            let (mut device, mut context) = (None, None);
+            D3D11CreateDevice(
+                &adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                Default::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&raw mut device),
+                None,
+                Some(&raw mut context),
+            )
+            .unwrap();
+            (device.unwrap(), context.unwrap())
+        }
+    };
+}
+
 /// Cor do meio da imagem, em azul, verde e vermelho.
 fn middle(screen: &Screen) -> Option<[u8; 3]> {
     let frame = screen.latest()?;
-    let card = preferred_adapter().unwrap();
-    let luid = LUID { LowPart: card as u32, HighPart: (card >> 32) as i32 };
+    let (device, context) = DEVICE.with(Clone::clone);
     // SAFETY: os objetos vivem durante as chamadas, e só um ponto dentro da imagem é lido.
     unsafe {
-        let factory: IDXGIFactory4 = CreateDXGIFactory1().unwrap();
-        let adapter: IDXGIAdapter = factory.EnumAdapterByLuid(luid).unwrap();
-        let (mut device, mut context) = (None, None);
-        D3D11CreateDevice(
-            &adapter,
-            D3D_DRIVER_TYPE_UNKNOWN,
-            Default::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&raw mut device),
-            None,
-            Some(&raw mut context),
-        )
-        .unwrap();
-        let (device, context) = (device.unwrap(), context.unwrap());
         let shared = frame.texture.open_on(&device).unwrap();
         let mut description = D3D11_TEXTURE2D_DESC::default();
         shared.GetDesc(&raw mut description);
@@ -167,12 +177,28 @@ fn black_window_comes_from_the_monitor_unless_covered() {
 /// A tela inteira, enquanto um jogo a toma só para si. Ocupa o monitor por alguns segundos.
 ///
 /// Antes: `cargo build --release -p prototipo-chamada --example jogo_exclusivo`. Com
-/// `BANDO_MODE=1920x1080`, ele também muda a resolução.
+/// `BANDO_MODE=1920x1080`, ele também muda a resolução. Com `BANDO_WINDOW=1`, só a janela dele é
+/// compartilhada.
 #[test]
 #[ignore = "toma a tela inteira por alguns segundos"]
 fn whole_screen_shows_a_game_that_took_it() {
     Screen::set_window_adapter(preferred_adapter().unwrap());
-    let source = bandolargo_video::list().into_iter().next().unwrap();
+    let game =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/examples/jogo_exclusivo.exe");
+    let mut game = std::process::Command::new(game);
+    game.arg("7").env("__COMPAT_LAYER", "DISABLEDXMAXIMIZEDWINDOWEDMODE");
+    if let Ok(mode) = std::env::var("BANDO_MODE") {
+        game.args(mode.split('x'));
+    }
+    let is_window = std::env::var_os("BANDO_WINDOW").is_some();
+    let mut running = None;
+    if is_window {
+        running = Some(game.spawn().unwrap());
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+    let mut sources = bandolargo_video::list().into_iter();
+    let source = sources.find(|source| !is_window || source.name.contains("Jogo exclusivo"));
+    let source = source.unwrap();
     println!("{source:?}");
     let mirror = Arc::new(Screen::default());
     let wanted = Broadcast {
@@ -185,15 +211,10 @@ fn whole_screen_shows_a_game_that_took_it() {
         mirror: Some(mirror.clone()),
     };
     let publisher = Publisher::start(wanted, |_| {});
-    std::thread::sleep(Duration::from_millis(1500));
-    let game =
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/examples/jogo_exclusivo.exe");
-    let mut game = std::process::Command::new(game);
-    game.arg("7").env("__COMPAT_LAYER", "DISABLEDXMAXIMIZEDWINDOWEDMODE");
-    if let Ok(mode) = std::env::var("BANDO_MODE") {
-        game.args(mode.split('x'));
+    if running.is_none() {
+        std::thread::sleep(Duration::from_millis(1500));
     }
-    let mut game = game.spawn().unwrap();
+    let mut game = running.unwrap_or_else(|| game.spawn().unwrap());
     let start = Instant::now();
     // As duas cores do jogo. O que se vê muda quatro vezes por segundo.
     let kind = |color: [u8; 3]| match color {
@@ -203,6 +224,7 @@ fn whole_screen_shows_a_game_that_took_it() {
     };
     let (mut seen, mut last, mut first) = (0, None, None);
     while game.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20), "o jogo não fechou");
         let now = middle(&mirror).and_then(kind);
         if now.is_some() && now != last {
             seen += 1;
@@ -212,9 +234,13 @@ fn whole_screen_shows_a_game_that_took_it() {
         std::thread::sleep(Duration::from_millis(20));
     }
     println!("{seen} trocas de cor vistas, a primeira em {first:?}, {:?}", publisher.stats());
-    assert_eq!(publisher.ended(), None);
+    // A janela do jogo acaba com ele. A tela inteira continua.
+    assert!(is_window || publisher.ended().is_none());
     // Sete segundos dão umas 28 trocas.
     assert!(seen >= 14, "só {seen}");
+    if is_window {
+        return;
+    }
     // Depois do jogo, a área de trabalho volta.
     let before = mirror.latest().unwrap().captured_at;
     std::thread::sleep(Duration::from_millis(2500));
