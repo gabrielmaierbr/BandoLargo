@@ -132,7 +132,7 @@ impl<'a> CameraView<'a> {
     fn options(self) -> Element<'a, Message> {
         let t = &self.t.camera;
         let send = Message::Camera;
-        let search = || small(t.search, Kind::Secondary, theme::LARGE);
+        let search = || small(t.search, Kind::Secondary, 0.0).width(Fill);
         let cameras = self.page.cameras.clone().unwrap_or_default();
         let device: Element<'_, Message> = if cameras.is_empty() {
             search()

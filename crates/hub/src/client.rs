@@ -391,7 +391,10 @@ impl Worker {
             }
             Tell::Sorry { why, ticket } => {
                 state.unsent.retain(|(waiting, _)| Some(*waiting) != ticket);
-                let _ = self.tells.send(Event::Trouble(why));
+                // Até a 0.13.0, o servidor respondia assim ao sinal de vida de quem ainda espera.
+                if state.phase == Phase::Open {
+                    let _ = self.tells.send(Event::Trouble(why));
+                }
             }
             Tell::Ready { .. } | Tell::Done | Tell::Pong => {}
         }

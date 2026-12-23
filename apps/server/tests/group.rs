@@ -423,6 +423,41 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
     assert_eq!(hear(0), Some(READY_WORD.to_vec()));
 }
 
+/// Quem espera ser aceito fica quieto: o sinal de vida tem resposta, e a recusa que os servidores
+/// antigos davam a ele não vira aviso.
+#[test]
+fn waiting_is_silent() {
+    use bandolargo_hub::{Hello, Packet, Purpose, Tell, VERSION, accept, connect};
+    let place = Place::new("espera");
+    let server = start(&place.0, &setup()).unwrap();
+    let mut line = connect(&address(&server), &key(2), None).unwrap();
+    let purpose = Purpose::Talk { code: None };
+    line.send(&Hello { version: VERSION, name: "Bia".into(), purpose, voice: true }).unwrap();
+    let limit = Duration::from_secs(5);
+    assert!(matches!(line.wait::<Tell>(limit).unwrap(), Packet::Message(Tell::Waiting { .. })));
+    line.send(&Ask::Ping).unwrap();
+    assert!(matches!(line.wait::<Tell>(limit).unwrap(), Packet::Message(Tell::Pong)));
+
+    // Um servidor de antes.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let old = thread::spawn(move || {
+        let config = key(9).server().unwrap();
+        let mut line = accept(listener.accept().unwrap().0, &config).unwrap();
+        line.wait::<Hello>(limit).unwrap();
+        line.send(&Tell::Waiting { server: "Toca".into() }).unwrap();
+        line.send(&Tell::Sorry { why: Trouble::NotAllowed, ticket: None }).unwrap();
+        let refused = Tell::Refused(Refusal::No);
+        line.send(&refused).unwrap();
+        thread::sleep(Duration::from_millis(500));
+    });
+    let address = Address { host: "127.0.0.1".into(), port };
+    let leo = Client::open(address, key(3), "Leo".into(), None, None);
+    until(&leo, "a resposta", |it| it.phase == Phase::Refused(Refusal::No));
+    assert_eq!(leo.poll(), None);
+    old.join().unwrap();
+}
+
 /// Quem hospeda tem o banco na mão. O que ele trocar não aparece como se fosse da pessoa.
 #[test]
 fn a_changed_message_is_never_shown() {

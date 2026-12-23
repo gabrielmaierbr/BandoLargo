@@ -495,6 +495,11 @@ impl Hub {
         reply: &mut dyn FnMut(Tell),
     ) -> Answer {
         let seat = id;
+        // Quem espera ser aceito também precisa mostrar que continua aqui.
+        if matches!(ask, Ask::Ping) {
+            reply(Tell::Pong);
+            return Ok(());
+        }
         let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
         let role = rights.role;
         let needs = |least: Role| if role >= least { Ok(()) } else { Err(Trouble::NotAllowed) };
@@ -738,7 +743,8 @@ impl Hub {
                 self.image(image.as_ref())?;
             }
             Ask::Preview { of, preview } => self.preview(key, &of, preview)?,
-            Ask::Ping => reply(Tell::Pong),
+            // Já respondido.
+            Ask::Ping => {}
         }
         Ok(())
     }
