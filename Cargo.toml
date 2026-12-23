@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/*", "crates/*", "prototypes/*"]
+members = ["apps/*", "crates/*", "tools/ensaios"]
 exclude = ["vendor"]
 
 # Nenhuma janela é desenhada mais de 90 vezes por segundo. Ver vendor/README.md.

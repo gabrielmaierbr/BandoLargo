@@ -1,5 +1,40 @@
-plano.md
+# O que se refaz a partir do código
 /target/
 /dist/
 node_modules/
 .wrangler/
+__pycache__/
+*.pdb
+*.log
+
+# Programas e pacotes: vão para os lançamentos, nunca para o código
+*.exe
+*.dll
+*.AppImage
+*.zip
+
+# Chaves, senhas e cópias do histórico
+*.key
+*.pem
+*.pfx
+*.bundle
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+
+# O que o programa salva: conversas, identidade e preferências
+/Data/
+/apps/desktop/Data/
+/crates/*/Data/
+
+# Anotações e ferramentas de cada um
+/plano.md
+/.claude/
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,7 +1,7 @@
 //! Confere se esta versão conversa com uma anterior, pelos servidores de verdade.
 //!
-//! Compilar a `prototipo-carga` da versão antiga em outra pasta, e então:
-//! `cargo run --release -p prototipo-carga --example versoes -- <exe antigo> <pasta vazia>`
+//! Compilar a `carga` da versão antiga em outra pasta (até a 0.11.1 ela se chama
+//! `prototipo-carga`), e então: `cargo run --release -p ensaios --example versoes -- <exe antigo> <pasta vazia>`
 
 use std::process::{Child, Command};
 use std::thread;

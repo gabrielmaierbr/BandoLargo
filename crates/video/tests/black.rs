@@ -176,7 +176,7 @@ fn black_window_comes_from_the_monitor_unless_covered() {
 
 /// A tela inteira, enquanto um jogo a toma só para si. Ocupa o monitor por alguns segundos.
 ///
-/// Antes: `cargo build --release -p prototipo-chamada --example jogo_exclusivo`. Com
+/// Antes: `cargo build --release -p ensaios --example jogo_exclusivo`. Com
 /// `BANDO_MODE=1920x1080`, ele também muda a resolução. Com `BANDO_WINDOW=1`, só a janela dele é
 /// compartilhada.
 #[test]

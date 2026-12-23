@@ -3928,7 +3928,7 @@ pub mod tests {
 
     /// Dois programas completos: um compartilha uma janela com som, o outro a vê desenhada.
     ///
-    /// Antes, abrir o jogo simulado: `cargo run --release -p prototipo-chamada --example
+    /// Antes, abrir o jogo simulado: `cargo run --release -p ensaios --example
     /// jogo_simulado 90 3840 2160`. Só ele é compartilhado. A foto fica em `target/telas-reais`.
     #[test]
     #[ignore = "usa a tela, a placa de vídeo e o microfone deste computador"]
@@ -4044,7 +4044,7 @@ pub mod tests {
     }
 
     /// Compartilha para uma sala cheia. Antes, abrir o jogo simulado, em 1440p, e compilar as
-    /// pessoas de mentira: `cargo build --release -p prototipo-carga`. Quantas, em
+    /// pessoas de mentira: `cargo build --release -p ensaios`. Quantas, em
     /// `BANDO_PEOPLE`. O envio, em Mbps, em `BANDO_UPLOAD`.
     #[test]
     #[ignore = "usa a tela, a placa de vídeo, o microfone e a internet deste computador"]
@@ -4071,7 +4071,7 @@ pub mod tests {
         run(&mut ana, limit, &|ana| call(ana).snapshot.key.is_some());
         let _ = ana.update(Message::ToggleDeafen);
         let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
-        let load = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/prototipo-carga.exe");
+        let load = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/carga.exe");
         let mut robots = std::process::Command::new(load)
             .args(["entrar", &people.to_string(), "36", &invite])
             .spawn()

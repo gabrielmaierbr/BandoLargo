@@ -70,8 +70,8 @@ cargo test --workspace
 | `apps/desktop` | O programa |
 | `crates` | Rede, áudio, vídeo, atualização e o resto, em módulos separados |
 | `meeting-point` | Servidor do ponto de encontro |
-| `prototypes` | Experimentos que serviram para decidir como fazer |
-| `tools` | Testes do ponto de encontro, licenças e lançamento |
+| `tools` | Testes com o programa inteiro, licenças e lançamento |
+| `vendor` | Duas bibliotecas com pequenas mudanças, explicadas lá |
 
 ## Licença
 

@@ -22,7 +22,6 @@ autotests = false
 autobenches = false
 description = "Fastest Windows Screen Capture Library For Rust 🔥"
 documentation = "https://docs.rs/windows-capture"
-readme = "README.md"
 keywords = [
     "screenshot",
     "screen",
@@ -48,26 +47,6 @@ targets = ["x86_64-pc-windows-msvc"]
 [lib]
 name = "windows_capture"
 path = "src/lib.rs"
-
-[[example]]
-name = "cli"
-path = "examples/cli.rs"
-doc-scrape-examples = false
-
-[[example]]
-name = "dxgi_duplication"
-path = "examples/dxgi_duplication.rs"
-doc-scrape-examples = false
-
-[[example]]
-name = "graphics_capture"
-path = "examples/graphics_capture.rs"
-doc-scrape-examples = false
-
-[[example]]
-name = "stream_capture"
-path = "examples/stream_capture.rs"
-doc-scrape-examples = false
 
 [dependencies.parking_lot]
 version = "0.12.5"

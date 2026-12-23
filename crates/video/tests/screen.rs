@@ -205,7 +205,7 @@ fn processor_time() -> f64 {
 }
 
 /// Mede resoluções altas e várias telas assistidas ao mesmo tempo. Antes, em outra janela:
-/// `cargo run --release -p prototipo-chamada --example jogo_simulado 90 3840 2160`
+/// `cargo run --release -p ensaios --example jogo_simulado 90 3840 2160`
 ///
 /// Quem assiste a três telas decodifica três vezes. Aqui são cópias da mesma, o que dá o mesmo
 /// trabalho sem precisar de três computadores enviando.

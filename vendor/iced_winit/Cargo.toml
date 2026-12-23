@@ -22,7 +22,6 @@ autotests = false
 autobenches = false
 description = "A runtime for iced on top of winit"
 homepage = "https://iced.rs"
-readme = "README.md"
 keywords = [
     "gui",
     "ui",

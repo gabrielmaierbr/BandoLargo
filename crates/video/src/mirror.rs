@@ -89,7 +89,7 @@ mod tests {
     use crate::gpu::create_device;
     use crate::{Broadcast, Codec, Publisher, Quality};
 
-    /// Abra antes `cargo run --release -p prototipo-chamada --example jogo_simulado 40 1920 1080
+    /// Abra antes `cargo run --release -p ensaios --example jogo_simulado 40 1920 1080
     /// 24000`, que ocupa a placa inteira. Uma janela de mentira segura cada imagem por um tempo.
     #[test]
     #[ignore = "ocupa a placa de vídeo"]
