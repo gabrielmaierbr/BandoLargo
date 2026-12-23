@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use bandolargo_hub::{Address, Ask, Phase, VoiceChannel};
+use bandolargo_hub::{Address, Ask, Phase, State, VoiceChannel};
 use bandolargo_network::{
     About, Invite, Keeping, Key as RoomKey, Network, PublicKey, RelayPass, Ticket,
 };
@@ -24,6 +24,14 @@ pub struct Seat {
 /// Também em IPv6, com a porta sempre à mostra.
 fn relay_address(Address { host, port }: &Address) -> String {
     if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
+}
+
+/// Um servidor de antes dos cargos não diz: qualquer membro.
+fn allowed(state: &State, voice: &VoiceChannel) -> Vec<PublicKey> {
+    if voice.allowed.is_empty() {
+        return state.members.iter().map(|member| member.key).collect();
+    }
+    voice.allowed.clone()
 }
 
 impl App {
@@ -49,9 +57,9 @@ impl App {
         else {
             return;
         };
-        let VoiceChannel { name, secret, pass, .. } = voice;
-        let only = state.members.iter().map(|member| member.key).collect();
+        let only = allowed(state, &voice);
         let relay = state.relay.then(|| RelayPass { server: relay_address(&address), ticket });
+        let VoiceChannel { name, secret, pass, .. } = voice;
         if matches!(self.stage, Stage::Call(_)) {
             self.close_call(false);
         }
@@ -114,7 +122,7 @@ impl App {
             self.news = Some((self.t().hub.gone.to_owned(), Instant::now()));
             return self.close_call(false);
         };
-        let only: Vec<_> = state.members.iter().map(|member| member.key).collect();
+        let only = allowed(state, voice);
         let shown = call.snapshot.invite.as_ref().filter(|_| call.snapshot.is_host);
         let is_old = shown.is_some_and(|invite| invite.secret != voice.secret);
         if is_old || seat.only != only || seat.secret != voice.secret {

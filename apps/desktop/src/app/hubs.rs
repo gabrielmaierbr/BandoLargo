@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Address, Ask, Attached, Channel, Client, Event, Key, Phase, Post, Role, Setup, State, Trouble,
-    upload,
+    Access, Address, Ask, Attached, Channel, Client, Event, Grade, Key, Phase, Post, Role, Setup,
+    State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, clean_file_name, clean_name, clean_text,
@@ -65,6 +65,20 @@ pub enum HubMessage {
     AddVoice,
     AskDropVoice(Option<i64>),
     DropVoice(i64),
+    ChangeVoice {
+        id: i64,
+        name: String,
+        access: Access,
+    },
+    /// Abre ou fecha os ajustes de um item da lista.
+    Edit(Option<Editing>),
+    NewGrade(String),
+    AddGrade,
+    GradeName(String),
+    ChangeGrade(Grade),
+    DropGrade(i64),
+    Grant(PublicKey, Vec<i64>),
+    Unban(PublicKey),
     Rename,
     Admit(PublicKey, bool),
     SetRole(PublicKey, Role),
@@ -76,6 +90,18 @@ pub enum HubMessage {
         erase: bool,
     },
     Remove,
+}
+
+/// O que está aberto em Gerenciar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Editing {
+    Channel(i64),
+    Voice(i64),
+    Grade(i64),
+    /// Pergunta antes de apagar.
+    DroppingGrade(i64),
+    /// Os cargos desta pessoa.
+    Member(PublicKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +144,9 @@ pub struct Hubs {
     pub dropping: Option<i64>,
     pub new_voice: String,
     pub dropping_voice: Option<i64>,
+    pub editing: Option<Editing>,
+    pub new_grade: String,
+    pub grade_name: String,
     /// Quem talvez receba a posse do servidor.
     pub giving: Option<PublicKey>,
 }
@@ -340,7 +369,7 @@ impl App {
             HubMessage::Go(page) => {
                 self.hubs.page = page;
                 (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
-                self.hubs.giving = None;
+                (self.hubs.giving, self.hubs.editing) = (None, None);
                 (self.hubs.name, self.hubs.search) = Default::default();
                 if let Some(index) = self.shown() {
                     let saved = &self.settings.servers[index];
@@ -510,6 +539,31 @@ impl App {
                 self.hubs.dropping_voice = None;
                 ask(self, Ask::DropVoice { id });
             }
+            HubMessage::ChangeVoice { id, name, access } => {
+                ask(self, Ask::ChangeVoice { id, name, access });
+            }
+            HubMessage::Edit(editing) => {
+                self.hubs.editing = editing;
+                if let (Some(Editing::Grade(id)), Some(live)) =
+                    (editing, shown.and_then(|index| self.hubs.lives.get(index)))
+                {
+                    let grade = live.state.grades.iter().find(|grade| grade.id == id);
+                    self.hubs.grade_name = grade.map_or_else(String::new, |it| it.name.clone());
+                }
+            }
+            HubMessage::NewGrade(name) => self.hubs.new_grade = name,
+            HubMessage::AddGrade => {
+                let name = std::mem::take(&mut self.hubs.new_grade);
+                ask(self, Ask::NewGrade { name });
+            }
+            HubMessage::GradeName(name) => self.hubs.grade_name = name,
+            HubMessage::ChangeGrade(grade) => ask(self, Ask::ChangeGrade(grade)),
+            HubMessage::DropGrade(id) => {
+                self.hubs.editing = None;
+                ask(self, Ask::DropGrade { id });
+            }
+            HubMessage::Grant(key, grades) => ask(self, Ask::Grant { key, grades }),
+            HubMessage::Unban(key) => ask(self, Ask::Ban { key, on: false }),
             HubMessage::Rename => {
                 let name = self.hubs.name.clone();
                 ask(self, Ask::RenameServer { name });

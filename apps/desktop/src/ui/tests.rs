@@ -137,6 +137,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         role,
         online,
         face: None,
+        grades: Vec::new(),
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -169,13 +170,20 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
             Vec::new(),
         ),
     ];
-    let channel =
-        |id, name: &str, last, keep_days| Channel { id, name: name.into(), keep_days, last };
+    let channel = |id, name: &str, last, keep_days| Channel {
+        id,
+        name: name.into(),
+        keep_days,
+        last,
+        access: None,
+    };
     let voice = |id, name: &str, people: &[u8]| VoiceChannel {
         id,
         name: name.into(),
         secret: String::new(),
         pass: String::new(),
+        access: None,
+        allowed: Vec::new(),
         people: people.iter().map(|key| PublicKey([*key; 32])).collect(),
     };
     let mut state = State {
@@ -1754,6 +1762,37 @@ fn photos() {
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
     photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
+    let mut graded = hub(bandolargo_hub::Role::Owner).1;
+    {
+        use bandolargo_hub::{Access, Grade, Power};
+        let state = &mut graded.lives[0].state;
+        state.running = env!("CARGO_PKG_VERSION").into();
+        let grade = |id, name: &str, color, powers| Grade { id, name: name.into(), color, powers };
+        state.grades = vec![
+            grade(1, "Mesa de RPG", 0, Vec::new()),
+            grade(2, "Moderação", 5, vec![Power::Messages, Power::People]),
+        ];
+        state.members[1].grades = vec![1, 2];
+        state.members[2].grades = vec![1];
+        state.channels[1].access = Some(Access::Only(vec![1]));
+        state.voices[1].access = Some(Access::Only(Vec::new()));
+        state.banned = vec![state.waiting[0].clone()];
+        state.version += 1;
+    }
+    photo("servidor-cargos", true, USUAL, hub_view(pt, &servers, &graded).view(HubPage::Talk(0)));
+    graded.editing = Some(crate::app::Editing::Channel(2));
+    let tall = iced::Size::new(1264.0, 1400.0);
+    photo("servidor-quem-ve", true, tall, hub_view(pt, &servers, &graded).view(HubPage::Manage(0)));
+    graded.editing = Some(crate::app::Editing::Grade(2));
+    graded.grade_name = "Moderação".into();
+    photo("servidor-cargo", true, tall, hub_view(pt, &servers, &graded).view(HubPage::Manage(0)));
+    graded.editing = Some(crate::app::Editing::Member(PublicKey([2; 32])));
+    photo(
+        "servidor-membro-en",
+        false,
+        tall,
+        hub_view(en, &servers, &graded).view(HubPage::Manage(0)),
+    );
     let place = Some((0, 1));
     let talking = super::hubs::HubCall { room: "voz", is_muted: false, place };
     let in_call = HubView { call: Some(talking), ..hub_view(pt, &servers, &hubs) };

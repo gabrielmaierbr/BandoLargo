@@ -217,6 +217,27 @@ pub fn tinted(pick: Pick) -> impl Fn(&Theme) -> text::Style {
     move |theme| text::Style { color: Some(pick(colors(theme))) }
 }
 
+/// A cor de um cargo.
+fn grade_color(c: &Colors, index: u8) -> Color {
+    let others = [c.accent, c.warning, c.danger];
+    let mut all = c.avatars.iter().map(|(_, ink)| *ink).chain(others);
+    all.nth(usize::from(index)).unwrap_or(c.secondary)
+}
+
+pub fn grade(index: u8) -> impl Fn(&Theme) -> text::Style {
+    move |theme| text::Style { color: Some(grade_color(colors(theme), index)) }
+}
+
+/// Uma amostra dela. A escolhida tem contorno.
+pub fn swatch(index: u8, is_chosen: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let edge = if is_chosen { c.text } else { Color::TRANSPARENT };
+        let border = border::rounded(SMALL_RADIUS).color(edge).width(2);
+        container::Style { border, ..container::background(grade_color(c, index)) }
+    }
+}
+
 pub fn icon(pick: Pick) -> impl Fn(&Theme, svg::Status) -> svg::Style {
     move |theme, _| svg::Style { color: Some(pick(colors(theme))) }
 }

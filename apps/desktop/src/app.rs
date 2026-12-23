@@ -86,7 +86,7 @@ pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 use faces::Faces;
-pub use hubs::{HubMessage, HubPage, Hubs, Live as HubLive};
+pub use hubs::{Editing, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use shelf::HUB;
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
