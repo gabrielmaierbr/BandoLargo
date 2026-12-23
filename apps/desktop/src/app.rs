@@ -16,7 +16,8 @@ use bandolargo_network::{
     size_of,
 };
 use bandolargo_session::Change;
-use bandolargo_storage::{SavedRoom, Settings, SharedSound, Store, ThemeChoice};
+use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
+use bandolargo_window::{Tray, TrayEvent};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::operation;
@@ -34,6 +35,7 @@ use crate::pictures::{Album, Picture, is_picture, load};
 use crate::ping::Pings;
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
+use crate::tray;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
 use crate::ui::chat::FIELD;
@@ -181,6 +183,9 @@ pub enum Message {
     Camera(CameraMessage),
     Stage(StageMessage),
     Frame(FrameMessage),
+    /// Pedido pelo ícone ao lado do relógio, ou por quem tentou abrir outra cópia.
+    Tray(TrayEvent),
+    CloseToTray(bool),
     AutoUpdate(bool),
     LookForUpdate,
     Updated(Status),
@@ -259,6 +264,8 @@ pub struct App {
     maximized: bool,
     /// A janela principal. Só falta nos testes.
     main: Option<window::Id>,
+    /// Ícone ao lado do relógio. `None` onde não há esse lugar.
+    tray: Option<Tray>,
     float: Option<window::Id>,
     /// Onde a flutuante ficou.
     float_place: Option<(Point, Size)>,
@@ -318,7 +325,9 @@ impl App {
         ];
         let mut app = Self::new(settings, store, Some(cues));
         app.main = Some(main);
-        (app, Task::batch(start))
+        app.tray = tray::open(app.t());
+        let back = app.resume();
+        (app, Task::batch(start).chain(back))
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
@@ -361,6 +370,7 @@ impl App {
             full_screen: None,
             maximized: false,
             main: None,
+            tray: None,
             float: None,
             float_place: None,
             float_hovered: false,
@@ -733,6 +743,9 @@ impl App {
             }
             Message::Language(language) => {
                 self.language = language;
+                if let Some(tray) = &self.tray {
+                    tray.set_words(tray::words(self.t()));
+                }
                 self.settings.interface.language = Some(language.code().to_owned());
                 self.list_devices();
                 self.persist();
@@ -775,23 +788,102 @@ impl App {
             Message::Updated(status) => self.update = status,
             Message::InstallUpdate => {
                 self.persist();
-                if update::updater().is_some_and(|updater| updater.install().is_ok()) {
+                let ready = update::updater().filter(|updater| updater.ready().is_some());
+                let Some(updater) = ready else {
+                    self.update = Status::NotInstalled;
+                    return Task::none();
+                };
+                // Sai da sala agora, e a versão nova volta a ela.
+                self.step_out();
+                if update::install(&updater) {
                     return iced::exit();
                 }
                 self.update = Status::NotInstalled;
+                return self.resume();
             }
+            Message::CloseToTray(on) => {
+                self.settings.interface.close_to_tray = on;
+                self.persist();
+            }
+            Message::Tray(TrayEvent::Open) => {
+                return Task::done(self.main).and_then(|main| {
+                    window::set_mode(main, window::Mode::Windowed)
+                        .chain(window::minimize(main, false))
+                        .chain(window::gain_focus(main))
+                });
+            }
+            Message::Tray(TrayEvent::Quit) => return self.quit(),
             Message::Picture => {}
             Message::CloseWindow(id) if self.float == Some(id) => {
                 return self.move_float(FloatMessage::Toggle);
             }
-            Message::CloseWindow(_) => {
-                self.persist();
-                self.remember_room(true);
-                if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
-                    call.leave();
-                }
-                return iced::exit();
-            }
+            Message::CloseWindow(_) => return self.close_window(),
+        }
+        Task::none()
+    }
+
+    /// Some com a janela, e o programa fica ao lado do relógio. Uma chamada continua.
+    fn close_window(&mut self) -> Task<Message> {
+        self.persist();
+        let Some(tray) = self.tray.as_ref().filter(|_| self.settings.interface.close_to_tray)
+        else {
+            return self.quit();
+        };
+        if !std::mem::replace(&mut self.settings.interface.knows_tray, true) {
+            let t = &self.language.texts().tray;
+            tray.notify(t.stays, t.stays_hint);
+            self.persist();
+        }
+        let leave = self.set_full_screen(false);
+        let hide = |main| window::set_mode(main, window::Mode::Hidden);
+        leave.chain(Task::done(self.main).and_then(hide))
+    }
+
+    fn quit(&mut self) -> Task<Message> {
+        self.persist();
+        self.remember_room(true);
+        if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
+            call.leave();
+        }
+        // O ícone sai junto, em vez de ficar até o mouse passar por ele.
+        self.tray = None;
+        iced::exit()
+    }
+
+    /// Sai da sala por um instante, e anota como voltar.
+    fn step_out(&mut self) {
+        let Stage::Call(call) = &self.stage else { return };
+        let (mute, key) = (call.mute(), call.snapshot.key.as_ref().map(ToString::to_string));
+        // Vale guardar mesmo a sala em que ninguém entrou.
+        self.invited = true;
+        self.remember_room(true);
+        let room = self.settings.rooms.iter().position(|room| Some(&room.key) == key.as_ref());
+        self.settings.interface.resume = room.map(|room| Resume {
+            room,
+            muted: mute.is_mic_muted(),
+            deafened: mute.is_deafened(),
+        });
+        self.persist();
+        if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
+            call.leave();
+        }
+        self.close_call(false);
+    }
+
+    /// Volta à sala de antes da troca de versão, com o microfone como estava.
+    fn resume(&mut self) -> Task<Message> {
+        let Some(resume) = self.settings.interface.resume.take() else { return Task::none() };
+        // Uma vez só: se algo der errado, a próxima abertura é normal.
+        self.persist();
+        self.tab = None;
+        let usual = self.settings.audio.join_muted;
+        self.settings.audio.join_muted = resume.muted || resume.deafened;
+        let _ = self.update(Message::Reopen(resume.room));
+        self.enter();
+        self.settings.audio.join_muted = usual;
+        self.persist();
+        if let (true, Stage::Call(call)) = (resume.deafened, &mut self.stage) {
+            call.toggle_deafen();
         }
         Task::none()
     }
@@ -1768,6 +1860,11 @@ impl App {
             }),
             window::resize_events().map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme_changes().map(Message::SystemTheme),
+            Subscription::run(|| {
+                futures::stream::unfold((), async |()| {
+                    Some((Message::Tray(tray::next().await), ()))
+                })
+            }),
         ];
         if self.settings.interface.auto_update {
             let wait = if self.update == Status::Failed { update::RETRY } else { update::EVERY };
@@ -1876,7 +1973,8 @@ impl App {
                 cards: &self.cards,
                 auto_update: self.settings.interface.auto_update,
                 update: &self.update,
-                in_call: !matches!(self.stage, Stage::Home),
+                in_call: matches!(self.stage, Stage::Call(_)),
+                to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
                 test: self.test.as_deref(),
                 meeting_test: self.meeting_test.as_deref(),
                 show_level: self.engine().is_some(),
@@ -2122,6 +2220,42 @@ mod tests {
         call(&leo).room().remove(id);
         until([&mut ana, &mut leo], "aviso", |ana, _| ana.notice.is_some());
         assert!(ana.settings.rooms.is_empty() && leo.settings.rooms.len() == 1);
+    }
+
+    /// Trocar de versão no meio da chamada: sai, e o programa que abre volta à mesma sala, com o
+    /// microfone como estava.
+    #[test]
+    #[ignore = "usa o microfone deste computador e o ponto de encontro"]
+    fn updating_in_a_call_comes_back_to_it() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.key.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let _ = leo.update(Message::Pasted(Some(invite)));
+        let _ = leo.update(Message::PrepareJoin);
+        let _ = leo.update(Message::Enter);
+        let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| met(ana) && met(leo));
+        let _ = leo.update(Message::ToggleDeafen);
+        let room = call(&leo).snapshot.room.clone();
+        until([&mut ana, &mut leo], "sala guardada", |_, leo| leo.settings.rooms.len() == 1);
+
+        leo.step_out();
+        let saved = leo.settings.interface.resume;
+        assert_eq!(saved, Some(Resume { room: 0, muted: true, deafened: true }));
+        assert!(matches!(leo.stage, Stage::Home));
+        // O programa novo só tem o que foi gravado.
+        let mut leo = App::new(leo.settings.clone(), None, None);
+        let _ = leo.resume();
+        assert!(leo.settings.interface.resume.is_none() && !leo.settings.audio.join_muted);
+        until([&mut ana, &mut leo], "volta", |ana, leo| met(ana) && met(leo));
+        assert_eq!(call(&leo).snapshot.room, room);
+        assert!(call(&leo).mute().is_deafened() && !call(&leo).mute().sends_voice());
+        // Sozinha em uma sala nova, também volta.
+        let _ = leo.update(Message::Leave);
+        ana.step_out();
+        assert!(ana.settings.interface.resume.is_some_and(|it| !it.muted && !it.deafened));
     }
 
     /// Dois programas completos: um compartilha uma janela com som, o outro a vê desenhada.

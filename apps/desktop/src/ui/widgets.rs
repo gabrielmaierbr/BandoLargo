@@ -8,6 +8,7 @@ use super::button::{Button, button, mark};
 use super::fonts;
 use super::icons::{self, Icon};
 use super::reach::{Press, reach, step, toggle};
+use super::switch::switch;
 use super::theme::{self, Kind, Pick};
 
 /// Deixa os campos com a mesma altura dos botões.
@@ -173,12 +174,12 @@ pub fn option<'a, Message: Clone + 'a>(
     label: &'a str,
     hint: &'a str,
     on: bool,
-    on_toggle: impl Fn(bool) -> Message + 'a,
+    on_toggle: impl Fn(bool) -> Message,
 ) -> Element<'a, Message> {
     let words =
         column![text(label).size(14).font(fonts::SEMIBOLD), caption(hint)].spacing(2).width(Fill);
     let other = on_toggle(!on);
-    let switch = iced::widget::toggler(on).on_toggle(on_toggle).size(22).style(theme::switch);
+    let switch = switch(on, other.clone());
     toggle(row![words, switch].spacing(12).align_y(Center), other)
 }
 

@@ -1,7 +1,7 @@
 use crate::{
     ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
     FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts,
-    UpdateTexts,
+    TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -191,6 +191,7 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     update: UpdateTexts {
         tab: "About and updates",
+        comes_back: "You leave the room for a few seconds and come back automatically.",
         version: |a0| format!("Version {a0}"),
         auto: "Update automatically",
         auto_hint: "Downloads the new version while you use the app and switches when you open it again. Never during a call.",
@@ -204,6 +205,14 @@ pub(crate) static TEXTS: Texts = Texts {
         not_installed: "Could not replace the app. Check that its folder allows writing.",
         license: "Free software, under the GPL-3.0 license. Component licenses come with each release.",
         privacy: "No account and no usage tracking. The meeting point sees the address of whoever connects to it, and keeps no log. GitHub sees the address of whoever checks for updates.",
+    },
+    tray: TrayTexts {
+        open: "Open BandoLargo",
+        quit: "Quit BandoLargo",
+        stays: "BandoLargo is still open",
+        stays_hint: "Click the icon next to the clock to come back. To quit, right-click it.",
+        option: "Close to tray",
+        option_hint: "The close button only hides the window, and the call goes on. To quit, use the icon next to the clock.",
     },
     actions: ActionTexts { cancel: "Cancel", dismiss: "Got it" },
     share: ShareTexts {

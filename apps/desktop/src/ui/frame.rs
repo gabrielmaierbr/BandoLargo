@@ -72,7 +72,10 @@ pub fn around<'a>(maximized: bool) -> Element<'a, Message> {
         return controls.into();
     }
     let grips = grips(|to| Message::Frame(FrameMessage::Resize(to)));
-    iced::widget::stack![controls, grips].into()
+    // A primeira peça dá o tamanho às outras. Se fosse a dos botões, a borda de baixo da janela
+    // ficaria embaixo da barra do topo.
+    let whole = space().width(Fill).height(Fill);
+    iced::widget::stack![whole, controls, grips].into()
 }
 
 /// Bordas que redimensionam uma janela sem moldura.

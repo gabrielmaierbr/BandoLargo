@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use bandolargo_updater::Updater;
 
+use crate::tray;
+
 /// Intervalo entre as procuras com o programa aberto.
 pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// Espera depois de uma falha, que costuma ser passageira.
@@ -22,11 +24,22 @@ pub fn updater() -> Option<Updater> {
 /// programa deve fechar.
 pub fn take_over() -> bool {
     let Some(updater) = updater() else { return false };
-    if updater.ready().is_some() && updater.install().is_ok() {
+    if updater.ready().is_some() && install(&updater) {
         return true;
     }
     updater.clean_up();
     false
+}
+
+/// Troca e abre a versão nova. Falso quando não deu, e tudo fica como estava.
+pub fn install(updater: &Updater) -> bool {
+    // A nova precisa encontrar o lugar livre.
+    tray::release();
+    let done = updater.install().is_ok();
+    if !done {
+        tray::claim();
+    }
+    done
 }
 
 /// O que se sabe sobre versões novas.

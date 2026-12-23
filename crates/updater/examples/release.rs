@@ -43,8 +43,6 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             let linux = build(System::Linux, linux)?;
             let manifest = Manifest::new(version, build(System::Windows, windows)?, Some(linux));
             let text = serde_json::to_vec_pretty(&manifest)?;
-            // Solto, só para quem ainda está na 0.3.0 ou antes: elas não conhecem o pacote.
-            fs::copy(windows, folder.join(System::Windows.program()))?;
             fs::write(folder.join(SIGNATURE), pair.sign(&text))?;
             fs::write(folder.join(MANIFEST), text)?;
         }

@@ -9,6 +9,7 @@ pub struct Texts {
     pub end: EndTexts,
     pub settings: SettingsTexts,
     pub update: UpdateTexts,
+    pub tray: TrayTexts,
     pub actions: ActionTexts,
     pub share: ShareTexts,
     pub camera: CameraTexts,
@@ -288,6 +289,7 @@ pub struct SettingsTexts {
 #[derive(Debug)]
 pub struct UpdateTexts {
     pub tab: &'static str,
+    pub comes_back: &'static str,
     pub version: fn(&str) -> String,
     pub auto: &'static str,
     pub auto_hint: &'static str,
@@ -301,6 +303,17 @@ pub struct UpdateTexts {
     pub not_installed: &'static str,
     pub license: &'static str,
     pub privacy: &'static str,
+}
+
+/// Ícone ao lado do relógio.
+#[derive(Debug)]
+pub struct TrayTexts {
+    pub open: &'static str,
+    pub quit: &'static str,
+    pub stays: &'static str,
+    pub stays_hint: &'static str,
+    pub option: &'static str,
+    pub option_hint: &'static str,
 }
 
 /// Botões que se repetem.

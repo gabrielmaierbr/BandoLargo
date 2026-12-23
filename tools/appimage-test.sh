@@ -10,6 +10,7 @@ photos=$(realpath -m "$5"); mkdir -p "$photos"
 root=$(dirname "$(dirname "$(realpath "$0")")")
 home=$(mktemp -d); export HOME="$home" LANG=pt_BR.UTF-8
 unset WAYLAND_DISPLAY XDG_CONFIG_HOME XDG_DATA_HOME
+[ -n "${XDG_RUNTIME_DIR:-}" ] || export XDG_RUNTIME_DIR=$(mktemp -d)
 fail() { echo "FALHOU: $1"; import -window root "$photos/falha.png" || true; exit 1; }
 photo() { import -window root "$photos/$1.png"; }
 # Os lugares são os de uma janela de 1280 por 800 no canto da tela.
@@ -32,6 +33,10 @@ press 960 592; sleep 8; photo sala
 ls -la "$place/Data/Settings"
 [ -s "$place/Data/Settings/identity.toml" ] || fail "não guardou a identidade"
 [ "$(stat -c %a "$home/.config/BandoLargo/key")" = 600 ] || fail "a chave não está protegida"
+
+echo "== abrir de novo não abre outro"
+timeout 15 "$place/Bando.AppImage" > /dev/null 2>&1 || fail "abriu uma segunda cópia"
+kill -0 $pid || fail "a primeira fechou"
 
 echo "== outra pessoa entra na mesma sala"
 press 1210 26; invite=$(xclip -selection clipboard -o)
@@ -73,5 +78,22 @@ cmp "$swap/Outro nome.AppImage" "$real" || fail "não virou a versão nova"
 pgrep -f "Outro nome.AppImage" > /dev/null || fail "a nova não abriu"
 grep -q Fica "$swap/Data/Settings/interface.toml" || fail "perdeu os dados"
 ls -la "$swap"
-pkill -f "Outro nome.AppImage" || true
+pkill -f "Outro nome.AppImage" || true; sleep 2
+
+echo "== troca no meio de uma chamada, e volta a ela"
+call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Bando.AppImage"
+printf 'version = 2\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"
+"$call/Bando.AppImage" & sleep 6
+press 980 341; sleep 2; press 960 592; sleep 8
+for _ in $(seq 60); do [ -e "$call/Data/Update/update.json" ] && break; sleep 0.5; done
+[ -e "$call/Data/Update/update.json" ] || fail "não baixou durante a chamada"
+sleep 2; press 893 758; press 112 336; sleep 1; photo atualizar-na-chamada
+press 755 154
+for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
+cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
+sleep 14; photo de-volta-na-sala
+printf nada | xclip -selection clipboard; press 1210 26
+[[ "$(xclip -selection clipboard -o)" == BANDO-* ]] || fail "não voltou à sala"
+grep -q resume "$call/Data/Settings/interface.toml" && fail "voltaria à sala para sempre"
+pkill -f "$call/Bando.AppImage" || true
 echo "tudo certo"

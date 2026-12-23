@@ -37,12 +37,37 @@ pub struct Interface {
     pub auto_update: bool,
     /// Última pasta em que um arquivo recebido foi guardado. `None` usa a de downloads.
     pub download_folder: Option<PathBuf>,
+    /// Fechar a janela deixa o programa ao lado do relógio.
+    pub close_to_tray: bool,
+    /// A pessoa já sabe que ele fica lá.
+    pub knows_tray: bool,
+    /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<Resume>,
+}
+
+/// Uma chamada interrompida para trocar de versão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    /// Posição em [`Settings::rooms`].
+    pub room: usize,
+    pub muted: bool,
+    pub deafened: bool,
 }
 
 impl Default for Interface {
     fn default() -> Self {
         let (nickname, language, theme) = Default::default();
-        Self { nickname, language, theme, auto_update: true, download_folder: None }
+        Self {
+            nickname,
+            language,
+            theme,
+            auto_update: true,
+            download_folder: None,
+            close_to_tray: true,
+            knows_tray: false,
+            resume: None,
+        }
     }
 }
 
@@ -559,6 +584,9 @@ mod tests {
                 theme: ThemeChoice::System,
                 auto_update: false,
                 download_folder: Some("D:\\Coisas “X”".into()),
+                close_to_tray: false,
+                knows_tray: true,
+                resume: Some(Resume { room: 2, muted: true, deafened: false }),
             },
             audio: Audio {
                 input: Some("{0.0.1}".into()),

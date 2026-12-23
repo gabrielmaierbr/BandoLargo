@@ -13,13 +13,15 @@ mod pictures;
 mod ping;
 mod sharing;
 mod shortcuts;
+mod tray;
 mod ui;
 mod update;
 mod watching;
 
 fn main() -> iced::Result {
     graphics::prefer_x11();
-    if update::take_over() {
+    // Antes de trocar a versão: a cópia aberta pode estar no meio de uma chamada.
+    if !tray::claim() || update::take_over() {
         return Ok(());
     }
     graphics::prefer_direct3d12();

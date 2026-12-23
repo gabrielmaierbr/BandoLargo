@@ -4,7 +4,7 @@
 
 use super::motion::mix;
 use iced::widget::{checkbox, container, pick_list, progress_bar, radio, scrollable, slider, svg};
-use iced::widget::{overlay::menu, text, text_input, toggler};
+use iced::widget::{overlay::menu, text, text_input};
 use iced::{Border, Color, Shadow, Theme, border, theme};
 
 /// Cantos de quase tudo.
@@ -478,25 +478,6 @@ pub fn choice(theme: &Theme, status: radio::Status) -> radio::Style {
         border_width: EDGE,
         border_color: if is_selected || hovered { c.accent } else { c.strong_edge },
         text_color: Some(c.text),
-    }
-}
-
-pub fn switch(theme: &Theme, status: toggler::Status) -> toggler::Style {
-    let c = colors(theme);
-    let (toggler::Status::Active { is_toggled }
-    | toggler::Status::Hovered { is_toggled }
-    | toggler::Status::Disabled { is_toggled }) = status;
-    let hovered = matches!(status, toggler::Status::Hovered { .. });
-    toggler::Style {
-        background: if is_toggled { c.accent } else { c.pressed }.into(),
-        background_border_width: EDGE,
-        background_border_color: if is_toggled || hovered { c.accent } else { c.strong_edge },
-        foreground: if is_toggled { c.on_accent } else { c.secondary }.into(),
-        foreground_border_width: 0.0,
-        foreground_border_color: Color::TRANSPARENT,
-        text_color: Some(c.text),
-        border_radius: Some(SMALL_RADIUS.into()),
-        padding_ratio: 0.15,
     }
 }
 

@@ -64,8 +64,10 @@ pub struct Preferences<'a> {
     pub cards: &'a [String],
     pub auto_update: bool,
     pub update: &'a Status,
-    /// Com uma sala aberta não se troca o programa.
+    /// Com uma sala aberta, trocar o programa sai dela e volta.
     pub in_call: bool,
+    /// Fechar a janela deixa o programa na bandeja. `None` quando não há bandeja.
+    pub to_tray: Option<bool>,
     /// Resultado do último teste.
     pub test: Option<&'a str>,
     pub meeting_test: Option<&'a str>,
@@ -300,8 +302,9 @@ impl<'a> Preferences<'a> {
         };
         // O mesmo botão, no mesmo lugar e do mesmo tamanho.
         let button = match self.update {
-            Status::Ready(_) => action(t.install, Kind::Primary, theme::LARGE)
-                .on_press_maybe((!self.in_call).then_some(Message::InstallUpdate)),
+            Status::Ready(_) => {
+                action(t.install, Kind::Primary, theme::LARGE).on_press(Message::InstallUpdate)
+            }
             status => action(t.check, Kind::Secondary, theme::LARGE)
                 .on_press_maybe((*status != Status::Checking).then_some(Message::LookForUpdate)),
         };
@@ -310,8 +313,11 @@ impl<'a> Preferences<'a> {
             button
         ]
         .align_y(Center);
+        let is_ready = matches!(self.update, Status::Ready(_));
+        let comes_back = (is_ready && self.in_call).then(|| caption(t.comes_back));
         let updates = column![version]
             .push(status.map(|status| text(status).size(14)))
+            .push(comes_back)
             .push(option(t.auto, t.auto_hint, self.auto_update, Message::AutoUpdate))
             .spacing(16);
         column![title(t.tab), card(updates), caption(t.privacy), caption(t.license)]
@@ -332,8 +338,10 @@ impl<'a> Preferences<'a> {
             &self.theme,
             Message::Theme,
         );
-        column![title(t.look), field(t.language, languages), field(t.theme, themes)]
-            .spacing(16)
-            .into()
+        let page = column![title(t.look), field(t.language, languages), field(t.theme, themes)];
+        let t = &self.t.tray;
+        let to_tray =
+            self.to_tray.map(|on| card(option(t.option, t.option_hint, on, Message::CloseToTray)));
+        page.push(to_tray).spacing(16).into()
     }
 }

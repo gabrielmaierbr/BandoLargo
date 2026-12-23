@@ -16,6 +16,31 @@ mod linux;
 pub use linux::{
     downloads, hide_from_capture, local_time, reveal, wants_animations, wants_contrast,
 };
+mod instance;
+pub use instance::Instance;
+#[cfg(not(windows))]
+mod linux_tray;
+#[cfg(windows)]
+mod tray;
+#[cfg(not(windows))]
+pub use linux_tray::Tray;
+#[cfg(windows)]
+pub use tray::Tray;
+
+/// O que a pessoa escolheu no ícone ao lado do relógio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayEvent {
+    Open,
+    Quit,
+}
+
+/// O que o menu do ícone diz, no idioma da pessoa.
+#[derive(Clone, Debug, Default)]
+pub struct TrayWords {
+    pub open: String,
+    pub quit: String,
+}
+
 /// Nos testes, em qualquer sistema.
 #[cfg(any(not(windows), test))]
 mod folders;

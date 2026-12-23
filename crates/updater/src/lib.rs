@@ -126,7 +126,8 @@ impl Contents {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: String,
-    /// O programa. Fica fora de `package` porque é só isto que as versões até a 0.3.0 leem.
+    /// O programa, conferido depois de sair do pacote. Fica fora de `package` porque era só isto
+    /// que as versões até a 0.3.0 liam. O `.exe` solto delas acompanhou até a 0.6.0.
     #[serde(flatten)]
     pub program: Contents,
     /// Falta nos lançamentos até a 0.3.0.

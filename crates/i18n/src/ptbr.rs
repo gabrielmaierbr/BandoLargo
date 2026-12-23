@@ -1,7 +1,7 @@
 use crate::{
     ActionTexts, CallTexts, CameraTexts, CaptureTexts, ChatTexts, CommonTexts, CueTexts, EndTexts,
     FileTexts, HomeTexts, KeyTexts, LobbyTexts, RoomTexts, SettingsTexts, ShareTexts, Texts,
-    UpdateTexts,
+    TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -191,6 +191,7 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     update: UpdateTexts {
         tab: "Sobre e atualizações",
+        comes_back: "Você sai da sala por alguns segundos e volta sozinho.",
         version: |a0| format!("Versão {a0}"),
         auto: "Atualizar sozinho",
         auto_hint: "Baixa a versão nova enquanto você usa e troca ao abrir de novo. Nunca no meio de uma chamada.",
@@ -204,6 +205,14 @@ pub(crate) static TEXTS: Texts = Texts {
         not_installed: "Não deu para trocar o programa. Veja se a pasta dele permite gravar.",
         license: "Software livre, sob a licença GPL-3.0. As licenças dos componentes vêm em cada lançamento.",
         privacy: "Sem conta e sem coleta de uso. O ponto de encontro vê o endereço de quem se conecta a ele, e não guarda registro. O GitHub vê o endereço de quem procura atualizações.",
+    },
+    tray: TrayTexts {
+        open: "Abrir o BandoLargo",
+        quit: "Sair do BandoLargo",
+        stays: "O BandoLargo continua aberto",
+        stays_hint: "Clique no ícone ao lado do relógio para voltar. Para sair de vez, use o botão direito nele.",
+        option: "Fechar para a bandeja",
+        option_hint: "O botão de fechar só esconde a janela, e a chamada continua. Para sair de vez, use o ícone ao lado do relógio.",
     },
     actions: ActionTexts { cancel: "Cancelar", dismiss: "Entendi" },
     share: ShareTexts {

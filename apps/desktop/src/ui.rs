@@ -20,6 +20,7 @@ mod region;
 pub mod screen;
 pub mod share;
 pub mod stage;
+pub mod switch;
 pub mod theme;
 pub mod widgets;
 

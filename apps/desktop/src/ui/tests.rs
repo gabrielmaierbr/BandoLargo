@@ -20,6 +20,7 @@ use iced_test::Simulator;
 use super::call::{CallView, Side};
 use super::camera::{CameraMessage, CameraPage};
 use super::float::Float;
+use super::frame::FrameMessage;
 use super::home::Home;
 use super::lobby::Lobby;
 use super::menu::{Menu, Target};
@@ -358,6 +359,7 @@ fn preferences<'a>(
         auto_update: true,
         update: &Status::Latest,
         in_call: false,
+        to_tray: Some(true),
         test: None,
         meeting_test: None,
         show_level: true,
@@ -484,9 +486,9 @@ fn stage_is_arranged_with_the_mouse() {
             if owner == first && size > 1.3 && size < 1.7),
         "{sent:?}"
     );
-    // Sozinha, também muda de tamanho, por qualquer borda. Aqui, a de cima.
-    let top = (640.0, 65.0);
-    let sent = mouse(&tiles[..1], &[(top.0, top.1, down), (top.0, top.1 + 120.0, up)]);
+    // Sozinha, também muda de tamanho. Aqui, pela borda de baixo.
+    let low = (640.0, 636.0);
+    let sent = mouse(&tiles[..1], &[(low.0, low.1, down), (low.0, low.1 - 120.0, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
             if owner == first && size > 0.4 && size < 0.8),
@@ -505,6 +507,33 @@ fn stage_is_arranged_with_the_mouse() {
         matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
         "{sent:?}"
     );
+}
+
+/// As bordas da janela ficam nas bordas dela, e não embaixo da barra do topo.
+#[test]
+fn window_edges_are_at_the_window_edges() {
+    use iced::window::Direction;
+    let press = |x, y| {
+        let mut screen = simulate(super::frame::around(false), USUAL);
+        screen.point_at(iced::Point::new(x, y));
+        let down = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left);
+        let _ = screen.simulate([iced::Event::Mouse(down)]);
+        screen.into_messages().collect::<Vec<_>>()
+    };
+    let resizes = |sent: &[Message], to: Direction| {
+        matches!(sent, [Message::Frame(FrameMessage::Resize(way))]
+            if std::mem::discriminant(way) == std::mem::discriminant(&to))
+    };
+    // Embaixo de minimizar, e no resto da barra.
+    for (x, y) in [(1165.0, 50.0), (640.0, 50.0), (640.0, 56.0), (640.0, 400.0)] {
+        assert!(
+            press(x, y).iter().all(|sent| !matches!(sent, Message::Frame(FrameMessage::Resize(_))))
+        );
+    }
+    assert!(resizes(&press(640.0, 798.0), Direction::South));
+    assert!(resizes(&press(640.0, 2.0), Direction::North));
+    assert!(resizes(&press(2.0, 400.0), Direction::West));
+    assert!(resizes(&press(1278.0, 798.0), Direction::SouthEast));
 }
 
 /// O som de quem acabou de se silenciar pode ainda estar chegando.
@@ -833,7 +862,8 @@ fn photos() {
     let ready = Status::Ready("0.3.0".into());
     photo("inicio-versao", true, USUAL, Home { update: &ready, ..home(pt) }.view());
     let about = preferences(pt, Tab::About, &net, &sounds, &devices);
-    photo("pref-sobre", true, USUAL, Preferences { update: &ready, ..about }.view());
+    let about = Preferences { update: &ready, in_call: true, ..about };
+    photo("pref-sobre", true, USUAL, about.view());
     let notice = Some(es.end.unreachable);
     photo(
         "inicio-min-es",

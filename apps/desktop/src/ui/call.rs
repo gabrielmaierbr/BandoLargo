@@ -391,7 +391,7 @@ impl<'a> CallView<'a> {
             icons::symbol(self.dark, 32.0),
             column![text(&self.snapshot.room).size(14).font(fonts::BOLD), caption(status)],
             space::horizontal(),
-            hinted(float, t.float),
+            hint_below(float, t.float),
             side(Icon::Chat, chat, Side::Chat),
             side(Icon::People, t.people_button.to_owned(), Side::People),
             copy.on_press(Message::CopyInvite),
@@ -851,6 +851,12 @@ fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
         .on_press(Message::ToggleSide(Side::Chat))
         .interaction(iced::mouse::Interaction::Pointer);
     container(opaque(note)).padding(16).align_right(Fill).align_bottom(Fill).into()
+}
+
+/// O mesmo, para o que fica no topo da janela: em cima não há lugar, e a dica cobriria o botão.
+fn hint_below<'a>(button: Button<'a, Message>, why: &'a str) -> Element<'a, Message> {
+    let hint = container(text(why).size(12)).padding(8).max_width(260).style(theme::panel);
+    tooltip(button, hint, tooltip::Position::Bottom).gap(8).into()
 }
 
 /// Botão com explicação ao passar o mouse.

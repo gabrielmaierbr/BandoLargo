@@ -149,13 +149,13 @@ enum Grab {
     },
 }
 
-/// Lados que o mouse pega: -1, 0 ou 1, na horizontal e na vertical.
+/// Lados que o mouse pega: -1, 0 ou 1 na horizontal, e 0 ou 1 na vertical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Edge(i8, i8);
 
 impl Edge {
     fn at(bounds: Rectangle, at: Point) -> Option<Self> {
-        if !bounds.expand(EDGE).contains(at) {
+        if at.y < bounds.y || !bounds.expand(EDGE).contains(at) {
             return None;
         }
         let side = |at: f32, start: f32, length: f32, reach: f32| {
@@ -169,7 +169,8 @@ impl Edge {
         };
         let sides = |reach| {
             let x = side(at.x, bounds.x, bounds.width, reach);
-            Self(x, side(at.y, bounds.y, bounds.height, reach))
+            // A de cima não pega: fica encostada na barra do topo, que move a janela.
+            Self(x, side(at.y, bounds.y, bounds.height, reach).max(0))
         };
         // Perto do canto, basta estar em uma das duas bordas.
         let (thin, wide) = (sides(EDGE), sides(CORNER));
@@ -504,20 +505,21 @@ mod tests {
     }
 
     #[test]
-    fn every_edge_pulls_and_the_middle_does_not() {
+    fn edges_pull_except_the_top() {
         let bounds = Rectangle::new(Point::new(100.0, 100.0), Size::new(400.0, 260.0));
         let at = |x, y| Edge::at(bounds, Point::new(x, y));
-        assert_eq!(at(300.0, 98.0), Some(Edge(0, -1)));
+        assert_eq!((at(300.0, 98.0), at(300.0, 102.0), at(98.0, 98.0)), (None, None, None));
         assert_eq!(at(300.0, 363.0), Some(Edge(0, 1)));
         assert_eq!(at(97.0, 230.0), Some(Edge(-1, 0)));
         assert_eq!(at(502.0, 230.0), Some(Edge(1, 0)));
-        assert_eq!(at(98.0, 110.0), Some(Edge(-1, -1)));
+        assert_eq!(at(98.0, 110.0), Some(Edge(-1, 0)));
+        assert_eq!(at(98.0, 350.0), Some(Edge(-1, 1)));
         assert_eq!(at(485.0, 345.0), Some(Edge(1, 1)));
         assert_eq!((at(300.0, 230.0), at(300.0, 80.0)), (None, None));
-        // Pela de cima, subir cresce.
-        let (middle, start) = (bounds.center(), Point::new(300.0, 100.0));
-        assert!(Edge(0, -1).growth(middle, start, Point::new(300.0, 87.0)) > 1.09);
-        assert!(Edge(0, -1).growth(middle, start, Point::new(300.0, 113.0)) < 0.91);
+        // Pela de baixo, descer cresce.
+        let (middle, start) = (bounds.center(), Point::new(300.0, 360.0));
+        assert!(Edge(0, 1).growth(middle, start, Point::new(300.0, 373.0)) > 1.09);
+        assert!(Edge(0, 1).growth(middle, start, Point::new(300.0, 347.0)) < 0.91);
     }
 
     /// Uma sozinha também pode ficar menor.
