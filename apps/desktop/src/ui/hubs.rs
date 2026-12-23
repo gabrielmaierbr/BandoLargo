@@ -449,8 +449,21 @@ impl<'a> HubView<'a> {
         let used = live.state.limits.map(|limits| {
             caption((t.used)(&size(limits.used, self.t), &size(limits.total, self.t)))
         });
+        let running = is_open.then(|| {
+            let version = |text: &str| {
+                let mut parts = text.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+                [(); 3].map(|()| parts.next().unwrap_or(0))
+            };
+            let running = live.state.running.as_str();
+            if version(running) < version(env!("CARGO_PKG_VERSION")) {
+                caption((t.old_server)(running)).style(theme::tinted(|c| c.warning))
+            } else {
+                caption((t.running)(running))
+            }
+        });
         let line = row![address, save].spacing(8);
-        let address = card(column![field(t.address, line)].push(status).push(used).spacing(8));
+        let about = column![field(t.address, line)].push(status).push(used).push(running);
+        let address = card(about.spacing(8));
 
         // Quem criou aqui tem a chave: é o único lugar de onde ela sai.
         let kit = (!saved.setup.is_empty()).then(|| {

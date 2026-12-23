@@ -2,7 +2,9 @@
 //!
 //! ```text
 //! release key <chave>                          cria a chave, se ainda não existir
-//! release sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <outros arquivos>…
+//! release sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <servidor do Windows> \
+//!     <outros arquivos>…
+//! release docker <pacote> <compose.yml> <outros arquivos>…
 //! ```
 
 use std::error::Error;
@@ -11,6 +13,9 @@ use std::path::Path;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use bandolargo_updater::{KEY, MANIFEST, Manifest, Release, SIGNATURE, System, hex, pack};
+
+/// O que vai com o servidor, além do programa.
+const KIT: &str = "apps/server/docker";
 
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -22,7 +27,12 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             }
             println!("{}", hex(open(key)?.public_key().as_ref()));
         }
-        ["sign", key, version, folder, windows, linux, ref others @ ..] => {
+        ["docker", package, compose, ref others @ ..] => {
+            let others: Vec<_> = others.iter().map(Path::new).collect();
+            pack(System::Server.folder(), Path::new(compose), &others, Path::new(package))?;
+            println!("{package}");
+        }
+        ["sign", key, version, folder, windows, linux, server, ref others @ ..] => {
             let pair = open(key)?;
             if hex(pair.public_key().as_ref()) != KEY.trim() {
                 return Err("esta não é a chave que os programas já distribuídos aceitam".into());
@@ -36,19 +46,27 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 if program.file_name() != Some(system.program().as_ref()) {
                     return Err(format!("o programa precisa se chamar {}", system.program()).into());
                 }
-                pack(program, &others, &package)?;
+                let kit = ["LEIA-ME.txt", "atualizar.bat"].map(|name| Path::new(KIT).join(name));
+                let mut others = others.clone();
+                if system == System::Server {
+                    others.extend(kit.iter().map(std::path::PathBuf::as_path));
+                }
+                pack(system.folder(), program, &others, &package)?;
                 println!("{}", package.display());
                 Ok(Release::of(program, &package)?)
             };
             let linux = build(System::Linux, linux)?;
-            let manifest = Manifest::new(version, build(System::Windows, windows)?, Some(linux));
+            let (windows, server) =
+                (build(System::Windows, windows)?, build(System::Server, server)?);
+            let manifest = Manifest::new(version, windows, Some(linux), Some(server));
             let text = serde_json::to_vec_pretty(&manifest)?;
             fs::write(folder.join(SIGNATURE), pair.sign(&text))?;
             fs::write(folder.join(MANIFEST), text)?;
         }
         _ => {
             return Err("uso: release key <chave> | \
-                 sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <outros>…"
+                 sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <servidor> <outros>… | \
+                 docker <pacote> <compose.yml> <outros>…"
                 .into());
         }
     }

@@ -500,6 +500,12 @@ pub(crate) static TEXTS: Texts = Texts {
         promote: "Dar administração",
         demote: "Tirar administração",
         ban: "Bloquear",
+        running: |a0| format!("Servidor {a0}"),
+        old_server: |a0| {
+            format!(
+                "Servidor {a0}. Há uma versão nova: quem hospeda pode rodar o “atualizar” da pasta."
+            )
+        },
         used: |a0, a1| format!("{a0} de {a1} em uso"),
         leave: "Sair do servidor",
         erase: "Sair e apagar o que escrevi",

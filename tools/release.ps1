@@ -1,6 +1,7 @@
 ﻿# Prepara um lançamento. Em dist\release, o que a pessoa baixa:
 #   BandoLargo-<versão>-windows-x64.zip   a pasta BandoLargo, com o programa e as licenças
 #   BandoLargo-<versão>-linux-x64.zip     o mesmo, com o AppImage
+#   BandoLargo-Servidor-<versão>-…         o servidor de grupo, para Windows e para Docker
 # Em dist\atualizacoes, update.json e update.json.sig: a descrição assinada, que os programas leem
 # de um ramo do repositório. Ver tools\announce.py.
 # Uso: powershell -ExecutionPolicy Bypass -File tools\release.ps1
@@ -14,6 +15,8 @@ Set-Location $root
 if (-not (Test-Path $Key)) { throw "Chave de assinatura não encontrada em $Key" }
 if (git status --porcelain) { throw 'Há mudanças sem commit. O lançamento precisa corresponder a um commit.' }
 $version = [regex]::Match((Get-Content apps\desktop\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
+$other = [regex]::Match((Get-Content apps\server\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
+if ($other -ne $version) { throw "O servidor está na $other, e o programa, na $version." }
 if (git tag --list "v$version") { throw "A versão $version já foi lançada. Aumente em apps\desktop\Cargo.toml." }
 Remove-Item Env:BANDO_TEST_RELEASES, Env:BANDO_TEST_VERSION, Env:BANDO_TEST_KEY -ErrorAction SilentlyContinue
 function Invoke-Step { & $args[0] @($args[1..($args.Count - 1)]); if ($LASTEXITCODE -ne 0) { throw "Falhou: $args" } }
@@ -33,9 +36,10 @@ $env:CARGO_ENCODED_RUSTFLAGS = @(
 # Alguns componentes em C são compilados pelo caminho abreviado do Windows.
 $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cargo).ShortPath
 $env:CL = "/d1trimfile:$cargo\ /d1trimfile:$short\ /d1trimfile:$root\"
-Invoke-Step cargo build --release --locked -p bandolargo
+Invoke-Step cargo build --release --locked -p bandolargo -p bandolargo-server
 $program = Join-Path $env:CARGO_TARGET_DIR 'release\BandoLargo.exe'
-$text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($program))
+$server = Join-Path $env:CARGO_TARGET_DIR 'release\bandolargo-servidor.exe'
+$text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($program) + [IO.File]::ReadAllBytes($server))
 foreach ($private in @($env:USERPROFILE, $env:USERPROFILE.Replace('\', '/'), $root)) {
     $at = $text.IndexOf($private, [StringComparison]::OrdinalIgnoreCase)
     if ($at -ge 0) { throw "O programa ainda leva um caminho deste computador: $($text.Substring($at, 90))" }
@@ -44,10 +48,12 @@ Remove-Item Env:CARGO_ENCODED_RUSTFLAGS, Env:CL
 $out = Join-Path $root 'dist\release'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
-Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program $appimage LICENSE THIRD-PARTY-LICENSES.txt
+Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program $appimage $server LICENSE THIRD-PARTY-LICENSES.txt
+$kit = 'apps\server\docker'
+Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- docker (Join-Path $out "BandoLargo-Servidor-$version-docker.zip") $kit\compose.yml $kit\LEIA-ME.txt $kit\atualizar.sh $kit\atualizar.bat LICENSE THIRD-PARTY-LICENSES.txt
 $news = Join-Path $root 'dist\atualizacoes'
 New-Item -ItemType Directory -Force $news | Out-Null
 Move-Item (Join-Path $out 'update.json*') $news -Force
 Write-Host "`nVersão $version pronta em $out"
-Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe os dois zips."
+Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe os quatro zips, depois de publicar a imagem do Docker."
 Write-Host "Depois, avise os programas: python tools\announce.py"

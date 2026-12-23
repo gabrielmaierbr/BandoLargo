@@ -1,4 +1,4 @@
-//! O pacote de um lançamento: um zip com a pasta `BandoLargo` e os arquivos dentro dela.
+//! O pacote de um lançamento: um zip com uma pasta e os arquivos dentro dela.
 
 use std::fs::{self, File};
 use std::io;
@@ -7,22 +7,22 @@ use std::path::{Component, Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
-use crate::{FOLDER, MAX_PACKAGE, Result};
+use crate::{MAX_PACKAGE, Result};
 
-/// Junta o programa e os outros arquivos em `package`, todos direto na pasta do programa.
+/// Junta o programa e os outros arquivos em `package`, todos direto na pasta `folder`.
 ///
 /// # Errors
 /// Quando um arquivo não pode ser lido, ou o pacote não pode ser gravado.
-pub fn pack(program: &Path, others: &[&Path], package: &Path) -> Result<()> {
+pub fn pack(folder: &str, program: &Path, others: &[&Path], package: &Path) -> Result<()> {
     let mut zip = ZipWriter::new(File::create(package)?);
     let options = SimpleFileOptions::default();
-    zip.add_directory(format!("{FOLDER}/"), options)?;
+    zip.add_directory(format!("{folder}/"), options)?;
     for file in std::iter::once(&program).chain(others) {
         // No Linux só abre o que tiver permissão, e ela vai no pacote.
         let mode = if *file == program { 0o755 } else { 0o644 };
         let options = options.unix_permissions(mode);
         let name = file.file_name().and_then(|name| name.to_str()).ok_or("arquivo sem nome")?;
-        zip.start_file(format!("{FOLDER}/{name}"), options)?;
+        zip.start_file(format!("{folder}/{name}"), options)?;
         io::copy(&mut File::open(file)?, &mut zip)?;
     }
     zip.finish()?;
@@ -30,16 +30,17 @@ pub fn pack(program: &Path, others: &[&Path], package: &Path) -> Result<()> {
 }
 
 /// Caminho dentro da pasta do programa. `None` para o que sairia dela, ou mexeria nos dados.
-fn inside(path: &Path) -> Option<PathBuf> {
-    let path = path.strip_prefix(FOLDER).ok()?;
+fn inside(folder: &str, path: &Path) -> Option<PathBuf> {
+    let path = path.strip_prefix(folder).ok()?;
     let is_plain = path.components().all(|part| matches!(part, Component::Normal(_)));
     let first = path.components().next()?.as_os_str();
-    (is_plain && !first.eq_ignore_ascii_case("Data")).then(|| path.to_owned())
+    let is_data = ["Data", "dados"].iter().any(|name| first.eq_ignore_ascii_case(name));
+    (is_plain && !is_data).then(|| path.to_owned())
 }
 
 /// Tira tudo do pacote para `target` e devolve o que saiu. Um arquivo fora do lugar recusa o
 /// pacote inteiro.
-pub fn unpack(package: &Path, target: &Path) -> Result<Vec<PathBuf>> {
+pub fn unpack(folder: &str, package: &Path, target: &Path) -> Result<Vec<PathBuf>> {
     let mut zip = ZipArchive::new(File::open(package)?)?;
     let (mut files, mut total) = (Vec::new(), 0);
     for index in 0..zip.len() {
@@ -47,7 +48,7 @@ pub fn unpack(package: &Path, target: &Path) -> Result<Vec<PathBuf>> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.enclosed_name().and_then(|path| inside(&path));
+        let name = entry.enclosed_name().and_then(|path| inside(folder, &path));
         let name = name.ok_or("o pacote tem um arquivo fora do lugar")?;
         // O tamanho anunciado pode mentir: conta o que sai de verdade.
         total += entry.size();
@@ -88,7 +89,7 @@ mod tests {
             zip.finish().unwrap();
         };
         make(&["BandoLargo/BandoLargo.exe", "BandoLargo/licenses/a.txt"]);
-        let files = unpack(&package, &home.join("bom")).unwrap();
+        let files = unpack("BandoLargo", &package, &home.join("bom")).unwrap();
         assert_eq!(files, [Path::new("BandoLargo.exe"), Path::new("licenses/a.txt")]);
         for wrong in [
             "outro.exe",
@@ -96,10 +97,11 @@ mod tests {
             "BandoLargo/../fora.txt",
             "BandoLargo/Data/Settings/audio.toml",
             "BandoLargo/data/x",
+            "BandoLargo/Dados/servidor.toml",
             "C:/Windows/x.dll",
         ] {
             make(&["BandoLargo/BandoLargo.exe", wrong]);
-            assert!(unpack(&package, &home.join("ruim")).is_err(), "{wrong}");
+            assert!(unpack("BandoLargo", &package, &home.join("ruim")).is_err(), "{wrong}");
         }
         assert!(!home.join("fora.txt").exists());
         fs::remove_dir_all(home).unwrap();

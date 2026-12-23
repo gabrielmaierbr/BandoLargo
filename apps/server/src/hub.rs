@@ -206,7 +206,8 @@ impl Hub {
         let store = lock(&self.store);
         let limits = Limits { used: store.used().map_err(broken)?, ..self.limits };
         let channels = store.channels().map_err(broken)?;
-        Ok(Tell::Welcome { server, role, limits, channels })
+        let version = env!("CARGO_PKG_VERSION").to_owned();
+        Ok(Tell::Welcome { server, role, limits, channels, version })
     }
 
     fn show_channels(&self) -> Answer {

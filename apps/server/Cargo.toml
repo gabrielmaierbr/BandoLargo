@@ -20,5 +20,8 @@ bandolargo-protocol = { path = "../../crates/protocol" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 
+[target.'cfg(windows)'.dependencies]
+bandolargo-updater = { path = "../../crates/updater" }
+
 [lints]
 workspace = true

@@ -1,7 +1,7 @@
 """Conta aos programas que há uma versão nova: põe a descrição assinada no ramo `atualizacoes`.
 
 Uso: python tools/announce.py
-Rodar por último, com o lançamento e os dois zips já no ar. Lê dist/atualizacoes, feita por
+Rodar por último, com o lançamento e os zips já no ar. Lê dist/atualizacoes, feita por
 tools/release.ps1, e confere que os zips publicados são os que ela descreve.
 """
 
@@ -32,8 +32,11 @@ def git(*words, data=None):
 
 manifest = json.loads((FOLDER / "update.json").read_bytes())
 version = manifest["version"]
-for system, package in (("windows", manifest["package"]), ("linux", manifest["linux"]["package"])):
-    name = f"BandoLargo-{version}-{system}-x64.zip"
+for name, package in (
+    (f"BandoLargo-{version}-windows-x64.zip", manifest["package"]),
+    (f"BandoLargo-{version}-linux-x64.zip", manifest["linux"]["package"]),
+    (f"BandoLargo-Servidor-{version}-windows-x64.zip", manifest["server"]["package"]),
+):
     with urllib.request.urlopen(f"{RELEASES}/v{version}/{name}") as answer:
         data = answer.read()
     if (len(data), hashlib.sha256(data).hexdigest()) != (package["size"], package["sha256"]):

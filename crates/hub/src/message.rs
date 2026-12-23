@@ -190,6 +190,9 @@ pub enum Tell {
         role: Role,
         limits: Limits,
         channels: Vec<Channel>,
+        /// Do programa que hospeda.
+        #[serde(default)]
+        version: String,
     },
     /// Um administrador precisa aceitar. A ligação continua, à espera.
     Waiting {

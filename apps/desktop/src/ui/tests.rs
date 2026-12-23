@@ -171,6 +171,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     let mut state = State {
         phase: Phase::Open,
         server: "Toca do bando".into(),
+        running: "0.11.0".into(),
         role,
         limits: Some(Limits { file: 100 << 20, total: 20 << 30, used: 34 << 27 }),
         channels: vec![

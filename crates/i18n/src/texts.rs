@@ -552,6 +552,8 @@ pub struct HubTexts {
     pub promote: &'static str,
     pub demote: &'static str,
     pub ban: &'static str,
+    pub running: fn(&str) -> String,
+    pub old_server: fn(&str) -> String,
     pub used: fn(&str, &str) -> String,
     pub leave: &'static str,
     pub erase: &'static str,

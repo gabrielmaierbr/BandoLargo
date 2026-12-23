@@ -2,6 +2,7 @@ SERVIDOR DO BANDOLARGO
 
 O que há aqui
   compose.yml            como o Docker liga o servidor
+  atualizar              troca pela versão mais nova: .sh no Linux, .bat no Windows
   dados/servidor.toml    a identidade e a configuração deste servidor
 
 Guarde uma cópia da pasta "dados". Quem tiver o servidor.toml pode se passar pelo servidor: não
@@ -14,12 +15,13 @@ LIGAR COM DOCKER (Linux, ou Windows com o Docker Desktop)
   4. No BandoLargo, entre com o IP ou o domínio dele. Por exemplo: bando.exemplo.com
 
 LIGAR SEM DOCKER NO WINDOWS
-  Ponha o bandolargo-servidor.exe nesta pasta e abra-o. A janela precisa ficar aberta.
+  Ponha nesta pasta o que vem em BandoLargo-Servidor-…-windows-x64.zip e abra o
+  bandolargo-servidor.exe. A janela precisa ficar aberta.
 
 NO DIA A DIA
   Ver se está ligado     docker compose ps
   Ver as mensagens       docker compose logs
-  Atualizar              docker compose pull   e depois   docker compose up -d
+  Atualizar              sh atualizar.sh   ou, no Windows, dois cliques em atualizar.bat
   Desligar               docker compose down
 
 BACKUP
@@ -30,6 +32,7 @@ DOMÍNIO
   cinza: a laranja só passa sites.
 
 BOM SABER
-  Quem hospeda consegue ler os canais e os arquivos, e responde por eles.
+  Quem hospeda consegue ler os canais e os arquivos, e responde por eles. Se receber um aviso de
+  conteúdo ilegal, tire do ar na hora e procure a polícia ou um advogado antes de apagar provas.
   Em servidor.toml: approval, aceitar cada pessoa nova; file_mb, tamanho de cada arquivo;
   total_gb, espaço para todos eles. Depois de mudar: docker compose restart

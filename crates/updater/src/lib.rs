@@ -33,33 +33,42 @@ const RELEASES: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases";
 const NEWS: &str = "https://raw.githubusercontent.com/gabrielmaierbr/BandoLargo/atualizacoes";
 pub use package::pack;
 
-/// Pasta dentro do pacote.
-pub const FOLDER: &str = "BandoLargo";
 /// Para que sistema é um programa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum System {
     Windows,
     Linux,
+    /// O servidor de grupo, no Windows. No Docker, quem atualiza é ele.
+    Server,
 }
 
 impl System {
     pub const HERE: Self = if cfg!(windows) { Self::Windows } else { Self::Linux };
+
+    /// Pasta dentro do pacote.
+    pub const fn folder(self) -> &'static str {
+        match self {
+            Self::Windows | Self::Linux => "BandoLargo",
+            Self::Server => "BandoLargo-Servidor",
+        }
+    }
 
     /// Nome do programa dentro do pacote. A pessoa pode ter dado outro ao dela.
     pub const fn program(self) -> &'static str {
         match self {
             Self::Windows => "BandoLargo.exe",
             Self::Linux => "BandoLargo.AppImage",
+            Self::Server => "bandolargo-servidor.exe",
         }
     }
 
     /// Nome do pacote de uma versão.
     pub fn package(self, version: &str) -> String {
         let name = match self {
-            Self::Windows => "windows",
+            Self::Windows | Self::Server => "windows",
             Self::Linux => "linux",
         };
-        format!("{FOLDER}-{version}-{name}-x64.zip")
+        format!("{}-{version}-{name}-x64.zip", self.folder())
     }
 }
 /// Nomes dos dois arquivos que descrevem a versão mais nova.
@@ -139,6 +148,9 @@ pub struct Manifest {
     /// Falta nos lançamentos até a 0.4.0, que eram só para Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linux: Option<Release>,
+    /// O servidor de grupo para Windows, a partir da 0.12.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Release>,
 }
 
 /// O que um sistema baixa: o programa, e o pacote em que ele vai.
@@ -158,9 +170,14 @@ impl Release {
 
 impl Manifest {
     /// Descreve um lançamento pronto.
-    pub fn new(version: &str, windows: Release, linux: Option<Release>) -> Self {
+    pub fn new(
+        version: &str,
+        windows: Release,
+        linux: Option<Release>,
+        server: Option<Release>,
+    ) -> Self {
         let (program, package) = (windows.program, Some(windows.package));
-        Self { version: version.to_owned(), program, package, linux }
+        Self { version: version.to_owned(), program, package, linux, server }
     }
 
     /// A parte deste sistema.
@@ -168,6 +185,7 @@ impl Manifest {
         match system {
             System::Windows => Some((&self.program, self.package.as_ref()?)),
             System::Linux => self.linux.as_ref().map(|linux| (&linux.program, &linux.package)),
+            System::Server => self.server.as_ref().map(|it| (&it.program, &it.package)),
         }
     }
 
@@ -231,13 +249,24 @@ impl Updater {
             // O arquivo que a pessoa abriu. Sem ele, o programa veio de outro jeito, e quem o
             // instalou é quem atualiza.
             System::Linux => PathBuf::from(std::env::var_os("APPIMAGE")?),
+            System::Server => return None,
         };
+        Self::here(current, System::HERE, program)
+    }
+
+    /// Do servidor de grupo, só no Windows. Quem o atualiza é a pessoa, quando quiser.
+    pub fn server(current: &str) -> Option<Self> {
+        let program = std::env::current_exe().ok().filter(|_| cfg!(windows))?;
+        Self::here(current, System::Server, program)
+    }
+
+    fn here(current: &str, system: System, program: PathBuf) -> Option<Self> {
         // Só para testar a troca com o programa de verdade. A assinatura continua valendo.
         let places = match option_env!("BANDO_TEST_RELEASES") {
             Some(releases) => (format!("{releases}/news"), releases),
             None => (NEWS.to_owned(), RELEASES),
         };
-        Self::at(places, unhex(KEY)?, current, (System::HERE, program))
+        Self::at(places, unhex(KEY)?, current, (system, program))
     }
 
     fn at(
@@ -384,8 +413,9 @@ impl Updater {
         let manifest: Manifest = serde_json::from_slice(text)?;
         let is_known = Version::parse(&manifest.version).is_some();
         let makes_sense = {
-            let linux = manifest.linux.iter().flat_map(|linux| [&linux.program, &linux.package]);
-            let mut all = [&manifest.program].into_iter().chain(&manifest.package).chain(linux);
+            let others = manifest.linux.iter().chain(&manifest.server);
+            let others = others.flat_map(|it| [&it.program, &it.package]);
+            let mut all = [&manifest.program].into_iter().chain(&manifest.package).chain(others);
             all.all(Contents::makes_sense)
         };
         if !(is_known && makes_sense) {
@@ -423,11 +453,15 @@ impl Updater {
         Ok(())
     }
 
-    fn swap(&self) -> Result<()> {
+    /// Troca o arquivo do programa, sem abrir o novo.
+    ///
+    /// # Errors
+    /// Quando não há versão pronta ou a pasta não deixa trocar. Nesse caso tudo fica como estava.
+    pub fn swap(&self) -> Result<()> {
         let manifest = self.downloaded().ok_or("nenhuma versão nova pronta")?;
         let (unpacked, previous) = (self.folder.join(UNPACKED), self.folder.join(PREVIOUS));
         let _ = fs::remove_dir_all(&unpacked);
-        let others = package::unpack(&self.folder.join(PACKAGE), &unpacked)?;
+        let others = package::unpack(self.system.folder(), &self.folder.join(PACKAGE), &unpacked)?;
         let name = self.system.program();
         let program = unpacked.join(name);
         let is_right = manifest.part(self.system).is_some_and(|(it, _)| it.matches(&program));
@@ -561,7 +595,7 @@ mod tests {
         fs::write(&new, program).unwrap();
         fs::write(source.join("LICENSE"), "licença nova").unwrap();
         let package = folder.join(system.package("novo"));
-        pack(&new, &[&source.join("LICENSE")], &package).unwrap();
+        pack("BandoLargo", &new, &[&source.join("LICENSE")], &package).unwrap();
         (new, package)
     }
 
@@ -604,7 +638,7 @@ mod tests {
         let (windows, for_windows) = build(System::Windows, b"programa novo");
         let (linux, for_linux) = build(System::Linux, b"appimage novo");
         let promised = if system == System::Windows { for_windows } else { for_linux };
-        let manifest = Manifest::new(version, windows, Some(linux));
+        let manifest = Manifest::new(version, windows, Some(linux), None);
         let delivered =
             if delivered == GOOD { fs::read(&promised).unwrap() } else { delivered.to_vec() };
         let text = serde_json::to_vec(&manifest).unwrap();
@@ -757,7 +791,8 @@ mod tests {
         let (program, package) =
             package(updater.program.parent().unwrap(), System::Windows, b"novo");
         let release = Release::of(&program, &package).unwrap();
-        let manifest = Manifest::new("0.4.0", release.clone(), Some(release));
+        let manifest =
+            Manifest::new("0.4.0", release.clone(), Some(release.clone()), Some(release));
         let old: Old = serde_json::from_slice(&serde_json::to_vec(&manifest).unwrap()).unwrap();
         assert_eq!((old.version.as_str(), old.size), ("0.4.0", 4));
         assert_eq!(old.sha256, digest(&program).unwrap());

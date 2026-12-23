@@ -11,6 +11,7 @@ Servidor do BandoLargo
 
   bandolargo-servidor [pasta]           liga, com os dados nesta pasta (padrão: dados)
   bandolargo-servidor saude [porta]     confere se há um ligado neste computador
+  bandolargo-servidor atualizar         baixa a versão mais nova (no Docker, use atualizar.sh)
 
 Na primeira vez, cria a configuração em servidor.toml. No Docker, a pasta vem de BANDO_DADOS.";
 
@@ -19,6 +20,7 @@ fn main() {
     let words: Vec<_> = words.iter().map(String::as_str).collect();
     let result = match words[..] {
         ["ajuda" | "-h" | "--help", ..] => return println!("{HELP}"),
+        ["atualizar", ..] => update(),
         ["saude", ref rest @ ..] => check(rest.first().and_then(|it| it.parse().ok())),
         ref words => run(words.first().map(PathBuf::from)),
     };
@@ -33,6 +35,46 @@ fn check(port: Option<u16>) -> Result<()> {
     let address = Address { host: "127.0.0.1".into(), port: port.unwrap_or(PORT) };
     connect(&address, &me, None).map(|line| line.close())
 }
+
+#[cfg(windows)]
+fn update() -> Result<()> {
+    let updater = bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION"));
+    let updater = updater.ok_or("esta cópia não se atualiza sozinha")?;
+    println!("Procurando…");
+    match updater.fetch(&|_, _| {})? {
+        Some(version) => {
+            updater.swap()?;
+            println!("Pronto: {version}. Se o servidor estiver aberto, feche e abra de novo.");
+        }
+        None => println!("Já é a mais nova."),
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn update() -> Result<()> {
+    Err("no Docker, rode atualizar.sh na pasta do compose.yml".into())
+}
+
+/// Conta, ao ligar e uma vez por dia, que há uma versão nova. Quem hospeda decide quando trocar.
+#[cfg(windows)]
+fn look_for_updates() {
+    let Some(updater) = bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION")) else {
+        return;
+    };
+    updater.clean_up();
+    std::thread::spawn(move || {
+        loop {
+            if let Ok(Some(version)) = updater.check() {
+                println!("Há uma versão nova, a {version}. Para trocar, abra o atualizar.bat.");
+            }
+            std::thread::sleep(Duration::from_secs(24 * 3600));
+        }
+    });
+}
+
+#[cfg(not(windows))]
+const fn look_for_updates() {}
 
 fn run(folder: Option<PathBuf>) -> Result<()> {
     let folder = folder.or_else(|| std::env::var_os("BANDO_DADOS").map(PathBuf::from));
@@ -60,5 +102,6 @@ fn run(folder: Option<PathBuf>) -> Result<()> {
     if let Some(code) = &server.code {
         println!("Para ser o dono, entre pelo programa com este código: {code}");
     }
+    look_for_updates();
     server.stay()
 }

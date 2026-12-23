@@ -21,6 +21,8 @@ use crate::ui::files::size;
 /// O que vai junto na pasta exportada, para quem hospeda.
 const COMPOSE: &str = include_str!("../../../server/docker/compose.yml");
 const READ_ME: &str = include_str!("../../../server/docker/LEIA-ME.txt");
+const UPDATE_SH: &str = include_str!("../../../server/docker/atualizar.sh");
+const UPDATE_BAT: &str = include_str!("../../../server/docker/atualizar.bat");
 
 #[derive(Debug, Clone)]
 pub enum HubMessage {
@@ -131,6 +133,8 @@ fn write_kit_files(folder: &Path, setup: &Setup) -> std::io::Result<PathBuf> {
     std::fs::write(folder.join("compose.yml"), COMPOSE)?;
     // O Bloco de Notas antigo só separa as linhas assim.
     std::fs::write(folder.join("LEIA-ME.txt"), READ_ME.replace('\n', "\r\n"))?;
+    std::fs::write(folder.join("atualizar.sh"), UPDATE_SH)?;
+    std::fs::write(folder.join("atualizar.bat"), UPDATE_BAT.replace('\n', "\r\n"))?;
     Ok(folder.join("compose.yml"))
 }
 
@@ -582,7 +586,7 @@ mod tests {
     /// Ana cria e hospeda, Leo entra pelo endereço, e os dois conversam.
     #[test]
     fn a_server_is_made_here_and_friends_enter_by_its_address() {
-        let hub = |app: &mut App, message| drop(app.update(Message::Hub(message)));
+        let hub = |app: &mut App, message| drop(app.handle(Message::Hub(message)));
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
         hub(&mut ana, HubMessage::Go(Some(HubPage::Create)));
         hub(&mut ana, HubMessage::Name("Toca do bando".into()));
@@ -637,9 +641,9 @@ mod tests {
         // Lida, porque está à vista. Fora dela, fica por ler.
         assert_eq!(ana.hubs.lives[0].unread(&ana.settings.servers[0]), 0);
         // O botão de voltar do mouse também sai do servidor, e o de avançar volta a ele.
-        let _ = ana.update(Message::Go(false));
+        let _ = ana.handle(Message::Go(false));
         assert_ne!(ana.hubs.page, Some(HubPage::Talk(0)));
-        let _ = ana.update(Message::Go(true));
+        let _ = ana.handle(Message::Go(true));
         assert_eq!(ana.hubs.page, Some(HubPage::Talk(0)));
         hub(&mut ana, HubMessage::Go(None));
         say(&mut leo, "alguém?");
@@ -667,7 +671,9 @@ mod tests {
         assert_eq!(Setup::read(&kit.join("dados")).unwrap(), setup);
         let compose = std::fs::read_to_string(kit.join("compose.yml")).unwrap();
         assert!(compose.contains("./dados:/dados") && compose.contains("47800:47800"));
-        assert!(kit.join("LEIA-ME.txt").exists());
+        for name in ["LEIA-ME.txt", "atualizar.sh", "atualizar.bat"] {
+            assert!(kit.join(name).exists(), "{name}");
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

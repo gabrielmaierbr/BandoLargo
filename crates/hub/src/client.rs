@@ -67,6 +67,8 @@ pub struct State {
     pub version: u64,
     pub phase: Phase,
     pub server: String,
+    /// Versão do programa que hospeda.
+    pub running: String,
     pub key: Option<PublicKey>,
     pub role: Role,
     pub limits: Option<Limits>,
@@ -272,7 +274,8 @@ impl Worker {
         let mut state = lock(&self.state);
         state.version += 1;
         match tell {
-            Tell::Welcome { server, role, limits, channels } => {
+            Tell::Welcome { server, role, limits, channels, version } => {
+                state.running = version;
                 // Já serviu.
                 self.code = None;
                 (state.phase, state.server, state.role) = (Phase::Open, server, role);
