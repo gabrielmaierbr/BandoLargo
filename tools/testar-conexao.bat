@@ -1,10 +1,23 @@
 @echo off
 rem Testa se este computador consegue conversar pelo BandoLargo, e grava um log ao lado deste
 rem arquivo. Nao instala nem muda nada. Abra com dois cliques.
-chcp 65001 >nul
+setlocal
+rem Em alguns computadores o PATH perdeu a pasta do Windows. Vale so para esta janela.
+set "BANDO_PATH=%PATH%"
+if not defined SystemRoot set "SystemRoot=C:\Windows"
+set "PATHEXT=.COM;.EXE;.BAT;.CMD"
+set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0;%PATH%"
+set "BANDO_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%BANDO_PS%" (
+  echo O PowerShell nao foi encontrado em %BANDO_PS%
+  echo Mande uma foto desta tela para quem for ajudar.
+  pause
+  exit /b 1
+)
+"%SystemRoot%\System32\chcp.com" 65001 >nul
 title Teste de conexao do BandoLargo
 set "BANDO_ARQUIVO=%~f0"
-powershell -NoProfile -Command "$t=[IO.File]::ReadAllText($env:BANDO_ARQUIVO,[Text.Encoding]::UTF8); & ([scriptblock]::Create($t.Substring($t.IndexOf('#PS'+'#')+4)))"
+"%BANDO_PS%" -NoProfile -Command "$t=[IO.File]::ReadAllText($env:BANDO_ARQUIVO,[Text.Encoding]::UTF8); & ([scriptblock]::Create($t.Substring($t.IndexOf('#PS'+'#')+4)))"
 if not defined BANDO_AUTO pause
 exit /b
 #PS#
@@ -84,6 +97,9 @@ Diz "Feito em $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss'). Os endereços aparecem 
 Titulo '1. Computador e programa'
 $so = Get-CimInstance Win32_OperatingSystem
 Diz "Windows: $($so.Caption) $($so.Version)"
+$sistema = [Environment]::SystemDirectory
+$caminhos = @("$env:BANDO_PATH" -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).Trim().Trim('"').TrimEnd('\') })
+if ($caminhos -notcontains $sistema) { Conclui 'O PATH deste Windows perdeu a pasta System32. Vários programas podem falhar por isso, e vale consertar.' 'Yellow' }
 $abertos = @(Get-Process BandoLargo)
 foreach ($p in $abertos) {
     $soma = (Get-FileHash $p.Path).Hash
@@ -146,7 +162,7 @@ if ($abertosQueMexem) { Conclui "Programa que mexe na rede aberto: $($abertosQue
 
 # ---------- 4
 Titulo '4. Caminho até a operadora'
-$saltos = @(tracert -d -w 500 -h 5 1.1.1.1 | ForEach-Object { if ($_ -match '^\s*\d+\s.*?(\d+\.\d+\.\d+\.\d+)\s*$') { $matches[1] } elseif ($_ -match '^\s*\d+\s+\*') { '*' } })
+$saltos = @(& "$([Environment]::SystemDirectory)\tracert.exe" -d -w 500 -h 5 1.1.1.1 | ForEach-Object { if ($_ -match '^\s*\d+\s.*?(\d+\.\d+\.\d+\.\d+)\s*$') { $matches[1] } elseif ($_ -match '^\s*\d+\s+\*') { '*' } })
 $n = 0
 foreach ($s in $saltos) { $n++; if ($s -eq '*') { Diz "Salto ${n}: não responde" } else { Diz "Salto ${n}: $(Esconde $s) ($(Tipo $s))" } }
 # Só conta o que vem antes do primeiro endereço público: depois dele já é a rede da operadora.
