@@ -277,8 +277,6 @@ pub struct Look {
     pub edge: Color,
     pub ink: Color,
     pub icon: Color,
-    /// Brilho em volta. Não ocupa espaço.
-    pub glow: Color,
 }
 
 /// Os mesmos valores de `ui.css`, na referência visual.
@@ -288,47 +286,47 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
     let none = Color::TRANSPARENT;
     let tint = |base: Color, amount| mix(base, c.accent, amount);
     let when = |on: bool, yes: Color, no: Color| if on { yes } else { no };
-    let (fill, edge, ink, icon, glow) = match kind {
+    let (fill, edge, ink, icon) = match kind {
         Kind::Primary => {
             let fill = when(pressed, c.accent_pressed, when(hovered, c.accent_hover, c.accent));
-            (fill, fill, c.on_accent, c.on_accent, c.accent.scale_alpha(0.32))
+            (fill, fill, c.on_accent, c.on_accent)
         }
         Kind::Danger => {
             let fill = when(hovered, c.danger_hover, c.danger);
-            (fill, fill, c.on_danger, c.on_danger, c.danger.scale_alpha(0.30))
+            (fill, fill, c.on_danger, c.on_danger)
         }
         Kind::Secondary => {
             let lit = when(pressed, tint(c.pressed, 0.16), tint(c.hover, 0.10));
             let edge = when(hovered, c.accent.scale_alpha(0.45), c.strong_edge);
-            (when(hovered, lit, c.elevated), edge, c.text, c.text, none)
+            (when(hovered, lit, c.elevated), edge, c.text, c.text)
         }
         Kind::Media => {
             let lit = tint(c.elevated, if pressed { 0.20 } else { 0.13 });
             let edge = when(hovered, c.accent, c.strong_edge);
             let icon = when(hovered, c.accent, c.text);
-            (when(hovered, lit, c.elevated), edge, c.text, icon, c.accent.scale_alpha(0.22))
+            (when(hovered, lit, c.elevated), edge, c.text, icon)
         }
         Kind::Quiet => {
             let ink = when(hovered, c.text, c.secondary);
-            (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink, none)
+            (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink)
         }
         Kind::Muted => {
             let fill = c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 });
-            (fill, c.danger, c.danger_hover, c.danger_hover, c.danger.scale_alpha(0.18))
+            (fill, c.danger, c.danger_hover, c.danger_hover)
         }
-        Kind::Locked => (c.inset, c.edge, c.muted, c.muted, none),
+        Kind::Locked => (c.inset, c.edge, c.muted, c.muted),
         Kind::Selected => {
             let fill = c.accent.scale_alpha(if hovered { 0.22 } else { 0.14 });
             let edge = c.accent.scale_alpha(if hovered { 0.75 } else { 0.45 });
-            (fill, edge, c.accent, c.accent, none)
+            (fill, edge, c.accent, c.accent)
         }
         Kind::Frame => {
             let ink = when(hovered, c.text, c.secondary);
-            (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink, none)
+            (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink)
         }
         Kind::Close => {
             let ink = when(hovered, c.on_danger, c.secondary);
-            (when(pressed, c.danger_hover, when(hovered, c.danger, none)), none, ink, ink, none)
+            (when(pressed, c.danger_hover, when(hovered, c.danger, none)), none, ink, ink)
         }
     };
     let alpha = if touch == Touch::Disabled && kind != Kind::Locked { FADED } else { 1.0 };
@@ -337,7 +335,6 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
         edge: edge.scale_alpha(alpha),
         ink: ink.scale_alpha(alpha),
         icon: icon.scale_alpha(alpha),
-        glow: when(hovered, glow, none),
     }
 }
 

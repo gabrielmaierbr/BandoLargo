@@ -127,25 +127,23 @@ impl<'a> CallView<'a> {
             } else {
                 screens.view()
             };
-            // Voz, mosaico e destaque entram com suavidade.
+            // Voz e telas entram com suavidade. Ampliar não: apagaria a imagem de quem transmite.
             let mode = match (self.snapshot.people.is_empty(), self.tiles.is_empty()) {
                 (true, _) => 20_u64,
                 (_, true) => 21,
-                _ if self.focus.is_some() => 22,
-                _ => 23,
+                _ => 22,
             };
             let middle = stack![container(enter(mode, stage)).height(Fill)]
                 .push(self.chat.preview().map(preview));
-            // Sem espaço ao lado, o painel passa por cima do palco.
-            let middle: Element<'_, Message> = match (self.side, size.width < NARROW) {
-                (None, _) => middle.into(),
-                (Some(side), false) => row![middle, self.panel(side)].height(Fill).into(),
-                (Some(side), true) => {
-                    stack![middle, container(opaque(self.panel(side))).align_right(Fill)].into()
-                }
-            };
+            // Sem espaço ao lado, o painel passa por cima do palco. O que abre e fecha entra sempre
+            // depois do que já estava: se a árvore mudasse de forma, o palco inteiro piscaria.
+            let is_narrow = size.width < NARROW;
+            let beside = self.side.filter(|_| !is_narrow).map(|side| self.panel(side));
+            let above = self.side.filter(|_| is_narrow);
+            let above = above.map(|side| container(opaque(self.panel(side))).align_right(Fill));
+            let middle = stack![row![middle].push(beside).height(Fill)].push(above);
             let page = column![self.top(), self.notices(), middle, self.dock(size)];
-            if self.leave_menu { stack![page, self.menu(size)].into() } else { page.into() }
+            stack![page].push(self.leave_menu.then(|| self.menu(size))).into()
         });
         // A mesma árvore com e sem pergunta: ao fechar, o foco e a rolagem estão onde estavam.
         let enlarged = self.chat.enlarged.and_then(|id| match &self.chat.file(id)?.picture {
@@ -190,6 +188,7 @@ impl<'a> CallView<'a> {
             am_speaking: self.am_speaking,
             tiles: self.tiles,
             focus: self.focus,
+            limit: self.audio.limit(),
         }
     }
 
@@ -265,9 +264,12 @@ impl<'a> CallView<'a> {
             items.push(self.person_volume(person));
         }
         if let (Owner::Peer(id), Some(volume)) = (owner, tile.volume) {
-            items.push(Item::Slider(widgets::volume(t.volume, volume, 100, move |percent| {
-                Message::Stage(StageMessage::Volume(id, f32::from(percent) / 100.0))
-            })));
+            items.push(Item::Slider(widgets::volume(
+                t.volume,
+                volume,
+                self.audio.limit(),
+                move |percent| Message::Stage(StageMessage::Volume(id, percent)),
+            )));
         }
         let is_full = self.full_screen.is_some();
         if is_full {

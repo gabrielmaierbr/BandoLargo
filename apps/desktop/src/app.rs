@@ -270,6 +270,8 @@ pub struct App {
     /// Lugar e tamanho que a pessoa deu ao que está no palco.
     order: Vec<Owner>,
     sizes: HashMap<Owner, f32>,
+    /// Volume do som de cada tela, em porcentagem. Só os que mudaram.
+    screen_volumes: HashMap<PeerId, u16>,
     /// A nossa janela está na frente.
     focused: bool,
     /// Escolhendo as teclas desta ação. O sinal cancela a espera.
@@ -366,6 +368,7 @@ impl App {
             menu: None,
             order: Vec::new(),
             sizes: HashMap::new(),
+            screen_volumes: HashMap::new(),
             focused: true,
             recording: None,
             robbed: None,
@@ -529,6 +532,13 @@ impl App {
             }
             Message::Boost(on) => {
                 self.settings.audio.set_boost(on);
+                let limit = self.settings.audio.limit();
+                if let Stage::Call(call) = &self.stage {
+                    for (id, percent) in &mut self.screen_volumes {
+                        *percent = (*percent).min(limit);
+                        call.screen_volume(*id).set_percent(*percent);
+                    }
+                }
                 self.apply_audio();
                 self.persist();
             }
@@ -972,7 +982,10 @@ impl App {
                 }
             }
             StageMessage::FullScreen(on) => return self.set_full_screen(on),
-            StageMessage::Volume(id, volume) => call.screen_volume(id).set(volume),
+            StageMessage::Volume(id, percent) => {
+                call.screen_volume(id).set_percent(percent);
+                self.screen_volumes.insert(id, percent);
+            }
             StageMessage::Moved => {
                 if let Some(moved) = &mut self.full_screen {
                     *moved = Instant::now();
@@ -1233,10 +1246,8 @@ impl App {
             let stream = person.stream.screen?;
             let screen = call.screen(Feed::Screen, person.id);
             let has_sound = stream.has_sound && screen.is_some();
-            // O número é de 0 a 1.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let volume = || (call.screen_volume(person.id).get() * 100.0).round() as u16;
-            let volume = has_sound.then(volume);
+            let volume =
+                has_sound.then(|| self.screen_volumes.get(&person.id).copied().unwrap_or(100));
             Some(Tile { screen, volume, ..usual(Owner::Peer(person.id), &person.name, stream) })
         }));
         if let Some((sharing, (stream, reduced))) =
@@ -1551,6 +1562,7 @@ impl App {
         self.menu = None;
         self.order.clear();
         self.sizes.clear();
+        self.screen_volumes.clear();
         self.page = None;
         self.camera_page = None;
         self.focus = None;
@@ -1811,6 +1823,7 @@ impl App {
             output_volume: self.settings.audio.output_volume,
             limit: self.settings.audio.limit(),
             internet: self.settings.network.internet,
+            alone: self.settings.network.meeting.trim().is_empty(),
         }
     }
 

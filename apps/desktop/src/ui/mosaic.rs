@@ -1,4 +1,4 @@
-//! Telas, câmeras e pessoas lado a lado. Arrastar troca duas de lugar, o canto muda o tamanho,
+//! Telas, câmeras e pessoas lado a lado. Arrastar troca duas de lugar, as bordas mudam o tamanho,
 //! clicar destaca e o botão direito abre as opções.
 
 use iced::advanced::layout::{self, Layout};
@@ -22,8 +22,11 @@ const SHAPE: f32 = 9.0 / 16.0;
 pub const SIZES: (f32, f32) = (0.4, 4.0);
 /// Antes disto é um clique com a mão tremendo.
 const DRAG: f32 = 6.0;
-/// Canto que muda o tamanho.
-const GRIP: f32 = 22.0;
+/// Quanto a borda pega para dentro e para fora, e o tamanho dos cantos.
+const EDGE: f32 = 6.0;
+const CORNER: f32 = 22.0;
+/// Espaço em volta de tudo, por onde a borda também pega.
+const MARGIN: Size = Size::new(16.0, 12.0);
 
 pub struct Mosaic<'a> {
     /// De quem é, e o tamanho em relação às outras.
@@ -49,12 +52,21 @@ impl<'a> Mosaic<'a> {
             return vec![Rectangle::with_size(area)];
         }
         let sizes: Vec<_> = self.items.iter().map(|(_, size)| *size).collect();
-        arrange(&sizes, area)
+        let inside = Size::new(area.width - 2.0 * MARGIN.width, area.height - 2.0 * MARGIN.height);
+        let mut places = arrange(&sizes, inside);
+        for place in &mut places {
+            *place = *place + Vector::new(MARGIN.width, MARGIN.height);
+        }
+        places
     }
 
-    /// Sozinha não há com o que comparar o tamanho.
-    fn has_grips(&self) -> bool {
-        !self.focused && self.items.len() > 1
+    /// A borda embaixo do mouse, e de quem é.
+    fn edge(&self, layout: Layout<'_>, at: Point) -> Option<(usize, Rectangle, Edge)> {
+        if self.focused {
+            return None;
+        }
+        let all = layout.children().map(|child| child.bounds()).enumerate();
+        all.filter_map(|(index, bounds)| Some((index, bounds, Edge::at(bounds, at)?))).next()
     }
 }
 
@@ -103,7 +115,8 @@ fn flow(sizes: &[f32], unit: f32, area: Size, turned: bool) -> Option<Vec<Rectan
 
 /// Onde fica cada uma, no maior tamanho que deixa todas à vista.
 pub fn arrange(sizes: &[f32], area: Size) -> Vec<Rectangle> {
-    let largest = sizes.iter().copied().fold(SIZES.0, f32::max);
+    // Todas menores que o normal ficam menores de verdade, mesmo sobrando espaço.
+    let largest = sizes.iter().copied().fold(1.0, f32::max);
     let mut unit = area.width.min((area.height - FOOTER).max(1.0) / SHAPE) / largest;
     while unit > 1.0 {
         // Uma grande com várias pequenas ao lado só cabe bem em colunas.
@@ -126,18 +139,65 @@ enum Grab {
     /// Apertou nesta, sem andar.
     Pressed(usize, Point),
     Dragging(usize, Point),
-    /// Pelo canto: a largura e o tamanho de quando começou.
+    /// Pela borda: a distância do meio dela e o tamanho de quando começou.
     Resizing {
         index: usize,
-        left: f32,
-        width: f32,
+        edge: Edge,
+        middle: Point,
+        start: Point,
         size: f32,
     },
 }
 
-fn grip(bounds: Rectangle) -> Rectangle {
-    let at = Point::new(bounds.x + bounds.width - GRIP, bounds.y + bounds.height - GRIP);
-    Rectangle::new(at, Size::new(GRIP, GRIP))
+/// Lados que o mouse pega: -1, 0 ou 1, na horizontal e na vertical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Edge(i8, i8);
+
+impl Edge {
+    fn at(bounds: Rectangle, at: Point) -> Option<Self> {
+        if !bounds.expand(EDGE).contains(at) {
+            return None;
+        }
+        let side = |at: f32, start: f32, length: f32, reach: f32| {
+            if at < start + reach {
+                -1
+            } else if at > start + length - reach {
+                1
+            } else {
+                0
+            }
+        };
+        let sides = |reach| {
+            let x = side(at.x, bounds.x, bounds.width, reach);
+            Self(x, side(at.y, bounds.y, bounds.height, reach))
+        };
+        // Perto do canto, basta estar em uma das duas bordas.
+        let (thin, wide) = (sides(EDGE), sides(CORNER));
+        // O de baixo à direita tem a marca, e pega inteiro.
+        if wide == Self(1, 1) || (thin != Self(0, 0) && wide.0 != 0 && wide.1 != 0) {
+            return Some(wide);
+        }
+        (thin != Self(0, 0)).then_some(thin)
+    }
+
+    const fn interaction(self) -> Interaction {
+        match (self.0, self.1) {
+            (_, 0) => Interaction::ResizingHorizontally,
+            (0, _) => Interaction::ResizingVertically,
+            (x, y) if x == y => Interaction::ResizingDiagonallyDown,
+            _ => Interaction::ResizingDiagonallyUp,
+        }
+    }
+
+    /// Quantas vezes maior, levando a borda de `start` até `at`.
+    fn growth(self, middle: Point, start: Point, at: Point) -> f32 {
+        let along = |at: Point| {
+            let x = (at.x - middle.x) * f32::from(self.0);
+            let y = (at.y - middle.y) * f32::from(self.1);
+            x + y
+        };
+        along(at) / along(start).max(1.0)
+    }
 }
 
 fn under(layout: Layout<'_>, at: Point) -> Option<(usize, Rectangle)> {
@@ -225,13 +285,17 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let Some(at) = cursor.position() else { return };
-                let Some((index, bounds)) = under(layout, at) else { return };
-                let (owner, size) = self.items[index];
+                if *button == Button::Left
+                    && let Some((index, bounds, edge)) = self.edge(layout, at)
+                {
+                    let (middle, size) = (bounds.center(), self.items[index].1);
+                    *state = Grab::Resizing { index, edge, middle, start: at, size };
+                    shell.capture_event();
+                    return;
+                }
+                let Some((index, _)) = under(layout, at) else { return };
+                let owner = self.items[index].0;
                 match button {
-                    Button::Left if self.has_grips() && grip(bounds).contains(at) => {
-                        let (left, width) = (bounds.x, at.x - bounds.x);
-                        *state = Grab::Resizing { index, left, width, size };
-                    }
                     Button::Left => *state = Grab::Pressed(index, at),
                     // Sobre mim, sem imagem, não há o que escolher.
                     Button::Right if owner != Owner::Person(None) => {
@@ -256,8 +320,8 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                         }
                     }
                     Grab::Dragging(..) => shell.request_redraw(),
-                    Grab::Resizing { index, left, width, size } => {
-                        let wanted = size * ((at.x - left) / width.max(1.0));
+                    Grab::Resizing { index, edge, middle, start, size } => {
+                        let wanted = size * edge.growth(middle, start, at);
                         let wanted = wanted.clamp(SIZES.0, SIZES.1);
                         let (owner, now) = self.items[index];
                         if (wanted / now - 1.0).abs() > 0.01 {
@@ -303,15 +367,14 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
     ) -> Interaction {
         match tree.state.downcast_ref::<Grab>() {
             Grab::Dragging(..) => return Interaction::Grabbing,
-            Grab::Resizing { .. } => return Interaction::ResizingDiagonallyDown,
+            Grab::Resizing { edge, .. } => return edge.interaction(),
             Grab::None | Grab::Pressed(..) => {}
         }
-        let Some((index, bounds)) = cursor.position().and_then(|at| under(layout, at)) else {
-            return Interaction::None;
-        };
-        if self.has_grips() && cursor.is_over(grip(bounds)) {
-            return Interaction::ResizingDiagonallyDown;
+        let Some(at) = cursor.position() else { return Interaction::None };
+        if let Some((_, _, edge)) = self.edge(layout, at) {
+            return edge.interaction();
         }
+        let Some((index, _)) = under(layout, at) else { return Interaction::None };
         let Some(layout) = layout.children().nth(index) else { return Interaction::None };
         let child = self.elements[index].as_widget();
         let inner =
@@ -335,7 +398,10 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
     ) {
         let c = theme::colors(theme);
         let state = *tree.state.downcast_ref::<Grab>();
-        let over = cursor.position().and_then(|at| under(layout, at)).map(|(index, _)| index);
+        let over = cursor.position().and_then(|at| {
+            let edge = self.edge(layout, at).map(|(index, ..)| index);
+            edge.or_else(|| under(layout, at).map(|(index, _)| index))
+        });
         let (held, moved) = match (state, cursor.position()) {
             (Grab::Dragging(index, from), Some(at)) => (Some(index), at - from),
             _ => (None, Vector::ZERO),
@@ -363,7 +429,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                 let border = border::rounded(theme::RADIUS).width(2).color(c.accent);
                 let quad = renderer::Quad { bounds, border, ..renderer::Quad::default() };
                 renderer.fill_quad(quad, Color::TRANSPARENT);
-                if held.is_none() && self.has_grips() {
+                if held.is_none() {
                     // Dois traços no canto dizem que dá para puxar.
                     let (x, y) = (bounds.x + bounds.width - 8.0, bounds.y + bounds.height - 8.0);
                     for (width, height) in [(11.0, 3.0), (3.0, 11.0)] {
@@ -435,6 +501,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_edge_pulls_and_the_middle_does_not() {
+        let bounds = Rectangle::new(Point::new(100.0, 100.0), Size::new(400.0, 260.0));
+        let at = |x, y| Edge::at(bounds, Point::new(x, y));
+        assert_eq!(at(300.0, 98.0), Some(Edge(0, -1)));
+        assert_eq!(at(300.0, 363.0), Some(Edge(0, 1)));
+        assert_eq!(at(97.0, 230.0), Some(Edge(-1, 0)));
+        assert_eq!(at(502.0, 230.0), Some(Edge(1, 0)));
+        assert_eq!(at(98.0, 110.0), Some(Edge(-1, -1)));
+        assert_eq!(at(485.0, 345.0), Some(Edge(1, 1)));
+        assert_eq!((at(300.0, 230.0), at(300.0, 80.0)), (None, None));
+        // Pela de cima, subir cresce.
+        let (middle, start) = (bounds.center(), Point::new(300.0, 100.0));
+        assert!(Edge(0, -1).growth(middle, start, Point::new(300.0, 87.0)) > 1.09);
+        assert!(Edge(0, -1).growth(middle, start, Point::new(300.0, 113.0)) < 0.91);
+    }
+
+    /// Uma sozinha também pode ficar menor.
+    #[test]
+    fn one_alone_shrinks() {
+        let area = Size::new(1248.0, 620.0);
+        let (full, half) = (arrange(&[1.0], area)[0], arrange(&[0.5], area)[0]);
+        assert!((half.width / full.width - 0.5).abs() < 0.01, "{full:?} {half:?}");
+        assert_eq!(arrange(&[3.0], area)[0], full);
     }
 
     #[test]

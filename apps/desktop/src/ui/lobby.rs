@@ -49,6 +49,8 @@ pub struct Lobby<'a> {
     pub limit: u16,
     /// Permissão para receber gente de fora da rede.
     pub internet: bool,
+    /// Sem ponto de encontro, só a porta do roteador deixa alguém de fora entrar.
+    pub alone: bool,
 }
 
 /// Voltar, sempre no topo à esquerda.
@@ -145,7 +147,7 @@ impl<'a> Lobby<'a> {
             toggle(check, message(!on))
         };
         let muted = check(t.join_muted, self.muted, Message::JoinMuted);
-        let internet = self.creating.then(|| {
+        let internet = (self.creating && self.alone).then(|| {
             column![check(t.internet, self.internet, Message::Internet), caption(t.internet_hint),]
                 .spacing(4)
         });

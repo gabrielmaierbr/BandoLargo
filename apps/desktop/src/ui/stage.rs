@@ -6,16 +6,16 @@ use bandolargo_i18n::Texts;
 use bandolargo_network::{Feed, PeerId, Person, Snapshot, Stream};
 use bandolargo_video::{Screen, Stats};
 use iced::widget::image::{self, Handle};
-use iced::widget::{column, container, mouse_area, responsive, row, slider, space, stack, text};
+use iced::widget::{column, container, mouse_area, responsive, row, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding};
 
 use super::icons::{self, Icon};
 use super::menu::{Menu, Target, spot, with_menu};
 use super::mosaic::{self, Mosaic};
-use super::reach::{Press, reach, step};
+use super::reach::{Press, reach};
 use super::theme::{self, Kind, Pick};
 use super::widgets::{action, avatar, caption, small};
-use super::{fonts, screen};
+use super::{fonts, screen, widgets};
 use crate::app::Message;
 
 /// Pessoas embaixo das telas, quando sobra altura.
@@ -47,7 +47,8 @@ pub enum StageMessage {
     /// Uma só, na tela inteira.
     Fill(Owner),
     FullScreen(bool),
-    Volume(PeerId, f32),
+    /// Som da tela, em porcentagem.
+    Volume(PeerId, u16),
     /// O mouse andou na tela cheia.
     Moved,
 }
@@ -110,6 +111,8 @@ pub struct Stage<'a> {
     pub am_speaking: bool,
     pub tiles: &'a [Tile],
     pub focus: Option<Owner>,
+    /// Volume mais alto que se pode escolher.
+    pub limit: u16,
 }
 
 impl<'a> Stage<'a> {
@@ -132,11 +135,11 @@ impl<'a> Stage<'a> {
             let has_strip = !has_everyone && size.height > ROOM_FOR_STRIP;
             let tiles = self.tiles.iter();
             let tiles = tiles.map(|tile| (tile.owner, tile.size, self.tile(tile, false)));
-            column![Element::from(Mosaic::new(tiles))]
-                .push(has_strip.then(|| self.strip(size.width - 32.0)))
-                .spacing(mosaic::GAP)
-                .padding([12, 16])
-                .into()
+            let strip = has_strip.then(|| {
+                let strip = self.strip(size.width - 32.0);
+                container(strip).padding(Padding::from([0, 16]).bottom(12))
+            });
+            column![Element::from(Mosaic::new(tiles))].push(strip).into()
         })
         .into()
     }
@@ -152,15 +155,10 @@ impl<'a> Stage<'a> {
     }
 
     fn volume(self, id: PeerId, percent: u16) -> Element<'a, Message> {
-        let volume = f32::from(percent) / 100.0;
-        let send = move |volume| Message::Stage(StageMessage::Volume(id, volume));
+        let send = move |percent| Message::Stage(StageMessage::Volume(id, percent));
         row![
             icons::icon(Icon::Sound, 18.0, |c| c.secondary),
-            reach(
-                slider(0.0..=1.0, volume, send).step(0.01_f32).width(110).style(theme::slide),
-                move |press| step(volume, press, 0.05, (0.0, 1.0))
-                    .map(|volume| send(volume as f32)),
-            ),
+            container(widgets::slide(0..=self.limit, percent, 5, send)).width(140),
             container(caption(format!("{percent}%"))).width(38),
         ]
         .spacing(8)

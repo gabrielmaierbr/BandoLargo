@@ -117,6 +117,7 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         output_volume: 85,
         limit: Audio::USUAL_LIMIT,
         internet: true,
+        alone: true,
     }
 }
 
@@ -480,7 +481,15 @@ fn stage_is_arranged_with_the_mouse() {
     let sent = mouse(&tiles, &[(corner.0, corner.1, down), (corner.0 + 200.0, corner.1, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
-            if owner == first && size > 1.3 && size < 1.6),
+            if owner == first && size > 1.3 && size < 1.7),
+        "{sent:?}"
+    );
+    // Sozinha, também muda de tamanho, por qualquer borda. Aqui, a de cima.
+    let top = (640.0, 65.0);
+    let sent = mouse(&tiles[..1], &[(top.0, top.1, down), (top.0, top.1 + 120.0, up)]);
+    assert!(
+        matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
+            if owner == first && size > 0.4 && size < 0.8),
         "{sent:?}"
     );
     let right = Some(ButtonPressed(Button::Right));

@@ -30,6 +30,13 @@ impl<'a> Keyboard<'a> {
         Self { screen, renderer, size }
     }
 
+    /// A mesma janela, com outra tela desenhada por cima do que já havia.
+    fn change(self, element: Element<'a, Message>) -> Self {
+        let Self { screen, mut renderer, size } = self;
+        let screen = UserInterface::build(element, size, screen.into_cache(), &mut renderer);
+        Self { screen, renderer, size }
+    }
+
     fn run(&mut self, operation: impl Operation<()> + 'static) {
         let mut next: Option<Box<dyn Operation<()>>> = Some(Box::new(operation));
         while let Some(mut operation) = next.take() {
@@ -176,6 +183,41 @@ fn every_screen_works_without_a_mouse() {
                 Message::CloseSettings,
                 Message::Tab(Tab::About)
             );
+        }
+    }
+}
+
+/// O que abre por cima ou ao lado não pode refazer o palco, senão a transmissão pisca. O controle
+/// em foco mostra se ele continua o mesmo.
+#[test]
+fn opening_a_menu_keeps_the_stage() {
+    let t = Language::PortugueseBrazil.texts();
+    let (snapshot, tiles) = (room(4), tiles());
+    for size in [SMALLEST, USUAL] {
+        let view = |leave_menu, side, news, focus| {
+            let sharing = Some(Some(false));
+            let base = call(t, &snapshot, &[]);
+            CallView { tiles: &tiles, leave_menu, side, news, focus, sharing, ..base }.view()
+        };
+        let mut keyboard = Keyboard::new(view(false, None, None, None), size);
+        let is_stage = |sent: &[Message]| {
+            matches!(sent, [Message::Stage(StageMessage::Focus(Some(Owner::Peer(PeerId(0)))))])
+        };
+        while !is_stage(&keyboard.press(Named::Enter)) {
+            keyboard.tab();
+        }
+        let news = Some("novidade");
+        for (menu, side, news) in [
+            (true, None, None),
+            (false, None, None),
+            (false, Some(Side::People), None),
+            (true, Some(Side::Chat), None),
+            (false, None, news),
+            (false, None, None),
+        ] {
+            keyboard = keyboard.change(view(menu, side, news, None));
+            let sent = keyboard.press(Named::Enter);
+            assert!(is_stage(&sent), "{menu} {side:?} {news:?} em {size:?}: {sent:?}");
         }
     }
 }

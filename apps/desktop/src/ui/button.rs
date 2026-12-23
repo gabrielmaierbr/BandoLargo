@@ -1,4 +1,4 @@
-//! Botão com as transições da referência visual: só cor, borda e brilho mudam, nunca o tamanho.
+//! Botão com as transições da referência visual: só cor e borda mudam, nunca o tamanho.
 
 use std::cell::Cell;
 use std::time::Instant;
@@ -8,8 +8,8 @@ use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Shell, overlay, renderer, svg};
 use iced::mouse::{self, Cursor, Interaction};
 use iced::{
-    Color, Element, Event, Length, Padding, Rectangle, Renderer, Shadow, Size, Theme, Vector,
-    border, window,
+    Color, Element, Event, Length, Padding, Rectangle, Renderer, Size, Theme, Vector, border,
+    window,
 };
 
 use super::icons::Icon;
@@ -87,7 +87,6 @@ impl Change {
             edge: mix(from.edge, to.edge, amount),
             ink: mix(from.ink, to.ink, amount),
             icon: mix(from.icon, to.icon, amount),
-            glow: mix(from.glow, to.glow, amount),
         }
     }
 }
@@ -272,8 +271,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         let quad = renderer::Quad {
             bounds: layout.bounds(),
             border: border::rounded(self.kind.radius()).width(EDGE).color(look.edge),
-            shadow: Shadow { color: look.glow, offset: Vector::new(0.0, 4.0), blur_radius: 14.0 },
-            snap: true,
+            ..renderer::Quad::default()
         };
         renderer.fill_quad(quad, look.fill);
         if let Some(inner) = layout.children().next() {

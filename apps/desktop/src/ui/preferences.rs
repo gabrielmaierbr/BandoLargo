@@ -277,11 +277,11 @@ impl<'a> Preferences<'a> {
         column![
             title(t.connection),
             field(t.meeting, meeting).push(self.meeting_test.map(|result| text(result).size(14))),
-            card(internet),
             field(t.stun, stun)
                 .push(caption(t.stun_hint))
                 .push(self.test.map(|result| text(result).size(14))),
             column![turn, caption(t.turn_hint)].spacing(6),
+            card(internet),
         ]
         .spacing(16)
         .into()
