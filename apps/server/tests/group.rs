@@ -6,8 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Address, Ask, Attached, Channel, Client, Event, Face, Key, Phase, Post, Refusal, Role, Setup,
-    State, Trouble, download, fetch, upload, upload_bytes,
+    Address, Ask, Attached, Channel, Client, Event, Face, Key, LinkPreview, Phase, Post, Refusal,
+    Role, Setup, State, Trouble, download, fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -420,6 +420,51 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
     until(&ana, "voltar ao canal", |it| it.phase == Phase::Open && people(it) == [1]);
     sockets[0].send(&tickets[0].hello()).unwrap();
     assert_eq!(hear(0), Some(READY_WORD.to_vec()));
+}
+
+/// Quem hospeda tem o banco na mão. O que ele trocar não aparece como se fosse da pessoa.
+#[test]
+fn a_changed_message_is_never_shown() {
+    let place = Place::new("trocada");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::History { channel: 1, before: None });
+    let link = "https://exemplo.com/a";
+    let (known, picture) = (setup.key().unwrap().public(), vec![9; 5_000]);
+    let hash = upload_bytes((&address(&server), &key(1), known), &picture).unwrap();
+    for (ticket, text) in ["não vou", &format!("olha {link}")].into_iter().enumerate() {
+        say(&ana, 1, ticket as u64, text);
+    }
+    until(&ana, "chegarem", |it| texts(it, 1).len() == 2 && it.unsent.is_empty());
+    let of = ana.with(|it| it.pages[&1].all[1].post.signature.clone());
+    let preview = |link: &str| {
+        let title = "Um gol".into();
+        LinkPreview::write(&key(1), (known, &of), link.into(), title, Some(hash.clone()))
+    };
+    // De um link que não está na mensagem, não.
+    ana.ask(Ask::Preview { of: of.clone(), preview: preview("https://golpe.example") });
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    ana.ask(Ask::Preview { of: of.clone(), preview: preview(link) });
+    let shown = |it: &State| it.pages[&1].all.last().and_then(|said| said.preview.clone());
+    until(&ana, "ver a prévia", |it| shown(it) == Some(preview(link)));
+
+    let port = server.address.port();
+    drop(server);
+    until(&ana, "cair", |it| it.phase == Phase::Lost);
+    let store = rusqlite::Connection::open(place.0.join("servidor.db")).unwrap();
+    store.execute("UPDATE messages SET text = 'vou sim' WHERE id = 1", []).unwrap();
+    store.execute("UPDATE previews SET title = 'Outro gol'", []).unwrap();
+    drop(store);
+    let _server = start(&place.0, &Setup { port, ..setup }).unwrap();
+    until(&ana, "voltar", |it| {
+        it.phase == Phase::Open && it.pages.get(&1).is_some_and(|it| it.ready)
+    });
+    assert_eq!(ana.with(|it| texts(it, 1)), [format!("olha {link}")]);
+    assert_eq!(ana.with(shown), None);
+    ana.ask(Ask::Search { text: "vou".into() });
+    until(&ana, "buscar", |it| it.found.as_ref().is_some_and(|(_, all)| all.is_empty()));
 }
 
 #[test]

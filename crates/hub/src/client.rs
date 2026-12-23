@@ -321,6 +321,8 @@ impl Worker {
             Tell::YourRole(role) => state.role = role,
             Tell::Said { said, ticket } => {
                 state.unsent.retain(|(waiting, _)| Some(*waiting) != ticket);
+                // O que não tem a assinatura de quem diz ter escrito não aparece.
+                let Some(said) = said.proven(line.other) else { return Ok(()) };
                 let channel = said.post.channel;
                 if let Some(channel) = state.channels.iter_mut().find(|it| it.id == channel) {
                     channel.last = channel.last.max(said.id);
@@ -337,14 +339,28 @@ impl Worker {
                     pages.all.push(said);
                 }
             }
-            Tell::Page { channel, mut all, more } => {
+            Tell::Page { channel, all, more } => {
+                let all = all.into_iter().filter_map(|said| said.proven(line.other));
+                let mut all: Vec<_> = all.collect();
                 let pages = state.pages.entry(channel).or_default();
                 all.retain(|new| pages.all.iter().all(|old| old.id != new.id));
                 pages.all.splice(0..0, all);
                 pages.all.sort_by_key(|said| said.id);
                 (pages.more, pages.ready) = (more, true);
             }
-            Tell::Found { text, all } => state.found = Some((text, all)),
+            Tell::Found { text, all } => {
+                let all = all.into_iter().filter_map(|said| said.proven(line.other));
+                state.found = Some((text, all.collect()));
+            }
+            Tell::Previewed { id, channel, preview } => {
+                let pages = state.pages.get_mut(&channel);
+                let said = pages.and_then(|it| it.all.iter_mut().find(|said| said.id == id));
+                if let Some(said) = said {
+                    let of = said.post.signature.as_str();
+                    said.preview =
+                        Some(preview).filter(|it| it.is_from(said.author, line.other, of));
+                }
+            }
             Tell::Deleted { id, channel } => {
                 if let Some(pages) = state.pages.get_mut(&channel) {
                     pages.all.retain(|said| said.id != id);

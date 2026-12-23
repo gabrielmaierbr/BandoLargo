@@ -9,7 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Ask, Bell, Channel, Face, Limits, Post, Result, Role, Setup, Switch, Tell, Trouble, clean_title,
+    Ask, Bell, Channel, Face, Limits, LinkPreview, Post, Result, Role, Setup, Switch, Tell,
+    Trouble, clean_title,
 };
 use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters, random_secret};
 
@@ -189,7 +190,8 @@ impl Hub {
     /// Manda a quem `wants`. Quem não acompanha é desligado, e volta sozinho.
     fn tell(&self, tell: &Tell, wants: impl Fn(PublicKey) -> bool) {
         lock(&self.seats).retain(|_, seat| {
-            let is_known = seat.knows_voice || !matches!(tell, Tell::Voices { .. });
+            let is_new = matches!(tell, Tell::Voices { .. } | Tell::Previewed { .. });
+            let is_known = seat.knows_voice || !is_new;
             if !is_known || !wants(seat.key) {
                 return true;
             }
@@ -308,6 +310,34 @@ impl Hub {
         drop(store);
         self.show_members();
         self.drop_loose();
+        Ok(())
+    }
+
+    fn preview(&self, key: PublicKey, of: &str, preview: LinkPreview) -> Answer {
+        let store = lock(&self.store);
+        // Apagada enquanto a página abria.
+        let Some((id, channel, text)) = store.signed_by(key, of).map_err(broken)? else {
+            return Ok(());
+        };
+        let is_right = text.contains(&preview.link)
+            && !preview.link.is_empty()
+            && preview.title.chars().count() <= LinkPreview::MOST_TITLE
+            && preview.is_from(key, self.key, of);
+        if !is_right {
+            return Err(Trouble::NotAllowed);
+        }
+        if let Some(picture) = &preview.picture {
+            match store.has_file(picture).map_err(broken)? {
+                Some(size) if size <= LinkPreview::MOST_PICTURE => {}
+                Some(_) => return Err(Trouble::TooBig),
+                None => return Err(Trouble::Gone),
+            }
+        }
+        let is_first = store.set_preview(id, &preview).map_err(broken)?;
+        drop(store);
+        if is_first {
+            self.tell_all(&Tell::Previewed { id, channel, preview });
+        }
         Ok(())
     }
 
@@ -503,6 +533,7 @@ impl Hub {
             }
             Ask::Voice { channel, ticket } => self.voice((seat, key), channel, &ticket)?,
             Ask::Face(face) => self.face(key, face)?,
+            Ask::Preview { of, preview } => self.preview(key, &of, preview)?,
             Ask::Ping => reply(Tell::Pong),
         }
         Ok(())

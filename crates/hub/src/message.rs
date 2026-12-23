@@ -151,6 +151,47 @@ impl Post {
     }
 }
 
+/// O que há no primeiro link de uma mensagem. Quem escreveu abre a página e manda isto pronto: quem
+/// lê não se conecta ao site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPreview {
+    pub link: String,
+    pub title: String,
+    /// O resumo da imagem, já mandada como arquivo.
+    #[serde(default)]
+    pub picture: Option<String>,
+    pub signature: String,
+}
+
+impl LinkPreview {
+    pub const MOST_TITLE: usize = 300;
+    /// Da imagem, em bytes.
+    pub const MOST_PICTURE: u64 = 40 * 1024;
+
+    fn signed(&self, server: PublicKey, of: &str) -> Vec<u8> {
+        let Self { link, title, picture, .. } = self;
+        let content = serde_json::json!([server, of, link, title, picture]);
+        format!("BandoLargo previa 1\0{content}").into_bytes()
+    }
+
+    /// `of` é a assinatura da mensagem.
+    pub fn write(
+        me: &Key,
+        (server, of): (PublicKey, &str),
+        link: String,
+        title: String,
+        picture: Option<String>,
+    ) -> Self {
+        let preview = Self { link, title, picture, signature: String::new() };
+        let signature = me.sign(&preview.signed(server, of));
+        Self { signature, ..preview }
+    }
+
+    pub fn is_from(&self, author: PublicKey, server: PublicKey, of: &str) -> bool {
+        Key::is_signed(author, &self.signed(server, of), &self.signature)
+    }
+}
+
 /// Uma mensagem guardada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Said {
@@ -159,6 +200,19 @@ pub struct Said {
     /// O nome que tinha ao escrever.
     pub name: String,
     pub post: Post,
+    #[serde(default)]
+    pub preview: Option<LinkPreview>,
+}
+
+impl Said {
+    /// Tudo nela é mesmo de quem diz ser. Uma prévia trocada só some.
+    #[must_use]
+    pub fn proven(mut self, server: PublicKey) -> Option<Self> {
+        let (author, of) = (self.author, self.post.signature.as_str());
+        let is_theirs = |it: &LinkPreview| it.is_from(author, server, of);
+        let preview = self.preview.take().filter(is_theirs);
+        self.post.is_from(author, server).then_some(Self { preview, ..self })
+    }
 }
 
 /// O que o programa pede.
@@ -215,6 +269,11 @@ pub enum Ask {
     Voice {
         channel: Option<i64>,
         ticket: String,
+    },
+    /// O que há no link da mensagem com esta assinatura, que eu escrevi.
+    Preview {
+        of: String,
+        preview: LinkPreview,
     },
     /// Os arquivos dela já foram mandados.
     Face(Option<Face>),
@@ -282,6 +341,12 @@ pub enum Tell {
     Deleted {
         id: i64,
         channel: i64,
+    },
+    /// Só para quem entende, como os canais de voz.
+    Previewed {
+        id: i64,
+        channel: i64,
+        preview: LinkPreview,
     },
     /// O pedido não foi aceito. `ticket` se era uma mensagem.
     Sorry {

@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use bandolargo_hub::{Attached, Channel, Face, Member, Post, Result, Role, Said, VoiceChannel};
+use bandolargo_hub::{
+    Attached, Channel, Face, LinkPreview, Member, Post, Result, Role, Said, VoiceChannel,
+};
 use bandolargo_protocol::PublicKey;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -33,6 +35,10 @@ CREATE TABLE IF NOT EXISTS attached (
     position INTEGER NOT NULL, sha256 TEXT NOT NULL REFERENCES files (sha256),
     name TEXT NOT NULL, PRIMARY KEY (message, position)) STRICT;
 CREATE INDEX IF NOT EXISTS by_file ON attached (sha256);
+CREATE TABLE IF NOT EXISTS previews (
+    message INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+    link TEXT NOT NULL, title TEXT NOT NULL, picture TEXT REFERENCES files (sha256),
+    signature TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS voices (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, secret TEXT NOT NULL,
     pass TEXT NOT NULL) STRICT;
@@ -250,7 +256,7 @@ impl Store {
             }
         };
         work.commit()?;
-        let said = Said { id, author, name: name.to_owned(), post: post.clone() };
+        let said = Said { id, author, name: name.to_owned(), post: post.clone(), preview: None };
         Ok((said, old.is_none()))
     }
 
@@ -273,7 +279,14 @@ impl Store {
             signature: row.get(6)?,
         };
         let name = row.get(3)?;
-        Ok(author.map(|author| Said { id, author, name, post }))
+        let query = "SELECT link, title, picture, signature FROM previews WHERE message = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let preview = query.query_row([id], |row| {
+            let (link, title) = (row.get(0)?, row.get(1)?);
+            Ok(LinkPreview { link, title, picture: row.get(2)?, signature: row.get(3)? })
+        });
+        let preview = preview.optional()?;
+        Ok(author.map(|author| Said { id, author, name, post, preview }))
     }
 
     /// Uma página, da mais antiga à mais nova, e se há outras antes.
@@ -304,6 +317,22 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map(params![words.join(" "), PAGE], |row| self.read(row))?;
         rows.filter_map(Transposed::transpose_answer).collect()
+    }
+
+    /// A mensagem com esta assinatura, o canal dela e o texto.
+    pub fn signed_by(&self, author: PublicKey, of: &str) -> Answer<Option<(i64, i64, String)>> {
+        let query = "SELECT id, channel, text FROM messages WHERE author = ? AND signature = ?";
+        let found = self.0.query_row(query, [&author.to_string(), of], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        });
+        found.optional()
+    }
+
+    /// Uma só por mensagem. Falso se ela já tinha.
+    pub fn set_preview(&self, message: i64, preview: &LinkPreview) -> Answer<bool> {
+        let LinkPreview { link, title, picture, signature } = preview;
+        let query = "INSERT INTO previews VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+        Ok(self.0.execute(query, params![message, link, title, picture, signature])? > 0)
     }
 
     /// De quem é, e em que canal.
@@ -359,7 +388,8 @@ impl Store {
     pub fn drop_loose_files(&self, now: u64, patience: u64) -> Answer<Vec<String>> {
         let query = "DELETE FROM files WHERE arrived <= ? \
             AND sha256 NOT IN (SELECT sha256 FROM attached UNION SELECT still FROM faces \
-            UNION SELECT motion FROM faces WHERE motion IS NOT NULL) RETURNING sha256";
+            UNION SELECT motion FROM faces WHERE motion IS NOT NULL \
+            UNION SELECT picture FROM previews WHERE picture IS NOT NULL) RETURNING sha256";
         let mut query = self.0.prepare(query)?;
         let rows = query.query_map([signed(now.saturating_sub(patience))], |row| row.get(0))?;
         rows.collect()
