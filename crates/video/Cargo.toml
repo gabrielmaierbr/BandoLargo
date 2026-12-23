@@ -27,6 +27,8 @@ bandolargo-clock = { path = "../clock" }
 bandolargo-nvenc-sys = { path = "../nvenc-sys" }
 libloading = "0.8.9"
 windows-capture = "2.0.1"
+# Pedida pela macro que cria objetos do Windows.
+windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",

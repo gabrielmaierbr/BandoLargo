@@ -176,8 +176,9 @@ pub fn option<'a, Message: Clone + 'a>(
     on: bool,
     on_toggle: impl Fn(bool) -> Message,
 ) -> Element<'a, Message> {
+    let hint = (!hint.is_empty()).then(|| caption(hint));
     let words =
-        column![text(label).size(14).font(fonts::SEMIBOLD), caption(hint)].spacing(2).width(Fill);
+        column![text(label).size(14).font(fonts::SEMIBOLD)].push(hint).spacing(2).width(Fill);
     let other = on_toggle(!on);
     let switch = switch(on, other.clone());
     toggle(row![words, switch].spacing(12).align_y(Center), other)

@@ -5,6 +5,7 @@
 
 pub mod block;
 mod cleaner;
+mod clip;
 mod codec;
 mod cues;
 mod engine;
@@ -16,6 +17,7 @@ mod player;
 mod sound;
 mod speaker;
 
+pub use clip::{Clip, ClipFeed};
 pub use cues::{Cue, Cues};
 pub use engine::{Engine, Speakers, Stats};
 pub use level::Level;

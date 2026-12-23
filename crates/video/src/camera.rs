@@ -82,7 +82,7 @@ fn text(device: &IMFActivate, key: &GUID) -> Option<String> {
     }
 }
 
-fn attributes(count: u32) -> Result<IMFAttributes> {
+pub fn attributes(count: u32) -> Result<IMFAttributes> {
     let mut attributes = None;
     // SAFETY: o resultado é conferido.
     unsafe { MFCreateAttributes(&raw mut attributes, count)? };
@@ -261,7 +261,7 @@ impl Source {
     }
 }
 
-const fn pair(both: u64) -> (u32, u32) {
+pub const fn pair(both: u64) -> (u32, u32) {
     ((both >> 32) as u32, (both & 0xFFFF_FFFF) as u32)
 }
 
@@ -332,7 +332,7 @@ fn run(id: &str, quality: Quality, shared: &Shared, screen: &Screen) -> Result<(
 }
 
 /// Linhas seguidas, de cima para baixo, sem transparência.
-fn copy_pixels(
+pub fn copy_pixels(
     sample: &IMFSample,
     (width, height): (u32, u32),
     stride: i32,
@@ -376,7 +376,7 @@ fn copy_pixels(
 }
 
 /// Grava a imagem inteira em uma textura do mesmo tamanho.
-fn upload(context: &ID3D11DeviceContext, target: &ID3D11Texture2D, pixels: &[u8], width: u32) {
+pub fn upload(context: &ID3D11DeviceContext, target: &ID3D11Texture2D, pixels: &[u8], width: u32) {
     // SAFETY: `pixels` tem todas as linhas da textura, cada uma com `width` pontos.
     unsafe {
         context.UpdateSubresource(target, 0, None, pixels.as_ptr().cast(), width * 4, 0);

@@ -8,6 +8,7 @@ mod cast;
 mod codec;
 mod picks;
 mod picture;
+mod player;
 mod publisher;
 #[cfg(test)]
 mod source;
@@ -18,6 +19,7 @@ use crate::{Codec, Preview, Source};
 pub use camera::{Camera, cameras};
 pub use picks::{list, measure, pick};
 pub use picture::{SharedTexture, import, refresh};
+pub use player::Player;
 pub use publisher::Publisher;
 pub use viewer::Viewer;
 

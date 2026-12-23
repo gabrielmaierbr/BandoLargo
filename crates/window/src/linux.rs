@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::folders;
+use crate::{Pixels, folders};
 
 /// Hora e minuto no relógio da pessoa.
 pub fn local_time() -> Option<(u16, u16)> {
@@ -34,6 +34,35 @@ pub fn reveal(path: &Path) {
     if let Some(folder) = path.parent() {
         open(folder.as_os_str());
     }
+}
+
+/// Abre um arquivo no programa que a pessoa usa para ele. Só para tipos que não executam nada.
+pub fn open_file(path: &Path) {
+    open(path.as_os_str());
+}
+
+/// O arquivo ou, quando há, a imagem dele: aqui só cabe um dos dois.
+pub fn copy(path: &Path, picture: Option<&Pixels>) -> bool {
+    use std::sync::{Mutex, PoisonError};
+
+    use arboard::{Clipboard, ImageData};
+
+    // No Linux, quem copiou entrega a cópia. Ela dura enquanto isto existir.
+    static KEPT: Mutex<Option<Clipboard>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.is_none() {
+        *kept = Clipboard::new().ok();
+    }
+    let Some(clipboard) = kept.as_mut() else { return false };
+    let done = match picture {
+        Some(Pixels { size, rgba }) => clipboard.set_image(ImageData {
+            width: size.0 as usize,
+            height: size.1 as usize,
+            bytes: rgba.into(),
+        }),
+        None => clipboard.set().file_list(&[path]),
+    };
+    done.is_ok()
 }
 
 /// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.

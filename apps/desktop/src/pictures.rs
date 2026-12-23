@@ -1,4 +1,4 @@
-//! Imagens do chat: chegam sozinhas, aparecem na conversa e somem ao sair da sala.
+//! Imagens e vídeos do chat: aparecem na conversa e somem ao sair da sala.
 
 use std::fs;
 use std::io::BufReader;
@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bandolargo_network::FileId;
+use bandolargo_network::{FileId, clean_file_name};
+use bandolargo_window::Pixels;
 use iced::widget::image::Handle;
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::imageops::{self, FilterType};
@@ -95,16 +96,23 @@ impl Album {
         if !is_picture(name) || size > LARGEST_FILE || self.used + size > MOST {
             return None;
         }
+        let place = self.place(id, name)?;
+        self.used += size;
+        Some(place)
+    }
+
+    /// Um lugar só para este arquivo, com o nome dele: é o nome que aparece ao colar em outro lugar.
+    pub fn place(&mut self, id: FileId, name: &str) -> Option<PathBuf> {
         if self.folder.is_none() {
             clean_up(&Self::root());
             let folder = Self::root().join(format!("{}-{}", std::process::id(), id.number));
             fs::create_dir_all(&folder).ok()?;
             self.folder = Some(folder);
         }
-        self.used += size;
         let owner = id.owner.map_or(0, |owner| owner.0);
-        let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
-        Some(self.folder.as_ref()?.join(format!("{owner}-{}.{kind}", id.number)))
+        let folder = self.folder.as_ref()?.join(format!("{owner}-{}", id.number));
+        fs::create_dir_all(&folder).ok()?;
+        Some(folder.join(clean_file_name(name)))
     }
 }
 
@@ -233,6 +241,20 @@ pub fn load(path: &Path) -> Option<Picture> {
     Some(Picture::Ready(Handle::from_rgba(size.0, size.1, pixels.into_raw()), size))
 }
 
+/// A imagem inteira, para copiar. Das animadas, o primeiro quadro.
+pub fn pixels(path: &Path) -> Option<Pixels> {
+    let mut reader = ImageReader::new(BufReader::new(fs::File::open(path).ok()?));
+    reader.limits(limits());
+    let mut decoder = reader.with_guessed_format().ok()?.into_decoder().ok()?;
+    let orientation = decoder.orientation().ok();
+    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(orientation) = orientation {
+        picture.apply_orientation(orientation);
+    }
+    let picture = picture.into_rgba8();
+    Some(Pixels { size: picture.dimensions(), rgba: picture.into_raw() })
+}
+
 #[cfg(test)]
 mod tests {
     use bandolargo_network::PeerId;
@@ -274,7 +296,9 @@ mod tests {
         assert!(album.place_for(id(1), "foto.png", LARGEST_FILE + 1).is_none());
         // O nome diz PNG, e o conteúdo é JPEG.
         let place = album.place_for(id(1), "../../Foto.PNG", 1000).unwrap();
-        assert_eq!(place.file_name().unwrap(), "3-1.PNG");
+        let folder = place.parent().unwrap().parent().unwrap().to_owned();
+        assert_eq!(folder.join("3-1"), place.parent().unwrap(), "o nome não escolhe a pasta");
+        assert!(place.to_string_lossy().ends_with("Foto.PNG"), "{place:?}");
         let photo = RgbImage::from_pixel(3200, 1000, image::Rgb([200, 30, 30]));
         photo.save_with_format(&place, ImageFormat::Jpeg).unwrap();
         let Some(Picture::Ready(_, size)) = load(&place) else { panic!("não abriu") };
@@ -284,7 +308,6 @@ mod tests {
         // Uma chamada não recebe sozinha sem fim.
         album.used = MOST - 5;
         assert!(album.place_for(id(2), "foto.png", 10).is_none());
-        let folder = place.parent().unwrap().to_owned();
         drop(album);
         assert!(!folder.exists());
     }

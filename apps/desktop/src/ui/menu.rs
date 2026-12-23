@@ -9,7 +9,7 @@ use iced::{
     Element, Event, Fill, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
 };
 
-use bandolargo_network::PeerId;
+use bandolargo_network::{FileId, PeerId};
 
 use super::button::button;
 use super::fonts;
@@ -33,6 +33,8 @@ const MARGIN: f32 = 8.0;
 pub enum Target {
     Tile(Owner),
     Person(PeerId),
+    /// Arquivo do chat.
+    File(FileId),
 }
 
 impl Target {

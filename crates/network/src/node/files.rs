@@ -61,6 +61,7 @@ struct Arrival {
     /// Última confirmação mandada. `None` até a gravação estar pronta.
     confirmed: Option<u64>,
     digest: Option<Digest>,
+    partial: Option<PathBuf>,
     path: Option<PathBuf>,
 }
 
@@ -125,6 +126,7 @@ impl Files {
                 peer: delivery.peer,
                 done: delivery.confirmed,
                 state: delivery.state.shown(),
+                partial: None,
                 path: None,
             })
         });
@@ -133,6 +135,7 @@ impl Files {
             peer: arrival.from,
             done: arrival.written,
             state: arrival.state.shown(),
+            partial: arrival.partial.clone().filter(|_| arrival.state.is_running()),
             path: arrival.path.clone(),
         });
         mine.chain(theirs).collect()
@@ -392,6 +395,7 @@ impl Node {
             written: 0,
             confirmed: None,
             digest: None,
+            partial: None,
             path: None,
         });
         let id = FileId { owner: Some(from), number };
@@ -464,6 +468,10 @@ impl Node {
             return;
         }
         let answer = match progress {
+            Progress::Opened(path) => {
+                arrival.partial = Some(path);
+                return;
+            }
             Progress::Written(written) => {
                 arrival.written = written;
                 arrival.finish();

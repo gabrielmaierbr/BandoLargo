@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,11 +12,12 @@ use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, End, Event, Feed, FileId, Identity, Invite, Key as RoomKey, Network, Outcome, PeerId,
-    PublicKey, Refusal, Stream, Turn, check_meeting, check_stun, clean_file_name, clean_name, code,
-    size_of,
+    PublicKey, Refusal, Stream, TransferState, Turn, check_meeting, check_stun, clean_file_name,
+    clean_name, code, size_of,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
+use bandolargo_video::{Film, PLAYS_FILMS};
 use bandolargo_window::{Tray, TrayEvent};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
@@ -29,9 +30,10 @@ use iced::{
 use crate::bootstrap::{float_settings, window_settings};
 use crate::call::Call;
 use crate::camera::MyCamera;
-use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line};
+use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Volume};
+use crate::film::Showing;
 use crate::people::{Meeting, meet, set_volume_of, volume_of};
-use crate::pictures::{Album, Picture, is_picture, load};
+use crate::pictures::{Album, Picture, is_picture, load, pixels};
 use crate::ping::Pings;
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
@@ -245,6 +247,10 @@ pub struct App {
     album: Album,
     /// Chegou, e falta abrir.
     arrived: Vec<(FileId, PathBuf)>,
+    /// Para onde copiar o que ainda está chegando.
+    saves: Vec<(FileId, PathBuf)>,
+    /// O vídeo do chat que está tocando.
+    showing: Option<Showing>,
     /// Um arquivo está sendo arrastado sobre a janela.
     dropping: bool,
     /// Novidade da chamada, como a troca de anfitrião.
@@ -360,6 +366,8 @@ impl App {
             chat: Chat::default(),
             album: Album::default(),
             arrived: Vec::new(),
+            saves: Vec::new(),
+            showing: None,
             dropping: false,
             news: None,
             test: None,
@@ -518,6 +526,9 @@ impl App {
                 }
                 if let Some(cues) = &self.cues {
                     cues.choose_output(choice.id.clone());
+                }
+                if let Some(showing) = &self.showing {
+                    showing.clip.choose_output(choice.id.clone());
                 }
                 self.settings.audio.output = choice.id;
                 self.persist();
@@ -1129,9 +1140,11 @@ impl App {
                         let file = call.room().offer_file(id, path.clone(), size);
                         let picture = is_picture(&name).then_some(Picture::Waiting);
                         if picture.is_some() {
-                            self.arrived.push((file, path));
+                            self.arrived.push((file, path.clone()));
                         }
-                        let card = FileCard { id: file, name, size, from: String::new(), picture };
+                        let (from, mine) = (String::new(), Some(path));
+                        let card =
+                            FileCard { id: file, name, size, from, picture, mine, passing: false };
                         self.chat.add(line(file.number, String::new(), Some(card)));
                     }
                     self.chat.draft.clear();
@@ -1195,17 +1208,20 @@ impl App {
             ChatMessage::SaveTo(id, path) => {
                 if let (Some(path), Stage::Call(call)) = (path, &self.stage) {
                     self.settings.interface.download_folder = path.parent().map(Into::into);
-                    let transfers = &call.snapshot.transfers;
-                    let here = transfers.iter().find(|it| it.id == id && it.path.is_some());
-                    // Uma imagem que já chegou: basta copiar.
-                    if let Some(here) = here.and_then(|it| it.path.clone()) {
+                    let card = self.chat.file(id);
+                    let here = card.and_then(|card| card.here(&call.snapshot)).map(Into::into);
+                    let is_passing = card.is_some_and(|card| card.passing);
+                    if !is_passing && here.is_none() {
+                        // Se já existe, a janela de salvar perguntou se podia trocar.
+                        let replaces = path.exists();
+                        call.room().take_file(id, path, replaces);
+                    } else if let Some(here) = here {
                         self.persist();
-                        return in_background(move || std::fs::copy(here, path).is_ok())
-                            .and_then(|done| Task::done(Message::Chat(ChatMessage::Saved(done))));
+                        return save(here, path);
+                    } else {
+                        // Já está vindo para outro lugar: copia quando terminar.
+                        self.saves.push((id, path));
                     }
-                    // Se já existe, a janela de salvar perguntou se podia trocar.
-                    let replaces = path.exists();
-                    call.room().take_file(id, path, replaces);
                     self.persist();
                 }
             }
@@ -1219,6 +1235,45 @@ impl App {
                 }
             }
             ChatMessage::Enlarge(id) => self.chat.enlarged = id,
+            ChatMessage::Play(id) => return self.play_film(id),
+            ChatMessage::GoTo(part) => {
+                if let Some(showing) = &self.showing {
+                    showing.go_to(part);
+                }
+            }
+            ChatMessage::Volume(volume) => {
+                self.chat.volume = Volume(volume);
+                if let Some(showing) = &self.showing {
+                    showing.set_volume(volume);
+                }
+            }
+            ChatMessage::CopyFile(id) => {
+                let Stage::Call(call) = &self.stage else { return Task::none() };
+                let Some(card) = self.chat.file(id) else { return Task::none() };
+                let Some(path) = card.here(&call.snapshot).map(Path::to_owned) else {
+                    return Task::none();
+                };
+                // O Linux só leva uma coisa por vez, e a imagem perderia o movimento.
+                let is_moving = card.picture.as_ref().is_some_and(Picture::is_moving);
+                let has_picture = card.picture.is_some() && (cfg!(windows) || !is_moving);
+                return in_background(move || {
+                    let picture = has_picture.then(|| pixels(&path)).flatten();
+                    bandolargo_window::copy(&path, picture.as_ref())
+                })
+                .map(move |done| Message::Chat(ChatMessage::FileCopied(id, done == Some(true))));
+            }
+            ChatMessage::FileCopied(id, true) => self.chat.copied_file(id),
+            ChatMessage::FileCopied(_, false) => {
+                self.news = Some((self.t().files.not_copied.to_owned(), Instant::now()));
+            }
+            ChatMessage::OpenOutside(id) => {
+                let Stage::Call(call) = &self.stage else { return Task::none() };
+                let card = self.chat.file(id).filter(|card| card.is_film());
+                if let Some(path) = card.and_then(|card| card.here(&call.snapshot)) {
+                    bandolargo_window::open_file(path);
+                    self.stop_film();
+                }
+            }
             ChatMessage::Saved(done) => {
                 let t = &self.t().files;
                 let text = if done { t.kept.to_owned() } else { (t.unwritable)("") };
@@ -1226,6 +1281,92 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Toca, pausa ou, se o vídeo ainda não veio, pede para ele vir.
+    fn play_film(&mut self, id: FileId) -> Task<Message> {
+        if let Some(showing) = self.showing.as_ref().filter(|showing| showing.id == id)
+            && showing.state().trouble.is_none()
+        {
+            showing.toggle();
+            return Task::none();
+        }
+        self.stop_film();
+        let Stage::Call(call) = &self.stage else { return Task::none() };
+        let Some(card) = self.chat.file(id) else { return Task::none() };
+        let state = card.arrival(&call.snapshot).map(|transfer| &transfer.state);
+        if state == Some(&TransferState::Offered) && !card.passing {
+            // Vai para uma pasta que some ao sair, sem perguntar onde salvar.
+            let Some(place) = self.album.place(id, &card.name) else { return Task::none() };
+            call.room().take_file(id, place, false);
+            let files = self.chat.lines.iter_mut().filter_map(|line| line.file.as_mut());
+            if let Some(card) = files.into_iter().find(|card| card.id == id) {
+                card.passing = true;
+            }
+        }
+        self.chat.wanted = Some(id);
+        self.follow_files()
+    }
+
+    fn stop_film(&mut self) {
+        if let Some(showing) = self.showing.take()
+            && self.chat.enlarged == Some(showing.id)
+        {
+            self.chat.enlarged = None;
+        }
+    }
+
+    /// O vídeo pedido começa assim que houver o que tocar, e o que era para salvar é copiado
+    /// quando chega inteiro.
+    fn follow_files(&mut self) -> Task<Message> {
+        let Stage::Call(call) = &self.stage else { return Task::none() };
+        let (chat, snapshot) = (&self.chat, &call.snapshot);
+        let is_over = |card: &FileCard| {
+            card.arrival(snapshot).is_some_and(|transfer| {
+                matches!(
+                    transfer.state,
+                    TransferState::Refused | TransferState::Cancelled | TransferState::Failed(_)
+                )
+            })
+        };
+        let mut copies = Vec::new();
+        self.saves.retain(|(id, path)| {
+            let Some(card) = chat.file(*id) else { return false };
+            let here = card.here(snapshot);
+            copies.extend(here.map(|here| save(here.to_owned(), path.clone())));
+            here.is_none() && !is_over(card)
+        });
+        let showing = self.showing.as_ref();
+        let is_lost = showing.is_some_and(|it| chat.file(it.id).is_none_or(is_over));
+        // Com o chat fechado, o som viria de lugar nenhum.
+        if let Some(showing) = showing.filter(|it| !it.state().paused)
+            && self.side != Some(Side::Chat)
+            && chat.enlarged.is_none()
+        {
+            showing.toggle();
+        }
+        let wanted = chat.wanted.map(|id| (id, chat.file(id)));
+        let start = wanted.and_then(|(id, card)| {
+            let card = card?;
+            let path = if PLAYS_FILMS { card.so_far(snapshot) } else { card.here(snapshot) };
+            Some((id, Film { path: path?.to_owned(), size: card.size }))
+        });
+        let is_hopeless = wanted.is_some_and(|(_, card)| card.is_none_or(is_over));
+        if start.is_some() || is_hopeless {
+            self.chat.wanted = None;
+        }
+        if is_lost {
+            self.stop_film();
+        }
+        if let Some((id, film)) = start {
+            if PLAYS_FILMS {
+                let output = self.settings.audio.output.clone();
+                self.showing = Some(Showing::start(id, film, output, self.chat.volume.0));
+            } else {
+                bandolargo_window::open_file(&film.path);
+            }
+        }
+        Task::batch(copies)
     }
 
     /// Abre, fora da tela, as imagens que acabaram de chegar.
@@ -1263,7 +1404,8 @@ impl App {
                 call.room().take_file(id, place, false);
                 Picture::Waiting
             });
-            FileCard { id, name: file, size, from: name.clone(), picture }
+            let passing = picture.is_some();
+            FileCard { id, name: file, size, from: name.clone(), picture, mine: None, passing }
         });
         let is_file = file.as_ref().is_some_and(|file| file.picture.is_none());
         self.chat.add(Line {
@@ -1658,6 +1800,9 @@ impl App {
         self.question = None;
         self.leave_menu = false;
         self.side = None;
+        // O vídeo solta o arquivo antes de a pasta ser apagada.
+        self.showing = None;
+        self.saves.clear();
         self.chat = Chat::default();
         self.album = Album::default();
         self.arrived.clear();
@@ -1682,17 +1827,18 @@ impl App {
         self.follow_call();
         self.remember_room(false);
         self.refresh_tiles();
+        let files = self.follow_files();
         if std::mem::take(&mut self.outdated) {
-            return self.look_for_update();
+            return Task::batch([files, self.look_for_update()]);
         }
         if !self.arrived.is_empty() {
-            return self.open_pictures();
+            return Task::batch([files, self.open_pictures()]);
         }
         // A tela que estava cheia acabou.
         if self.full_screen.is_some() && self.focus.is_none() {
-            return self.set_full_screen(false);
+            return Task::batch([files, self.set_full_screen(false)]);
         }
-        Task::none()
+        files
     }
 
     fn follow_call(&mut self) {
@@ -1781,7 +1927,9 @@ impl App {
                     }
                 }
                 Event::FileKept(id) => {
-                    let is_picture = self.chat.file(id).is_some_and(|it| it.picture.is_some());
+                    let card = self.chat.file(id);
+                    let is_picture = card.is_some_and(|it| it.picture.is_some());
+                    let is_passing = card.is_some_and(|it| it.passing);
                     let transfer = |call: &Call| {
                         let mut all = call.snapshot.transfers.iter();
                         all.find(|it| it.id == id && it.path.is_some())?.path.clone()
@@ -1790,7 +1938,7 @@ impl App {
                         Stage::Call(call) if is_picture && id.owner.is_some() => {
                             self.arrived.extend(transfer(call).map(|path| (id, path)));
                         }
-                        _ if is_picture => {}
+                        _ if is_picture || is_passing => {}
                         _ => self.play(Cue::FileComplete),
                     }
                 }
@@ -1898,6 +2046,7 @@ impl App {
         }
         let is_choosing = self.camera_page.is_some();
         if is_choosing
+            || self.showing.is_some()
             || !self.faces.is_empty()
             || self.tiles.iter().any(|tile| tile.screen.is_some())
         {
@@ -2053,6 +2202,7 @@ impl App {
                 leave_menu: self.leave_menu,
                 side: self.side,
                 chat: &self.chat,
+                showing: self.showing.as_ref(),
                 news: self.news.as_ref().map(|(text, _)| text.as_str()),
                 dropping: self.dropping,
                 audio: &self.settings.audio,
@@ -2116,6 +2266,17 @@ fn reopening(room: &SavedRoom) -> Option<Goal> {
 }
 
 /// Faz algo demorado sem travar a tela.
+/// Copia o que já chegou para onde a pessoa escolheu.
+fn save(from: PathBuf, to: PathBuf) -> Task<Message> {
+    in_background(move || {
+        // Copiar um arquivo sobre ele mesmo o apagaria.
+        let is_same =
+            to.canonicalize().is_ok_and(|to| from.canonicalize().is_ok_and(|it| it == to));
+        is_same || std::fs::copy(from, to).is_ok()
+    })
+    .map(|done| Message::Chat(ChatMessage::Saved(done == Some(true))))
+}
+
 fn in_background<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Task<Option<T>> {
     Task::future(async {
         let (sender, answer) = futures::channel::oneshot::channel();
@@ -2277,6 +2438,88 @@ mod tests {
         let _ = leo.update(Message::Leave);
         ana.step_out();
         assert!(ana.settings.interface.resume.is_some_and(|it| !it.muted && !it.deafened));
+    }
+
+    /// Vídeo e imagem no chat, do clique até sair da sala. Os vídeos são de `tools/film-test.ps1`,
+    /// e as fotos ficam em `target/telas-reais`.
+    #[test]
+    #[ignore = "usa a placa de vídeo e o som deste computador"]
+    fn film_plays_before_it_is_saved() {
+        use iced_test::Simulator;
+
+        crate::graphics::prefer_direct3d12();
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let _ = leo.update(Message::Pasted(Some(invite)));
+        let _ = leo.update(Message::PrepareJoin);
+        let _ = leo.update(Message::Enter);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| {
+            let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+            met(ana) && met(leo)
+        });
+        let _ = leo.update(Message::ToggleSide(Side::Chat));
+        let photo = |app: &App, name: &str, mouse: (f32, f32)| {
+            let size = iced::Size::new(1264.0, 761.0);
+            let mut screen = Simulator::with_size(iced::Settings::default(), size, app.view());
+            let at = Point::new(mouse.0, mouse.1);
+            screen.point_at(at);
+            let moved = iced::mouse::Event::CursorMoved { position: at };
+            let _ = screen.simulate([iced::Event::Mouse(moved)]);
+            let shot = screen.snapshot(&app.theme(window::Id::unique())).unwrap();
+            let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas-reais");
+            let _ = std::fs::create_dir_all(folder);
+            let path = std::path::Path::new(folder).join(name);
+            let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wgpu.png")));
+            assert!(shot.matches_image(path).unwrap());
+        };
+        let chat = |app: &mut App, message| drop(app.update(Message::Chat(message)));
+        let film = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/filmes/h264.mp4");
+        let film = PathBuf::from(film);
+        chat(&mut ana, ChatMessage::Attached(vec![attachment(film.clone()).unwrap()]));
+        chat(&mut ana, ChatMessage::Send);
+        until([&mut ana, &mut leo], "oferta", |_, leo| !leo.chat.lines.is_empty());
+        let id = leo.chat.lines[0].file.as_ref().unwrap().id;
+        photo(&leo, "video-oferta", (600.0, 700.0));
+        assert!(leo.chat.file(id).unwrap().here(&call(&leo).snapshot).is_none());
+
+        chat(&mut leo, ChatMessage::Play(id));
+        let playing = |leo: &App| leo.showing.as_ref().map(Showing::state);
+        until([&mut ana, &mut leo], "vídeo tocando", |_, leo| {
+            let state = playing(leo);
+            assert!(state.as_ref().is_none_or(|it| it.trouble.is_none()), "{state:?}");
+            state.is_some_and(|state| state.position > Duration::from_millis(1500))
+        });
+        photo(&leo, "video-tocando", (1110.0, 180.0));
+        chat(&mut leo, ChatMessage::Enlarge(Some(id)));
+        chat(&mut leo, ChatMessage::GoTo(0.5));
+        until([&mut ana, &mut leo], "pulo", |_, leo| {
+            let at = playing(leo).unwrap().position;
+            at > Duration::from_millis(4200) && at < Duration::from_secs(6)
+        });
+        photo(&leo, "video-ampliado", (640.0, 380.0));
+        let kept = leo.chat.file(id).unwrap().here(&call(&leo).snapshot).unwrap().to_owned();
+        assert!(kept.starts_with(std::env::temp_dir()) && kept.ends_with("h264.mp4"), "{kept:?}");
+        // Fechar tudo não deixa som sem dono.
+        chat(&mut leo, ChatMessage::Enlarge(None));
+        let _ = leo.update(Message::ToggleSide(Side::Chat));
+        until([&mut ana, &mut leo], "pausa", |_, leo| playing(leo).unwrap().paused);
+        // Quem mandou também toca, direto do original.
+        let mine = ana.chat.lines[0].file.as_ref().unwrap().id;
+        chat(&mut ana, ChatMessage::Play(mine));
+        until([&mut ana, &mut leo], "o meu", |ana, _| {
+            ana.showing.as_ref().is_some_and(|it| it.state().position > Duration::from_millis(300))
+        });
+        let _ = ana.update(Message::Leave);
+        let _ = leo.update(Message::Leave);
+        let start = Instant::now();
+        while kept.exists() {
+            assert!(start.elapsed() < Duration::from_secs(5), "o vídeo ficou no disco");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(film.exists());
     }
 
     /// Dois programas completos: um compartilha uma janela com som, o outro a vê desenhada.

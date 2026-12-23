@@ -7,12 +7,14 @@ use iced::{Center, Element, Fill, Padding, mouse};
 
 use super::button::{button, mark};
 use super::call::hinted;
+use super::files::Files;
 use super::icons::Icon;
 use super::theme::{self, Kind};
 use super::widgets::{caption, input, quiet, select, title};
 use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
+use crate::film::Showing;
 
 /// Para o cursor já estar no campo quando o painel abre.
 pub const FIELD: &str = "mensagem";
@@ -22,6 +24,7 @@ pub struct ChatView<'a> {
     pub t: &'a Texts,
     pub chat: &'a Chat,
     pub snapshot: &'a Snapshot,
+    pub showing: Option<&'a Showing>,
 }
 
 fn send(message: ChatMessage) -> Message {
@@ -31,9 +34,14 @@ fn send(message: ChatMessage) -> Message {
 impl<'a> ChatView<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let t = &self.t.chat;
-        let head = column![title(t.title), caption(t.not_saved)].spacing(4);
+        let head = title(t.title);
         let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
         column![container(head).padding(16), self.lines(), edge, self.compose()].into()
+    }
+
+    const fn files(self) -> Files<'a> {
+        let Self { t, chat, snapshot, showing } = self;
+        Files { t, chat, snapshot, showing }
     }
 
     fn lines(self) -> Element<'a, Message> {
@@ -74,7 +82,7 @@ impl<'a> ChatView<'a> {
             caption((t.not_delivered)(&missing.join(", "))).style(theme::tinted(|c| c.warning))
         });
         let words: Element<'_, Message> = match &line.file {
-            Some(file) => files::card(self.t, file, self.snapshot),
+            Some(file) => self.files().card(file),
             None => text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into(),
         };
         let gap = if line.file.is_some() { 8 } else { 3 };

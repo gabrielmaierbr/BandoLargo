@@ -4,18 +4,23 @@
 //! Tudo em pixels lógicos: em 125%, uma tela de 1920 × 1080 mede 1536 × 864.
 
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
+pub use clipboard::copy;
+#[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
 pub use desktop::{
-    downloads, hide_from_capture, local_time, open_page, primary, reveal, wants_animations,
-    wants_contrast,
+    downloads, hide_from_capture, local_time, open_file, open_page, primary, reveal,
+    wants_animations, wants_contrast,
 };
 
 #[cfg(not(windows))]
 mod linux;
 #[cfg(not(windows))]
 pub use linux::{
-    downloads, hide_from_capture, local_time, open_page, reveal, wants_animations, wants_contrast,
+    copy, downloads, hide_from_capture, local_time, open_file, open_page, reveal, wants_animations,
+    wants_contrast,
 };
 mod instance;
 pub use instance::Instance;
@@ -27,6 +32,13 @@ mod tray;
 pub use linux_tray::Tray;
 #[cfg(windows)]
 pub use tray::Tray;
+
+/// Imagem para copiar: linhas de cima para baixo, em vermelho, verde, azul e transparência.
+#[derive(Clone, Debug)]
+pub struct Pixels {
+    pub size: (u32, u32),
+    pub rgba: Vec<u8>,
+}
 
 /// O que a pessoa escolheu no ícone ao lado do relógio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

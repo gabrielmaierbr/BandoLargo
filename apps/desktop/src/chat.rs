@@ -1,12 +1,13 @@
 //! Conversa escrita da chamada. Só existe em memória: some ao sair da sala.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::film::is_film;
 use crate::pictures::Picture;
 use crate::ui::widgets::shorten;
-use bandolargo_network::{FileId, MAX_TEXT_LETTERS, PeerId, Snapshot, clean_text};
+use bandolargo_network::{FileId, MAX_TEXT_LETTERS, PeerId, Snapshot, Transfer, clean_text};
 
 /// Mensagens guardadas. As mais antigas saem.
 const MOST: usize = 500;
@@ -68,6 +69,32 @@ pub struct FileCard {
     pub from: String,
     /// Aparece na conversa. `None` para os outros arquivos.
     pub picture: Option<Picture>,
+    /// Onde está o original, quando fui eu que mandei.
+    pub mine: Option<PathBuf>,
+    /// Veio para uma pasta que some ao sair, sem a pessoa escolher onde salvar.
+    pub passing: bool,
+}
+
+impl FileCard {
+    pub fn is_film(&self) -> bool {
+        is_film(&self.name)
+    }
+
+    /// O arquivo inteiro, se já está neste computador.
+    pub fn here<'a>(&'a self, snapshot: &'a Snapshot) -> Option<&'a Path> {
+        self.mine.as_deref().or_else(|| self.arrival(snapshot)?.path.as_deref())
+    }
+
+    /// O mesmo, ou o que já chegou dele.
+    pub fn so_far<'a>(&'a self, snapshot: &'a Snapshot) -> Option<&'a Path> {
+        self.here(snapshot).or_else(|| self.arrival(snapshot)?.partial.as_deref())
+    }
+
+    /// O recebimento, quando foi outra pessoa que mandou.
+    pub fn arrival<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a Transfer> {
+        self.id.owner?;
+        snapshot.transfers.iter().find(|it| it.id == self.id)
+    }
 }
 
 /// Escolhido, mas ainda não enviado.
@@ -89,8 +116,21 @@ pub struct Chat {
     /// Mensagem que chegou com o painel fechado: quem mandou e o começo do texto.
     preview: Option<(String, String, Instant)>,
     copied: Option<(Instant, Instant)>,
-    /// Imagem ampliada.
+    /// Imagem ou vídeo ampliado.
     pub enlarged: Option<FileId>,
+    /// Vídeo pedido, que começa quando houver o que mostrar.
+    pub wanted: Option<FileId>,
+    /// Dos vídeos, em porcentagem.
+    pub volume: Volume,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Volume(pub u16);
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self(100)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -119,8 +159,19 @@ pub enum ChatMessage {
     Drawn(FileId, Option<Picture>),
     /// A imagem foi copiada para onde a pessoa escolheu, ou não deu.
     Saved(bool),
-    /// Amplia uma imagem, ou volta.
+    /// Amplia uma imagem ou vídeo, ou volta.
     Enlarge(Option<FileId>),
+    /// Toca o vídeo, ou pausa.
+    Play(FileId),
+    /// Vai a um ponto do vídeo que está tocando, de 0 a 1.
+    GoTo(f32),
+    /// Dos vídeos.
+    Volume(u16),
+    /// Copia o arquivo, para colar em outro lugar.
+    CopyFile(FileId),
+    FileCopied(FileId, bool),
+    /// Abre o vídeo no programa que a pessoa usa.
+    OpenOutside(FileId),
 }
 
 impl Chat {
@@ -178,6 +229,14 @@ impl Chat {
         let line = self.lines.get(index)?;
         self.copied = Some((line.at, Instant::now()));
         Some(line.text.clone())
+    }
+
+    /// A mensagem deste arquivo passa a mostrar “Copiado”.
+    pub fn copied_file(&mut self, id: FileId) {
+        let is_it = |line: &&Line| line.file.as_ref().is_some_and(|file| file.id == id);
+        if let Some(line) = self.lines.iter().find(is_it) {
+            self.copied = Some((line.at, Instant::now()));
+        }
     }
 
     pub fn is_copied(&self, line: &Line) -> bool {

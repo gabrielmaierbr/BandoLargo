@@ -388,6 +388,12 @@ pub fn tile(speaking: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// Fundo de um vídeo, escuro nos dois temas.
+pub fn film(_: &Theme) -> container::Style {
+    let border = border::rounded(SMALL_RADIUS);
+    container::Style { border, ..container::background(DARK.background) }
+}
+
 pub fn avatar(index: usize, speaking: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);

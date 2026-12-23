@@ -52,6 +52,15 @@ pub fn reveal(path: &Path) {
         .spawn();
 }
 
+/// Abre um arquivo no programa que a pessoa usa para ele. Só para tipos que não executam nada.
+pub fn open_file(path: &Path) {
+    let path = windows::core::HSTRING::from(path);
+    // SAFETY: os textos vivem durante a chamada.
+    unsafe {
+        ShellExecuteW(None, w!("open"), &path, None, None, SW_SHOWNORMAL);
+    }
+}
+
 /// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.
 pub fn open_page(address: &'static str) {
     let address = windows::core::HSTRING::from(address);

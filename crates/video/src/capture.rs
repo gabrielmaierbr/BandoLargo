@@ -1,11 +1,14 @@
 //! Captura de um monitor ou janela, já recortada, no tamanho pedido e no ritmo certo.
+//!
+//! No Windows 10, onde a captura comum desenha uma borda amarela, a imagem vem da duplicação do
+//! monitor. A borda só volta enquanto uma janela compartilhada estiver coberta por outra.
 
 use std::error::Error;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D};
@@ -19,6 +22,7 @@ use windows_capture::settings::{
 };
 use windows_capture::window::Window;
 
+use crate::duplicate::Duplicate;
 use crate::encoder::{Frame, Message};
 use crate::gpu::{
     Area, Bridge, Converter, Framing, Link, Miniature, Pool, card_of, share_between_threads,
@@ -46,6 +50,7 @@ type HandlerError = Box<dyn Error + Send + Sync>;
 pub type Device = (ID3D11Device, ID3D11DeviceContext);
 
 /// O que capturar e como entregar.
+#[derive(Clone)]
 pub struct Request {
     pub source: SourceId,
     pub region: Option<Region>,
@@ -61,18 +66,64 @@ pub struct Request {
 type Control = CaptureControl<Handler, HandlerError>;
 
 pub struct Capture {
-    control: Control,
-    /// Vigia a janela que pode chegar preta. Descartar o aviso encerra.
-    watch: Option<Sender<()>>,
+    engine: Engine,
     pub device: ID3D11Device,
     /// Por onde o codificador devolve as texturas.
     pub returns: Sender<ID3D11Texture2D>,
+}
+
+enum Engine {
+    Windows {
+        control: Control,
+        /// Vigia a janela que pode chegar preta. Descartar o aviso encerra.
+        watch: Option<Sender<()>>,
+    },
+    Duplicate {
+        stopping: Arc<AtomicBool>,
+        thread: JoinHandle<()>,
+    },
+}
+
+/// Sem uma opção para tirar a borda, o Windows sempre a desenha.
+fn has_yellow_edge() -> bool {
+    let is_forced = cfg!(debug_assertions) && std::env::var_os("BANDO_DUPLICATE").is_some();
+    is_forced || !matches!(GraphicsCaptureApi::is_border_settings_supported(), Ok(true))
 }
 
 impl Capture {
     /// Manda os quadros para `frames` até [`Capture::stop`]. Se a fonte sumir, manda
     /// [`Message::End`].
     pub fn start(request: Request, frames: Sender<Message>) -> Result<Self> {
+        if has_yellow_edge()
+            // Onde a duplicação não funciona, melhor com a borda do que sem imagem.
+            && let Ok(capture) = Self::duplicate(request.clone(), frames.clone())
+        {
+            return Ok(capture);
+        }
+        Self::by_windows(request, frames)
+    }
+
+    fn duplicate(request: Request, frames: Sender<Message>) -> Result<Self> {
+        let (opened, output) = channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = stopping.clone();
+        let thread = thread::spawn(move || {
+            let mut copy = match Copy::open(request, frames, stop) {
+                Ok(copy) => copy,
+                Err(error) => return drop(opened.send(Err(error.to_string()))),
+            };
+            let output = copy.painter.output.clone();
+            let _ = opened.send(Ok(output.clone()));
+            // Sem a fonte, a transmissão acaba.
+            let _ = copy.run();
+            let _ = output.frames.send(Message::End);
+        });
+        let output: Arc<Output> = output.recv()??;
+        let (device, returns) = (output.device.0.clone(), lock(&output.pool).returns());
+        Ok(Self { engine: Engine::Duplicate { stopping, thread }, device, returns })
+    }
+
+    fn by_windows(request: Request, frames: Sender<Message>) -> Result<Self> {
         let (opened, output) = channel();
         let interval = capture_interval(request.hertz, request.fps);
         let source = request.source;
@@ -89,16 +140,24 @@ impl Capture {
             SourceId::Monitor(_) => None,
             SourceId::Window(id) => Some(watch(id, interval, output)),
         };
-        Ok(Self { control, watch, device, returns })
+        Ok(Self { engine: Engine::Windows { control, watch }, device, returns })
     }
 
     pub fn stop(self) -> Result<()> {
-        drop(self.watch);
-        if self.control.is_finished() {
-            // A janela fechou: a captura já acabou sozinha.
-            return Ok(());
+        match self.engine {
+            Engine::Windows { control, watch } => {
+                drop(watch);
+                if control.is_finished() {
+                    // A janela fechou: a captura já acabou sozinha.
+                    return Ok(());
+                }
+                Ok(control.stop().map_err(|error| error.to_string())?)
+            }
+            Engine::Duplicate { stopping, thread } => {
+                stopping.store(true, Ordering::Relaxed);
+                thread.join().map_err(|_| "a cópia do monitor falhou".into())
+            }
         }
-        Ok(self.control.stop().map_err(|error| error.to_string())?)
     }
 }
 
@@ -131,6 +190,114 @@ fn watch(window: isize, interval: Duration, output: Arc<Output>) -> Sender<()> {
         close(other);
     });
     stop
+}
+
+/// O monitor duplicado, inteiro ou recortado em uma janela.
+struct Copy {
+    duplicate: Duplicate,
+    painter: Painter,
+    source: SourceId,
+    region: Option<Region>,
+    interval: Duration,
+    stopping: Arc<AtomicBool>,
+    /// A própria janela, enquanto outra a cobre.
+    covered: Option<Control>,
+    /// Desde quando ela está coberta, ou já não está.
+    since: Option<Instant>,
+}
+
+impl Copy {
+    fn open(request: Request, frames: Sender<Message>, stopping: Arc<AtomicBool>) -> Result<Self> {
+        let source = request.source;
+        let monitor = match source {
+            SourceId::Monitor(id) => id,
+            SourceId::Window(id) => window::monitor_of(id).ok_or("a janela está minimizada")?,
+        };
+        let duplicate = Duplicate::open(monitor)?;
+        let (region, interval) = (request.region, capture_interval(request.hertz, request.fps));
+        let device = duplicate.device.clone();
+        let output = Arc::new(Output::new(request, &device, frames, false)?);
+        let painter = Painter::new(output, device)?;
+        let (covered, since) = (None, None);
+        Ok(Self { duplicate, painter, source, region, interval, stopping, covered, since })
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
+    }
+
+    fn run(&mut self) -> Result<()> {
+        let mut monitor = self.monitor();
+        while !self.is_stopping() {
+            if let SourceId::Window(id) = self.source {
+                if !window::exists(id) {
+                    break;
+                }
+                let now = self.monitor();
+                if now.is_some() && now != monitor {
+                    // Foi para outro monitor, que pode ser de outra placa.
+                    monitor = now;
+                    self.duplicate = Duplicate::open(now.unwrap_or_default())?;
+                    let output = self.painter.output.clone();
+                    self.painter = Painter::new(output, self.duplicate.device.clone())?;
+                }
+            }
+            let started = Instant::now();
+            let (picture, is_lost) = self.duplicate.next()?;
+            if is_lost {
+                let stopping = self.stopping.clone();
+                self.duplicate.recover(|| stopping.load(Ordering::Relaxed))?;
+                continue;
+            }
+            let size = self.duplicate.size();
+            let area = match self.source {
+                SourceId::Monitor(_) => Some(area_of(self.region, size)),
+                SourceId::Window(id) => {
+                    let area = window::clear_area(id);
+                    self.watch(id, area.is_none());
+                    area.map(|area| part_of(self.region, area).within(size))
+                }
+            };
+            if let (Some(picture), Some(area)) = (picture, area)
+                && self.covered.is_none()
+            {
+                self.painter.send(&picture, size, area)?;
+                // O que mudar enquanto isso vem junto na próxima.
+                thread::sleep(self.interval.saturating_sub(started.elapsed()));
+            }
+        }
+        if let Some(control) = self.covered.take() {
+            close(Some((0, control)));
+        }
+        Ok(())
+    }
+
+    fn monitor(&self) -> Option<isize> {
+        match self.source {
+            SourceId::Monitor(id) => Some(id),
+            SourceId::Window(id) => window::monitor_of(id),
+        }
+    }
+
+    /// Coberta, a janela só se mostra pela captura comum. Minimizada, por nenhuma.
+    fn watch(&mut self, id: isize, is_hidden: bool) {
+        let is_covered = is_hidden && self.monitor().is_some();
+        if is_covered == self.covered.is_some() {
+            self.since = None;
+            return;
+        }
+        if self.since.get_or_insert_with(Instant::now).elapsed() < PATIENCE {
+            return;
+        }
+        self.since = None;
+        if let Some(control) = self.covered.take() {
+            close(Some((id, control)));
+        } else {
+            let start = Start::Covered { output: self.painter.output.clone(), region: self.region };
+            let item = Window::from_raw_hwnd(id as *mut c_void);
+            self.covered = open(item, self.interval, start).ok();
+        }
+    }
 }
 
 fn close(other: Option<(isize, Control)>) {
@@ -185,6 +352,11 @@ enum Start {
         window: isize,
         output: Arc<Output>,
     },
+    /// A janela, enquanto outra a cobre no monitor.
+    Covered {
+        output: Arc<Output>,
+        region: Option<Region>,
+    },
 }
 
 /// Até o codificador. A janela e o monitor que a substitui dividem este caminho.
@@ -208,6 +380,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Output {
+    fn new(
+        request: Request,
+        device: &Device,
+        frames: Sender<Message>,
+        may_be_black: bool,
+    ) -> Result<Self> {
+        let target = request.target.unwrap_or_else(|| device.clone());
+        let mirror = request.mirror.and_then(|screen| Mirror::new(&target, request.output, screen));
+        Ok(Self {
+            size: request.output,
+            frames,
+            pool: Mutex::new(Pool::new(&target.0, request.output, TEXTURES)?),
+            pacer: Mutex::new(Pacer::new(request.fps)),
+            mirror: Mutex::new(mirror),
+            // Até a primeira imagem provar o contrário.
+            is_black: AtomicBool::new(may_be_black),
+            exclusive: AtomicBool::new(false),
+            replaced: AtomicBool::new(false),
+            device: target,
+        })
+    }
+
     fn uses_monitor(&self) -> bool {
         self.is_black.load(Ordering::Relaxed) || self.exclusive.load(Ordering::Relaxed)
     }
@@ -244,14 +438,19 @@ enum Route {
     Beside(Box<Link>),
 }
 
-struct Handler {
+/// Leva cada imagem de um dispositivo ao codificador.
+struct Painter {
     output: Arc<Output>,
     device: Device,
     /// Como a imagem chega ao dispositivo do codificador.
     reach: Reach,
-    region: Option<Region>,
     /// Refeito quando a janela muda de tamanho.
     route: Option<(Framing, Route)>,
+}
+
+struct Handler {
+    painter: Painter,
+    region: Option<Region>,
     role: Role,
 }
 
@@ -263,7 +462,8 @@ enum Reach {
 }
 
 enum Role {
-    Monitor,
+    /// O que vier, sem conferir.
+    Plain,
     Window(Sampler),
     /// O monitor, no lugar desta janela.
     Instead(isize),
@@ -283,9 +483,25 @@ fn area_of(region: Option<Region>, size: (u32, u32)) -> Area {
     .within(size)
 }
 
-impl Handler {
-    fn send(&mut self, raw: &RawFrame, area: Area) -> Result<()> {
-        let input = (raw.width(), raw.height());
+/// A mesma parte, dentro de uma janela que está em `area` do monitor.
+fn part_of(region: Option<Region>, area: Area) -> Area {
+    let part = area_of(region, (area.width, area.height));
+    Area { x: area.x + part.x, y: area.y + part.y, ..part }
+}
+
+impl Painter {
+    fn new(output: Arc<Output>, device: Device) -> Result<Self> {
+        let reach = if device.0 == output.device.0 {
+            Reach::Same
+        } else if card_of(&device.0)? == card_of(&output.device.0)? {
+            Reach::Beside
+        } else {
+            Reach::Across
+        };
+        Ok(Self { output, device, reach, route: None })
+    }
+
+    fn send(&mut self, screen: &ID3D11Texture2D, input: (u32, u32), area: Area) -> Result<()> {
         let framing = Framing { input, area, output: self.output.size };
         if self.route.as_ref().is_none_or(|(current, _)| *current != framing) {
             let (from, to) = ((&self.device.0, &self.device.1), &self.output.device);
@@ -298,7 +514,6 @@ impl Handler {
             self.route = Some((framing, route));
         }
         let Some((_, route)) = &mut self.route else { return Ok(()) };
-        let screen = raw.as_raw_texture();
         self.output.send(|texture| {
             match route {
                 Route::Across(bridge) => bridge.carry(screen, texture)?,
@@ -320,62 +535,51 @@ impl GraphicsCaptureApiHandler for Handler {
         let (request, frames, opened) = match context.flags {
             Start::First { request, frames, opened } => (request, frames, opened),
             Start::Instead { window, output } => {
-                let is_same_card = card_of(&device.0)? == card_of(&output.device.0)?;
-                let reach = if is_same_card { Reach::Beside } else { Reach::Across };
-                let role = Role::Instead(window);
-                return Ok(Self { output, device, reach, region: None, route: None, role });
+                let painter = Painter::new(output, device)?;
+                return Ok(Self { painter, region: None, role: Role::Instead(window) });
+            }
+            Start::Covered { output, region } => {
+                let painter = Painter::new(output, device)?;
+                return Ok(Self { painter, region, role: Role::Plain });
             }
         };
-        let is_window = matches!(request.source, SourceId::Window(_));
-        let reach = if request.target.is_some() { Reach::Across } else { Reach::Same };
-        let target = request.target.unwrap_or_else(|| device.clone());
-        let mirror = request.mirror.and_then(|screen| Mirror::new(&target, request.output, screen));
-        let output = Arc::new(Output {
-            size: request.output,
-            frames,
-            pool: Mutex::new(Pool::new(&target.0, request.output, TEXTURES)?),
-            pacer: Mutex::new(Pacer::new(request.fps)),
-            mirror: Mutex::new(mirror),
-            // Até a primeira imagem provar o contrário.
-            is_black: AtomicBool::new(is_window),
-            exclusive: AtomicBool::new(false),
-            replaced: AtomicBool::new(false),
-            device: target,
-        });
+        let (region, is_window) = (request.region, matches!(request.source, SourceId::Window(_)));
+        let output = Arc::new(Output::new(request, &device, frames, is_window)?);
         opened.send(output.clone())?;
-        let role = if is_window { Role::Window(Sampler::new(&device)) } else { Role::Monitor };
-        Ok(Self { output, device, reach, region: request.region, route: None, role })
+        let role = if is_window { Role::Window(Sampler::new(&device)) } else { Role::Plain };
+        Ok(Self { painter: Painter::new(output, device)?, region, role })
     }
 
     fn on_frame_arrived(&mut self, raw: &mut RawFrame, _: InternalCaptureControl) -> Result<()> {
         let size = (raw.width(), raw.height());
         let area = match &mut self.role {
-            Role::Monitor => area_of(self.region, size),
+            Role::Plain => area_of(self.region, size),
             Role::Window(sampler) => {
-                sampler.look(raw.as_raw_texture(), size, &self.output);
-                if !self.output.uses_monitor() {
-                    self.output.replaced.store(false, Ordering::Relaxed);
-                } else if self.output.replaced.load(Ordering::Relaxed) {
+                sampler.look(raw.as_raw_texture(), size, &self.painter.output);
+                if !self.painter.output.uses_monitor() {
+                    self.painter.output.replaced.store(false, Ordering::Relaxed);
+                } else if self.painter.output.replaced.load(Ordering::Relaxed) {
                     return Ok(());
                 }
                 area_of(self.region, size)
             }
             Role::Instead(window) => {
                 // Com algo na frente, os outros continuam na última imagem do jogo.
-                let area = window::clear_area(*window).filter(|_| self.output.uses_monitor());
+                let area =
+                    window::clear_area(*window).filter(|_| self.painter.output.uses_monitor());
                 let Some(area) = area else { return Ok(()) };
-                self.output.replaced.store(true, Ordering::Relaxed);
+                self.painter.output.replaced.store(true, Ordering::Relaxed);
                 area.within(size)
             }
         };
-        let sent = self.send(raw, area);
+        let sent = self.painter.send(raw.as_raw_texture(), size, area);
         // O que falhar no lugar da janela não derruba a transmissão.
         if matches!(self.role, Role::Instead(_)) { Ok(()) } else { sent }
     }
 
     fn on_closed(&mut self) -> Result<()> {
         if !matches!(self.role, Role::Instead(_)) {
-            let _ = self.output.frames.send(Message::End);
+            let _ = self.painter.output.frames.send(Message::End);
         }
         Ok(())
     }

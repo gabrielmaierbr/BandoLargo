@@ -17,7 +17,8 @@ use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetClassNameW, GetForegroundWindow, GetWindowDisplayAffinity,
-    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, WDA_EXCLUDEFROMCAPTURE, WindowFromPoint,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, WDA_EXCLUDEFROMCAPTURE,
+    WindowFromPoint,
 };
 use windows::core::BOOL;
 use windows_capture::monitor::Monitor;
@@ -125,6 +126,12 @@ pub fn monitor_of(window: isize) -> Option<isize> {
         let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);
         (!monitor.is_invalid()).then_some(monitor.0 as isize)
     }
+}
+
+/// Se a janela ainda existe.
+pub fn exists(window: isize) -> bool {
+    // SAFETY: consulta sobre uma janela que pode até já ter fechado.
+    unsafe { IsWindow(Some(HWND(window as *mut c_void))) }.as_bool()
 }
 
 /// Se a janela tomou o monitor só para si, sem passar pelo Windows.

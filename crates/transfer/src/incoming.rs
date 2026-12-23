@@ -15,6 +15,8 @@ use crate::{Digest, FileTrouble, space};
 const MARGIN: u64 = 64 * 1024 * 1024;
 
 pub enum Progress {
+    /// O arquivo provisório, que cresce em ordem até o fim.
+    Opened(PathBuf),
     /// Bytes já gravados.
     Written(u64),
     /// Conferido e com o nome definitivo.
@@ -110,6 +112,7 @@ fn run(
     }
     let mut partial = Partial::create(target)?;
     let (mut context, mut written) = (Context::new(&SHA256), 0);
+    report(Progress::Opened(partial.path.clone()));
     // Avisa que está pronto para receber.
     report(Progress::Written(0));
     let expected = loop {
@@ -204,7 +207,7 @@ mod tests {
     fn end(progress: &Receiver<Progress>) -> Result<PathBuf, FileTrouble> {
         loop {
             match progress.recv_timeout(Duration::from_secs(5)).unwrap() {
-                Progress::Written(_) => {}
+                Progress::Opened(_) | Progress::Written(_) => {}
                 Progress::Kept(path) => return Ok(path),
                 Progress::Failed(trouble) => return Err(trouble),
             }

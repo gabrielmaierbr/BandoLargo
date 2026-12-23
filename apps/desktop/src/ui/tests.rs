@@ -218,6 +218,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         leave_menu: false,
         side: None,
         chat: silent_chat(),
+        showing: None,
         news: None,
         dropping: false,
         audio: audio(),
@@ -267,8 +268,15 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
         |owner: Option<PeerId>, number, name: &str, size, states: &[(u32, u64, TransferState)]| {
             let id = FileId { owner, number };
             let from = "Leo".to_owned();
-            let card =
-                FileCard { id, name: name.to_owned(), size, from: from.clone(), picture: None };
+            let card = FileCard {
+                id,
+                name: name.to_owned(),
+                size,
+                from: from.clone(),
+                picture: None,
+                mine: owner.is_none().then(|| "C:/x".into()),
+                passing: false,
+            };
             let file = Some(card);
             let author = owner.map_or(Author::Me(number), Author::Peer);
             let (time, at) = (Some((21, 4)), std::time::Instant::now());
@@ -279,6 +287,7 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 peer: PeerId(*peer),
                 done: *done,
                 state: state.clone(),
+                partial: None,
                 path: (*state == TransferState::Kept).then(|| "C:/x".into()),
             }));
         };
@@ -292,6 +301,32 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
         (3, 0, TransferState::Refused),
     ];
     add(None, 4, "gravação da partida de ontem à noite.mp4", 3_000_000, &mine);
+    (chat, transfers)
+}
+
+/// Uma imagem que já chegou, um vídeo de Leo que falta pedir, um que está vindo e um meu.
+fn films_chat() -> (Chat, Vec<Transfer>) {
+    let (mut chat, mut transfers) = files_chat();
+    chat.lines.swap(0, 2);
+    transfers.swap(0, 2);
+    let names = ["foto.png", "jogada incrível.mp4", "gravação.mkv", "minha partida.mp4"];
+    for (line, name) in chat.lines.iter_mut().zip(names) {
+        let file = line.file.as_mut().unwrap();
+        name.clone_into(&mut file.name);
+        file.passing = name != "jogada incrível.mp4" && file.id.owner.is_some();
+        if name == "foto.png" {
+            let size = (480, 270);
+            file.picture = Some(Picture::Ready(picture(size), size));
+        }
+    }
+    for transfer in &mut transfers {
+        transfer.state = match transfer.id.number {
+            1 => TransferState::Running,
+            2 => TransferState::Offered,
+            _ => TransferState::Kept,
+        };
+        transfer.done = 4_000_000;
+    }
     (chat, transfers)
 }
 
@@ -511,6 +546,45 @@ fn stage_is_arranged_with_the_mouse() {
         matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
         "{sent:?}"
     );
+}
+
+/// Por cima de um vídeo do chat: o meio toca, o canto salva e o botão direito abre as opções.
+#[test]
+fn films_answer_to_the_mouse() {
+    use iced::mouse::{Button, Event::ButtonPressed, Event::CursorMoved};
+    let t = Language::PortugueseBrazil.texts();
+    let (films, transfers) = films_chat();
+    let snapshot = Snapshot { transfers, ..room(4) };
+    let view = || CallView { side: Some(Side::Chat), chat: &films, ..call(t, &snapshot, &[]) };
+    let press = |x, y, button| {
+        let mut screen = simulate(view().view(), USUAL);
+        let position = iced::Point::new(x, y);
+        screen.point_at(position);
+        for event in [CursorMoved { position }, ButtonPressed(button)] {
+            let _ = screen.simulate([iced::Event::Mouse(event)]);
+        }
+        screen.into_messages().collect::<Vec<_>>()
+    };
+    let mine = films.lines[3].file.as_ref().unwrap().id;
+    let sent = press(1130.0, 496.0, Button::Left);
+    assert!(matches!(sent[..], [Message::Chat(ChatMessage::Play(id))] if id == mine), "{sent:?}");
+    let sent = press(1230.0, 451.0, Button::Left);
+    assert!(matches!(sent[..], [Message::Chat(ChatMessage::Accept(id))] if id == mine), "{sent:?}");
+    let sent = press(1130.0, 496.0, Button::Right);
+    let is_menu = matches!(sent[..], [Message::Menu(Some(Menu { target: Target::File(id), .. }))]
+        if id == mine);
+    assert!(is_menu, "{sent:?}");
+    // Copiar só aparece no que já está neste computador.
+    let options = |line: usize, label| {
+        let target = Target::File(films.lines[line].file.as_ref().unwrap().id);
+        let menu = Some(Menu { target, at: None });
+        let mut screen = simulate(CallView { menu, ..view() }.view(), USUAL);
+        let _ = screen.click(label).ok()?;
+        screen.into_messages().next()
+    };
+    assert!(matches!(options(0, t.files.copy_picture), Some(Message::Chosen(_))));
+    assert!(matches!(options(3, t.files.copy_film), Some(Message::Chosen(_))));
+    assert!(options(1, t.files.copy_film).is_none() && options(1, t.files.save).is_some());
 }
 
 /// Dois cliques na barra maximizam, e só. Mover depende de o mouse andar com o botão apertado.
@@ -935,6 +1009,23 @@ fn photos() {
     }
     let view = CallView { side: Some(Side::Chat), chat: &album, ..call(pt, &sharing, &[]) };
     photo("imagens", true, USUAL, view.view());
+    let (films, transfers) = films_chat();
+    let coming = Snapshot { transfers, ..room(4) };
+    let view = || CallView { side: Some(Side::Chat), chat: &films, ..call(pt, &coming, &[]) };
+    photo("videos", true, USUAL, view().view());
+    // Com o mouse em cima, aparecem os botões, e a dica do que está embaixo dele.
+    for (name, x, y) in [("mouse-video", 1180.0, 450.0), ("mouse-dica", 756.0, 26.0)] {
+        let mut screen = simulate(view().view(), USUAL);
+        let at = iced::Point::new(x, y);
+        screen.point_at(at);
+        let moved = iced::mouse::Event::CursorMoved { position: at };
+        let _ = screen.simulate([iced::Event::Mouse(moved)]);
+        let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+        assert!(shot.matches_image(folder.join(name)).unwrap());
+    }
+    let film = films.lines[1].file.as_ref().unwrap().id;
+    let view = CallView { menu: menu(Target::File(film), 1100.0, 500.0), ..view() };
+    photo("videos-opcoes", true, USUAL, view.view());
     album.enlarged = album.lines[1].file.as_ref().map(|file| file.id);
     let view = CallView { side: Some(Side::Chat), chat: &album, ..call(pt, &sharing, &[]) };
     photo("imagens-ampliada", true, USUAL, view.view());

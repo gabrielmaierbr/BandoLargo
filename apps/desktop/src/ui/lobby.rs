@@ -71,7 +71,7 @@ pub fn microphone<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<
     let t = &lobby.t.lobby;
     let level = show_level.then(|| {
         let bar = progress_bar(0.0..=1.0, lobby.level).girth(10).style(theme::meter);
-        field(t.level, bar).push(caption(t.level_hint))
+        field(t.level, bar)
     });
     let missing = (show_level && !lobby.has_microphone)
         .then(|| alert(|c| c.warning, "", t.no_microphone, None));
@@ -81,9 +81,9 @@ pub fn microphone<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<
     )]
     .push(missing)
     .push(volume(t.mic_volume, lobby.mic_volume, lobby.limit, Message::MicVolume))
-    .push(option(t.auto_gain, t.auto_gain_hint, lobby.auto_gain, Message::AutoGain))
-    .push(all.then(|| option(t.noise, t.noise_hint, lobby.reduce_noise, Message::ReduceNoise)))
-    .push(all.then(|| option(t.echo, t.echo_hint, lobby.cancel_echo, Message::CancelEcho)))
+    .push(option(t.auto_gain, "", lobby.auto_gain, Message::AutoGain))
+    .push(all.then(|| option(t.noise, "", lobby.reduce_noise, Message::ReduceNoise)))
+    .push(all.then(|| option(t.echo, "", lobby.cancel_echo, Message::CancelEcho)))
     .push(level)
     .spacing(16)
     .into()
@@ -99,7 +99,7 @@ pub fn listening<'a>(lobby: Lobby<'a>, all: bool) -> Element<'a, Message> {
         ),
         volume(t.output_volume, lobby.output_volume, lobby.limit, Message::OutputVolume),
     ]
-    .push(all.then(|| option(t.even, t.even_hint, lobby.even_voices, Message::EvenVoices)))
+    .push(all.then(|| option(t.even, "", lobby.even_voices, Message::EvenVoices)))
     .push(option(t.boost, t.boost_hint, lobby.limit > Audio::USUAL_LIMIT, Message::Boost))
     .spacing(16)
     .into()

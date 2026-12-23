@@ -1,18 +1,25 @@
-//! Cartão de um arquivo no chat.
+//! Cartão de um arquivo no chat: imagem, vídeo ou o andamento.
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, FileTrouble, Snapshot, Transfer, TransferState, is_program};
+use bandolargo_video::{PLAYS_FILMS, Playback};
 use iced::widget::image::{self, Handle};
-use iced::widget::{column, container, mouse_area, opaque, progress_bar, row, space, text};
+use iced::widget::{
+    column, container, mouse_area, opaque, progress_bar, responsive, row, space, text,
+};
 use iced::{Center, ContentFit, Element, Fill, mouse};
 
+use super::cover::{Bar, Cover, cover};
 use super::icons::{self, Icon};
+use super::menu::{self, Item, Target};
 use super::reach::toggle;
+use super::screen::View;
 use super::theme::{self, Kind};
 use super::widgets::{caption, small};
 use super::{fonts, widgets};
 use crate::app::Message;
-use crate::chat::{ChatMessage, FileCard};
+use crate::chat::{Chat, ChatMessage, FileCard};
+use crate::film::{Showing, clock};
 use crate::pictures::Picture;
 
 /// Espaço do cartão, e o máximo que uma imagem ocupa da conversa.
@@ -39,81 +46,256 @@ fn send(message: ChatMessage) -> Message {
     Message::Chat(message)
 }
 
-pub fn card<'a>(t: &'a Texts, file: &'a FileCard, snapshot: &'a Snapshot) -> Element<'a, Message> {
-    let kind = file.name.rsplit_once('.').map(|(_, kind)| kind.to_uppercase());
-    let detail = match kind.filter(|kind| kind.chars().count() <= 8) {
-        Some(kind) => format!("{} · {kind}", size(file.size, t)),
-        None => size(file.size, t),
-    };
-    let name = text(&file.name).size(13).font(fonts::SEMIBOLD);
-    let head = row![
-        icons::icon(Icon::File, 22.0, |c| c.secondary),
-        column![name.wrapping(text::Wrapping::WordOrGlyph), caption(detail)].width(Fill)
-    ];
-    if let Some((handle, size)) = file.picture.as_ref().and_then(Picture::now) {
-        return picture(t, file, handle, size, snapshot);
+/// O que o cartão precisa saber além do próprio arquivo.
+#[derive(Clone, Copy)]
+pub struct Files<'a> {
+    pub t: &'a Texts,
+    pub chat: &'a Chat,
+    pub snapshot: &'a Snapshot,
+    pub showing: Option<&'a Showing>,
+}
+
+impl<'a> Files<'a> {
+    pub fn card(self, file: &'a FileCard) -> Element<'a, Message> {
+        let content = self.content(file);
+        if self.options(file).is_empty() {
+            content
+        } else {
+            menu::spot(content, Target::File(file.id))
+        }
     }
-    let transfers: Vec<_> = snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
-    let body = match (file.id.owner, transfers.first()) {
-        (Some(_), Some(transfer)) => received(t, file, transfer, snapshot),
-        (None, Some(_)) => sent(t, file, &transfers, snapshot),
-        // Acabou de ser oferecido.
-        (_, None) => caption(t.files.waiting).into(),
-    };
-    column![head.spacing(8).align_y(Center), body].spacing(8).into()
-}
 
-/// A própria imagem. Clicar amplia.
-fn picture<'a>(
-    t: &'a Texts,
-    file: &'a FileCard,
-    handle: &Handle,
-    (width, height): (u32, u32),
-    snapshot: &'a Snapshot,
-) -> Element<'a, Message> {
-    #[allow(clippy::cast_precision_loss)]
-    let shape = height as f32 / width.max(1) as f32;
-    // As muito altas são cortadas no cartão, e inteiras ao ampliar.
-    let tall = (WIDTH * shape).clamp(40.0, TALLEST);
-    let image = image::Image::new(handle.clone())
-        .width(Fill)
-        .height(tall)
-        .content_fit(if WIDTH * shape > TALLEST { ContentFit::Cover } else { ContentFit::Contain })
-        .border_radius(theme::SMALL_RADIUS);
-    let open = send(ChatMessage::Enlarge(Some(file.id)));
-    let image = toggle(
-        mouse_area(image).on_press(open.clone()).interaction(mouse::Interaction::Pointer),
-        open,
-    );
-    let name = caption(widgets::shorten(&file.name, 20)).wrapping(text::Wrapping::None);
-    let below = match file.id.owner {
-        Some(_) => {
-            let save = small(t.files.save, Kind::Secondary, theme::SMALL)
-                .on_press(send(ChatMessage::Accept(file.id)));
-            row![name, space::horizontal(), save].align_y(Center).into()
+    fn content(self, file: &'a FileCard) -> Element<'a, Message> {
+        let (t, snapshot) = (self.t, self.snapshot);
+        let kind = file.name.rsplit_once('.').map(|(_, kind)| kind.to_uppercase());
+        let detail = match kind.filter(|kind| kind.chars().count() <= 8) {
+            Some(kind) => format!("{} · {kind}", size(file.size, t)),
+            None => size(file.size, t),
+        };
+        let name = text(&file.name).size(13).font(fonts::SEMIBOLD);
+        let head = row![
+            icons::icon(Icon::File, 22.0, |c| c.secondary),
+            column![name.wrapping(text::Wrapping::WordOrGlyph), caption(detail)].width(Fill)
+        ];
+        if let Some((handle, size)) = file.picture.as_ref().and_then(Picture::now) {
+            return self.picture(file, handle, size);
         }
-        None => {
-            let mine = snapshot.transfers.iter().filter(|it| it.id == file.id);
-            let mine: Vec<_> = mine.collect();
-            let kept = mine.iter().filter(|it| it.state == TransferState::Kept).count();
-            // Depois que todos receberam, sobra só a imagem.
-            if kept == mine.len() {
-                Element::from(name)
-            } else {
-                column![name, sent(t, file, &mine, snapshot)].spacing(6).into()
+        if file.is_film() && self.can_play(file) {
+            return self.film(file);
+        }
+        let transfers: Vec<_> = snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
+        let body = match (file.id.owner, transfers.first()) {
+            (Some(_), Some(transfer)) => received(t, file, transfer, snapshot),
+            (None, Some(_)) => sent(t, file, &transfers, snapshot),
+            // Acabou de ser oferecido.
+            (_, None) => caption(t.files.waiting).into(),
+        };
+        column![head.spacing(8).align_y(Center), body].spacing(8).into()
+    }
+
+    /// O que dá para fazer com o arquivo, no botão direito.
+    pub fn options(self, file: &'a FileCard) -> Vec<Item<'a>> {
+        let f = &self.t.files;
+        let id = file.id;
+        let action = |label, message| Item::Action(label, send(message));
+        let here = file.here(self.snapshot);
+        let state = file.arrival(self.snapshot).map(|transfer| &transfer.state);
+        let mut items = Vec::new();
+        if file.is_film() && PLAYS_FILMS {
+            let volume = self.chat.volume.0;
+            items.push(Item::Slider(widgets::volume(f.film_volume, volume, 100, |percent| {
+                send(ChatMessage::Volume(percent))
+            })));
+        }
+        if here.is_some() {
+            let label = match (&file.picture, file.is_film()) {
+                (Some(_), _) => f.copy_picture,
+                (None, true) => f.copy_film,
+                (None, false) => f.copy_file,
+            };
+            items.push(action(label, ChatMessage::CopyFile(id)));
+        }
+        if can_save(file, state) {
+            items.push(action(f.save, ChatMessage::Accept(id)));
+        }
+        if let Some(path) = here.filter(|_| !file.passing) {
+            items.push(action(f.show, ChatMessage::Reveal(path.to_owned())));
+        }
+        if file.is_film() && here.is_some() {
+            items.push(action(f.outside, ChatMessage::OpenOutside(id)));
+        }
+        if file.is_film() && state == Some(&TransferState::Offered) {
+            items.push(Item::Danger(self.t.room.refuse, send(ChatMessage::Stop(id))));
+        }
+        items
+    }
+
+    /// Está aqui, está vindo ou dá para pedir.
+    fn can_play(self, file: &FileCard) -> bool {
+        file.mine.is_some()
+            || file.arrival(self.snapshot).is_none_or(|transfer| {
+                !matches!(
+                    transfer.state,
+                    TransferState::Refused | TransferState::Cancelled | TransferState::Failed(_)
+                )
+            })
+    }
+
+    /// A própria imagem. Clicar amplia.
+    fn picture(
+        self,
+        file: &'a FileCard,
+        handle: &Handle,
+        (width, height): (u32, u32),
+    ) -> Element<'a, Message> {
+        let (shape, tall) = shape(width, height);
+        let fit = if WIDTH * shape > TALLEST { ContentFit::Cover } else { ContentFit::Contain };
+        let image = image::Image::new(handle.clone())
+            .width(Fill)
+            .height(tall)
+            .content_fit(fit)
+            .border_radius(theme::SMALL_RADIUS);
+        let open = send(ChatMessage::Enlarge(Some(file.id)));
+        let image =
+            cover(image, open.clone()).corner(Icon::Download, send(ChatMessage::Accept(file.id)));
+        let name = caption(widgets::shorten(&file.name, 34)).wrapping(text::Wrapping::None);
+        column![toggle(image, open), self.below(file, name.into())].spacing(6).into()
+    }
+
+    /// Embaixo do que eu mandei, quem ainda não recebeu.
+    fn below(self, file: &'a FileCard, name: Element<'a, Message>) -> Element<'a, Message> {
+        if file.id.owner.is_some() {
+            return name;
+        }
+        let mine: Vec<_> = self.snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
+        // Depois que todos receberam, sobra só a imagem.
+        if mine.iter().all(|it| it.state == TransferState::Kept) {
+            name
+        } else {
+            column![name, sent(self.t, file, &mine, self.snapshot)].spacing(6).into()
+        }
+    }
+
+    /// O vídeo, tocando ou à espera do clique.
+    fn film(self, file: &'a FileCard) -> Element<'a, Message> {
+        let f = &self.t.files;
+        let showing = self.showing.filter(|showing| showing.id == file.id);
+        let state = showing.map(Showing::state);
+        let size = state.as_ref().and_then(|state| state.size);
+        let tall = size.map_or(WIDTH * 9.0 / 16.0, |(width, height)| shape(width, height).1);
+        let is_enlarged = self.chat.enlarged == Some(file.id);
+        let picture = match (showing, size) {
+            // Ampliado, ele já está à vista.
+            (Some(showing), Some(_)) if !is_enlarged => {
+                View::new(showing.player.screen.clone()).view()
             }
+            _ => space().into(),
+        };
+        let picture = container(picture).width(Fill).height(tall).clip(true).style(theme::film);
+        let play = send(ChatMessage::Play(file.id));
+        let film = self.controls(file, picture.into(), state.as_ref());
+        let film = match size {
+            Some(_) => film.corner(Icon::Expand, send(ChatMessage::Enlarge(Some(file.id)))),
+            None => film,
+        };
+        let name = caption(widgets::shorten(&file.name, 24)).wrapping(text::Wrapping::None);
+        let name = row![name, space::horizontal(), caption(self::size(file.size, self.t))];
+        let trouble = state.and_then(|state| state.trouble).map(|_| {
+            let outside = file.here(self.snapshot).map(|_| {
+                small(f.outside, Kind::Secondary, 0.0)
+                    .width(Fill)
+                    .on_press(send(ChatMessage::OpenOutside(file.id)))
+            });
+            let words = caption(f.no_film).style(theme::tinted(|c| c.warning));
+            column![words].push(outside).spacing(6)
+        });
+        let transfer = file.arrival(self.snapshot).filter(|transfer| match transfer.state {
+            TransferState::Offered => false,
+            TransferState::Kept => !file.passing,
+            _ => true,
+        });
+        let transfer = transfer.map(|transfer| received(self.t, file, transfer, self.snapshot));
+        column![toggle(film, play), self.below(file, name.into())]
+            .push(trouble)
+            .push(transfer)
+            .spacing(6)
+            .into()
+    }
+
+    /// Os botões por cima do vídeo, no cartão e ampliado.
+    fn controls(
+        self,
+        file: &'a FileCard,
+        picture: Element<'a, Message>,
+        state: Option<&Playback>,
+    ) -> Cover<'a, Message> {
+        let mut film = cover(picture, send(ChatMessage::Play(file.id)));
+        let transfer = file.arrival(self.snapshot).map(|transfer| &transfer.state);
+        if can_save(file, transfer) {
+            film = film.corner(Icon::Download, send(ChatMessage::Accept(file.id)));
         }
-    };
-    column![image, below].spacing(6).into()
+        let open = state.filter(|state| state.size.is_some() && state.trouble.is_none());
+        let is_opening = state.is_some_and(|state| state.size.is_none() && state.trouble.is_none());
+        let is_waiting = open.is_some_and(|state| state.waiting && !state.paused);
+        let is_loading = is_opening || is_waiting || self.chat.wanted == Some(file.id);
+        let bar = open.map(|state| Bar {
+            part: state.position.as_secs_f32() / state.length.as_secs_f32().max(0.001),
+            label: format!("{} / {}", clock(state.position), clock(state.length)),
+            on_seek: Box::new(|part| send(ChatMessage::GoTo(part))),
+        });
+        let is_playing = open.is_some_and(|state| !state.paused);
+        let icon = if is_playing { Icon::Pause } else { Icon::Play };
+        film.middle(icon, !is_playing).note(is_loading.then_some(self.t.files.loading)).bar(bar)
+    }
+
+    /// A imagem ou o vídeo por cima de tudo. Clicar fora volta.
+    pub fn enlarged(self) -> Option<Element<'a, Message>> {
+        let file = self.chat.file(self.chat.enlarged?)?;
+        if let Some((handle, _)) = file.picture.as_ref().and_then(Picture::now) {
+            let image = image::Image::new(handle.clone()).content_fit(ContentFit::ScaleDown);
+            return Some(over(file, image.into()));
+        }
+        let showing = self.showing.filter(|showing| showing.id == file.id)?;
+        let state = showing.state();
+        let (width, height) = state.size?;
+        let film = responsive(move |space| {
+            #[allow(clippy::cast_precision_loss)]
+            let shape = height as f32 / width.max(1) as f32;
+            let wide = space.width.min(space.height / shape);
+            let picture = View::new(showing.player.screen.clone()).view();
+            let picture = container(picture).width(wide).height(wide * shape);
+            let film = self.controls(file, picture.into(), Some(&state));
+            let film = film.first(Icon::Close, send(ChatMessage::Enlarge(None)));
+            container(film).center(Fill).into()
+        });
+        Some(over(file, film.into()))
+    }
 }
 
-/// A imagem inteira, por cima de tudo. Clicar volta.
-pub fn enlarged<'a>(handle: &Handle) -> Element<'a, Message> {
-    let image = image::Image::new(handle.clone()).content_fit(ContentFit::ScaleDown);
+/// Já não está na pasta escolhida, e dá para salvar.
+fn can_save(file: &FileCard, state: Option<&TransferState>) -> bool {
+    match state {
+        None => file.mine.is_some(),
+        Some(TransferState::Offered) => true,
+        Some(TransferState::Kept | TransferState::Running | TransferState::Paused { .. }) => {
+            file.passing
+        }
+        Some(_) => false,
+    }
+}
+
+/// Altura em relação à largura, e quanto ocupa no cartão. As muito altas são cortadas.
+#[allow(clippy::cast_precision_loss)]
+fn shape(width: u32, height: u32) -> (f32, f32) {
+    let shape = height as f32 / width.max(1) as f32;
+    (shape, (WIDTH * shape).clamp(40.0, TALLEST))
+}
+
+fn over<'a>(file: &FileCard, content: Element<'a, Message>) -> Element<'a, Message> {
     let close = send(ChatMessage::Enlarge(None));
-    let back = mouse_area(container(image).center(Fill).padding(24).style(theme::veil));
+    let back = mouse_area(container(content).center(Fill).padding(24).style(theme::veil));
     let back = back.on_press(close.clone()).interaction(mouse::Interaction::Pointer);
-    toggle(opaque(back), close)
+    menu::spot(toggle(opaque(back), close), Target::File(file.id))
 }
 
 fn stop(t: &Texts, id: FileId) -> Element<'_, Message> {

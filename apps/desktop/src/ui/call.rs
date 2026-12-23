@@ -8,16 +8,16 @@ use bandolargo_network::{
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
-use iced::widget::{
-    column, container, mouse_area, opaque, responsive, row, space, stack, text, tooltip,
-};
+use iced::widget::{column, container, mouse_area, opaque, responsive, row, space, stack, text};
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 
 use super::button::{Button, button, mark};
 use super::camera::{CameraMessage, CameraPage, CameraView};
 use super::chat::ChatView;
+use super::files::Files;
 use super::float::FloatMessage;
 use super::frame;
+use super::hint::{self, hint};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Menu, Target, spot, with_menu};
 use super::motion::{enter, unfold};
@@ -28,10 +28,11 @@ use super::theme::{self, Kind, Pick};
 use super::widgets::{
     action, alert, avatar, caption, card, footer, scroll, small, title, with_icon,
 };
-use super::{files, fonts, widgets};
+use super::{fonts, widgets};
 use crate::app::{Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
+use crate::film::Showing;
 use crate::people::volume_of;
 use crate::ping::Pings;
 use crate::shortcuts::{Action as Shortcut, name};
@@ -85,6 +86,8 @@ pub struct CallView<'a> {
     pub leave_menu: bool,
     pub side: Option<Side>,
     pub chat: &'a Chat,
+    /// O vídeo do chat que está tocando.
+    pub showing: Option<&'a Showing>,
     pub news: Option<&'a str>,
     /// Um arquivo está sendo arrastado sobre a janela.
     pub dropping: bool,
@@ -145,10 +148,7 @@ impl<'a> CallView<'a> {
             stack![page].push(self.leave_menu.then(|| self.menu(size))).into()
         });
         // A mesma árvore com e sem pergunta: ao fechar, o foco e a rolagem estão onde estavam.
-        let enlarged = self.chat.enlarged.and_then(|id| {
-            let (handle, _) = self.chat.file(id)?.picture.as_ref()?.now()?;
-            Some(files::enlarged(handle))
-        });
+        let enlarged = self.files().enlarged();
         let is_asking = self.question.is_some()
             || self.camera.is_some()
             || self.menu.is_some()
@@ -166,7 +166,8 @@ impl<'a> CallView<'a> {
             return screen.push(self.confirm(question)).into();
         }
         let Some(page) = self.camera else {
-            return screen.push(self.options()).push(enlarged).into();
+            // As opções também servem para o que está ampliado.
+            return screen.push(enlarged).push(self.options()).into();
         };
         let choosing = CameraView {
             t: self.t,
@@ -191,6 +192,11 @@ impl<'a> CallView<'a> {
         }
     }
 
+    const fn files(self) -> Files<'a> {
+        let Self { t, chat, snapshot, showing, .. } = self;
+        Files { t, chat, snapshot, showing }
+    }
+
     /// As opções abertas, por cima de tudo.
     fn options(self) -> Option<Element<'a, Message>> {
         let menu = self.menu?;
@@ -212,6 +218,10 @@ impl<'a> CallView<'a> {
             Target::Tile(owner) => {
                 let tile = self.tiles.iter().find(|tile| tile.owner == owner)?;
                 (self.stage().title(owner, &tile.name), self.tile_options(tile))
+            }
+            Target::File(id) => {
+                let file = self.chat.file(id)?;
+                (widgets::shorten(&file.name, 28), self.files().options(file))
             }
         })
     }
@@ -390,7 +400,7 @@ impl<'a> CallView<'a> {
             icons::symbol(self.dark, 32.0),
             column![text(&self.snapshot.room).size(14).font(fonts::BOLD), caption(status)],
             space::horizontal(),
-            hint_below(float, t.float),
+            hint(float, t.float, hint::Side::Below),
             side(Icon::Chat, chat, Side::Chat),
             side(Icon::People, t.people_button.to_owned(), Side::People),
             copy.on_press(Message::CopyInvite),
@@ -683,7 +693,10 @@ impl<'a> CallView<'a> {
     fn panel(self, side: Side) -> Element<'a, Message> {
         let content = match side {
             Side::People => self.list(),
-            Side::Chat => ChatView { t: self.t, chat: self.chat, snapshot: self.snapshot }.view(),
+            Side::Chat => {
+                let Self { t, chat, snapshot, showing, .. } = self;
+                ChatView { t, chat, snapshot, showing }.view()
+            }
         };
         container(content).width(PANEL).height(Fill).style(theme::plain(|c| c.subtle)).into()
     }
@@ -695,9 +708,9 @@ impl<'a> CallView<'a> {
         let approval = role.can(Action::ReviewArrivals).then(|| {
             widgets::option(t.approval, t.approval_hint, self.snapshot.approval, Message::Approval)
         });
-        let renew = role
-            .can(Action::RenewInvite)
-            .then(|| small(t.renew, Kind::Secondary, theme::LARGE).on_press(Message::RenewInvite));
+        let renew = role.can(Action::RenewInvite).then(|| {
+            small(t.renew, Kind::Secondary, theme::LARGE).width(Fill).on_press(Message::RenewInvite)
+        });
         let name = role.can(Action::RenameRoom).then(|| {
             let changed = clean_name(self.room_name);
             let changed = !changed.is_empty() && changed != self.snapshot.room;
@@ -708,7 +721,8 @@ impl<'a> CallView<'a> {
             widgets::field(t.room_name, row![name, save].spacing(8))
         });
         let claim = (self.is_owner && !self.snapshot.is_host).then(|| {
-            let claim = small(t.claim, Kind::Secondary, theme::LARGE).on_press(Message::ClaimRoom);
+            let claim = small(t.claim, Kind::Secondary, theme::LARGE);
+            let claim = claim.width(Fill).on_press(Message::ClaimRoom);
             column![claim, caption(t.claim_hint)].spacing(6)
         });
         let code = self
@@ -852,19 +866,12 @@ fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
     container(opaque(note)).padding(16).align_right(Fill).align_bottom(Fill).into()
 }
 
-/// O mesmo, para o que fica no topo da janela: em cima não há lugar, e a dica cobriria o botão.
-fn hint_below<'a>(button: Button<'a, Message>, why: &'a str) -> Element<'a, Message> {
-    let hint = container(text(why).size(12)).padding(8).max_width(260).style(theme::panel);
-    tooltip(button, hint, tooltip::Position::Bottom).gap(8).into()
-}
-
 /// Botão com explicação ao passar o mouse.
 pub fn hinted<'a>(
     button: Button<'a, Message>,
     why: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
-    let hint = container(text(why).size(12)).padding(8).max_width(260).style(theme::panel);
-    tooltip(button, hint, tooltip::Position::Top).gap(8).into()
+    hint(button, why, hint::Side::Above)
 }
 
 struct Tile<'a> {
@@ -899,7 +906,7 @@ impl<'a> Tile<'a> {
             container(mark).padding(5).style(theme::badge(color))
         };
         let (muted, deafened) = self.status;
-        let ping = self.ping.filter(|_| !tiny).map(|(ping, hint)| {
+        let ping = self.ping.filter(|_| !tiny).map(|(ping, why)| {
             let color: Pick = match ping {
                 0..GOOD_PING => |c| c.success,
                 GOOD_PING..BAD_PING => |c| c.warning,
@@ -907,8 +914,7 @@ impl<'a> Tile<'a> {
             };
             let words = caption(format!("{ping} ms")).style(theme::tinted(color));
             let ping = container(words).padding([4, 7]).style(theme::badge(color));
-            let hint = container(text(hint).size(12)).padding(8).max_width(260).style(theme::panel);
-            tooltip(ping, hint, tooltip::Position::Top).gap(8)
+            hint(ping, why, hint::Side::Above)
         });
         let top = row![]
             .push(ping)
@@ -917,13 +923,12 @@ impl<'a> Tile<'a> {
             .push((!small).then(|| self.waiting.map(|text| label(text, |c| c.warning))).flatten())
             .push((small && self.waiting.is_some()).then(|| status(Icon::Pulse, |c| c.warning)));
         // No cartão pequeno não cabe. Ali o volume fica em Pessoas.
-        let volume = self.volume.filter(|_| !small).map(|(percent, hint)| {
+        let volume = self.volume.filter(|_| !small).map(|(percent, why)| {
             let percent = caption(format!("{percent}%")).style(theme::tinted(|c| c.text));
             let sound = icons::icon(Icon::Sound, 14.0, |c| c.text);
             let badge = row![sound, widgets::level(percent)].spacing(5).align_y(Center);
             let badge = container(badge).padding([4, 8]).style(theme::badge(|c| c.secondary));
-            let hint = container(text(hint).size(12)).padding(8).max_width(260).style(theme::panel);
-            tooltip(badge, hint, tooltip::Position::Top).gap(8)
+            hint(badge, why, hint::Side::Above)
         });
         let top = top.push(volume).spacing(6);
         let name = text(self.name)

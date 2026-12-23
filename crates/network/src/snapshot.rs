@@ -102,6 +102,8 @@ pub struct Transfer {
     /// Bytes já gravados por quem recebe.
     pub done: u64,
     pub state: TransferState,
+    /// Onde está crescendo, enquanto eu recebo.
+    pub partial: Option<PathBuf>,
     /// Onde ficou, quando fui eu que recebi.
     pub path: Option<PathBuf>,
 }
