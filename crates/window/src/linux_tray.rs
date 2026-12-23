@@ -4,13 +4,13 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 use ksni::{Icon, MenuItem, ToolTip};
 
-use crate::{TrayEvent, TrayWords};
+use crate::{TrayEvent, TrayMenu};
 
 const LOGO: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
 const MARKED: &[u8] = include_bytes!("../../../assets/brand/icone-aviso-64.png");
 
 struct Item {
-    words: TrayWords,
+    menu: TrayMenu,
     icon: Vec<Icon>,
     marked: Vec<Icon>,
     /// Há algo novo para ver: o ícone ganha um ponto vermelho.
@@ -40,11 +40,12 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let item = |label: &str, event: TrayEvent| {
+        let item = |(label, event): &(String, TrayEvent)| {
+            let event = *event;
             let activate = Box::new(move |item: &mut Self| (item.send)(event));
-            StandardItem { label: label.to_owned(), activate, ..StandardItem::default() }.into()
+            StandardItem { label: label.clone(), activate, ..StandardItem::default() }.into()
         };
-        vec![item(&self.words.open, TrayEvent::Open), item(&self.words.quit, TrayEvent::Quit)]
+        self.menu.iter().map(item).collect()
     }
 }
 
@@ -53,10 +54,10 @@ pub struct Tray(Handle<Item>);
 
 impl Tray {
     /// `None` quando o ambiente não tem onde mostrar.
-    pub fn open(words: TrayWords, send: impl Fn(TrayEvent) + Send + 'static) -> Option<Self> {
+    pub fn open(menu: TrayMenu, send: impl Fn(TrayEvent) + Send + 'static) -> Option<Self> {
         let (icon, marked) = (logo(LOGO), logo(MARKED));
         let item = Item {
-            words,
+            menu,
             icon: icon.into_iter().collect(),
             marked: marked.into_iter().collect(),
             has_news: false,
@@ -65,8 +66,8 @@ impl Tray {
         item.spawn().ok().map(Self)
     }
 
-    pub fn set_words(&self, words: TrayWords) {
-        self.0.update(|item| item.words = words);
+    pub fn set_menu(&self, menu: TrayMenu) {
+        self.0.update(|item| item.menu = menu);
     }
 
     /// Põe ou tira o ponto vermelho.

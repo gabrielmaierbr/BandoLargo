@@ -30,7 +30,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**. Entre apenas em salas de gente em quem você confia.
+Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto e do ID. Entre apenas em salas de gente em quem você confia.
 
 No computador de cada participante ficam salvos, por **6 meses**:
 

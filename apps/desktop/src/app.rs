@@ -18,7 +18,7 @@ use bandolargo_network::{
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
 use bandolargo_video::{Film, PLAYS_FILMS};
-use bandolargo_window::{Awake, Keeper, Pasted, Tray, TrayEvent};
+use bandolargo_window::{Awake, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::operation;
@@ -27,7 +27,7 @@ use iced::{
     window,
 };
 
-use crate::bootstrap::{float_settings, window_settings};
+use crate::bootstrap::{float_settings, menu_settings, window_settings};
 use crate::call::Call;
 use crate::camera::MyCamera;
 use crate::chat::{Attachment, Author, ChatMessage, FileCard, Line, MOST_FILES, Volume};
@@ -60,6 +60,7 @@ use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
 use crate::ui::theme::{self, Tone};
+use crate::ui::tray as ui_tray;
 use crate::ui::widgets::shorten;
 
 use crate::update::{self, Status};
@@ -338,6 +339,10 @@ pub struct App {
     awake: Option<(Awake, Option<Keeper>)>,
     /// Ícone ao lado do relógio. `None` onde não há esse lugar.
     tray: Option<Tray>,
+    /// O menu dele, em uma janela própria.
+    tray_window: Option<window::Id>,
+    /// O que o menu dizia da última vez.
+    tray_menu: TrayMenu,
     float: Option<window::Id>,
     /// Onde a flutuante ficou.
     float_place: Option<(Point, Size)>,
@@ -466,6 +471,8 @@ impl App {
             main: None,
             awake: None,
             tray: None,
+            tray_window: None,
+            tray_menu: TrayMenu::new(),
             float: None,
             float_place: None,
             float_hovered: false,
@@ -530,6 +537,7 @@ impl App {
         };
         let before = screen(self);
         let mut task = self.update(message);
+        self.follow_tray();
         // A flutuante só existe durante a chamada.
         if !matches!(self.stage, Stage::Call(_))
             && let Some(float) = self.float.take()
@@ -860,6 +868,10 @@ impl App {
                     place.1 = size;
                 }
             }
+            // Clicar em qualquer outro lugar fecha o menu.
+            Message::Focused(id, false) if self.tray_window == Some(id) => {
+                return self.close_tray_menu();
+            }
             Message::Focused(id, on) => {
                 if self.main == Some(id) {
                     self.focused = on;
@@ -882,9 +894,6 @@ impl App {
             }
             Message::Language(language) => {
                 self.language = language;
-                if let Some(tray) = &self.tray {
-                    tray.set_words(tray::words(self.t()));
-                }
                 self.settings.interface.language = Some(language.code().to_owned());
                 self.list_devices();
                 self.persist();
@@ -960,21 +969,60 @@ impl App {
                 self.settings.interface.close_to_tray = on;
                 self.persist();
             }
-            Message::Tray(TrayEvent::Open) => {
-                return Task::done(self.main).and_then(|main| {
-                    window::set_mode(main, window::Mode::Windowed)
-                        .chain(window::minimize(main, false))
-                        .chain(window::gain_focus(main))
-                });
-            }
-            Message::Tray(TrayEvent::Quit) => return self.quit(),
+            Message::Tray(event) => return self.choose_in_tray(event),
             Message::Picture => {}
             Message::CloseWindow(id) if self.float == Some(id) => {
                 return self.move_float(FloatMessage::Toggle);
             }
+            Message::CloseWindow(id) if self.tray_window == Some(id) => {
+                return self.close_tray_menu();
+            }
             Message::CloseWindow(_) => return self.close_window(),
         }
         Task::none()
+    }
+
+    fn choose_in_tray(&mut self, event: TrayEvent) -> Task<Message> {
+        // Escolher fecha o menu, e pedir de novo o abre em outro lugar.
+        let close = self.close_tray_menu();
+        let then = match event {
+            TrayEvent::Open => Task::done(self.main).and_then(|main| {
+                window::set_mode(main, window::Mode::Windowed)
+                    .chain(window::minimize(main, false))
+                    .chain(window::gain_focus(main))
+            }),
+            TrayEvent::Menu(x, y) => {
+                self.follow_tray();
+                let size = ui_tray::size(&self.tray_menu);
+                let (id, opening) = window::open(menu_settings((x, y), size));
+                self.tray_window = Some(id);
+                opening.then(window::gain_focus)
+            }
+            TrayEvent::ToggleMic => self.update(Message::ToggleMic),
+            TrayEvent::ToggleAll => self.update(Message::ToggleDeafen),
+            TrayEvent::Leave => self.update(Message::Leave),
+            TrayEvent::Quit => return self.quit(),
+        };
+        Task::batch([close, then])
+    }
+
+    fn close_tray_menu(&mut self) -> Task<Message> {
+        self.tray_window.take().map_or_else(Task::none, window::close)
+    }
+
+    /// O menu diz o que cada opção faz agora: silenciar, ou reativar.
+    fn follow_tray(&mut self) {
+        let mute = match &self.stage {
+            Stage::Call(call) => Some(call.mute()),
+            _ => None,
+        };
+        let menu = tray::menu(self.t(), mute);
+        if menu != self.tray_menu {
+            self.tray_menu.clone_from(&menu);
+            if let Some(tray) = &self.tray {
+                tray.set_menu(menu);
+            }
+        }
     }
 
     /// Some com a janela, e o programa fica ao lado do relógio. Uma chamada continua.
@@ -2010,6 +2058,9 @@ impl App {
     }
 
     fn escape(&mut self) -> Task<Message> {
+        if self.tray_window.is_some() {
+            return self.close_tray_menu();
+        }
         // Esc desiste da escolha das teclas, e quem percebe é ela.
         if self.recording.is_some() || !self.focused {
             return Task::none();
@@ -2781,8 +2832,9 @@ impl App {
                 hovered: self.float_hovered,
             }
             .view(),
+            _ if self.tray_window == Some(id) => ui_tray::view(self.tray_menu.clone()),
             // Está fechando.
-            _ if self.float == Some(id) => iced::widget::space().into(),
+            _ if self.main != Some(id) => iced::widget::space().into(),
             _ => self.view(),
         }
     }

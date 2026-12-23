@@ -232,6 +232,11 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     tray: TrayTexts {
         open: "Abrir o BandoLargo",
+        mic_off: "Silenciar microfone",
+        mic_on: "Reativar microfone",
+        all_off: "Silenciar áudio total",
+        all_on: "Reativar áudio total",
+        leave: "Sair da sala",
         quit: "Sair do BandoLargo",
         stays: "O BandoLargo continua aberto",
         stays_hint: "Clique no ícone ao lado do relógio para voltar. Para sair de vez, use o botão direito nele.",
@@ -275,9 +280,7 @@ pub(crate) static TEXTS: Texts = Texts {
         encoder_cpu: "Só o processador",
         format: "Formato de vídeo",
         automatic: "Automático",
-        format_hint: "No automático, usa AV1 quando todos que assistem conseguem ver, e H.264 nos outros casos.",
         upload: "Limite de upload do vídeo",
-        upload_hint: "Dividido entre quem assiste. Use menos que o upload do seu plano, para sobrar para a voz.",
         fits: |a0, a1| {
             format!("Com o limite de {a0} Mbps, esta qualidade serve para {a1} espectadores.")
         },

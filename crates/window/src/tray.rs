@@ -13,16 +13,15 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, IMAGE_ICON,
-    LR_DEFAULTCOLOR, LoadImageW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, SetMenuDefaultItem,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP,
-    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_NULL, WM_USER, WNDCLASSW, WS_POPUP,
+    CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetMessageW, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+    SM_CYSMICON, SetForegroundWindow, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    WM_DESTROY, WM_USER, WNDCLASSW, WS_POPUP,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{PCWSTR, w};
 
-use crate::{TrayEvent, TrayWords};
+use crate::{TrayEvent, TrayMenu};
 
 const CLICK: u32 = WM_APP + 1;
 const NOTICE: u32 = WM_APP + 2;
@@ -30,12 +29,9 @@ const NEWS: u32 = WM_APP + 3;
 const MARKED: &[u8] = include_bytes!("../../../assets/brand/icone-aviso-32.png");
 /// O mesmo que escolher com o mouse, pelo teclado.
 const NIN_KEYSELECT: u32 = WM_USER + 1;
-const OPEN: usize = 1;
-const QUIT: usize = 2;
 
 #[derive(Default)]
 struct Shared {
-    words: TrayWords,
     notice: Option<(String, String)>,
     /// Há algo novo para ver: o ícone ganha um ponto vermelho.
     has_news: bool,
@@ -65,17 +61,16 @@ pub struct Tray {
 
 impl Tray {
     /// `None` quando o sistema não tem onde mostrar.
-    pub fn open(words: TrayWords, send: impl Fn(TrayEvent) + Send + 'static) -> Option<Self> {
-        let shared = Arc::new(Mutex::new(Shared { words, ..Shared::default() }));
+    pub fn open(_: TrayMenu, send: impl Fn(TrayEvent) + Send + 'static) -> Option<Self> {
+        let shared = Arc::new(Mutex::new(Shared::default()));
         let (ready, window) = channel();
         let theirs = shared.clone();
         std::thread::spawn(move || run(theirs, Box::new(send), &ready));
         Some(Self { window: window.recv().ok()?, shared })
     }
 
-    pub fn set_words(&self, words: TrayWords) {
-        lock(&self.shared).words = words;
-    }
+    /// Aqui o menu é uma janela do programa. Ver [`TrayEvent::Menu`].
+    pub fn set_menu(&self, _: TrayMenu) {}
 
     /// Aviso do sistema, ao lado do ícone.
     pub fn notify(&self, title: &str, text: &str) {
@@ -204,28 +199,6 @@ fn show_notice(window: HWND) {
     tell(NIM_MODIFY, &icon);
 }
 
-fn choose(window: HWND, (x, y): (i32, i32)) -> Option<TrayEvent> {
-    let words = STATE.with_borrow(|state| Some(lock(&state.as_ref()?.shared).words.clone()))?;
-    // SAFETY: o menu é criado e apagado aqui. Sem a nossa janela na frente, ele não fecharia ao
-    // clicar fora, e a mensagem vazia no fim é o que o Windows pede para isso.
-    unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        let _ = AppendMenuW(menu, MF_STRING, OPEN, &HSTRING::from(words.open));
-        let _ = AppendMenuW(menu, MF_STRING, QUIT, &HSTRING::from(words.quit));
-        let _ = SetMenuDefaultItem(menu, 0, 1);
-        let _ = SetForegroundWindow(window);
-        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
-        let chosen = TrackPopupMenu(menu, flags, x, y, None, window, None);
-        let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        match usize::try_from(chosen.0) {
-            Ok(OPEN) => Some(TrayEvent::Open),
-            Ok(QUIT) => Some(TrayEvent::Quit),
-            _ => None,
-        }
-    }
-}
-
 fn send(event: TrayEvent) {
     STATE.with_borrow(|state| {
         if let Some(state) = state {
@@ -246,9 +219,10 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
             WM_CONTEXTMENU => {
                 // Onde o mouse está, com sinal: o monitor pode ficar à esquerda do principal.
                 let (x, y) = (w.0 as u16 as i16, (w.0 >> 16) as u16 as i16);
-                if let Some(event) = choose(window, (x.into(), y.into())) {
-                    send(event);
-                }
+                // Quem recebeu o clique pode passar a vez. Sem isto, o menu abriria atrás.
+                // SAFETY: a janela é desta thread.
+                let _ = unsafe { SetForegroundWindow(window) };
+                send(TrayEvent::Menu(x.into(), y.into()));
             }
             _ => {}
         },

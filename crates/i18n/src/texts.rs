@@ -335,6 +335,11 @@ pub struct AboutTexts {
 #[derive(Debug)]
 pub struct TrayTexts {
     pub open: &'static str,
+    pub mic_off: &'static str,
+    pub mic_on: &'static str,
+    pub all_off: &'static str,
+    pub all_on: &'static str,
+    pub leave: &'static str,
     pub quit: &'static str,
     pub stays: &'static str,
     pub stays_hint: &'static str,
@@ -387,9 +392,7 @@ pub struct ShareTexts {
     pub encoder_cpu: &'static str,
     pub format: &'static str,
     pub automatic: &'static str,
-    pub format_hint: &'static str,
     pub upload: &'static str,
-    pub upload_hint: &'static str,
     pub fits: fn(&str, &str) -> String,
     pub fits_one: fn(&str) -> String,
     pub fits_none: fn(&str) -> String,

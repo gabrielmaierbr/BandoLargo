@@ -264,3 +264,39 @@ pub fn terms(t: &Texts, dark: bool) -> Element<'_, Message> {
     };
     opaque(dialog(REST_TWICE, content, buttons))
 }
+
+#[cfg(test)]
+mod tests {
+    use bandolargo_i18n::Language;
+    use bandolargo_storage::Record;
+
+    /// O prazo aparece nos termos, na política, no LEIA-ME e no programa. Todos precisam dizer o
+    /// mesmo que o programa faz.
+    #[test]
+    fn every_text_tells_the_same_story() {
+        assert!((180..=186).contains(&Record::DAYS), "mudou o prazo: rever todos os textos");
+        let documents = [
+            include_str!("../../../../TERMS.md"),
+            include_str!("../../../../PRIVACY.md"),
+            include_str!("../../../../README.md"),
+        ];
+        for document in documents {
+            assert!(document.contains("6 meses") && !document.contains("30 dias"));
+            for gone in ["TURN", "Apagar registro", "Aparência e idioma", "apelido e foto"] {
+                assert!(!document.contains(gone), "{gone}");
+            }
+        }
+        // Tudo o que o registro guarda está na política, e onde desligar também.
+        for said in
+            ["ID permanente", "SHA-256", "Meu perfil", "Preferências, Privacidade", "Record"]
+        {
+            assert!(documents[1].contains(said), "falta {said}");
+        }
+        for language in Language::ALL {
+            let t = language.texts();
+            for text in [t.safety.terms_record, t.safety.record_time, t.lobby.kept_note] {
+                assert!(text.contains("6 m") && !text.contains("30"), "{text}");
+            }
+        }
+    }
+}

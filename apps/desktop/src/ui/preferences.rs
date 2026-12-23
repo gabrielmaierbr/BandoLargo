@@ -351,13 +351,11 @@ impl<'a> Preferences<'a> {
                 caption(format!("{} Mbps", self.video.upload))
             ],
             slide(Video::UPLOAD, self.video.upload, 5, send),
-            caption(t.upload_hint),
         ]
         .spacing(8);
-        let format = column![share::format(self.t, self.video), caption(t.format_hint)];
+        let format = share::format(self.t, self.video);
         let picture = card(share::quality(self.t, self.video));
-        let encoding =
-            column![format.spacing(6), share::encoder(self.t, self.video, self.cards)].spacing(16);
+        let encoding = column![format, share::encoder(self.t, self.video, self.cards)].spacing(16);
         let cards = [vec![picture.into(), card(upload).into()], vec![card(encoding).into()]];
         Self::page(title(t.settings), is_wide, cards)
     }

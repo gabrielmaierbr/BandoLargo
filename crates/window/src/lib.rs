@@ -21,8 +21,8 @@ pub use clipboard::{copy, paste};
 mod desktop;
 #[cfg(windows)]
 pub use desktop::{
-    downloads, hide_from_capture, local_moment, local_time, open_file, open_link, open_page,
-    primary, reveal, wants_animations, wants_contrast,
+    beside_mouse, downloads, hide_from_capture, local_moment, local_time, open_file, open_link,
+    open_page, primary, reveal, wants_animations, wants_contrast,
 };
 
 #[cfg(not(windows))]
@@ -103,19 +103,21 @@ fn is_web(link: &str) -> bool {
     is_known && !link.contains(is_odd)
 }
 
-/// O que a pessoa escolheu no ícone ao lado do relógio.
+/// O que a pessoa pediu no ícone ao lado do relógio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
     Open,
+    /// O menu, com o mouse neste ponto da tela. Só no Windows, onde quem o desenha é o programa.
+    Menu(i32, i32),
+    ToggleMic,
+    ToggleAll,
+    /// Sai da sala, e o programa continua.
+    Leave,
     Quit,
 }
 
-/// O que o menu do ícone diz, no idioma da pessoa.
-#[derive(Clone, Debug, Default)]
-pub struct TrayWords {
-    pub open: String,
-    pub quit: String,
-}
+/// O menu do ícone onde quem o desenha é o sistema: cada opção, no idioma da pessoa.
+pub type TrayMenu = Vec<(String, TrayEvent)>;
 
 /// Nos testes, em qualquer sistema.
 #[cfg(any(not(windows), test))]

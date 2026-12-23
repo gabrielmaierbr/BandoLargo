@@ -54,6 +54,35 @@ pub fn float_settings(place: Option<(Point, Size)>) -> window::Settings {
     settings
 }
 
+/// O menu do ícone, ao lado do mouse, sem botão na barra de tarefas.
+#[cfg(windows)]
+pub fn menu_settings(mouse: (i32, i32), size: Size) -> window::Settings {
+    use iced::window::settings::platform::CornerPreference;
+
+    let place = bandolargo_window::beside_mouse(mouse, (size.width, size.height));
+    let place = place.unwrap_or_default();
+    let mut settings = window::Settings {
+        size,
+        position: window::Position::Specific(Point::new(place.0, place.1)),
+        resizable: false,
+        decorations: false,
+        level: window::Level::AlwaysOnTop,
+        exit_on_close_request: false,
+        ..window::Settings::default()
+    };
+    settings.platform_specific.corner_preference = CornerPreference::Round;
+    settings.platform_specific.undecorated_shadow = true;
+    settings.platform_specific.skip_taskbar = true;
+    settings.platform_specific.drag_and_drop = false;
+    settings
+}
+
+/// Nos outros sistemas quem desenha o menu é o ambiente.
+#[cfg(not(windows))]
+pub fn menu_settings(_: (i32, i32), size: Size) -> window::Settings {
+    window::Settings { size, ..window::Settings::default() }
+}
+
 pub fn window_settings() -> window::Settings {
     let settings = window::Settings {
         icon: icon(),

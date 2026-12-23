@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bandolargo_i18n::Texts;
-use bandolargo_window::{Instance, Tray, TrayEvent, TrayWords};
+use bandolargo_session::MuteState;
+use bandolargo_window::{Instance, Tray, TrayEvent, TrayMenu};
 use tokio::sync::Notify;
 
 static EVENTS: Mutex<Vec<TrayEvent>> = Mutex::new(Vec::new());
@@ -36,11 +37,22 @@ pub async fn next() -> TrayEvent {
 }
 
 pub fn open(t: &Texts) -> Option<Tray> {
-    Tray::open(words(t), send)
+    Tray::open(menu(t, None), send)
 }
 
-pub fn words(t: &Texts) -> TrayWords {
-    TrayWords { open: t.tray.open.to_owned(), quit: t.tray.quit.to_owned() }
+/// O que o ícone oferece. `mute` só existe em uma chamada.
+pub fn menu(t: &Texts, mute: Option<MuteState>) -> TrayMenu {
+    let t = &t.tray;
+    let mut all = vec![(t.open, TrayEvent::Open)];
+    if let Some(mute) = mute {
+        let mic = if mute.is_mic_muted() { t.mic_on } else { t.mic_off };
+        let sound = if mute.is_deafened() { t.all_on } else { t.all_off };
+        all.push((mic, TrayEvent::ToggleMic));
+        all.push((sound, TrayEvent::ToggleAll));
+        all.push((t.leave, TrayEvent::Leave));
+    }
+    all.push((t.quit, TrayEvent::Quit));
+    all.into_iter().map(|(label, event)| (label.to_owned(), event)).collect()
 }
 
 /// Falso quando o programa já está aberto. A janela de lá aparece, e este deve fechar.

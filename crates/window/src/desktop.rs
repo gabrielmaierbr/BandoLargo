@@ -131,6 +131,42 @@ pub fn primary() -> windows::core::Result<WorkArea> {
     Ok(WorkArea { x: logical(work.left), y: logical(work.top), size: size(work) })
 }
 
+/// Onde abrir um menu de `width` por `height` para ele ficar ao lado do mouse, que está em `x` e
+/// `y`, sem sair da área livre do monitor. As medidas são as que uma janela nova espera.
+pub fn beside_mouse((x, y): (i32, i32), (width, height): (f32, f32)) -> Option<(f32, f32)> {
+    let mut info =
+        MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+    let scale_at = |point: POINT| {
+        let (mut dpi, mut vertical) = (96, 96);
+        // SAFETY: consulta com ponteiros de variáveis locais.
+        unsafe {
+            let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY);
+            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical).ok()?;
+        }
+        Some(dpi as f32 / 96.0)
+    };
+    // SAFETY: `info` vive durante a chamada, e diz o próprio tamanho.
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTOPRIMARY);
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+    }
+    let scale = scale_at(POINT { x, y })?;
+    let place = place_menu((x, y), info.rcWork, (width * scale, height * scale));
+    // Uma janela nova nasce no monitor principal, e o Windows mede a posição pela escala dele.
+    let main = scale_at(POINT::default())?;
+    Some((place.0 / main, place.1 / main))
+}
+
+/// Em pontos da tela: para cima do mouse na metade de baixo, e para baixo na de cima.
+fn place_menu((x, y): (i32, i32), area: RECT, (width, height): (f32, f32)) -> (f32, f32) {
+    let edge = |low: i32, high: i32, size: f32| (low as f32, (high as f32 - size).max(low as f32));
+    let (left, right) = edge(area.left, area.right, width);
+    let (top, bottom) = edge(area.top, area.bottom, height);
+    let is_low = y > area.top + (area.bottom - area.top) / 2;
+    let at = if is_low { y as f32 - height } else { y as f32 };
+    ((x as f32).clamp(left, right), at.clamp(top, bottom))
+}
+
 /// Falso quando a pessoa desligou os efeitos de animação do Windows.
 pub fn wants_animations() -> bool {
     let mut on = BOOL(1);
@@ -168,4 +204,22 @@ pub fn hide_from_capture(window: u64) {
     let Ok(handle) = usize::try_from(window) else { return };
     // SAFETY: só muda uma propriedade. Com um identificador que não existe mais, devolve erro.
     let _ = unsafe { SetWindowDisplayAffinity(HWND(handle as *mut _), WDA_EXCLUDEFROMCAPTURE) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menus_stay_beside_the_mouse_and_inside_the_screen() {
+        let area = RECT { left: 0, top: 0, right: 2560, bottom: 1392 };
+        let menu = (232.0, 180.0);
+        // Perto do relógio, para cima e sem passar da borda.
+        assert_eq!(place_menu((2500, 1420), area, menu), (2328.0, 1212.0));
+        assert_eq!(place_menu((2100, 1390), area, menu), (2100.0, 1210.0));
+        // Barra de tarefas no topo, ou em um monitor à esquerda do principal.
+        assert_eq!(place_menu((300, 10), area, menu), (300.0, 10.0));
+        let other = RECT { left: -1920, top: 100, right: 0, bottom: 1140 };
+        assert_eq!(place_menu((-20, 1160), other, menu), (-232.0, 960.0));
+    }
 }

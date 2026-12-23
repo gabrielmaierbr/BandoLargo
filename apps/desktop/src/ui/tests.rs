@@ -1527,6 +1527,15 @@ fn photos() {
     photo("amigos-conversa-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
     let off = FriendsView { is_on: false, ..friends(pt, &all) };
     photo("amigos-desligada", true, USUAL, Home { friends: off, ..home(pt) }.view());
+    // O menu do ícone ao lado do relógio, na janela dele.
+    for (name, mute, is_dark) in [
+        ("bandeja", None, true),
+        ("bandeja-chamada", Some(MuteState::new(false)), true),
+        ("bandeja-chamada-es", Some(MuteState::new(true)), false),
+    ] {
+        let menu = crate::tray::menu(if is_dark { pt } else { es }, mute);
+        photo(name, is_dark, super::tray::size(&menu), super::tray::view(menu));
+    }
     // Privacidade, denúncia e termos.
     let (log, about) = threat();
     let logs = [log.clone(), crate::journal::CallLog { room: "Toca".into(), ..log.clone() }];
