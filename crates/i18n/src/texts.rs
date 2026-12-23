@@ -343,6 +343,8 @@ pub struct TrayTexts {
     pub quit: &'static str,
     pub stays: &'static str,
     pub stays_hint: &'static str,
+    pub starts: &'static str,
+    pub starts_hint: &'static str,
     pub option: &'static str,
     pub option_hint: &'static str,
 }

@@ -221,6 +221,7 @@ pub enum Message {
     /// Pedido pelo ícone ao lado do relógio, ou por quem tentou abrir outra cópia.
     Tray(TrayEvent),
     CloseToTray(bool),
+    StartWithSystem(bool),
     /// Abre no navegador uma das nossas páginas.
     OpenPage(&'static str),
     AutoUpdate(bool),
@@ -339,6 +340,8 @@ pub struct App {
     awake: Option<(Awake, Option<Keeper>)>,
     /// Ícone ao lado do relógio. `None` onde não há esse lugar.
     tray: Option<Tray>,
+    /// Abre junto com o computador.
+    starts: bool,
     /// O menu dele, em uma janela própria.
     tray_window: Option<window::Id>,
     /// O que o menu dizia da última vez.
@@ -395,10 +398,16 @@ pub struct App {
 
 impl App {
     pub fn open() -> (Self, Task<Message>) {
+        bandolargo_window::follow_folder();
         let store = Store::beside_program().ok();
         let settings = store.as_ref().map(Store::load).unwrap_or_default();
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
-        let (main, opening) = window::open(window_settings());
+        let language = settings.interface.language.as_deref().and_then(Language::from_locale);
+        let tray = tray::open(language.unwrap_or_else(Language::detect).texts());
+        // Aberto pelo sistema, só o ícone aparece. Sem lugar para ele, a janela é a única porta.
+        let is_hidden = std::env::args().skip(1).any(|word| word == bandolargo_window::HIDDEN);
+        let visible = !(is_hidden && tray.is_some());
+        let (main, opening) = window::open(window::Settings { visible, ..window_settings() });
         let start = [
             opening.map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme().map(Message::SystemTheme),
@@ -410,7 +419,9 @@ impl App {
         ];
         let mut app = Self::new(settings, store, Some(cues));
         app.main = Some(main);
-        app.tray = tray::open(app.t());
+        app.tray = tray;
+        app.focused = visible;
+        app.portraits.is_still = !visible;
         app.talk.journal = Journal::open();
         let back = app.resume();
         (app, Task::batch(start).chain(back))
@@ -471,6 +482,7 @@ impl App {
             main: None,
             awake: None,
             tray: None,
+            starts: false,
             tray_window: None,
             tray_menu: TrayMenu::new(),
             float: None,
@@ -959,7 +971,7 @@ impl App {
                 // Sai da sala agora, e a versão nova volta a ela.
                 self.step_out();
                 self.circle.close().into_iter().for_each(|thread| _ = thread.join());
-                if update::install(&updater) {
+                if update::install(&updater, &[]) {
                     return iced::exit();
                 }
                 self.update = Status::NotInstalled;
@@ -968,6 +980,10 @@ impl App {
             Message::CloseToTray(on) => {
                 self.settings.interface.close_to_tray = on;
                 self.persist();
+            }
+            Message::StartWithSystem(on) => {
+                self.not_saved |= bandolargo_window::start_with_system(on).is_err();
+                self.starts = bandolargo_window::starts_with_system();
             }
             Message::Tray(event) => return self.choose_in_tray(event),
             Message::Picture => {}
@@ -2208,6 +2224,7 @@ impl App {
     fn open_settings(&mut self, tab: Tab) {
         self.cards = bandolargo_video::cards();
         self.list_devices();
+        self.starts = bandolargo_window::starts_with_system();
         self.tab = Some(tab);
     }
 
@@ -2883,6 +2900,7 @@ impl App {
                 update: &self.update,
                 in_call: matches!(self.stage, Stage::Call(_)),
                 previews: self.settings.interface.link_previews,
+                starts: self.starts,
                 code: self.code.as_deref(),
                 code_copied: self.circle.is_copied(),
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),

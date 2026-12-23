@@ -240,6 +240,8 @@ pub(crate) static TEXTS: Texts = Texts {
         quit: "Quit BandoLargo",
         stays: "BandoLargo is still open",
         stays_hint: "Click the icon next to the clock to come back. To quit, right-click it.",
+        starts: "Open with the computer",
+        starts_hint: "Only the icon next to the clock appears, and your friends see you online.",
         option: "Close to tray",
         option_hint: "The close button only hides the window, and the call goes on. To quit, use the icon next to the clock.",
     },

@@ -240,6 +240,8 @@ pub(crate) static TEXTS: Texts = Texts {
         quit: "Sair do BandoLargo",
         stays: "O BandoLargo continua aberto",
         stays_hint: "Clique no ícone ao lado do relógio para voltar. Para sair de vez, use o botão direito nele.",
+        starts: "Abrir junto com o computador",
+        starts_hint: "Só o ícone ao lado do relógio aparece, e os seus amigos veem você online.",
         option: "Fechar para a bandeja",
         option_hint: "O botão de fechar só esconde a janela, e a chamada continua. Para sair de vez, use o ícone ao lado do relógio.",
     },

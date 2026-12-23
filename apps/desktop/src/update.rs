@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use bandolargo_updater::Updater;
 
+use bandolargo_window::HIDDEN;
+
 use crate::tray;
 
 /// Intervalo entre as procuras com o programa aberto.
@@ -25,7 +27,10 @@ pub fn updater() -> Option<Updater> {
 /// programa deve fechar.
 pub fn take_over() -> bool {
     let Some(updater) = updater() else { return false };
-    if updater.ready().is_some() && install(&updater) {
+    // Aberta pelo sistema, escondida, a nova também abre assim.
+    let hidden = std::env::args().skip(1).any(|word| word == HIDDEN);
+    let words = if hidden { &[HIDDEN][..] } else { &[] };
+    if updater.ready().is_some() && install(&updater, words) {
         return true;
     }
     updater.clean_up();
@@ -33,10 +38,10 @@ pub fn take_over() -> bool {
 }
 
 /// Troca e abre a versão nova. Falso quando não deu, e tudo fica como estava.
-pub fn install(updater: &Updater) -> bool {
+pub fn install(updater: &Updater, words: &[&str]) -> bool {
     // A nova precisa encontrar o lugar livre.
     tray::release();
-    let done = updater.install().is_ok();
+    let done = updater.install(words).is_ok();
     if !done {
         tray::claim();
     }

@@ -407,18 +407,19 @@ impl Updater {
         is_good.then_some(manifest)
     }
 
-    /// Põe a versão baixada no lugar desta e a abre. Quem chama deve fechar em seguida.
+    /// Põe a versão baixada no lugar desta e a abre, com estas opções. Quem chama deve fechar em
+    /// seguida.
     ///
     /// # Errors
     /// Quando não há versão pronta ou a pasta não deixa trocar. Nesse caso tudo fica como estava.
-    pub fn install(&self) -> Result<()> {
+    pub fn install(&self, words: &[&str]) -> Result<()> {
         self.swap()?;
         let mut program = std::process::Command::new(&self.program);
         // São do AppImage que está fechando. O novo descobre as dele.
         for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
             program.env_remove(name);
         }
-        program.spawn()?;
+        program.args(words).spawn()?;
         Ok(())
     }
 

@@ -34,6 +34,8 @@ pub use linux::{
 };
 mod instance;
 pub use instance::Instance;
+mod startup;
+pub use startup::{HIDDEN, follow_folder, start_with_system, starts_with_system};
 #[cfg(not(windows))]
 mod linux_tray;
 #[cfg(windows)]

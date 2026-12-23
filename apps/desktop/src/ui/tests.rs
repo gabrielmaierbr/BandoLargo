@@ -683,6 +683,7 @@ fn preferences<'a>(
         in_call: false,
         to_tray: Some(true),
         previews: true,
+        starts: false,
         code: Some("9BE7-N63F-9MHS"),
         code_copied: false,
         servers_test: None,

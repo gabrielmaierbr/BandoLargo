@@ -101,6 +101,8 @@ pub struct Preferences<'a> {
     pub in_call: bool,
     /// Fechar a janela deixa o programa na bandeja. `None` quando não há bandeja.
     pub to_tray: Option<bool>,
+    /// O programa abre junto com o computador.
+    pub starts: bool,
     /// Buscar a prévia dos links que mando.
     pub previews: bool,
     /// O meu ID, e se acabou de ser copiado.
@@ -492,10 +494,10 @@ impl<'a> Preferences<'a> {
         );
         let looks = column![field(t.language, languages), field(t.theme, themes)].spacing(16);
         let tray = &self.t.tray;
-        let to_tray = self
-            .to_tray
-            .map(|on| card(option(tray.option, tray.option_hint, on, Message::CloseToTray)));
-        let right = to_tray.into_iter().map(Into::into).collect();
+        let starts = option(tray.starts, tray.starts_hint, self.starts, Message::StartWithSystem);
+        let to_tray =
+            self.to_tray.map(|on| option(tray.option, tray.option_hint, on, Message::CloseToTray));
+        let right = vec![card(column![starts].push(to_tray).spacing(16)).into()];
         Self::page(title(t.look), is_wide, [vec![card(looks).into()], right])
     }
 }
