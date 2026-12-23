@@ -15,6 +15,7 @@ use str0m::media::{
 use str0m::net::{Protocol, Receive};
 use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 
+use crate::band::{Band, START_BPS};
 use crate::feed::{Each, Feed};
 use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
@@ -30,14 +31,8 @@ const FILES: &str = "arquivos";
 const SEND_QUEUE: usize = 2 * 1024 * 1024;
 const VOICE_RATE: u64 = 48_000;
 const VIDEO_RATE: u64 = 90_000;
-/// Palpite inicial da banda, até a primeira medida.
-const START_BPS: u32 = 8_000_000;
-/// O resto da banda fica para voz e retransmissões, em porcentagem.
-const VIDEO_SHARE: u64 = 80;
-/// Abaixo disto a imagem não presta. Melhor atrasar.
-const MIN_VIDEO_BPS: u32 = 300_000;
-/// Intervalo para tentar de novo quando a banda medida é menor que a desejada.
-const PROBE_EVERY: Duration = Duration::from_secs(3);
+/// De quanto em quanto tempo o motor conta as perdas.
+const STATS_EVERY: Duration = Duration::from_millis(500);
 /// Silêncio total por este tempo significa que a pessoa sumiu. Os ecos são bem mais frequentes.
 const SILENCE_LIMIT: Duration = Duration::from_secs(3);
 /// Espera pela conexão direta.
@@ -70,13 +65,10 @@ pub struct Peer {
     audio: Option<Mid>,
     sound: Option<Mid>,
     video: Each<Option<Mid>>,
-    /// Banda medida até esta pessoa, em bits por segundo.
-    bandwidth: Option<u32>,
-    /// Banda que as minhas imagens precisam. Zero quando ela não está assistindo.
-    needed: u32,
-    probed: Instant,
-    /// O pedido foi reduzido e sobe na próxima volta.
-    lowered: bool,
+    /// Quanto cabe até esta pessoa.
+    band: Band,
+    /// A banda caiu: um eco vai dizer se é de verdade.
+    asks: bool,
     channel: Option<ChannelId>,
     /// Por onde mando arquivos. Aberto só quando ela aceita o primeiro.
     files: Option<ChannelId>,
@@ -111,6 +103,7 @@ impl Peer {
             .enable_h264(true)
             .set_sctp_max_buffered_amount(SEND_QUEUE)
             .enable_bwe(Some(Bitrate::from(f64::from(START_BPS))))
+            .set_stats_interval(Some(STATS_EVERY))
             .set_reordering_timeout_audio(Some(Duration::from_millis(30)))
             .build(now);
         for candidate in sockets.candidates()? {
@@ -136,10 +129,8 @@ impl Peer {
             audio: None,
             sound: None,
             video: Each::default(),
-            bandwidth: None,
-            needed: 0,
-            probed: now,
-            lowered: false,
+            band: Band::new(now),
+            asks: false,
             channel: None,
             files: None,
             pace: Pace::new(now),
@@ -208,7 +199,12 @@ impl Peer {
         if self.advance(sockets, now, notices).is_err() || self.is_silent(now) {
             notices.push(Notice::Gone);
         }
-        self.timeout
+        if std::mem::take(&mut self.asks) | self.band.wants_echo(now) {
+            self.ping();
+            // O eco acabou de entrar na fila: sai já na próxima volta.
+            return now;
+        }
+        self.band.next_echo().map_or(self.timeout, |at| self.timeout.min(at))
     }
 
     fn is_silent(&self, now: Instant) -> bool {
@@ -262,7 +258,12 @@ impl Peer {
                 }
             }
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                self.bandwidth = Some(bits(estimate.as_f64()));
+                self.asks |= self.band.estimated(estimate.as_f64(), Instant::now());
+            }
+            Event::PeerStats(stats) => {
+                if let Some(part) = stats.egress_loss_fraction {
+                    self.band.lost(part);
+                }
             }
             Event::ChannelOpen(id, label) if self.channel.is_none() && label != FILES => {
                 self.channel = Some(id);
@@ -278,7 +279,9 @@ impl Peer {
                     let now = clock::now();
                     self.offset.add(sent, remote, now);
                     self.round_trip = Duration::from_nanos(now.saturating_sub(sent));
-                    self.pace.heard(self.round_trip, Instant::now());
+                    let now = Instant::now();
+                    self.pace.heard(self.round_trip, now);
+                    self.band.heard(self.round_trip, now, &mut self.rtc);
                 }
                 Some(message) => notices.push(Notice::Said(message)),
                 None => {}
@@ -460,25 +463,12 @@ impl Peer {
 
     /// Diz quanto as minhas imagens precisam, em bits por segundo. Com zero, nada é sondado.
     pub fn need_video(&mut self, bitrate: u32, now: Instant) {
-        let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
-        let is_short = self.bandwidth.is_some_and(|bandwidth| bandwidth < needed);
-        let full = Bitrate::from(f64::from(needed));
-        // Só um pedido maior que o anterior faz a conexão procurar mais banda. O menor precisa
-        // ser visto antes, em outra volta. Sem isto, ela não sobe mais depois de uma queda.
-        if self.needed != needed || self.lowered {
-            self.rtc.bwe().set_bitrate(Bitrate::ZERO, full);
-            (self.needed, self.lowered) = (needed, false);
-        } else if is_short && now.duration_since(self.probed) > PROBE_EVERY {
-            self.rtc.bwe().set_bitrate(Bitrate::ZERO, full * 0.5);
-            (self.probed, self.lowered) = (now, true);
-        }
+        self.band.need(bitrate, now, &mut self.rtc);
     }
 
     /// Quanto do que elas pedem cabe nesta conexão.
     pub fn video_limit(&self, bitrate: u32) -> u32 {
-        let bandwidth = u64::from(self.bandwidth.unwrap_or(START_BPS));
-        let share = u32::try_from(bandwidth * VIDEO_SHARE / 100).unwrap_or(u32::MAX);
-        share.clamp(MIN_VIDEO_BPS.min(bitrate), bitrate)
+        self.band.limit(bitrate, Instant::now())
     }
 
     /// Despede-se, para a outra pessoa não esperar pelo silêncio.
@@ -494,10 +484,4 @@ const fn ours(codec: WireCodec) -> Option<Codec> {
         WireCodec::Av1 => Some(Codec::Av1),
         _ => None,
     }
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn bits(rate: f64) -> u32 {
-    // A conversão já limita ao que cabe.
-    rate as u32
 }

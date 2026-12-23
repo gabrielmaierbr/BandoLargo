@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+mod band;
 mod entrance;
 mod feed;
 mod identity;
