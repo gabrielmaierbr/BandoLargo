@@ -13,6 +13,7 @@ use str0m::Candidate;
 use crate::holes::{self, HOLES};
 use crate::node::Command;
 use crate::relay::Relay;
+use crate::trace::{half, halves, note, note_once, note_start};
 use crate::traversal::{GATHER_LIMIT, Traversal};
 use crate::wire::Wire;
 use crate::{Network, Result};
@@ -73,6 +74,12 @@ fn addresses() -> io::Result<Vec<IpAddr>> {
         found.push(Ipv4Addr::LOCALHOST.into());
     }
     Ok(found)
+}
+
+/// Um IPv4 público em uma placa que não é a principal, quando a principal está atrás de um
+/// roteador. Costuma ser uma placa virtual com um endereço emprestado, que não leva a lugar nenhum.
+fn is_odd(address: SocketAddr, main: SocketAddr) -> bool {
+    address != main && address.is_ipv4() && !is_local(address.ip()) && is_local(main.ip())
 }
 
 impl Sockets {
@@ -165,6 +172,27 @@ impl Sockets {
                 }
             }
         }
+        note_start(format_args!(
+            "rede: principal {}, outras placas: {}",
+            half(self.main),
+            halves(self.sockets.keys().filter(|address| **address != self.main))
+        ));
+        for address in self.sockets.keys().filter(|address| !self.is_real(**address)) {
+            note(format_args!("  {} não responde pela internet: fica de fora", half(*address)));
+        }
+        let seen: Vec<_> = self.outside.iter().filter_map(|it| it.public).collect();
+        let aside: Vec<_> = self.aside.iter().filter_map(|(_, it)| it.public).collect();
+        note(format_args!(
+            "  visto de fora como: {}; pelas outras: {}",
+            halves(&seen),
+            halves(&aside)
+        ));
+        if let Some(relay) = &self.relay {
+            note(format_args!(
+                "  repasse do servidor: {}",
+                if relay.is_ready { "pronto" } else { "sem resposta" }
+            ));
+        }
         // Quem as lê depois espera parado, em vez de girar.
         for (local, _) in &self.aside {
             let _ = self.sockets[local].set_nonblocking(false);
@@ -180,10 +208,17 @@ impl Sockets {
         all
     }
 
+    /// Um endereço estranho só vale se a internet respondeu por ele.
+    fn is_real(&self, address: SocketAddr) -> bool {
+        let answers =
+            |(local, it): &(SocketAddr, Traversal)| *local == address && it.public.is_some();
+        !is_odd(address, self.main) || self.aside.iter().any(answers)
+    }
+
     /// Todos os caminhos a oferecer para a outra pessoa.
     pub fn candidates(&self) -> Result<Vec<Candidate>> {
         let mut all = Vec::new();
-        for address in self.sockets.keys() {
+        for address in self.sockets.keys().filter(|address| self.is_real(**address)) {
             all.push(Candidate::host(*address, "udp")?);
         }
         for outside in self.public() {
@@ -226,7 +261,11 @@ impl Sockets {
         }
         if let Some(wire) = self.sockets.get(&source).or_else(|| self.found.get(&source)) {
             // Um envio perdido é como um pacote perdido na rede.
-            let _ = wire.send_to(data, destination);
+            if let Err(error) = wire.send_to(data, destination) {
+                let key = format!("mandar {source} {destination} {:?}", error.raw_os_error());
+                let (from, to) = (half(source), half(destination));
+                note_once(key, format_args!("erro ao mandar de {from} para {to}: {error}"));
+            }
         }
     }
 
@@ -344,24 +383,67 @@ fn attend(local: SocketAddr, wire: &Wire, commands: &Sender<Command>) -> io::Res
     Ok(())
 }
 
+/// Ouve até a sala acabar. Nenhum erro cala esta porta: o aviso de que um envio se perdeu, por
+/// exemplo, chega aqui como erro, e a conversa por outros caminhos continua.
 fn receive(local: SocketAddr, wire: &Wire, commands: &Sender<Command>) {
     let mut buffer = vec![0; 2048];
+    let mut failures = 0_u32;
     loop {
         let command = match wire.recv_from(&mut buffer) {
-            Ok((len, from)) => Command::Datagram { from, to: local, data: buffer[..len].to_vec() },
-            // Pausa para notar que a sala acabou, ou aviso de que um envio não chegou.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset
-                ) =>
-            {
+            Ok((len, from)) => {
+                failures = 0;
+                Command::Datagram { from, to: local, data: buffer[..len].to_vec() }
+            }
+            Err(error) => {
+                // Uma pausa para notar que a sala acabou não é um erro.
+                if !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
+                    let key = format!("ouvir {local} {:?}", error.raw_os_error());
+                    note_once(key, format_args!("erro ao ouvir em {}: {error}", half(local)));
+                    failures += 1;
+                    thread::sleep(Duration::from_millis(if failures > 100 { 250 } else { 1 }));
+                }
                 Command::Nothing
             }
-            Err(_) => return,
         };
         if commands.send(command).is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    /// Um pacote maior do que cabe é um erro no Windows. Antes, o programa parava de ouvir.
+    #[test]
+    fn no_error_makes_a_socket_deaf() {
+        let wire = Wire::open(Ipv4Addr::LOCALHOST.into(), None).unwrap();
+        let local = wire.local_addr().unwrap();
+        let (commands, received) = channel();
+        attend(local, &wire, &commands).unwrap();
+        let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+        other.send_to(&[1; 3000], local).unwrap();
+        other.send_to(b"oi", local).unwrap();
+        let limit = Instant::now() + Duration::from_secs(5);
+        while let Ok(command) = received.recv_timeout(Duration::from_secs(2)) {
+            assert!(Instant::now() < limit, "ficou surdo");
+            if matches!(command, Command::Datagram { data, .. } if data == b"oi") {
+                return;
+            }
+        }
+        panic!("ficou surdo");
+    }
+
+    #[test]
+    fn a_made_up_address_is_not_offered() {
+        let at = |text: &str| text.parse::<SocketAddr>().unwrap();
+        let (home, odd) = (at("10.0.0.7:1"), at("54.232.1.2:1"));
+        assert!(is_odd(odd, home));
+        assert!(!is_odd(at("192.168.56.1:1"), home) && !is_odd(at("[2804:14d::1]:1"), home));
+        // Ligado direto na internet, os públicos são de verdade.
+        assert!(!is_odd(odd, at("200.1.2.3:1")) && !is_odd(home, home));
     }
 }

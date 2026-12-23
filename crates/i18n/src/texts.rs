@@ -219,6 +219,8 @@ pub struct SettingsTexts {
     pub nat_unknown: &'static str,
     pub nat_open: &'static str,
     pub nat_moderate: &'static str,
+    pub connection_log: &'static str,
+    pub show_log: &'static str,
     pub nat_unsure: &'static str,
     pub nat_strict: &'static str,
     pub nat_blocked: &'static str,

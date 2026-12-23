@@ -476,7 +476,9 @@ impl<'a> Preferences<'a> {
             line(t.firewall, Some(status), button.on_press(Message::AllowFirewall))
         });
         let left = [card(servers).into(), nat].into_iter().chain(firewall).collect();
-        let cards = [left, vec![card(previews).into()]];
+        let open = action(t.show_log, Kind::Secondary, theme::LARGE);
+        let log = line(t.connection_log, None, open.on_press(Message::ConnectionLog));
+        let cards = [left, vec![card(previews).into(), log]];
         Self::page(title(t.connection), is_wide, cards)
     }
 

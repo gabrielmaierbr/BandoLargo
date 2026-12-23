@@ -323,6 +323,11 @@ else {
 }
 $principal.Close()
 
+Titulo '10. O que o programa registrou'
+$registros = @("$env:APPDATA\BandoLargo\Data\conexao.log") + @($abertos | ForEach-Object { Join-Path (Split-Path $_.Path) 'Data\conexao.log' }) | Where-Object { Test-Path $_ } | Select-Object -Unique
+if (-not $registros) { Diz 'Nada ainda. Só a partir da 0.13.1, e depois de tentar uma chamada.' }
+foreach ($r in $registros) { Diz (SemNome $r); foreach ($l in Get-Content $r -Encoding UTF8 -Tail 150) { $log.Add("   $l") } }
+
 Titulo 'RESUMO'
 foreach ($r in $resumo) { Diz "- $r" 'Cyan' }
 $pasta = Split-Path $env:BANDO_ARQUIVO

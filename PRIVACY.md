@@ -76,6 +76,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.loc
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
 - **Pessoas com quem você falou:** último apelido, data, volume, código e se está bloqueada.
 - **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 6 meses.
+- **Registro das conexões:** cada passo ao entrar em uma chamada, em `conexao.log`, para descobrir por que uma ligação falhou. Tem só a primeira metade dos endereços, e nenhum nome, convite ou mensagem. Não é enviado a ninguém.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
 No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê.

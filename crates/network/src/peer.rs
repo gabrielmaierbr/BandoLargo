@@ -25,6 +25,7 @@ use crate::pace::Pace;
 use crate::photo::Arriving;
 use crate::snapshot::{Path, Why};
 use crate::sockets::Sockets;
+use crate::trace::{half, halves, note, note_once};
 use crate::{Photo, Picture, Result, Sink};
 
 /// Nomes dos canais de dados.
@@ -65,6 +66,19 @@ fn public(sdp: &str) -> Vec<SocketAddr> {
     let count = sdp.lines().find_map(|line| line.trim().strip_prefix(MAIN)?.parse().ok());
     all.truncate(count.unwrap_or(usize::MAX));
     all
+}
+
+/// Tipo e metade do endereço de cada caminho do outro lado, para o registro.
+fn offered(sdp: &str) -> String {
+    let mut known = HashSet::new();
+    let lines = sdp.lines().filter_map(|line| line.trim().strip_prefix("a=candidate:"));
+    let all = lines.filter_map(|line| {
+        let words: Vec<_> = line.split_whitespace().collect();
+        let [_, _, _, _, ip, port, _, kind, ..] = words[..] else { return None };
+        let address = SocketAddr::new(ip.parse().ok()?, port.parse().ok()?);
+        known.insert((address, kind)).then(|| format!("{} ({kind})", half(address)))
+    });
+    all.collect::<Vec<_>>().join(", ")
 }
 
 /// Quantos dos caminhos vistos de fora são da placa principal.
@@ -232,6 +246,7 @@ impl Peer {
         peer.prints = Prints { mine: print_of(&answer), theirs: print_of(offer) };
         peer.ways = (sockets.public(), public(offer));
         peer.dig = Dig::new(&peer.ways.0, &peer.ways.1, peer.created);
+        peer.trace_ways(offer);
         Ok((answer, peer))
     }
 
@@ -248,6 +263,7 @@ impl Peer {
         self.prints.theirs = print_of(answer);
         self.ways = (mine.to_vec(), public(answer));
         self.dig = Dig::new(&self.ways.0, &self.ways.1, self.created);
+        self.trace_ways(answer);
         Ok(self.rtc.sdp_api().accept_answer(offer, SdpAnswer::from_sdp_string(answer)?)?)
     }
 
@@ -259,7 +275,16 @@ impl Peer {
         notices: &mut Vec<Notice>,
     ) -> Instant {
         let search = self.search(sockets, now);
-        if self.advance(sockets, now, notices).is_err() || self.is_silent(now) {
+        let result = self.advance(sockets, now, notices);
+        if result.is_err() || self.is_silent(now) {
+            let why =
+                result.err().map_or_else(|| "ninguém responde".to_owned(), |it| it.to_string());
+            let (tag, age) = (self.tag(), self.age());
+            if self.connected {
+                note(format_args!("{tag}: caiu{age}: {why}"));
+            } else {
+                note(format_args!("{tag}: NÃO SE FORMOU{age}: {why}; {:?}", self.why()));
+            }
             notices.push(Notice::Gone);
         }
         if std::mem::take(&mut self.asks) | self.band.wants_echo(now) {
@@ -285,6 +310,26 @@ impl Peer {
             }
         }
         Some(wake)
+    }
+
+    /// Como esta conexão aparece no registro.
+    fn tag(&self) -> String {
+        format!("conexão {:04x}", self.member.id.0 & 0xFFFF)
+    }
+
+    fn age(&self) -> String {
+        format!(" aos {:.1} s", self.created.elapsed().as_secs_f32())
+    }
+
+    fn trace_ways(&self, sdp: &str) {
+        let (mine, theirs) = &self.ways;
+        let tag = self.tag();
+        note(format_args!(
+            "{tag}: eu sou visto como {}, e o outro como {}",
+            halves(mine),
+            halves(theirs)
+        ));
+        note(format_args!("{tag}: caminhos que o outro oferece: {}", offered(sdp)));
     }
 
     /// Por que a conexão não se formou, pelo que se sabe das duas redes.
@@ -331,10 +376,13 @@ impl Peer {
                     notices.push(Notice::Said(Control::Bye));
                     return Err("conexão encerrada".into());
                 }
-                Output::Event(Event::IceConnectionStateChange(
-                    IceConnectionState::Disconnected,
-                )) if self.dig.is_none() => {
-                    return Err("conexão encerrada".into());
+                Output::Event(Event::IceConnectionStateChange(state)) => {
+                    note(format_args!("{}: caminho {state:?}{}", self.tag(), self.age()));
+                    // Antes de se formar, ainda pode aparecer um caminho: quem decide é o prazo.
+                    let is_down = state == IceConnectionState::Disconnected;
+                    if is_down && self.connected && self.dig.is_none() {
+                        return Err("conexão encerrada".into());
+                    }
                 }
                 Output::Event(event) => self.react(event, notices),
             }
@@ -360,6 +408,7 @@ impl Peer {
             }
             Event::ChannelOpen(id, label) if self.channel.is_none() && label != FILES => {
                 self.channel = Some(id);
+                note(format_args!("{}: PRONTA{}", self.tag(), self.age()));
                 (self.connected, self.since) = (true, Some(Instant::now()));
                 notices.push(Notice::Connected);
             }
@@ -458,6 +507,16 @@ impl Peer {
         let input = Input::Receive(now, packet);
         if !self.rtc.accepts(&input) {
             return false;
+        }
+        let kind = match data.first() {
+            Some(0..=3) => "pergunta ou resposta de caminho",
+            Some(20..=63) => "começo da cifra",
+            _ => "conversa",
+        };
+        if !self.connected {
+            let key = format!("{} {from} {to} {kind}", self.tag());
+            let (age, from, to) = (self.age(), half(from), half(to));
+            note_once(key, format_args!("{}: chegou {kind} de {from} em {to}{age}", self.tag()));
         }
         self.last_heard = now;
         self.path = Some(path);

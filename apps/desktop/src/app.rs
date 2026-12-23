@@ -15,7 +15,7 @@ use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey,
     MEETING_POINTS, Nat, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, STUN_TOO,
     Snapshot, Stream, TransferState, Why, check_meeting, check_nat, clean_file_name, clean_name,
-    code, is_open, size_of,
+    code, is_open, size_of, trace_to,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place};
@@ -159,6 +159,8 @@ pub enum Message {
     /// As salas salvas com gente agora.
     RoomsOpen(HashSet<String>),
     CheckNat,
+    /// Mostra o arquivo com o registro das conexões.
+    ConnectionLog,
     NatChecked(Nat),
     Carry(CarryMessage),
     Hub(HubMessage),
@@ -502,6 +504,12 @@ impl App {
         app.focused = visible;
         app.portraits.is_still = !visible;
         app.talk.journal = Journal::open(app.servers.clone());
+        if let Some(path) = app.connection_log() {
+            let when = bandolargo_window::local_moment(now()).map_or_else(String::new, |it| {
+                format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
+            });
+            trace_to(&path, &format!("BandoLargo {} aberto em {when}", update::version()));
+        }
         let back = app.resume();
         (app, Task::batch(start).chain(back))
     }
@@ -755,6 +763,11 @@ impl App {
             Message::Dismiss(told) => self.told.push(told),
             Message::AnswerCall(key, yes) => self.answer_call(key, yes),
             Message::RoomsOpen(open) => self.open_rooms = open,
+            Message::ConnectionLog => {
+                if let Some(path) = self.connection_log() {
+                    bandolargo_window::reveal(&path);
+                }
+            }
             Message::CheckNat => {
                 self.nat = Some(NatTest::Running);
                 return in_background(check_nat)
@@ -1249,6 +1262,11 @@ impl App {
         // O ícone sai junto, em vez de ficar até o mouse passar por ele.
         self.tray = None;
         iced::exit()
+    }
+
+    /// Cada passo das conexões, com os endereços pela metade.
+    fn connection_log(&self) -> Option<PathBuf> {
+        Some(self.store.as_ref()?.folder()?.join("conexao.log"))
     }
 
     /// Há uma conta com nome ao lado do programa, e não é esta?

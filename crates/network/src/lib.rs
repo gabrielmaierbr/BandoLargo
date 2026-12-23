@@ -26,6 +26,7 @@ mod seal;
 mod snapshot;
 mod sockets;
 mod stamp;
+mod trace;
 mod traversal;
 mod wire;
 
@@ -50,6 +51,7 @@ pub use snapshot::{
     TransferState, Why,
 };
 
+pub use trace::trace_to;
 pub use traversal::{Nat, check_nat};
 
 /// JPEG quadrado e pequeno, ou nada.

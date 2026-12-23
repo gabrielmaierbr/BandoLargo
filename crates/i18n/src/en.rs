@@ -196,6 +196,8 @@ pub(crate) static TEXTS: Texts = Texts {
         nat_unknown: "Not checked yet",
         nat_open: "Open",
         nat_moderate: "Moderate",
+        connection_log: "Connection log",
+        show_log: "Show file",
         nat_unsure: "Inconclusive. Check again.",
         nat_strict: "Strict. It does not connect to another strict network.",
         nat_blocked: "Blocked. This network does not let calls through.",
