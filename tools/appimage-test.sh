@@ -26,9 +26,9 @@ timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma j
 sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
 id=$(window); xdotool windowfocus --sync "$id" || true
-# Cinco controles até “Criar nova sala”, e treze até “Entrar na chamada”.
+# Cinco controles até “Criar nova sala”. Prova também o teclado.
 for _ in 1 2 3 4 5; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
-for _ in $(seq 13); do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 8; photo sala
+press 960 592; sleep 8; photo sala
 ls -la "$place/Data/Settings"
 [ -s "$place/Data/Settings/identity.toml" ] || fail "não guardou a identidade"
 [ "$(stat -c %a "$home/.config/BandoLargo/key")" = 600 ] || fail "a chave não está protegida"
