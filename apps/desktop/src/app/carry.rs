@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bandolargo_network::{Identity, PublicKey, code, pack, unpack};
-use bandolargo_storage::{Friend, KnownPerson, SavedRoom, Settings};
+use bandolargo_storage::{Friend, KnownPerson, SavedRoom, SavedServer, Settings};
 use iced::{Task, clipboard};
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +57,7 @@ struct Luggage {
     friends: Vec<Friend>,
     people: Vec<KnownPerson>,
     rooms: Vec<SavedRoom>,
+    servers: Vec<SavedServer>,
 }
 
 /// Junta o que veio ao que já havia aqui. Repetido, vale o que veio.
@@ -74,6 +75,10 @@ fn unpack_into(settings: &mut Settings, luggage: &mut Luggage) {
     merge(&mut settings.people, std::mem::take(&mut luggage.people), |it| it.key.clone());
     merge(&mut settings.rooms, std::mem::take(&mut luggage.rooms), |it| it.key.clone());
     settings.sort_rooms();
+    merge(&mut settings.servers, std::mem::take(&mut luggage.servers), |it| {
+        (it.address.clone(), it.key.clone())
+    });
+    settings.servers.truncate(SavedServer::MOST);
 }
 
 impl App {
@@ -159,6 +164,7 @@ impl App {
             friends: self.settings.friends.clone(),
             people: self.settings.people.clone(),
             rooms: self.settings.rooms.clone(),
+            servers: self.settings.servers.clone(),
         };
         pack(&serde_json::to_vec(&luggage).ok()?).ok()
     }
@@ -179,6 +185,8 @@ impl App {
         for thread in self.circle.close() {
             let _ = thread.join();
         }
+        self.seed = secret.map(|secret| secret.0);
+        self.reopen_hubs();
         self.code = Some(code(identity.key()));
         self.identity = Some(Arc::new(identity));
         unpack_into(&mut self.settings, &mut luggage);
@@ -209,7 +217,7 @@ mod tests {
         for (folder, name) in [(&old, "Ana"), (&new, "Outra")] {
             let mut app = app(name);
             let store = bandolargo_storage::Store::at(folder);
-            app.identity = super::super::identity(Some(&store)).map(Arc::new);
+            app.identity = super::super::identity(Some(&store)).map(|(it, _)| Arc::new(it));
             app.code = app.identity.as_ref().map(|it| code(it.key()));
             app.store = Some(store);
             open.push(app);
@@ -245,7 +253,7 @@ mod tests {
         assert_eq!(names, ["Leo", "Bia", "Zé"]);
         assert!(other.settings.rooms.len() == 1 && other.blocked.len() == 1);
         // Ao abrir de novo, continua sendo a mesma pessoa.
-        let again = super::super::identity(other.store.as_ref()).unwrap();
+        let (again, _) = super::super::identity(other.store.as_ref()).unwrap();
         assert_eq!(Some(bandolargo_network::code(again.key())), ana.code);
         for folder in [old, new] {
             std::fs::remove_dir_all(folder).unwrap();

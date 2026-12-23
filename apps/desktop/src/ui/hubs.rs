@@ -1,0 +1,573 @@
+//! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
+
+use bandolargo_hub::{Address, Attached, Channel, Member, Phase, Refusal, Role, Said};
+use bandolargo_i18n::Texts;
+use bandolargo_network::{PublicKey, code};
+use bandolargo_storage::SavedServer;
+use iced::widget::{column, container, row, scrollable, space, text};
+use iced::{Center, Element, Fill, Padding};
+
+use super::button::{Button, button, mark};
+use super::call::hinted;
+use super::files::size;
+use super::frame::bar;
+use super::icons::Icon;
+use super::theme::{self, Kind, Pick, Voice};
+use super::widgets::{
+    action, avatar, caption, card, field, footer, input, quiet, scroll, select, shorten, small,
+    title,
+};
+use super::{fonts, hint};
+use crate::app::{HubLive, HubMessage, HubPage, Hubs, Message};
+
+const SIDE: f32 = 220.0;
+const PEOPLE: f32 = 296.0;
+const FACE: f32 = 34.0;
+/// Abaixo desta largura, a lista de gente fica só em Gerenciar.
+const ROOMY: f32 = 1040.0;
+
+#[derive(Clone, Copy)]
+pub struct HubView<'a> {
+    pub t: &'a Texts,
+    pub hubs: &'a Hubs,
+    pub servers: &'a [SavedServer],
+    pub me: Option<PublicKey>,
+}
+
+const fn send(message: HubMessage) -> Message {
+    Message::Hub(message)
+}
+
+/// Quanto tempo cada canal guarda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Keep(Option<u32>, String);
+
+impl std::fmt::Display for Keep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// Data e hora, no fuso daqui.
+fn when(at: u64) -> String {
+    bandolargo_window::local_moment(at / 1000).map_or_else(String::new, |it| {
+        format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
+    })
+}
+
+fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
+    button(iced::widget::center(mark(icon, 15.0)))
+        .kind(kind)
+        .padding(0)
+        .width(theme::CONTROL_SMALL)
+        .height(theme::CONTROL_SMALL)
+}
+
+fn edge<'a>() -> Element<'a, Message> {
+    container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge)).into()
+}
+
+/// Como está a ligação. `None` quando está tudo bem.
+pub fn status<'a>(
+    t: &'a Texts,
+    saved: &SavedServer,
+    live: Option<&HubLive>,
+) -> Option<(&'a str, Pick)> {
+    let t = &t.hub;
+    if saved.address.is_empty() {
+        return Some((t.no_address, |c| c.warning));
+    }
+    Some(match live.map_or(Phase::Connecting, |live| live.state.phase) {
+        Phase::Open => return None,
+        Phase::Connecting => (t.connecting, |c| c.secondary),
+        Phase::Waiting => (t.waiting, |c| c.warning),
+        Phase::Lost => (t.lost, |c| c.warning),
+        Phase::Refused(Refusal::No) => (t.refused, |c| c.danger),
+        Phase::Refused(Refusal::Banned) => (t.banned, |c| c.danger),
+        Phase::Refused(Refusal::Version) => (t.outdated, |c| c.danger),
+        Phase::Changed => (t.changed, |c| c.danger),
+    })
+}
+
+/// O cartão da tela inicial: os servidores da lista, e criar mais um.
+pub fn list<'a>(t: &'a Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> Element<'a, Message> {
+    let create = small(t.hub.create, Kind::Secondary, theme::MEDIUM);
+    let create = (servers.len() < SavedServer::MOST)
+        .then(|| create.on_press(send(HubMessage::Go(Some(HubPage::Create)))));
+    let head = row![super::icons::icon(Icon::Shield, 20.0, |c| c.text), title(t.hub.title)];
+    let head = row![head.spacing(8).align_y(Center), space::horizontal()].push(create);
+    let rows = servers.iter().enumerate().map(|(index, saved)| {
+        let live = hubs.lives.get(index);
+        let words = match status(t, saved, live) {
+            Some((words, color)) => caption(words).style(theme::tinted(color)),
+            None => {
+                let members = live.map_or(0, |live| {
+                    live.state.members.iter().filter(|member| member.online).count()
+                });
+                caption((t.hub.online)(&members.to_string())).style(theme::tinted(|c| c.success))
+            }
+        };
+        let unread = live.map_or(0, |live| live.unread(saved));
+        let unread = (unread > 0).then(|| {
+            container(text(unread.to_string()).size(12).font(fonts::BOLD))
+                .padding([3, 8])
+                .style(theme::badge(|c| c.accent))
+        });
+        let name = text(shorten(&saved.name, 40)).size(14).font(fonts::BOLD);
+        let (label, page) = if saved.address.is_empty() {
+            (t.hub.manage, HubPage::Manage(index))
+        } else {
+            (t.hub.open, HubPage::Talk(index))
+        };
+        let open =
+            small(label, Kind::Secondary, theme::SMALL).on_press(send(HubMessage::Go(Some(page))));
+        let line = row![column![name, words].spacing(4).width(Fill)].push(unread).push(open);
+        column![edge(), line.spacing(10).align_y(Center)].spacing(12).into()
+    });
+    card(column![head.align_y(Center)].extend(rows).spacing(12)).width(Fill).into()
+}
+
+impl<'a> HubView<'a> {
+    pub fn view(self, page: HubPage) -> Element<'a, Message> {
+        match page {
+            HubPage::Create => self.dialog(self.create()),
+            HubPage::Enter => self.dialog(self.enter()),
+            HubPage::Talk(index) | HubPage::Manage(index) => {
+                match (self.servers.get(index), self.hubs.lives.get(index)) {
+                    (Some(saved), Some(live)) if matches!(page, HubPage::Talk(_)) => {
+                        self.talk(index, saved, live)
+                    }
+                    (Some(saved), Some(live)) => self.manage(index, saved, live),
+                    _ => self.dialog(quiet(self.t.hub.connecting)),
+                }
+            }
+        }
+    }
+
+    fn back(self, to: Option<HubPage>) -> Button<'a, Message> {
+        tool(Icon::Back, Kind::Quiet).on_press(send(HubMessage::Go(to)))
+    }
+
+    fn dialog(self, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+        let top = bar(row![self.back(None), title(self.t.hub.title)].spacing(10).align_y(Center));
+        let content = card(content).max_width(560).width(Fill);
+        column![top, container(content).padding(24).center(Fill)].into()
+    }
+
+    fn cancel(self) -> Button<'a, Message> {
+        action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
+            .on_press(send(HubMessage::Go(None)))
+    }
+
+    fn create(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let ready = (!self.hubs.name.trim().is_empty()).then_some(send(HubMessage::Create));
+        let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)))
+            .on_submit_maybe(ready.clone());
+        let create = action(t.create, Kind::Primary, theme::LARGE).on_press_maybe(ready);
+        column![title(t.create), field(t.name, name), footer(self.cancel(), create)]
+            .spacing(20)
+            .into()
+    }
+
+    fn enter(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let address = self.hubs.address.parse::<Address>().ok();
+        let name = address.map_or_else(|| self.hubs.address.clone(), |it| it.to_string());
+        let ask = send(HubMessage::Enter);
+        let code = input(t.code, &self.hubs.code, |code| send(HubMessage::Code(code)))
+            .on_submit(ask.clone());
+        let enter = action(t.enter, Kind::Primary, theme::LARGE).on_press(ask);
+        let head = text((t.enter_title)(&shorten(&name, 60))).size(18).font(fonts::BOLD);
+        column![head, quiet(t.enter_warning), code, footer(self.cancel(), enter)].spacing(20).into()
+    }
+
+    fn talk(self, index: usize, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let members = live.state.members.iter().filter(|member| member.online).count();
+        let below = match status(self.t, saved, Some(live)) {
+            Some((words, color)) => caption(words).style(theme::tinted(color)),
+            None => caption((t.online)(&members.to_string())),
+        };
+        let name = text(shorten(&saved.name, 30)).size(14).font(fonts::BOLD);
+        let is_open = !live.state.channels.is_empty();
+        let search = is_open.then(|| {
+            input(t.search, &self.hubs.search, |text| send(HubMessage::Search(text)))
+                .on_submit(send(HubMessage::Find))
+                .size(13)
+                .padding([6, 12])
+                .width(220)
+        });
+        let manage = super::widgets::with_icon(
+            Icon::Gear,
+            t.manage,
+            (12.0, 6.0),
+            Kind::Secondary,
+            (theme::MEDIUM, theme::CONTROL_SMALL),
+        );
+        let top = row![self.back(None), column![name, below], space::horizontal()]
+            .push(search)
+            .push(manage.on_press(send(HubMessage::Go(Some(HubPage::Manage(index))))))
+            .spacing(10)
+            .align_y(Center);
+        let body = iced::widget::responsive(move |space| {
+            if !is_open {
+                let words =
+                    status(self.t, saved, Some(live)).map_or(t.connecting, |(words, _)| words);
+                return container(quiet(words).center()).padding(24).center(Fill).into();
+            }
+            let people = (space.width >= ROOMY).then(|| self.people(live));
+            let talk = column![self.messages(live), edge(), self.compose(live)].width(Fill);
+            row![self.channels(saved, live), talk].push(people).into()
+        });
+        column![bar(top), body].into()
+    }
+
+    fn channels(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
+        let rows = live.state.channels.iter().map(|channel| {
+            let is_shown = live.channel == Some(channel.id) && live.state.found.is_none();
+            let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
+            let is_new = channel.last > seen && !is_shown;
+            let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
+            let name = text(format!("# {}", shorten(&channel.name, 22))).size(13).font(font);
+            let dot = is_new.then(|| container(space()).width(8).height(8).style(theme::dot(true)));
+            let line = row![name.wrapping(text::Wrapping::None).width(Fill)].push(dot);
+            button(container(line.align_y(Center)).center_y(Fill))
+                .kind(if is_shown { Kind::Selected } else { Kind::Quiet })
+                .padding([0, 10])
+                .width(Fill)
+                .height(theme::CONTROL_SMALL)
+                .on_press(send(HubMessage::Channel(channel.id)))
+                .into()
+        });
+        let head = text(self.t.hub.channels).size(12).font(fonts::BOLD);
+        let head = container(head.style(theme::tinted(|c| c.secondary))).padding([0, 10]);
+        let list = column![head].extend(rows).spacing(4);
+        container(scroll(container(list).padding(12)))
+            .width(SIDE)
+            .height(Fill)
+            .style(theme::plain(|c| c.subtle))
+            .into()
+    }
+
+    fn messages(self, live: &'a HubLive) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        if let Some((_, found)) = &live.state.found {
+            let count = (t.found)(&found.len().to_string());
+            let rows = found.iter().map(|said| {
+                let channel = live.state.channels.iter().find(|it| it.id == said.post.channel);
+                self.said(live, said, channel.map(|channel| channel.name.as_str()))
+            });
+            let list = column![caption(count)].extend(rows).spacing(8);
+            return scroll(container(list).padding(16));
+        }
+        let pages = live.channel.and_then(|id| live.state.pages.get(&id));
+        let unsent =
+            live.state.unsent.iter().filter(|(_, post)| Some(post.channel) == live.channel);
+        let unsent: Vec<_> = unsent
+            .map(|(_, post)| {
+                let head = caption(t.unsent).style(theme::tinted(|c| c.warning));
+                let words = text(&post.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
+                let bubble = container(column![head, words].spacing(3));
+                bubble.padding([8, 10]).width(Fill).style(theme::panel).into()
+            })
+            .collect();
+        let all = pages.map_or(&[][..], |pages| &pages.all);
+        if all.is_empty() && unsent.is_empty() {
+            let words = if pages.is_some_and(|pages| pages.ready) { t.empty } else { t.connecting };
+            return container(quiet(words)).center(Fill).into();
+        }
+        let older = pages.is_some_and(|pages| pages.more).then(|| {
+            let older = small(t.older, Kind::Secondary, theme::MEDIUM);
+            container(older.on_press(send(HubMessage::Older))).center_x(Fill)
+        });
+        let rows = all.iter().map(|said| self.said(live, said, None));
+        let list = column![].push(older).extend(rows).extend(unsent).spacing(8);
+        // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
+        scrollable(container(list).padding(16))
+            .anchor_bottom()
+            .style(theme::scroll)
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+
+    fn said(
+        self,
+        live: &'a HubLive,
+        said: &'a Said,
+        channel: Option<&'a str>,
+    ) -> Element<'a, Message> {
+        let index = live.state.members.iter().position(|it| it.key == said.author);
+        let known = index.and_then(|index| live.state.members.get(index));
+        let name = known.map_or(said.name.as_str(), |member| member.name.as_str());
+        let who = text(shorten(name, 24)).size(13).font(fonts::BOLD);
+        let place = channel.map(|name| caption(format!("# {name}")));
+        let is_mine = Some(said.author) == self.me;
+        let delete = (is_mine || live.state.role >= Role::Admin).then(|| {
+            let delete = button(iced::widget::center(mark(Icon::Close, 9.0)));
+            let delete = delete.kind(Kind::Quiet).padding(0).width(24).height(24);
+            hint::hint(
+                delete.on_press(send(HubMessage::Delete(said.id))),
+                self.t.hub.delete,
+                hint::Side::Above,
+            )
+        });
+        let head = row![who, caption(when(said.post.at))].push(place).push(space::horizontal());
+        let head = head.push(delete).spacing(8).align_y(Center);
+        let words = (!said.post.text.is_empty()).then(|| {
+            text(&said.post.text).size(14).wrapping(text::Wrapping::WordOrGlyph).width(Fill)
+        });
+        let files = said.post.files.iter().map(|file| self.file(file));
+        let content = column![head].push(words).extend(files).spacing(4).width(Fill);
+        let face = avatar(name, index.unwrap_or(0) + 1, FACE, Voice::Quiet, None);
+        row![face, content].spacing(10).into()
+    }
+
+    fn file(self, file: &'a Attached) -> Element<'a, Message> {
+        let name = text(shorten(&file.name, 48)).size(13).font(fonts::SEMIBOLD);
+        let words = column![name, caption(size(file.size, self.t))].spacing(2).width(Fill);
+        let get = tool(Icon::Download, Kind::Secondary);
+        let get = get.on_press(send(HubMessage::Download(file.clone())));
+        let content = row![
+            super::icons::icon(Icon::File, 18.0, |c| c.secondary),
+            words,
+            hinted(get, self.t.hub.download)
+        ];
+        container(content.spacing(10).align_y(Center))
+            .padding([8, 10])
+            .max_width(420)
+            .style(theme::inset)
+            .into()
+    }
+
+    fn compose(self, live: &'a HubLive) -> Element<'a, Message> {
+        let files = live.files.iter().enumerate().map(|(index, path)| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = text(shorten(&name, 40)).size(12).font(fonts::SEMIBOLD);
+            let remove = button(iced::widget::center(mark(Icon::Close, 10.0)));
+            let remove = remove.kind(Kind::Quiet).padding(0).width(24).height(24);
+            let is_going = live.sending.is_some();
+            let remove =
+                remove.on_press_maybe((!is_going).then(|| send(HubMessage::Detach(index))));
+            row![name.width(Fill), remove].spacing(8).align_y(Center).into()
+        });
+        let files = (!live.files.is_empty()).then(|| {
+            container(column(files).spacing(4)).padding(8).width(Fill).style(theme::inset)
+        });
+        let going = live.sending.as_ref().map(|sending| {
+            let percent = sending.load(std::sync::atomic::Ordering::Relaxed);
+            caption((self.t.hub.sending)(&percent.to_string()))
+        });
+        let has_something = !live.draft.trim().is_empty() || !live.files.is_empty();
+        let is_ready = has_something && live.sending.is_none() && live.channel.is_some();
+        let ready = is_ready.then(|| send(HubMessage::Send));
+        let field = input(self.t.chat.hint, &live.draft, |text| send(HubMessage::Draft(text)))
+            .id(super::chat::FIELD)
+            .on_submit_maybe(ready.clone());
+        let wide = |icon, kind| tool(icon, kind).width(theme::CONTROL).height(theme::CONTROL);
+        let go = wide(Icon::Send, Kind::Primary).on_press_maybe(ready);
+        let clip = wide(Icon::Clip, Kind::Secondary).on_press(send(HubMessage::Attach));
+        let line = row![hinted(clip, self.t.files.attach), field, go].spacing(8).align_y(Center);
+        column![].push(files).push(going).push(line).spacing(8).padding(12).into()
+    }
+
+    /// Os que estão com o programa aberto primeiro.
+    fn people(self, live: &'a HubLive) -> Element<'a, Message> {
+        let mut all: Vec<_> = live.state.members.iter().enumerate().collect();
+        all.sort_by_key(|(_, member)| (!member.online, member.name.to_lowercase()));
+        let rows = all.into_iter().map(|(index, member)| self.member(index, member));
+        let head = text(self.t.hub.members).size(12).font(fonts::BOLD);
+        let head = head.style(theme::tinted(|c| c.secondary));
+        let list = column![].push(self.knocking(live)).push(head).extend(rows).spacing(10);
+        container(scroll(container(list).padding(16)))
+            .width(PEOPLE)
+            .height(Fill)
+            .style(theme::plain(|c| c.subtle))
+            .into()
+    }
+
+    fn member(self, index: usize, member: &'a Member) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let role = match member.role {
+            Role::Owner => Some(t.owner),
+            Role::Admin => Some(t.admin),
+            Role::Member => None,
+        };
+        let name = text(shorten(&member.name, 22)).size(13).font(fonts::SEMIBOLD);
+        let name = if member.online { name } else { name.style(theme::tinted(|c| c.secondary)) };
+        let words = column![name].push(role.map(caption)).spacing(1);
+        let dot = container(space()).width(10).height(10).style(theme::dot(member.online));
+        row![avatar(&member.name, index + 1, FACE, Voice::Quiet, None), words.width(Fill), dot]
+            .spacing(10)
+            .align_y(Center)
+            .into()
+    }
+
+    /// Quem espera para entrar. Só aparece para quem pode aceitar.
+    fn knocking(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        if live.state.waiting.is_empty() {
+            return None;
+        }
+        let f = &self.t.friends;
+        let rows = live.state.waiting.iter().map(|member| {
+            let answer = |yes| send(HubMessage::Admit(member.key, yes));
+            let name = text(shorten(&member.name, 24)).size(13).font(fonts::BOLD);
+            let words = column![name, caption(code(member.key))].spacing(2);
+            let width = super::friends::ANSWER;
+            let buttons = footer(
+                small(f.refuse, Kind::Secondary, width).on_press(answer(false)),
+                small(f.accept, Kind::Primary, width).on_press(answer(true)),
+            );
+            let content = column![words, buttons].spacing(8);
+            container(content).padding(10).width(Fill).style(theme::panel).into()
+        });
+        let head = text(self.t.hub.knocking).size(12).font(fonts::BOLD);
+        Some(column![head].extend(rows).spacing(8).into())
+    }
+
+    fn manage(
+        self,
+        index: usize,
+        saved: &'a SavedServer,
+        live: &'a HubLive,
+    ) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let is_open = live.state.phase == Phase::Open;
+        let role = live.state.role;
+        let to = (!saved.address.is_empty()).then_some(HubPage::Talk(index));
+        let top = row![self.back(to), title(&saved.name)].spacing(10).align_y(Center);
+
+        let ready =
+            self.hubs.address.parse::<Address>().is_ok_and(|it| it.to_string() != saved.address);
+        let ready = ready.then(|| send(HubMessage::SaveAddress));
+        let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)))
+            .on_submit_maybe(ready.clone());
+        let save = action(t.save, Kind::Primary, theme::SMALL).on_press_maybe(ready);
+        let status = status(self.t, saved, Some(live));
+        let status = status.map(|(words, color)| caption(words).style(theme::tinted(color)));
+        let used = live.state.limits.map(|limits| {
+            caption((t.used)(&size(limits.used, self.t), &size(limits.total, self.t)))
+        });
+        let line = row![address, save].spacing(8);
+        let address = card(column![field(t.address, line)].push(status).push(used).spacing(8));
+
+        // Quem criou aqui tem a chave: é o único lugar de onde ela sai.
+        let kit = (!saved.setup.is_empty()).then(|| {
+            let export = action(t.export, Kind::Secondary, theme::LARGE);
+            let export = export.on_press(send(HubMessage::Export));
+            let note = quiet(t.export_note);
+            card(column![note, footer(space().width(0), export)].spacing(14)).width(Fill).into()
+        });
+        let name = (is_open && role == Role::Owner).then(|| {
+            let is_new = self.hubs.name.trim() != saved.name && !self.hubs.name.trim().is_empty();
+            let ready = is_new.then(|| send(HubMessage::Rename));
+            let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)))
+                .on_submit_maybe(ready.clone());
+            let save = action(t.save, Kind::Primary, theme::SMALL).on_press_maybe(ready);
+            card(field(t.name, row![name, save].spacing(8))).width(Fill).into()
+        });
+        let is_admin = is_open && role >= Role::Admin;
+        let channels = is_admin.then(|| self.manage_channels(live));
+        let members = is_open.then(|| self.manage_members(live));
+        let left = [Some(address.width(Fill).into()), name, kit, Some(self.leave(live))];
+        let right = [channels, members];
+        let columns = super::widgets::columns(
+            true,
+            [left.into_iter().flatten().collect(), right.into_iter().flatten().collect()],
+        );
+        let page = container(columns).max_width(1200).padding(24);
+        column![bar(top), scroll(container(page).center_x(Fill))].into()
+    }
+
+    fn manage_channels(self, live: &'a HubLive) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let ready =
+            (!self.hubs.new_channel.trim().is_empty()).then(|| send(HubMessage::AddChannel));
+        let name = &self.hubs.new_channel;
+        let name = input(t.new_channel, name, |name| send(HubMessage::NewChannel(name)));
+        let add = action(self.t.friends.add, Kind::Secondary, theme::SMALL);
+        let new = row![name.on_submit_maybe(ready.clone()), add.on_press_maybe(ready)].spacing(8);
+        let keep = |days: Option<u32>| {
+            let label = days.map_or_else(|| t.forever.to_owned(), |it| (t.days)(&it.to_string()));
+            Keep(days, label)
+        };
+        let is_last = live.state.channels.len() < 2;
+        let rows = live.state.channels.iter().map(|channel| {
+            let name = text(format!("# {}", shorten(&channel.name, 24))).size(14);
+            let name = name.font(fonts::SEMIBOLD).width(Fill);
+            if self.hubs.dropping == Some(channel.id) {
+                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
+                let yes = small(t.drop_sure, Kind::Danger, theme::MEDIUM);
+                return row![
+                    name,
+                    no.on_press(send(HubMessage::AskDrop(None))),
+                    yes.on_press(send(HubMessage::Drop(channel.id))),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into();
+            }
+            let mut options = [None, Some(365), Some(90), Some(30), Some(7)].map(keep).to_vec();
+            let now = keep(channel.keep_days);
+            if !options.contains(&now) {
+                options.push(now.clone());
+            }
+            let choose = move |Keep(keep_days, _)| {
+                send(HubMessage::Keep(Channel { keep_days, ..channel.clone() }))
+            };
+            let keep = container(select(options, Some(now), choose)).width(150);
+            let drop = tool(Icon::Close, Kind::Quiet);
+            let ask = (!is_last).then(|| send(HubMessage::AskDrop(Some(channel.id))));
+            let drop = hinted(drop.on_press_maybe(ask), t.drop_channel);
+            let keep = hint::hint(keep, t.keep, hint::Side::Above);
+            row![name, keep, drop].spacing(8).align_y(Center).into()
+        });
+        let head = text(t.channels).size(14).font(fonts::SEMIBOLD);
+        card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
+    }
+
+    fn manage_members(self, live: &'a HubLive) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let role = live.state.role;
+        let rows = live.state.members.iter().enumerate().map(|(index, member)| {
+            let key = member.key;
+            let change = (role == Role::Owner && member.role != Role::Owner).then(|| {
+                let (label, next) = match member.role {
+                    Role::Admin => (t.demote, Role::Member),
+                    _ => (t.promote, Role::Admin),
+                };
+                small(label, Kind::Secondary, theme::MEDIUM)
+                    .on_press(send(HubMessage::SetRole(key, next)))
+            });
+            let ban = (role >= Role::Admin && member.role < role).then(|| {
+                let ban = tool(Icon::Forbidden, Kind::Quiet);
+                hinted(ban.on_press(send(HubMessage::Ban(key))), t.ban)
+            });
+            row![self.member(index, member)]
+                .push(change)
+                .push(ban)
+                .spacing(8)
+                .align_y(Center)
+                .into()
+        });
+        let head = text(t.members).size(14).font(fonts::SEMIBOLD);
+        let content = column![].push(self.knocking(live)).push(head).extend(rows);
+        card(content.spacing(12)).width(Fill).into()
+    }
+
+    fn leave(self, live: &'a HubLive) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let is_inside = live.state.phase == Phase::Open && live.state.role != Role::Owner;
+        let content = if is_inside {
+            let leave = |label, kind, erase| {
+                action(label, kind, theme::LARGE).on_press(send(HubMessage::Leave { erase }))
+            };
+            footer(leave(t.erase, Kind::Danger, true), leave(t.leave, Kind::Secondary, false))
+        } else {
+            let remove = action(t.remove, Kind::Secondary, theme::LARGE);
+            footer(space().width(0), remove.on_press(send(HubMessage::Remove)))
+        };
+        container(content).padding(Padding::ZERO).width(Fill).into()
+    }
+}

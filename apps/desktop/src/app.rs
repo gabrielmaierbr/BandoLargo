@@ -53,6 +53,7 @@ use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::friends::FriendsMessage;
 use crate::ui::home::Home;
+use crate::ui::hubs::HubView;
 use crate::ui::lobby::Lobby;
 use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
@@ -72,12 +73,14 @@ use crate::watching::next_picture;
 mod alerts;
 mod carry;
 mod circle;
+mod hubs;
 mod places;
 
 use alerts::Called;
 pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::to_friend;
+pub use hubs::{HubMessage, HubPage, Hubs, Live as HubLive};
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
 const FIREWALL: Duration = Duration::from_secs(2);
@@ -145,6 +148,7 @@ pub enum Message {
     CheckNat,
     NatChecked(Nat),
     Carry(CarryMessage),
+    Hub(HubMessage),
     Back,
     /// Um botão lateral do mouse: verdadeiro para avançar.
     Go(bool),
@@ -328,6 +332,7 @@ pub struct App {
     rooms_seen: Option<Instant>,
     nat: Option<NatTest>,
     carrying: Carry,
+    hubs: Hubs,
     inputs: Vec<DeviceChoice>,
     outputs: Vec<DeviceChoice>,
     copied: Option<Instant>,
@@ -422,6 +427,8 @@ pub struct App {
     saved_as: Option<String>,
     /// Quem esta pessoa é para as outras.
     identity: Option<Arc<Identity>>,
+    /// O segredo dela, com que entro nos servidores de grupo.
+    seed: Option<[u8; 32]>,
     /// O código dela, para comparar em voz alta.
     code: Option<String>,
     room_name: String,
@@ -477,7 +484,8 @@ impl App {
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
-        let identity = identity(store.as_ref()).map(Arc::new);
+        let (identity, seed) = identity(store.as_ref()).unzip();
+        let identity = identity.map(Arc::new);
         let people_blocked = blocked(&settings.people);
         let mut portraits = Portraits::default();
         let motion = store.as_ref().and_then(Store::motion).map(Into::into);
@@ -503,6 +511,7 @@ impl App {
             rooms_seen: None,
             nat: None,
             carrying: Carry::default(),
+            hubs: Hubs::default(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             copied: None,
@@ -561,6 +570,7 @@ impl App {
             saved_as: None,
             code: identity.as_ref().map(|identity| code(identity.key())),
             identity,
+            seed,
             room_name: String::new(),
             met: HashSet::new(),
             pings: Pings::default(),
@@ -636,7 +646,8 @@ impl App {
             Message::Pasted(text) => {
                 if let Some(text) = text {
                     self.invite = text.trim().to_owned();
-                    self.bad_invite = self.invite.parse::<Invite>().is_err();
+                    self.bad_invite = self.invite.parse::<Invite>().is_err()
+                        && self.invite.parse::<bandolargo_hub::Address>().is_err();
                 }
             }
             Message::PrepareRoom => self.prepare(Goal::Create),
@@ -646,7 +657,15 @@ impl App {
                     let goal = self.saved_goal(&invite).unwrap_or(Goal::Join(invite));
                     self.prepare(goal);
                 }
-                Err(()) => self.bad_invite = true,
+                // Não é um convite: pode ser o endereço de um servidor.
+                Err(()) => match self.invite.parse::<bandolargo_hub::Address>() {
+                    Ok(address) => {
+                        self.hubs.code.clear();
+                        self.hubs.address = address.to_string();
+                        self.hubs.page = Some(HubPage::Enter);
+                    }
+                    Err(()) => self.bad_invite = true,
+                },
             },
             Message::Reopen(index) => {
                 if let Some(goal) = self.settings.rooms.get(index).and_then(reopening) {
@@ -688,6 +707,7 @@ impl App {
                     .and_then(|nat| Task::done(Message::NatChecked(nat)));
             }
             Message::Carry(message) => return self.carry(message),
+            Message::Hub(message) => return self.hub(message),
             Message::NatChecked(nat) => self.nat = Some(NatTest::Done(nat)),
             Message::Back => self.stage = Stage::Home,
             Message::Go(forward) => return self.go(forward),
@@ -2203,6 +2223,8 @@ impl App {
             // Já voltou um passo.
         } else if matches!(self.stage, Stage::Lobby(..)) {
             self.stage = Stage::Home;
+        } else if matches!(self.stage, Stage::Home) && self.hubs.page.is_some() {
+            return self.hub(HubMessage::Go(None));
         }
         Task::none()
     }
@@ -2624,6 +2646,7 @@ impl App {
         let friends =
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         self.follow_calls();
+        self.follow_hubs();
         self.talk.journal.stamp(false);
         self.circle.lives.values().for_each(|live| live.talk.journal.stamp(false));
         self.follow_portraits();
@@ -3107,7 +3130,15 @@ impl App {
             .view();
         }
         match &self.stage {
+            Stage::Home if self.hubs.page.is_some() => {
+                let me = self.identity.as_ref().map(|identity| identity.key());
+                let servers = &self.settings.servers;
+                let view = HubView { t, hubs: &self.hubs, servers, me };
+                self.hubs.page.map_or_else(|| iced::widget::space().into(), |page| view.view(page))
+            }
             Stage::Home => Home {
+                servers: &self.settings.servers,
+                hubs: &self.hubs,
                 t,
                 dark: self.tone().is_dark(),
                 nickname: &self.settings.interface.nickname,
@@ -3211,11 +3242,12 @@ fn now() -> u64 {
 }
 
 /// A identidade guardada, ou uma nova. Sem onde guardar, vale só até fechar.
-fn identity(store: Option<&Store>) -> Option<Identity> {
+fn identity(store: Option<&Store>) -> Option<(Identity, [u8; 32])> {
     let hex: String = Identity::new_seed().ok()?.iter().map(|byte| format!("{byte:02x}")).collect();
     let hex = store.and_then(|store| store.identity(&hex)).unwrap_or(hex);
     // O mesmo formato da chave pública: 32 bytes em hexadecimal.
-    Identity::from_seed(&hex.parse::<PublicKey>().ok()?.0)
+    let seed = hex.parse::<PublicKey>().ok()?.0;
+    Some((Identity::from_seed(&seed)?, seed))
 }
 
 /// `None` quando o que foi guardado não dá para entender.
@@ -3292,7 +3324,7 @@ pub mod tests {
     }
 
     /// Anda com os dois até acontecer.
-    fn until(apps: [&mut App; 2], what: &str, done: impl Fn(&App, &App) -> bool) {
+    pub fn until(apps: [&mut App; 2], what: &str, done: impl Fn(&App, &App) -> bool) {
         let limit = Instant::now() + Duration::from_secs(14);
         let [a, b] = apps;
         while !done(a, b) {

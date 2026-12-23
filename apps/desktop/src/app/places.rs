@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use super::{App, Goal, Message, Stage, TERMS};
+use super::{App, Goal, HubMessage, HubPage, Message, Stage, TERMS};
 use crate::shortcuts::active;
 use crate::ui::call::Side;
 use crate::ui::friends::FriendsMessage;
@@ -22,6 +22,7 @@ pub struct Place {
     tab: Option<Tab>,
     side: Option<Side>,
     friend: Option<PublicKey>,
+    hub: Option<HubPage>,
 }
 
 impl PartialEq for Place {
@@ -31,7 +32,9 @@ impl PartialEq for Place {
             (None, None) => true,
             _ => false,
         };
-        same_lobby && (self.tab, self.side, self.friend) == (other.tab, other.side, other.friend)
+        same_lobby
+            && (self.tab, self.side, self.friend, self.hub)
+                == (other.tab, other.side, other.friend, other.hub)
     }
 }
 
@@ -47,7 +50,13 @@ impl App {
             Stage::Lobby(goal, _) => Some(goal.clone()),
             _ => None,
         };
-        Place { lobby, tab: self.tab, side: self.side, friend: self.circle.open }
+        Place {
+            lobby,
+            tab: self.tab,
+            side: self.side,
+            friend: self.circle.open,
+            hub: self.hubs.page,
+        }
     }
 
     /// Anota o passo dado desde `before`. Voltar a um lugar por qualquer botão é voltar: o caminho
@@ -149,6 +158,9 @@ impl App {
             (None, Stage::Lobby(..)) => self.stage = Stage::Home,
             (Some(goal), Stage::Home) => self.prepare((*goal).clone()),
             _ => {}
+        }
+        if self.hubs.page != place.hub {
+            tasks.push(self.hub(HubMessage::Go(place.hub)));
         }
         self.side = place.side;
         if self.side == Some(Side::Chat) {

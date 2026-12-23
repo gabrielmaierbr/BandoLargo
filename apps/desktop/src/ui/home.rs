@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use bandolargo_i18n::Texts;
-use bandolargo_storage::SavedRoom;
+use bandolargo_storage::{SavedRoom, SavedServer};
 use iced::widget::{column, container, responsive, row, scrollable, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
@@ -15,7 +15,7 @@ use super::motion::enter;
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, card, footer, input, title, with_icon};
 use super::{fonts, widgets};
-use crate::app::Message;
+use crate::app::{Hubs, Message};
 use crate::portraits::Portraits;
 
 /// Abaixo desta largura as duas escolhas ficam uma sobre a outra.
@@ -43,6 +43,8 @@ pub struct Home<'a> {
     /// Salas com gente agora, pela chave.
     pub open: &'a HashSet<String>,
     pub friends: FriendsView<'a>,
+    pub servers: &'a [SavedServer],
+    pub hubs: &'a Hubs,
 }
 
 impl<'a> Home<'a> {
@@ -61,7 +63,7 @@ impl<'a> Home<'a> {
         ]
         .align_y(Center);
         let body = responsive(move |size| {
-            let is_wide = size.width >= WIDE && !self.rooms.is_empty();
+            let is_wide = size.width >= WIDE;
             let content = column![]
                 .push(self.welcome.then(|| self.greeting()))
                 .push(self.main(size.width))
@@ -78,7 +80,9 @@ impl<'a> Home<'a> {
     /// Entrar ou criar e, ao lado ou embaixo, as salas de antes.
     fn main(self, width: f32) -> Element<'a, Message> {
         let start = self.start(width >= TWO_COLUMNS);
-        let saved = (!self.rooms.is_empty()).then(|| container(self.saved()));
+        let servers = super::hubs::list(self.t, self.servers, self.hubs);
+        let rooms = (!self.rooms.is_empty()).then(|| self.saved());
+        let saved = Some(container(column![servers].push(rooms).spacing(16)));
         if width >= WIDE {
             let start = container(start).width(FillPortion(3));
             let saved = saved.map(|saved| saved.width(FillPortion(2)));

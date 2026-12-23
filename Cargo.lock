@@ -415,10 +415,12 @@ version = "0.12.0"
 dependencies = [
  "bandolargo-audio",
  "bandolargo-hotkeys",
+ "bandolargo-hub",
  "bandolargo-i18n",
  "bandolargo-links",
  "bandolargo-meeting-point",
  "bandolargo-network",
+ "bandolargo-server",
  "bandolargo-session",
  "bandolargo-storage",
  "bandolargo-updater",

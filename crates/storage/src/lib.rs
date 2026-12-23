@@ -389,6 +389,32 @@ struct FriendsFile {
     friends: Vec<Friend>,
 }
 
+/// Servidor de um grupo, em `servers.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedServer {
+    /// Vazio enquanto quem o criou não o hospedou.
+    pub address: String,
+    pub name: String,
+    /// Chave pública dele, em hexadecimal. Vazia antes da primeira visita.
+    pub key: String,
+    /// A configuração, com a chave, se foi criado aqui. Em memória, o texto. No arquivo, cifrada.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub setup: String,
+    /// A última mensagem lida de cada canal.
+    pub seen: BTreeMap<String, i64>,
+}
+
+impl SavedServer {
+    pub const MOST: usize = 20;
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ServersFile {
+    servers: Vec<SavedServer>,
+}
+
 /// `identity.toml`. Uma pasta levada a outro computador não abre lá: ele ganha outra, e a
 /// primeira continua aqui para quando voltar.
 #[derive(Default, Serialize, Deserialize)]
@@ -427,6 +453,7 @@ pub struct Settings {
     pub people: Vec<KnownPerson>,
     /// Na ordem em que chegaram à lista.
     pub friends: Vec<Friend>,
+    pub servers: Vec<SavedServer>,
 }
 
 impl Settings {
@@ -492,6 +519,7 @@ impl Store {
             rooms: self.read_rooms(),
             people: self.read::<PeopleFile>("people").people,
             friends: self.read::<FriendsFile>("friends").friends,
+            servers: self.read_servers(),
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
@@ -514,6 +542,7 @@ impl Store {
         if !settings.friends.is_empty() || self.path("friends", "toml").exists() {
             self.write("friends", &FriendsFile { friends: settings.friends.clone() })?;
         }
+        self.write_servers(&settings.servers)?;
         self.write_rooms(&settings.rooms)
     }
 
@@ -607,6 +636,36 @@ impl Store {
             return Ok(());
         }
         self.write("rooms", &RoomsFile { rooms })
+    }
+
+    fn read_servers(&self) -> Vec<SavedServer> {
+        let ServersFile { mut servers } = self.read("servers");
+        for server in &mut servers {
+            server.setup = secret::unprotect(&server.setup);
+        }
+        servers
+    }
+
+    fn write_servers(&self, servers: &[SavedServer]) -> io::Result<()> {
+        if servers.is_empty() && !self.path("servers", "toml").exists() {
+            return Ok(());
+        }
+        // A cifra só muda quando a configuração muda.
+        let saved = self.read::<ServersFile>("servers").servers.into_iter().map(|it| it.setup);
+        let saved: Vec<_> = saved.map(|hidden| (secret::unprotect(&hidden), hidden)).collect();
+        let hide = |setup: &str| {
+            if setup.is_empty() {
+                return Ok(String::new());
+            }
+            let known = saved.iter().find(|(open, _)| open == setup);
+            let hidden = known.map_or_else(|| secret::protect(setup), |(_, it)| it.clone());
+            // Sem como cifrar, a chave do servidor não pode ficar à mostra, nem sumir calada.
+            if hidden.is_empty() { Err(io::ErrorKind::PermissionDenied) } else { Ok(hidden) }
+        };
+        let servers = servers
+            .iter()
+            .map(|server| Ok(SavedServer { setup: hide(&server.setup)?, ..server.clone() }));
+        self.write("servers", &ServersFile { servers: servers.collect::<io::Result<_>>()? })
     }
 
     fn path(&self, name: &str, extension: &str) -> PathBuf {
@@ -722,6 +781,13 @@ mod tests {
                 last: 3,
                 volume: 140,
                 blocked: true,
+            }],
+            servers: vec![SavedServer {
+                address: "bando.exemplo.com".into(),
+                name: "Toca".into(),
+                key: "ab".into(),
+                setup: "key = \"segredo\"\n".into(),
+                seen: [("1".into(), 9)].into(),
             }],
             friends: vec![Friend {
                 code: "AAAA-BBBB-CCCC".into(),

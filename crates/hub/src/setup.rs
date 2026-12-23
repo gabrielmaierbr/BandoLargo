@@ -67,8 +67,8 @@ impl Setup {
     }
 
     pub const fn limits(&self) -> Limits {
-        let file = self.file_mb.saturating_mul(1_000_000);
-        Limits { file, total: self.total_gb.saturating_mul(1_000_000_000), used: 0 }
+        let file = self.file_mb.saturating_mul(1 << 20);
+        Limits { file, total: self.total_gb.saturating_mul(1 << 30), used: 0 }
     }
 
     pub fn text(&self) -> String {
@@ -82,7 +82,13 @@ impl Setup {
     /// # Errors
     /// Quando o arquivo não existe, ou não dá para entender.
     pub fn read(folder: &Path) -> Result<Self> {
-        let setup: Self = toml::from_str(&fs::read_to_string(folder.join(Self::FILE))?)?;
+        Self::parse(&fs::read_to_string(folder.join(Self::FILE))?)
+    }
+
+    /// # Errors
+    /// Quando não é uma configuração, ou a chave está estragada.
+    pub fn parse(text: &str) -> Result<Self> {
+        let setup: Self = toml::from_str(text)?;
         if setup.key().is_none() {
             return Err("a chave em servidor.toml está estragada".into());
         }

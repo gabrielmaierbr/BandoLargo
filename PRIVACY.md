@@ -44,6 +44,15 @@ Mensagens particulares ficam só nos dois computadores da conversa. **Para quê:
 
 Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permite conferir depois que a mensagem saiu dali e não foi alterada.
 
+## Servidores de grupo
+
+Um grupo pode ter um servidor próprio, que guarda o chat e os arquivos. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
+
+- Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto. O programa avisa antes de você entrar.
+- O que você escreve leva a sua assinatura: quem hospeda não consegue trocar as suas palavras.
+- Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
+- O autor do programa não tem acesso a esses servidores.
+
 ## Amigos
 
 Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a lista de amigos ligada:
@@ -62,6 +71,7 @@ Tudo fica na pasta `Data`, ao lado do programa:
 - **Preferências:** nome, foto, idioma, tema, aparelhos de som e qualidade.
 - **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome.
+- **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
 - **Pessoas com quem você falou:** último apelido, data, volume, código e se está bloqueada.
 - **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 6 meses.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.

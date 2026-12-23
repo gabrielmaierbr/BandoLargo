@@ -22,6 +22,8 @@ REVIEWED = {
 NAMES = re.compile(r"^(licen[sc]e|copying|notice|unlicense|copyright)", re.I)
 
 
+# O programa e o servidor de grupo dividem o mesmo arquivo.
+PROGRAMS = ["bandolargo", "bandolargo-server"]
 PLATFORMS = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 
 
@@ -39,7 +41,7 @@ def shipped_for(platform):
     data = json.loads(subprocess.run(command, cwd=ROOT, check=True, capture_output=True).stdout)
     packages = {package["id"]: package for package in data["packages"]}
     nodes = {node["id"]: node for node in data["resolve"]["nodes"]}
-    waiting = [key for key, package in packages.items() if package["name"] == "bandolargo"]
+    waiting = [key for key, package in packages.items() if package["name"] in PROGRAMS]
     seen = set()
     while waiting:
         key = waiting.pop()

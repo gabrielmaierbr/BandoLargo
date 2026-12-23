@@ -63,6 +63,8 @@ pub struct Pages {
 
 #[derive(Debug, Clone, Default)]
 pub struct State {
+    /// Muda junto com qualquer outra coisa aqui, para quem desenha saber quando copiar.
+    pub version: u64,
     pub phase: Phase,
     pub server: String,
     pub key: Option<PublicKey>,
@@ -144,7 +146,9 @@ impl Client {
 
     pub fn ask(&self, ask: Ask) {
         if let Ask::Say { ticket, post } = &ask {
-            lock(&self.state).unsent.push((*ticket, post.clone()));
+            let mut state = lock(&self.state);
+            state.version += 1;
+            state.unsent.push((*ticket, post.clone()));
         }
         let _ = self.asks.send(ask);
         self.ring();
@@ -152,6 +156,14 @@ impl Client {
 
     pub fn state(&self) -> State {
         lock(&self.state).clone()
+    }
+
+    /// Copia só se algo mudou desde `old`.
+    pub fn refresh(&self, old: &mut State) {
+        let state = lock(&self.state);
+        if state.version != old.version {
+            *old = state.clone();
+        }
     }
 
     /// Lê sem copiar o histórico.
@@ -191,6 +203,7 @@ impl Worker {
             tries = if was_open { 0 } else { tries + 1 };
             {
                 let mut state = lock(&self.state);
+                state.version += 1;
                 state.phase = if state.server.is_empty() { Phase::Connecting } else { Phase::Lost };
                 state.members.iter_mut().for_each(|member| member.online = false);
             }
@@ -213,7 +226,8 @@ impl Worker {
                 let tls = error.downcast_ref::<io::Error>().and_then(io::Error::get_ref);
                 let tls = tls.and_then(|error| error.downcast_ref::<rustls::Error>());
                 if matches!(tls, Some(rustls::Error::InvalidCertificate(_))) && known.is_some() {
-                    lock(&self.state).phase = Phase::Changed;
+                    let mut state = lock(&self.state);
+                    (state.phase, state.version) = (Phase::Changed, state.version + 1);
                 }
                 return Err(error);
             }
@@ -256,6 +270,7 @@ impl Worker {
 
     fn hear(&mut self, tell: Tell, line: &mut Line) -> io::Result<()> {
         let mut state = lock(&self.state);
+        state.version += 1;
         match tell {
             Tell::Welcome { server, role, limits, channels } => {
                 // Já serviu.

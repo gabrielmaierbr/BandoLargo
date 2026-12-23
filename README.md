@@ -15,6 +15,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Webcam, com prévia antes de aparecer para os outros
 - Telas e câmeras em mosaico: arraste para trocar de lugar, puxe o canto para mudar o tamanho e use o botão direito para as opções
 - Chat de grupo e privado, com imagens, vídeos e prévia dos links na conversa, até dez por mensagem, que não passa por servidor
+- Servidor de grupo opcional, em Docker ou no Windows, com canais, histórico, busca e arquivos
 - Lista de amigos pelo ID, que mostra quem está online, com conversa particular fora das salas
 - Perfil com nome e foto, também animada
 - Registro das conversas só no computador de quem participou, por 6 meses, com botões para denunciar e bloquear
@@ -69,6 +70,7 @@ cargo test --workspace
 |---|---|
 | `apps/desktop` | O programa |
 | `crates` | Rede, áudio, vídeo, atualização e o resto, em módulos separados |
+| `apps/server` | Servidor de grupo, opcional, com chat e arquivos que ficam. Como hospedar: [LEIA-ME](apps/server/docker/LEIA-ME.txt) |
 | `meeting-point` | Servidor do ponto de encontro |
 | `tools` | Testes com o programa inteiro, licenças e lançamento |
 | `vendor` | Duas bibliotecas com pequenas mudanças, explicadas lá |

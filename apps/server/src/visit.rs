@@ -18,7 +18,8 @@ use crate::files::is_hash;
 use crate::hub::{Hub, lock, now};
 use crate::store::Standing;
 
-const TURN: Duration = Duration::from_millis(20);
+/// Intervalo entre as olhadas em quem chega. Parado, o servidor quase não usa processador.
+const TURN: Duration = Duration::from_millis(100);
 const IDLE: Duration = Duration::from_secs(10);
 const GREETING: Duration = Duration::from_secs(10);
 /// O programa dá sinal a cada vinte segundos.

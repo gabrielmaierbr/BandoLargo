@@ -10,7 +10,7 @@ use bandolargo_network::{
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{
-    Audio, Bond, Friend, SavedRoom, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
+    Audio, Bond, Friend, SavedRoom, SavedServer, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
 };
 use bandolargo_video::{Region, Source, SourceId};
 use bandolargo_window::Firewall;
@@ -24,6 +24,7 @@ use super::float::Float;
 use super::frame::FrameMessage;
 use super::friends::{FriendsMessage, FriendsView};
 use super::home::Home;
+use super::hubs::HubView;
 use super::lobby::Lobby;
 use super::menu::{Menu, Target};
 use super::preferences::{NatTest, Preferences, ServersTest, Tab};
@@ -33,7 +34,9 @@ use super::stage::{Owner, StageMessage, Tile};
 use super::theme::{Kind, Tone};
 use super::toast::{self, Toast};
 use super::{fonts, theme};
-use crate::app::{Carry, CarryMessage, DeviceChoice, Message, Question};
+use crate::app::{
+    Carry, CarryMessage, DeviceChoice, HubLive, HubMessage, HubPage, Hubs, Message, Question,
+};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::friends::{Circle, Doubt, Live, Trouble};
 use crate::pictures::Picture;
@@ -80,6 +83,8 @@ fn home(t: &'static Texts) -> Home<'static> {
         forgetting: None,
         open: nobody(),
         friends: friends(t, Box::leak(Box::default())),
+        servers: &[],
+        hubs: no_hubs(),
     }
 }
 
@@ -113,6 +118,99 @@ fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
         circle,
         can_invite: false,
     }
+}
+
+fn no_hubs() -> &'static Hubs {
+    static NONE: LazyLock<Hubs> = LazyLock::new(Hubs::default);
+    &NONE
+}
+
+/// Uma conversa em um servidor, com quem manda e quem espera.
+fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
+    use bandolargo_hub::{
+        Attached, Channel, Limits, Member, Pages, Phase, Post, Role, Said, State,
+    };
+    let member = |key: u8, name: &str, role, online| Member {
+        key: PublicKey([key; 32]),
+        name: name.into(),
+        role,
+        online,
+    };
+    let said = |id, key: u8, name: &str, text: &str, files| Said {
+        id,
+        author: PublicKey([key; 32]),
+        name: name.into(),
+        post: Post {
+            channel: 1,
+            at: 1_790_000_000_000 + id.unsigned_abs() * 90_000,
+            text: text.into(),
+            files,
+            signature: String::new(),
+        },
+    };
+    let file = |name: &str, size| Attached { sha256: "ab".repeat(32), name: name.into(), size };
+    let all = vec![
+        said(
+            1,
+            2,
+            "Leo",
+            "Subi o mapa novo aqui, fica guardado para todo mundo.",
+            vec![file("mapa-da-toca.zip", 48_300_000)],
+        ),
+        said(2, 1, "Gabriel", "Boa! Sábado às nove, então?", Vec::new()),
+        said(
+            3,
+            3,
+            "Bia Fernandes",
+            "Eu vou. Levo a Duda, que entrou ontem e ainda não leu nada do que a gente combinou por aqui na semana passada.",
+            Vec::new(),
+        ),
+    ];
+    let channel =
+        |id, name: &str, last, keep_days| Channel { id, name: name.into(), keep_days, last };
+    let mut state = State {
+        phase: Phase::Open,
+        server: "Toca do bando".into(),
+        role,
+        limits: Some(Limits { file: 100 << 20, total: 20 << 30, used: 34 << 27 }),
+        channels: vec![
+            channel(1, "geral", 3, None),
+            channel(2, "jogos", 9, None),
+            channel(3, "memes", 0, Some(30)),
+        ],
+        members: vec![
+            member(1, "Gabriel", Role::Owner, true),
+            member(2, "Leo", Role::Admin, true),
+            member(3, "Bia Fernandes", Role::Member, false),
+        ],
+        waiting: vec![member(7, "Duda", Role::Member, true)],
+        ..State::default()
+    };
+    if role == Role::Member {
+        state.waiting.clear();
+    }
+    state.pages.insert(1, Pages { all, more: true, ready: true });
+    let mut live = HubLive::default();
+    (live.state, live.channel) = (state, Some(1));
+    let saved = |name: &str, address: &str| SavedServer {
+        name: name.into(),
+        address: address.into(),
+        setup: "x".into(),
+        seen: [("1".into(), 3)].into(),
+        ..SavedServer::default()
+    };
+    let servers = vec![saved("Toca do bando", "bando.exemplo.com"), saved("Só ideias", "")];
+    let hubs = Hubs {
+        lives: vec![live, HubLive::default()],
+        name: "Toca do bando".into(),
+        address: "bando.exemplo.com".into(),
+        ..Hubs::default()
+    };
+    (servers, hubs)
+}
+
+fn hub_view<'a>(t: &'a Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> HubView<'a> {
+    HubView { t, hubs, servers, me: Some(PublicKey([1; 32])) }
 }
 
 fn nobody() -> &'static HashSet<String> {
@@ -554,6 +652,54 @@ fn friends_are_reachable() {
                 |it: &Message| matches!(it, Message::Friend(key, ChatMessage::Send) if *key == leo);
             assert!(sent.iter().any(is_it), "{sent:?}");
         }
+    }
+}
+
+/// Cada um só vê os botões do que pode fazer no servidor.
+#[test]
+fn a_server_shows_what_each_one_may_do() {
+    use bandolargo_hub::Role;
+    let tall = Size::new(1280.0, 1400.0);
+    let duda = PublicKey([7; 32]);
+    for language in Language::ALL {
+        let t = language.texts();
+        let (servers, hubs) = hub(Role::Owner);
+        let press = |page, label: &str| {
+            let sent = click(hub_view(t, &servers, &hubs).view(page), tall, label);
+            sent.into_iter().map(|message| match message {
+                Message::Hub(message) => message,
+                message => panic!("{message:?}"),
+            })
+        };
+        let mut sent = press(HubPage::Talk(0), "# jogos");
+        assert!(matches!(sent.next(), Some(HubMessage::Channel(2))));
+        let mut sent = press(HubPage::Talk(0), t.hub.older);
+        assert!(matches!(sent.next(), Some(HubMessage::Older)));
+        let mut sent = press(HubPage::Talk(0), t.friends.accept);
+        assert!(matches!(sent.next(), Some(HubMessage::Admit(key, true)) if key == duda));
+        let mut sent = press(HubPage::Manage(0), t.hub.demote);
+        assert!(matches!(sent.next(), Some(HubMessage::SetRole(_, Role::Member))));
+        let mut sent = press(HubPage::Manage(0), t.hub.promote);
+        assert!(matches!(sent.next(), Some(HubMessage::SetRole(_, Role::Admin))));
+        let mut sent = press(HubPage::Manage(0), t.hub.export);
+        assert!(matches!(sent.next(), Some(HubMessage::Export)));
+        let mut sent = press(HubPage::Enter, t.hub.enter);
+        assert!(matches!(sent.next(), Some(HubMessage::Enter)));
+        let view = Home { servers: &servers, hubs: &hubs, ..home(t) }.view();
+        let sent = click(view, tall, t.hub.open);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Go(Some(HubPage::Talk(0))))]));
+
+        // Quem só participa conversa, e sai quando quiser.
+        let (mut servers, mut hubs) = hub(Role::Member);
+        servers[0].setup.clear();
+        hubs.lives[0].state.members[0].role = Role::Member;
+        let view = |page| hub_view(t, &servers, &hubs).view(page);
+        for hidden in [t.hub.promote, t.hub.demote, t.hub.export, t.hub.new_channel, t.hub.remove] {
+            assert!(simulate(view(HubPage::Manage(0)), tall).find(hidden).is_err(), "{hidden}");
+        }
+        assert!(simulate(view(HubPage::Talk(0)), tall).find(t.friends.accept).is_err());
+        let sent = click(view(HubPage::Manage(0)), tall, t.hub.leave);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Leave { erase: false })]), "{sent:?}");
     }
 }
 
@@ -1356,6 +1502,18 @@ fn every_label_fits_its_fixed_button() {
         labels.push((s.profile, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.push((t.about.see_policy, theme::LARGE, 14.0, BOLD, 0.0));
         labels.push((s.firewall_allow, theme::LARGE, 14.0, BOLD, 0.0));
+        let g = &t.hub;
+        labels.extend(
+            [g.export, g.leave, g.erase, g.remove, g.create, g.enter]
+                .map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)),
+        );
+        labels.extend(
+            [g.create, g.older, g.promote, g.demote, g.drop_sure]
+                .map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)),
+        );
+        labels.push((g.manage, theme::MEDIUM, 12.0, SEMIBOLD, 22.0));
+        labels.extend([g.manage, g.open].map(|l| (l, theme::SMALL, 12.0, BOLD, 0.0)));
+        labels.push((g.save, theme::SMALL, 14.0, BOLD, 0.0));
         labels.extend([s.carry_in, s.carry_out].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend([s.firewall_open, s.check].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(
@@ -1482,6 +1640,16 @@ fn photos() {
     let small = Home { dark: false, ..home(es) }.view();
     let view = iced::widget::stack![small].push(toast::view(toasts()));
     photo("toasts-min", false, SMALLEST, view.into());
+    let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
+    let view = |t, page| hub_view(t, &servers, &hubs).view(page);
+    photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
+    photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
+    photo("servidor-gerenciar", true, USUAL, view(pt, HubPage::Manage(0)));
+    photo("servidor-gerenciar-min-en", false, SMALLEST, view(en, HubPage::Manage(0)));
+    photo("servidor-entrar", true, USUAL, view(pt, HubPage::Enter));
+    photo("servidor-criar", true, USUAL, view(pt, HubPage::Create));
+    let with_servers = Home { servers: &servers, hubs: &hubs, rooms: &saved, ..home(pt) };
+    photo("inicio-servidores", true, USUAL, with_servers.view());
     photo("pref-perfil", true, USUAL, preferences(pt, Tab::Profile, &sounds, &devices).view());
     let mine = Preferences {
         in_call: true,

@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 bandolargo-audio = { path = "../../crates/audio" }
 bandolargo-hotkeys = { path = "../../crates/hotkeys" }
+bandolargo-hub = { path = "../../crates/hub" }
 bandolargo-i18n = { path = "../../crates/i18n" }
 bandolargo-links = { path = "../../crates/links" }
 bandolargo-network = { path = "../../crates/network" }
@@ -36,6 +37,7 @@ winresource = "0.1.31"
 
 [dev-dependencies]
 bandolargo-meeting-point = { path = "../../crates/meeting-point" }
+bandolargo-server = { path = "../server" }
 iced_test = "0.14"
 ttf-parser = "0.25.1"
 

@@ -294,7 +294,7 @@ fn files_stay_whole_and_within_the_limits() {
     let path = Attached { sha256: "../../servidor.toml".into(), ..file.clone() };
     ana.ask(Ask::Say { ticket: 3, post: write(&ana, 1, 1, "", vec![path]) });
     assert_eq!(trouble(&ana), Trouble::NotAllowed);
-    std::fs::write(&source, vec![1; 3_000_001]).unwrap();
+    std::fs::write(&source, vec![1; 3 * 1024 * 1024 + 1]).unwrap();
     let error = upload(to, &source, "grande".into(), |_| true).unwrap_err();
     assert!(error.to_string().contains("TooBig"), "{error}");
 

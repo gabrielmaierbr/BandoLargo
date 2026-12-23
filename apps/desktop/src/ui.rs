@@ -13,6 +13,7 @@ pub mod frame;
 pub mod friends;
 pub mod hint;
 pub mod home;
+pub mod hubs;
 pub mod icons;
 pub mod lobby;
 pub mod menu;
