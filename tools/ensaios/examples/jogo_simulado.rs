@@ -3,7 +3,8 @@
 //!
 //! Com largura e altura, fica atrás das outras janelas, mais leve, e pode ser maior que a tela:
 //! `jogo_simulado 60 3840 2160`. É como se mede 4K em um monitor menor. Um quarto número diz
-//! quanto pesa cada quadro: 200 é leve, 3000 ocupa uma placa forte.
+//! quanto pesa cada quadro: 200 é leve, 3000 ocupa uma placa forte. Um quinto, a cada quantas
+//! atualizações do monitor desenhar: sem ele, quantas vezes a placa aguentar.
 #![allow(unsafe_code)]
 
 use std::time::{Duration, Instant};
@@ -64,6 +65,7 @@ unsafe fn compile(
 
 fn main() -> Result<()> {
     let number = |index| std::env::args().nth(index).and_then(|text| text.parse::<i32>().ok());
+    let pause = number(5).unwrap_or(0).unsigned_abs();
     let seconds = u64::from(number(1).unwrap_or(120).unsigned_abs());
     let size = number(2).zip(number(3));
     let weight = number(4).unwrap_or(if size.is_some() { 200 } else { 3000 });
@@ -180,7 +182,8 @@ fn main() -> Result<()> {
                 windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
             );
             context.Draw(3, 0);
-            chain.Present(0, DXGI_PRESENT_ALLOW_TEARING).ok()?;
+            let how = if pause == 0 { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
+            chain.Present(pause, how).ok()?;
             frames += 1;
             if lasted.elapsed() >= Duration::from_secs(1) {
                 println!("{:.1}", f64::from(frames) / lasted.elapsed().as_secs_f64());

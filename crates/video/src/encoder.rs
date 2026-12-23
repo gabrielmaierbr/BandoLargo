@@ -640,6 +640,10 @@ fn configure(transform: &IMFTransform, encoder: &str, settings: &Settings) {
     ];
     if live {
         values.push((CODECAPI_AVEncCommonRealTime, true.into()));
+    } else {
+        // Sem isto, a AMD usa o esforço alto. Em 1440p60, na RX 9070 XT, o codificador passou de
+        // 37% para 15% de uso, e cada quadro, de 7 ms para 3 ms. A imagem perde meio ponto em cem.
+        values.push((CODECAPI_AVEncCommonQualityVsSpeed, 0_u32.into()));
     }
     for (key, value) in &values {
         // SAFETY: chave e valor vivem durante a chamada.
