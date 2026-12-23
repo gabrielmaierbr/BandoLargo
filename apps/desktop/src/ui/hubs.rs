@@ -1,16 +1,15 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
-use bandolargo_hub::{
-    Address, Attached, Channel, Member, Phase, Refusal, Role, Said, VoiceChannel,
-};
+use bandolargo_hub::{Address, Channel, Member, Phase, Refusal, Role, Said, VoiceChannel};
 use bandolargo_i18n::Texts;
-use bandolargo_network::{PublicKey, code};
+use bandolargo_network::{FileId, PublicKey, code};
 use bandolargo_storage::SavedServer;
 use iced::widget::{column, container, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
 use super::call::hinted;
+use super::chat::ChatView;
 use super::files::size;
 use super::frame::bar;
 use super::icons::Icon;
@@ -20,12 +19,20 @@ use super::widgets::{
     title,
 };
 use super::{fonts, hint};
-use crate::app::{HubLive, HubMessage, HubPage, Hubs, Message};
+use crate::app::{HubLive, HubMessage, HubPage, Hubs, Message, to_other};
+use crate::chat::ChatMessage;
+use crate::friends::Other;
 use crate::portraits::Portraits;
 
 const SIDE: f32 = 220.0;
 const PEOPLE: f32 = 296.0;
 const FACE: f32 = 34.0;
+/// O máximo que uma imagem ocupa da conversa.
+const WIDE: f32 = 400.0;
+/// Quanto antes de aparecer uma imagem começa a vir.
+const AHEAD: f32 = 300.0;
+/// Altura que os anexos ocupam antes de enviar.
+const ATTACHED: f32 = 190.0;
 /// Abaixo desta largura, a lista de gente fica só em Gerenciar.
 const ROOMY: f32 = 1040.0;
 
@@ -74,6 +81,11 @@ const GIVES: [u32; 3] = [0, 12, 1];
 /// E desta, os canais de voz e as fotos.
 const SPEAKS: [u32; 3] = [0, 12, 2];
 
+/// E desta, a prévia dos links.
+pub fn has_previews(running: &str) -> bool {
+    version(running) >= [0, 12, 3]
+}
+
 pub fn has_faces(running: &str) -> bool {
     version(running) >= SPEAKS
 }
@@ -83,7 +95,22 @@ fn version(text: &str) -> [u32; 3] {
     [(); 3].map(|()| parts.next().unwrap_or(0))
 }
 
-fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
+/// Avisa quando as imagens desta mensagem estão chegando à vista.
+fn seen<'a>(
+    content: Element<'a, Message>,
+    key: PublicKey,
+    ids: Vec<FileId>,
+) -> Element<'a, Message> {
+    ids.into_iter().fold(content, |content, id| {
+        iced::widget::sensor(content)
+            .key(id.number)
+            .anticipate(AHEAD)
+            .on_show(move |_| send(HubMessage::Seen(key, id)))
+            .into()
+    })
+}
+
+pub fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
     button(iced::widget::center(mark(icon, 15.0)))
         .kind(kind)
         .padding(0)
@@ -354,9 +381,9 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         if let Some((_, found)) = &live.state.found {
             let count = (t.found)(&found.len().to_string());
-            let rows = found.iter().map(|said| {
+            let rows = found.iter().enumerate().map(|(at, said)| {
                 let channel = live.state.channels.iter().find(|it| it.id == said.post.channel);
-                self.said(live, said, channel.map(|channel| channel.name.as_str()))
+                self.said(live, (at, said), channel.map(|channel| channel.name.as_str()))
             });
             let list = column![caption(count)].extend(rows).spacing(8);
             return scroll(container(list).padding(16));
@@ -381,7 +408,7 @@ impl<'a> HubView<'a> {
             let older = small(t.older, Kind::Secondary, theme::MEDIUM);
             container(older.on_press(send(HubMessage::Older))).center_x(Fill)
         });
-        let rows = all.iter().map(|said| self.said(live, said, None));
+        let rows = all.iter().enumerate().map(|(at, said)| self.said(live, (at, said), None));
         let list = column![].push(older).extend(rows).extend(unsent).spacing(8);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
         scrollable(container(list).padding(16))
@@ -395,7 +422,7 @@ impl<'a> HubView<'a> {
     fn said(
         self,
         live: &'a HubLive,
-        said: &'a Said,
+        (at, said): (usize, &'a Said),
         channel: Option<&'a str>,
     ) -> Element<'a, Message> {
         let index = live.state.members.iter().position(|it| it.key == said.author);
@@ -413,63 +440,71 @@ impl<'a> HubView<'a> {
                 hint::Side::Above,
             )
         });
-        let head = row![who, caption(when(said.post.at))].push(place).push(space::horizontal());
+        let line = live.talk.chat.lines.get(at);
+        let line = line.filter(|line| i64::from(line.number) == said.id);
+        let is_copied = line.is_some_and(|line| live.talk.chat.is_copied(line));
+        let moment = if is_copied { self.t.room.copied.to_owned() } else { when(said.post.at) };
+        let head = row![who, caption(moment)].push(place).push(space::horizontal());
         let head = head.push(delete).spacing(8).align_y(Center);
-        let words = (!said.post.text.is_empty()).then(|| {
-            text(&said.post.text).size(14).wrapping(text::Wrapping::WordOrGlyph).width(Fill)
+        let inside = line.zip(live.state.key).map(|(line, key)| {
+            let view = self.chat(live);
+            let words = (!line.text.is_empty()).then(|| {
+                let words = container(view.words(at, line)).width(Fill);
+                iced::widget::mouse_area(words)
+                    .on_press(Message::Chat(ChatMessage::Copy(at)))
+                    .interaction(iced::mouse::Interaction::Pointer)
+            });
+            let files = (!line.files.is_empty()).then(|| {
+                let files = container(view.files().cards(&line.files)).max_width(WIDE);
+                let shown = line.files.iter().filter(|file| file.picture.is_some());
+                let shown: Vec<_> = shown.map(|file| file.id).collect();
+                seen(files.into(), key, shown)
+            });
+            let content = column![].push(words).push(files).spacing(6);
+            Element::from(content).map(move |message| to_other(Other::Hub(key), message))
         });
-        let files = said.post.files.iter().map(|file| self.file(file));
-        let content = column![head].push(words).extend(files).spacing(4).width(Fill);
+        let content = column![head].push(inside).spacing(4).width(Fill);
         let face = self.face(index.unwrap_or(0), said.author, name, FACE);
         row![face, content].spacing(10).into()
     }
 
-    fn file(self, file: &'a Attached) -> Element<'a, Message> {
-        let name = text(shorten(&file.name, 48)).size(13).font(fonts::SEMIBOLD);
-        let words = column![name, caption(size(file.size, self.t))].spacing(2).width(Fill);
-        let get = tool(Icon::Download, Kind::Secondary);
-        let get = get.on_press(send(HubMessage::Download(file.clone())));
-        let content = row![
-            super::icons::icon(Icon::File, 18.0, |c| c.secondary),
-            words,
-            hinted(get, self.t.hub.download)
-        ];
-        container(content.spacing(10).align_y(Center))
-            .padding([8, 10])
-            .max_width(420)
-            .style(theme::inset)
-            .into()
+    /// As peças do chat da chamada, com a conversa deste servidor.
+    fn chat(self, live: &'a HubLive) -> ChatView<'a> {
+        ChatView {
+            t: self.t,
+            chat: &live.talk.chat,
+            snapshot: &live.shelf.snapshot,
+            showing: live.talk.showing.as_ref(),
+            friend: Some(""),
+            width: WIDE,
+        }
     }
 
     fn compose(self, live: &'a HubLive) -> Element<'a, Message> {
-        let files = live.files.iter().enumerate().map(|(index, path)| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let name = text(shorten(&name, 40)).size(12).font(fonts::SEMIBOLD);
-            let remove = button(iced::widget::center(mark(Icon::Close, 10.0)));
-            let remove = remove.kind(Kind::Quiet).padding(0).width(24).height(24);
-            let is_going = live.sending.is_some();
-            let remove =
-                remove.on_press_maybe((!is_going).then(|| send(HubMessage::Detach(index))));
-            row![name.width(Fill), remove].spacing(8).align_y(Center).into()
-        });
-        let files = (!live.files.is_empty()).then(|| {
-            container(column(files).spacing(4)).padding(8).width(Fill).style(theme::inset)
-        });
+        let chat = &live.talk.chat;
+        let send = Message::Chat;
+        let files = (!chat.files.is_empty()).then(|| self.chat(live).attachments(ATTACHED));
         let going = live.sending.as_ref().map(|sending| {
             let percent = sending.load(std::sync::atomic::Ordering::Relaxed);
             caption((self.t.hub.sending)(&percent.to_string()))
         });
-        let has_something = !live.draft.trim().is_empty() || !live.files.is_empty();
+        let has_something = !chat.draft.trim().is_empty() || !chat.files.is_empty();
         let is_ready = has_something && live.sending.is_none() && live.channel.is_some();
-        let ready = is_ready.then(|| send(HubMessage::Send));
-        let field = input(self.t.chat.hint, &live.draft, |text| send(HubMessage::Draft(text)))
-            .id(super::chat::FIELD)
-            .on_submit_maybe(ready.clone());
+        let ready = is_ready.then(|| send(ChatMessage::Send));
+        let field =
+            input(self.t.chat.hint, &chat.draft, move |text| send(ChatMessage::Draft(text)))
+                .id(super::chat::FIELD)
+                .on_submit_maybe(ready.clone());
         let wide = |icon, kind| tool(icon, kind).width(theme::CONTROL).height(theme::CONTROL);
         let go = wide(Icon::Send, Kind::Primary).on_press_maybe(ready);
-        let clip = wide(Icon::Clip, Kind::Secondary).on_press(send(HubMessage::Attach));
+        let clip = wide(Icon::Clip, Kind::Secondary).on_press(send(ChatMessage::Attach));
         let line = row![hinted(clip, self.t.files.attach), field, go].spacing(8).align_y(Center);
-        column![].push(files).push(going).push(line).spacing(8).padding(12).into()
+        let content = column![].push(files).push(going).push(line).spacing(8).padding(12);
+        let key = live.state.key;
+        Element::from(content).map(move |message| match key {
+            Some(key) => to_other(Other::Hub(key), message),
+            None => message,
+        })
     }
 
     /// Os que estão com o programa aberto primeiro.

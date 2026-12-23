@@ -222,7 +222,7 @@ impl<'a> CallView<'a> {
 
     const fn files(self) -> Files<'a> {
         let Self { t, chat, snapshot, showing, .. } = self;
-        Files { t, chat, snapshot, showing }
+        Files { t, chat, snapshot, showing, width: super::files::WIDTH }
     }
 
     /// As opções abertas, por cima de tudo.
@@ -777,7 +777,8 @@ impl<'a> CallView<'a> {
             Side::Friends => return self.friends.view(),
             Side::Chat => {
                 let Self { t, chat, snapshot, showing, .. } = self;
-                ChatView { t, chat, snapshot, showing, friend: None }.view()
+                ChatView { t, chat, snapshot, showing, friend: None, width: super::files::WIDTH }
+                    .view()
             }
         };
         container(content).width(PANEL).height(Fill).style(theme::plain(|c| c.subtle)).into()

@@ -232,6 +232,23 @@ impl Chat {
         self.lines.iter().flat_map(|line| &line.files).find(|file| file.id == id)
     }
 
+    /// Troca a imagem deste arquivo, em todas as mensagens em que ele está.
+    pub fn draw(&mut self, id: FileId, picture: Option<&Picture>) {
+        for file in self.lines.iter_mut().flat_map(|line| &mut line.files) {
+            if file.id == id {
+                file.picture = picture.cloned();
+            }
+        }
+    }
+
+    pub fn set_passing(&mut self, id: FileId, on: bool) {
+        for file in self.lines.iter_mut().flat_map(|line| &mut line.files) {
+            if file.id == id {
+                file.passing = on;
+            }
+        }
+    }
+
     pub fn file_mut(&mut self, id: FileId) -> Option<&mut FileCard> {
         self.lines.iter_mut().flat_map(|line| &mut line.files).find(|file| file.id == id)
     }

@@ -15,12 +15,20 @@ use crate::pictures::{Album, Picture};
 /// De quanto em quanto tempo olhar se alguém chegou ou escreveu, fora de uma chamada.
 pub const SLOW: Duration = Duration::from_millis(500);
 /// Com uma conversa aberta.
-const QUICK: Duration = Duration::from_millis(100);
+pub const QUICK: Duration = Duration::from_millis(100);
 /// Quanto tempo o botão mostra “Copiado”.
 const COPIED: Duration = Duration::from_secs(2);
 
 /// Dono dos arquivos de uma ligação que já acabou. Nenhuma pessoa tem este número.
 pub const PAST: PeerId = PeerId(0);
+
+/// Com quem é uma conversa que não é a da sala.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Other {
+    Friend(PublicKey),
+    /// No canal à vista deste servidor.
+    Hub(PublicKey),
+}
 
 /// Uma conversa: o que foi escrito, e o que veio junto.
 #[derive(Default)]

@@ -10,6 +10,7 @@ use iced::widget::{
 use iced::{Center, ContentFit, Element, Fill, mouse};
 
 use super::cover::{Bar, Cover, cover};
+use super::hint::{self, hint};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Target};
 use super::reach::toggle;
@@ -17,7 +18,7 @@ use super::screen::View;
 use super::theme::{self, Kind};
 use super::widgets::{caption, small};
 use super::{fonts, widgets};
-use crate::app::Message;
+use crate::app::{HUB, Message};
 use crate::chat::{Chat, ChatMessage, FileCard};
 use crate::film::{Showing, clock};
 use crate::pictures::Picture;
@@ -56,9 +57,15 @@ pub struct Files<'a> {
     pub chat: &'a Chat,
     pub snapshot: &'a Snapshot,
     pub showing: Option<&'a Showing>,
+    /// O máximo que cada um ocupa.
+    pub width: f32,
 }
 
 impl<'a> Files<'a> {
+    fn tallest(self) -> f32 {
+        self.width * TALLEST / WIDTH
+    }
+
     pub fn card(self, file: &'a FileCard) -> Element<'a, Message> {
         let content = self.content(file);
         if self.options(file).is_empty() {
@@ -79,10 +86,10 @@ impl<'a> Files<'a> {
         let (first, pairs) = pictures.split_at(pictures.len() % 2);
         let mut grid = column![].spacing(CELL_GAP);
         for file in first {
-            grid = grid.push(self.cell(file, WIDTH * 0.6));
+            grid = grid.push(self.cell(file, self.width * 0.6));
         }
         for pair in pairs.chunks(2) {
-            let cells = pair.iter().map(|file| self.cell(file, (WIDTH - CELL_GAP) / 2.0));
+            let cells = pair.iter().map(|file| self.cell(file, (self.width - CELL_GAP) / 2.0));
             grid = grid.push(row(cells).spacing(CELL_GAP));
         }
         column![grid]
@@ -93,7 +100,7 @@ impl<'a> Files<'a> {
     }
 
     /// Uma imagem de um grupo, cortada para caber. Clicar mostra inteira.
-    fn cell(self, file: &'a FileCard, height: f32) -> Element<'a, Message> {
+    pub fn cell(self, file: &'a FileCard, height: f32) -> Element<'a, Message> {
         let content: Element<'a, Message> =
             if let Some((handle, _)) = file.picture.as_ref().and_then(Picture::now) {
                 let image = image::Image::new(handle.clone())
@@ -178,6 +185,17 @@ impl<'a> Files<'a> {
             return self.film(file);
         }
         let transfers: Vec<_> = snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
+        // Em um servidor não há a quem recusar: ele fica lá até alguém querer.
+        let is_offered = transfers.first().is_some_and(|it| it.state == TransferState::Offered);
+        if file.id.owner == Some(HUB) && is_offered {
+            let get = super::hubs::tool(Icon::Download, Kind::Secondary)
+                .on_press(send(ChatMessage::Accept(file.id)));
+            let get = hint(get, t.files.save, hint::Side::Above);
+            let warning = is_program(&file.name)
+                .then(|| caption(t.files.program).style(theme::tinted(|c| c.warning)));
+            let line = row![head.spacing(8).align_y(Center), get].spacing(8).align_y(Center);
+            return column![line].push(warning).spacing(8).into();
+        }
         let body = match (file.id.owner, transfers.first()) {
             (Some(_), Some(transfer)) => received(t, file, transfer, snapshot),
             (None, Some(_)) => sent(t, file, &transfers, snapshot),
@@ -222,7 +240,8 @@ impl<'a> Files<'a> {
         if file.is_film() && here.is_some() {
             items.push(action(f.outside, ChatMessage::OpenOutside(id)));
         }
-        if file.is_film() && state == Some(&TransferState::Offered) {
+        let is_offered = state == Some(&TransferState::Offered) && id.owner != Some(HUB);
+        if file.is_film() && is_offered {
             items.push(Item::Danger(self.t.room.refuse, send(ChatMessage::Stop(id))));
         }
         items
@@ -249,8 +268,12 @@ impl<'a> Files<'a> {
         handle: &Handle,
         (width, height): (u32, u32),
     ) -> Element<'a, Message> {
-        let (shape, tall) = shape(width, height);
-        let fit = if WIDTH * shape > TALLEST { ContentFit::Cover } else { ContentFit::Contain };
+        let (shape, tall) = shape(self.width, (width, height));
+        let fit = if self.width * shape > self.tallest() {
+            ContentFit::Cover
+        } else {
+            ContentFit::Contain
+        };
         let image = image::Image::new(handle.clone())
             .width(Fill)
             .height(tall)
@@ -283,7 +306,7 @@ impl<'a> Files<'a> {
         let showing = self.showing.filter(|showing| showing.id == file.id);
         let state = showing.map(Showing::state);
         let size = state.as_ref().and_then(|state| state.size);
-        let tall = size.map_or(WIDTH * 9.0 / 16.0, |(width, height)| shape(width, height).1);
+        let tall = size.map_or(self.width * 9.0 / 16.0, |size| shape(self.width, size).1);
         let is_enlarged = self.chat.enlarged == Some(file.id);
         let picture = match (showing, size) {
             // Ampliado, ele já está à vista.
@@ -387,9 +410,9 @@ fn can_save(file: &FileCard, state: Option<&TransferState>) -> bool {
 
 /// Altura em relação à largura, e quanto ocupa no cartão. As muito altas são cortadas.
 #[allow(clippy::cast_precision_loss)]
-fn shape(width: u32, height: u32) -> (f32, f32) {
+fn shape(room: f32, (width, height): (u32, u32)) -> (f32, f32) {
     let shape = height as f32 / width.max(1) as f32;
-    (shape, (WIDTH * shape).clamp(40.0, TALLEST))
+    (shape, (room * shape).clamp(40.0, room * TALLEST / WIDTH))
 }
 
 fn over<'a>(file: &FileCard, content: Element<'a, Message>) -> Element<'a, Message> {
@@ -459,7 +482,9 @@ fn received<'a>(
             let status = match &transfer.state {
                 TransferState::Paused { by_me: true } => f.paused.to_owned(),
                 TransferState::Paused { by_me: false } => (f.paused_by)(&file.from),
-                _ if person.is_none_or(|person| !person.connected) => f.reconnecting.to_owned(),
+                _ if transfer.peer != HUB && person.is_none_or(|person| !person.connected) => {
+                    f.reconnecting.to_owned()
+                }
                 _ => progress,
             };
             let held = transfer.state == TransferState::Paused { by_me: true };

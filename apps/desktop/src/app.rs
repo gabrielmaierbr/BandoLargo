@@ -34,10 +34,10 @@ use crate::call::Call;
 use crate::camera::MyCamera;
 use crate::chat::{Attachment, Author, ChatMessage, FileCard, Line, MOST_FILES, Volume};
 use crate::film::Showing;
-use crate::friends::{self, Circle, Talk};
+use crate::friends::{self, Circle, Other, Talk};
 use crate::journal::{self, CallLog, Journal, What, Who, calls};
 use crate::people::{Meeting, blocked, is_blocked, meet, set_blocked, set_volume_of, volume_of};
-use crate::pictures::{self, Picture, is_picture, load, pixels};
+use crate::pictures::{self, Picture, is_picture, load, load_light, pixels};
 use crate::ping::Pings;
 use crate::portraits::{self, Cut, Draft, Made, Portraits};
 use crate::preview;
@@ -76,6 +76,7 @@ mod circle;
 mod faces;
 mod hubs;
 mod places;
+mod shelf;
 mod voice;
 
 use voice::Seat;
@@ -83,9 +84,10 @@ use voice::Seat;
 use alerts::Called;
 pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
-pub use circle::to_friend;
+pub use circle::{to_friend, to_other};
 use faces::Faces;
 pub use hubs::{HubMessage, HubPage, Hubs, Live as HubLive};
+pub use shelf::HUB;
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
 const FIREWALL: Duration = Duration::from_secs(2);
@@ -354,7 +356,7 @@ pub struct App {
     /// A conversa da sala. Enquanto algo de um amigo é tratado, a dele: ver `with_friend`.
     talk: Talk,
     /// De quem é a conversa em `talk`, se não for a da sala.
-    talking: Option<PublicKey>,
+    talking: Option<Other>,
     circle: Circle,
     /// Por onde a pessoa passou, para voltar e avançar.
     trail: places::Trail,
@@ -920,13 +922,13 @@ impl App {
             }
             // Colar vale para a conversa que está à vista.
             Message::Chat(message @ ChatMessage::Paste) => {
-                return match self.visible_friend() {
-                    Some(key) => self.write_to(key, message),
+                return match self.visible_other() {
+                    Some(other) => self.write_to(other, message),
                     None => self.write(message),
                 };
             }
             Message::Chat(message) => return self.write(message),
-            Message::Friend(key, message) => return self.write_to(key, message),
+            Message::Friend(key, message) => return self.write_to(Other::Friend(key), message),
             Message::Friends(message) => return self.friends(message),
             Message::Safety(message) => return self.safety(message),
             Message::Unblock(id) => self.block(id, false),
@@ -937,12 +939,10 @@ impl App {
             Message::Dragging(on) => self.dropping = on,
             Message::Dropped(path) => {
                 self.dropping = false;
-                if self.is_hub_shown() {
-                    return self.hub(HubMessage::Chosen(vec![path]));
-                }
                 let picked = ChatMessage::Picked(vec![path]);
-                return match self.visible_friend() {
-                    Some(key) => self.write_to(key, picked),
+                return match self.visible_other() {
+                    Some(other) => self.write_to(other, picked),
+                    None if self.is_hub_shown() => Task::none(),
                     None => self.write(picked),
                 };
             }
@@ -1485,9 +1485,12 @@ impl App {
                 self.talk.chat.choose(recipient);
                 return operation::focus(FIELD);
             }
+            ChatMessage::Send if matches!(self.talking, Some(Other::Hub(_))) => {
+                return self.send_in_hub();
+            }
             ChatMessage::Send => {
                 self.witness();
-                let line = line(&self.stage, &self.circle, self.talking);
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
                 let Some((Some(room), snapshot)) = line else { return Task::none() };
                 if let Some(text) = self.talk.chat.ready(snapshot) {
                     let to = self.talk.chat.to.clone();
@@ -1587,7 +1590,12 @@ impl App {
                     .and_then(|files| Task::done(Message::Chat(ChatMessage::Attached(files))));
             }
             ChatMessage::Paste => {
-                let is_busy = self.tab.is_some() || self.page.is_some() || self.cropping.is_some();
+                // A página do servidor pode estar por cima da chamada.
+                let is_covered = self.talking.is_none() && self.is_hub_shown();
+                let is_busy = self.tab.is_some()
+                    || self.page.is_some()
+                    || self.cropping.is_some()
+                    || is_covered;
                 let has_chat = self.talking.is_some() || matches!(self.stage, Stage::Call(_));
                 if is_busy || !has_chat {
                     return Task::none();
@@ -1616,6 +1624,7 @@ impl App {
                     self.news = Some((self.t().files.no_folders.to_owned(), Instant::now()));
                     return Task::none();
                 }
+                let files = self.that_fit(files);
                 let pictures = files.iter().filter(|file| file.picture.is_some());
                 let sketches: Vec<_> = pictures.map(|file| file.path.clone()).collect();
                 if !self.talk.chat.attach(files) {
@@ -1665,7 +1674,7 @@ impl App {
                 });
             }
             ChatMessage::SaveTo(id, path) => {
-                let line = line(&self.stage, &self.circle, self.talking);
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
                 if let (Some(path), Some((room, snapshot))) = (path, line) {
                     self.settings.interface.download_folder = path.parent().map(Into::into);
                     let card = self.talk.chat.file(id);
@@ -1676,6 +1685,8 @@ impl App {
                         let replaces = path.exists();
                         if let Some(room) = room {
                             room.take_file(id, path, replaces);
+                        } else if let Some(Other::Hub(key)) = self.talking {
+                            self.load_from_hub(key, id, path, false);
                         }
                     } else if let Some(here) = here {
                         self.persist();
@@ -1687,15 +1698,27 @@ impl App {
                     self.persist();
                 }
             }
-            ChatMessage::Stop(id) => self.with_line(|room| room.stop_file(id)),
-            ChatMessage::Hold(id, on) => self.with_line(|room| room.hold_file(id, on)),
+            ChatMessage::Stop(id) => match self.talking {
+                Some(Other::Hub(key)) => self.drop_load(key, id),
+                _ => self.with_line(|room| room.stop_file(id)),
+            },
+            ChatMessage::Hold(id, on) => match self.talking {
+                Some(Other::Hub(key)) => self.hold_load(key, id, on),
+                _ => self.with_line(|room| room.hold_file(id, on)),
+            },
             ChatMessage::Reveal(path) => bandolargo_window::reveal(&path),
             ChatMessage::Drawn(id, picture) => {
-                if let Some(card) = self.talk.chat.file_mut(id) {
-                    card.picture = picture;
+                self.talk.chat.draw(id, picture.as_ref());
+                if let Some(Other::Hub(key)) = self.talking {
+                    self.drawn_in_hub(key, id);
                 }
             }
-            ChatMessage::Enlarge(id) => self.talk.chat.enlarged = id,
+            ChatMessage::Enlarge(id) => {
+                self.talk.chat.enlarged = id;
+                if let (Some(Other::Hub(key)), Some(id)) = (self.talking, id) {
+                    return self.open_whole(key, id);
+                }
+            }
             ChatMessage::Play(id) => return self.play_film(id),
             ChatMessage::GoTo(part) => {
                 if let Some(showing) = &self.talk.showing {
@@ -1709,7 +1732,7 @@ impl App {
                 }
             }
             ChatMessage::CopyFile(id) => {
-                let line = line(&self.stage, &self.circle, self.talking);
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
                 let Some((_, snapshot)) = line else { return Task::none() };
                 let Some(card) = self.talk.chat.file(id) else { return Task::none() };
                 let Some(path) = card.here(snapshot).map(Path::to_owned) else {
@@ -1729,7 +1752,7 @@ impl App {
                 self.news = Some((self.t().files.not_copied.to_owned(), Instant::now()));
             }
             ChatMessage::OpenOutside(id) => {
-                let line = line(&self.stage, &self.circle, self.talking);
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
                 let Some((_, snapshot)) = line else { return Task::none() };
                 let card = self.talk.chat.file(id).filter(|card| card.is_film());
                 if let Some(path) = card.and_then(|card| card.here(snapshot)) {
@@ -1755,7 +1778,7 @@ impl App {
             return Task::none();
         }
         self.stop_film();
-        let line = line(&self.stage, &self.circle, self.talking);
+        let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
         let Some((room, snapshot)) = line else { return Task::none() };
         let Some(card) = self.talk.chat.file(id) else { return Task::none() };
         let state = card.arrival(snapshot).map(|transfer| &transfer.state);
@@ -1764,6 +1787,8 @@ impl App {
             let Some(place) = self.talk.album.place(id, &card.name) else { return Task::none() };
             if let Some(room) = room {
                 room.take_file(id, place, false);
+            } else if let Some(Other::Hub(key)) = self.talking {
+                self.load_from_hub(key, id, place, true);
             }
             if let Some(card) = self.talk.chat.file_mut(id) {
                 card.passing = true;
@@ -1784,7 +1809,7 @@ impl App {
     /// O vídeo pedido começa assim que houver o que tocar, e o que era para salvar é copiado
     /// quando chega inteiro.
     fn follow_files(&mut self) -> Task<Message> {
-        let line = line(&self.stage, &self.circle, self.talking);
+        let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
         let Some((_, snapshot)) = line else { return Task::none() };
         let is_open = self.is_chat_open();
         let chat = &self.talk.chat;
@@ -1847,8 +1872,9 @@ impl App {
 
     /// Abre, fora da tela, as imagens que acabaram de chegar.
     fn open_pictures(&mut self) -> Task<Message> {
+        let is_light = matches!(self.talking, Some(Other::Hub(_)));
         let open = |(id, path): (FileId, PathBuf)| {
-            in_background(move || load(&path))
+            in_background(move || if is_light { load_light(&path) } else { load(&path) })
                 .map(move |picture| Message::Chat(ChatMessage::Drawn(id, picture.flatten())))
         };
         Task::batch(std::mem::take(&mut self.talk.arrived).into_iter().map(open))
@@ -2011,7 +2037,7 @@ impl App {
         private: bool,
         file: Option<(FileId, String, u64)>,
     ) {
-        let line = line(&self.stage, &self.circle, self.talking);
+        let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
         let Some((room, snapshot)) = line else { return };
         let person = snapshot.people.iter().find(|person| person.id == from);
         if person.is_some_and(|person| is_blocked(&self.settings.people, person)) {
@@ -2253,6 +2279,12 @@ impl App {
             return self.camera(CameraMessage::Cancel);
         }
         if self.leave_friend() {
+            return Task::none();
+        }
+        if let Some(Other::Hub(key)) = self.visible_other()
+            && let Some(index) = self.hub_index(key)
+            && self.hubs.lives[index].talk.chat.enlarged.take().is_some()
+        {
             return Task::none();
         }
         if self.is_hub_shown() && matches!(self.stage, Stage::Call(_)) {
@@ -2709,6 +2741,7 @@ impl App {
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         self.follow_calls();
         self.follow_hubs();
+        let friends = Task::batch([friends, self.follow_shelves()]);
         self.follow_voice();
         self.follow_faces();
         self.talk.journal.stamp(false);
@@ -2917,7 +2950,7 @@ impl App {
                     let mut all = snapshot.transfers.iter();
                     all.find(|it| it.id == id && it.path.is_some())?.path.clone()
                 };
-                match line(&self.stage, &self.circle, self.talking) {
+                match line(&self.stage, (&self.circle, &self.hubs), self.talking) {
                     Some((_, snapshot)) if is_picture && id.owner.is_some() => {
                         self.talk.arrived.extend(transfer(snapshot).map(|path| (id, path)));
                     }
@@ -3029,9 +3062,12 @@ impl App {
         let is_downloading = matches!(self.update, Status::Downloading(..));
         if is_downloading || !matches!(self.stage, Stage::Home) {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
+        } else if self.is_hub_shown() || self.hubs.is_busy() {
+            all.push(iced::time::every(friends::QUICK).map(|_| Message::Tick));
         } else if let Some(wait) = self.circle.pace() {
             all.push(iced::time::every(wait).map(|_| Message::Tick));
         } else if self.wants_circle()
+            || !self.settings.servers.is_empty()
             || self.firewall_watch.is_some()
             || self.news.is_some()
             || (self.focused && !self.settings.rooms.is_empty())
@@ -3044,8 +3080,8 @@ impl App {
         }
         // Só enquanto alguma imagem animada pode estar à vista.
         let has_chat = self.side == Some(Side::Chat) || self.talk.chat.enlarged.is_some();
-        let friend = self.visible_friend().and_then(|key| self.circle.talk(key));
-        let mut chats = has_chat.then_some(&self.talk).into_iter().chain(friend);
+        let other = self.visible_other().and_then(|other| self.talk_of(other));
+        let mut chats = has_chat.then_some(&self.talk).into_iter().chain(other);
         if chats.any(Talk::is_moving) {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
         } else if self.portraits.is_moving(self.is_hub_shown()) {
@@ -3055,6 +3091,7 @@ impl App {
         if is_choosing
             || self.talk.showing.is_some()
             || self.circle.is_showing()
+            || self.hubs.lives.iter().any(|live| live.talk.showing.is_some())
             || !self.faces.is_empty()
             || self.tiles.iter().any(|tile| tile.screen.is_some())
         {
@@ -3286,11 +3323,12 @@ impl App {
 /// Por onde vai o que se escreve agora, e quem está do outro lado. Sem `Room`, ninguém.
 fn line<'a>(
     stage: &'a Stage,
-    circle: &'a Circle,
-    talking: Option<PublicKey>,
+    (circle, hubs): (&'a Circle, &'a Hubs),
+    talking: Option<Other>,
 ) -> Option<(Option<&'a Room>, &'a Snapshot)> {
     match (talking, stage) {
-        (Some(key), _) => circle.line(key),
+        (Some(Other::Friend(key)), _) => circle.line(key),
+        (Some(Other::Hub(key)), _) => hubs.line(key),
         (None, Stage::Call(call)) => Some((Some(call.room()), &call.snapshot)),
         _ => None,
     }

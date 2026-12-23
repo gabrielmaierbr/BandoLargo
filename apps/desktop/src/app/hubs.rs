@@ -8,15 +8,21 @@ use std::time::Instant;
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
     Address, Ask, Attached, Channel, Client, Event, Key, Phase, Post, Role, Setup, State, Trouble,
-    download, upload,
+    upload,
 };
-use bandolargo_network::{PublicKey, clean_file_name, clean_name, clean_text};
+use bandolargo_network::{
+    FileId, PublicKey, Room, Snapshot, clean_file_name, clean_name, clean_text,
+};
 use bandolargo_storage::SavedServer;
 use iced::Task;
 
+use super::shelf::Shelf;
 use super::{App, Message, dialog, in_background};
+use crate::chat::{Attachment, ChatMessage};
+use crate::friends::{Other, Talk};
 use crate::journal;
 use crate::ui::files::size;
+use crate::ui::hubs::has_previews;
 
 /// O que vai junto na pasta exportada, para quem hospeda.
 const COMPOSE: &str = include_str!("../../../server/docker/compose.yml");
@@ -37,17 +43,16 @@ pub enum HubMessage {
     Export,
     Exported(Option<bool>),
     Channel(i64),
-    Draft(String),
-    Attach,
-    Chosen(Vec<PathBuf>),
-    Detach(usize),
-    Send,
+    /// Da conversa, neste servidor.
+    Chat(PublicKey, ChatMessage),
+    /// Uma imagem ficou à vista.
+    Seen(PublicKey, FileId),
     /// O que foi escrito com arquivos, pronto para ir. `None` se algum não foi.
-    Uploaded(usize, i64, String, Option<Vec<Attached>>),
+    Uploaded(PublicKey, i64, String, Vec<Attachment>, Option<Vec<Attached>>),
+    /// A página do link abriu: falta mandar o que há nela.
+    Looked(PublicKey, Box<Ask>),
     Older,
     Delete(i64),
-    Download(Attached),
-    Downloaded(Option<String>),
     Search(String),
     Find,
     NewChannel(String),
@@ -83,14 +88,15 @@ pub enum HubPage {
 }
 
 /// Um servidor da lista, ligado ou tentando.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Live {
     /// `None` enquanto não tem endereço.
     client: Option<Client>,
     pub state: State,
     pub channel: Option<i64>,
-    pub draft: String,
-    pub files: Vec<PathBuf>,
+    /// O que se escreve, e as mensagens à vista com o que há nelas.
+    pub talk: Talk,
+    pub shelf: Shelf,
     /// Quanto dos arquivos já foi, de 0 a 100.
     pub sending: Option<Arc<AtomicU32>>,
     /// Canais de que já pedi as mensagens. A ligação os mantém em dia.
@@ -98,7 +104,7 @@ pub struct Live {
     tickets: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Hubs {
     /// Na mesma ordem da lista salva.
     pub lives: Vec<Live>,
@@ -114,6 +120,20 @@ pub struct Hubs {
     pub dropping_voice: Option<i64>,
     /// Quem talvez receba a posse do servidor.
     pub giving: Option<PublicKey>,
+}
+
+impl Hubs {
+    pub fn line(&self, key: PublicKey) -> Option<(Option<&Room>, &Snapshot)> {
+        let live = self.lives.iter().find(|live| live.state.key == Some(key))?;
+        Some((None, &live.shelf.snapshot))
+    }
+
+    /// Algo está indo, vindo ou tocando.
+    pub fn is_busy(&self) -> bool {
+        self.lives
+            .iter()
+            .any(|live| live.sending.is_some() || live.talk.is_busy() || live.shelf.is_busy())
+    }
 }
 
 impl Live {
@@ -161,8 +181,14 @@ impl App {
         }
     }
 
+    /// A conversa à vista, mesmo com outro programa na frente.
+    pub(super) fn visible_hub(&self) -> Option<usize> {
+        let Some(HubPage::Talk(index)) = self.hubs.page else { return None };
+        Some(index).filter(|index| self.is_hub_shown() && *index < self.hubs.lives.len())
+    }
+
     fn is_talk_shown(&self, index: usize) -> bool {
-        self.hubs.page == Some(HubPage::Talk(index)) && self.is_hub_shown() && self.focused
+        self.visible_hub() == Some(index) && self.focused
     }
 
     /// Liga-se aos servidores da lista que ainda não têm ligação, e ouve os que têm.
@@ -228,6 +254,7 @@ impl App {
             }
         }
         let has_changed = *saved != before;
+        live.arrange(self.identity.as_ref().map(|identity| identity.key()));
         for event in events {
             self.hear_hub(index, &event);
         }
@@ -269,17 +296,36 @@ impl App {
         self.hubs.lives.clear();
     }
 
-    fn say_in_hub(&mut self, index: usize, channel: i64, text: String, files: Vec<Attached>) {
-        let (Some(live), Some(me)) =
-            (self.hubs.lives.get_mut(index), self.seed.and_then(Key::from_seed))
-        else {
-            return;
-        };
-        let Some(server) = live.state.key else { return };
+    /// Manda, e devolve a assinatura, pela qual a mensagem se acha depois.
+    fn say_in_hub(
+        &mut self,
+        key: PublicKey,
+        channel: i64,
+        text: String,
+        files: Vec<Attached>,
+    ) -> Option<String> {
+        let index = self.hub_index(key)?;
+        let me = Key::from_seed(self.seed?)?;
+        let live = &mut self.hubs.lives[index];
         live.tickets += 1;
         let ticket = live.tickets;
-        let post = Post::write(&me, server, (channel, journal::now()), text, files);
+        let post = Post::write(&me, key, (channel, journal::now()), text, files);
+        let of = post.signature.clone();
         live.ask(Ask::Say { ticket, post });
+        Some(of)
+    }
+
+    /// Os anexos que este servidor aceita. Nas outras conversas, todos.
+    pub(super) fn that_fit(&mut self, files: Vec<Attachment>) -> Vec<Attachment> {
+        let Some(Other::Hub(key)) = self.talking else { return files };
+        let Some(index) = self.hub_index(key) else { return files };
+        let most = self.hubs.lives[index].state.limits.map_or(u64::MAX, |limits| limits.file);
+        let (fit, big): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|file| (1..=most).contains(&file.size));
+        if !big.is_empty() {
+            self.hear_hub(index, &Event::Trouble(Trouble::TooBig));
+        }
+        fit
     }
 
     pub(super) fn hub(&mut self, message: HubMessage) -> Task<Message> {
@@ -382,50 +428,36 @@ impl App {
                 }
                 self.follow_hubs();
             }
-            HubMessage::Draft(text) => {
-                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
-                    live.draft = text;
+            HubMessage::Chat(key, message) => return self.write_to(Other::Hub(key), message),
+            HubMessage::Seen(key, id) => {
+                if let Some(index) = self.hub_index(key) {
+                    self.hubs.lives[index].see(id);
                 }
             }
-            HubMessage::Attach => {
-                let chosen = dialog(self.main, |dialog| dialog.pick_files());
-                return chosen.and_then(|files| {
-                    let files = files.iter().map(|file| file.path().to_owned()).collect();
-                    Task::done(Message::Hub(HubMessage::Chosen(files)))
-                });
-            }
-            HubMessage::Chosen(files) => {
-                let Some(index) = shown else { return Task::none() };
-                let live = &mut self.hubs.lives[index];
-                let most = live.state.limits.map_or(0, |limits| limits.file);
-                let len = |path: &PathBuf| std::fs::metadata(path).map_or(0, |it| it.len());
-                let (fit, big): (Vec<_>, Vec<_>) =
-                    files.into_iter().partition(|path| (1..=most).contains(&len(path)));
-                live.files.extend(fit);
-                live.files.truncate(Post::MOST_FILES);
-                if !big.is_empty() {
-                    self.hear_hub(index, &Event::Trouble(Trouble::TooBig));
+            HubMessage::Uploaded(key, channel, text, files, sent) => {
+                let Some(index) = self.hub_index(key) else { return Task::none() };
+                self.hubs.lives[index].sending = None;
+                if let Some(sent) = sent {
+                    let paths = files.into_iter().map(|file| file.path).collect();
+                    self.keep_mine(index, &sent, paths);
+                    let of = self.say_in_hub(key, channel, text.clone(), sent);
+                    return of.map_or_else(Task::none, |of| self.look_for_hub(key, of, &text));
                 }
+                // Volta tudo ao lugar, para tentar de novo.
+                let chat = &mut self.hubs.lives[index].talk.chat;
+                chat.files.splice(0..0, files);
+                if chat.draft.is_empty() {
+                    chat.draft = text;
+                }
+                self.news = Some((self.t().hub.send_failed.to_owned(), Instant::now()));
             }
-            HubMessage::Detach(at) => {
-                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index))
-                    && at < live.files.len()
+            HubMessage::Looked(key, ask) => {
+                let index = self.hub_index(key);
+                if let Some(live) = index.map(|index| &self.hubs.lives[index])
+                    && live.state.phase == Phase::Open
+                    && has_previews(&live.state.running)
                 {
-                    live.files.remove(at);
-                }
-            }
-            HubMessage::Send => return self.send_in_hub(),
-            HubMessage::Uploaded(index, channel, text, files) => {
-                let Some(live) = self.hubs.lives.get_mut(index) else { return Task::none() };
-                live.sending = None;
-                if let Some(files) = files {
-                    live.files.clear();
-                    self.say_in_hub(index, channel, text, files);
-                } else {
-                    // Fica tudo como estava, para tentar de novo.
-                    live.draft = text;
-                    let words = self.t().hub.send_failed.to_owned();
-                    self.news = Some((words, Instant::now()));
+                    live.ask(*ask);
                 }
             }
             HubMessage::Older => {
@@ -438,12 +470,6 @@ impl App {
                 }
             }
             HubMessage::Delete(id) => ask(self, Ask::Delete { id }),
-            HubMessage::Download(file) => return self.get_from_hub(file),
-            HubMessage::Downloaded(name) => {
-                let t = &self.t().hub;
-                let words = name.map_or_else(|| t.get_failed.to_owned(), |name| (t.saved)(&name));
-                self.news = Some((words, Instant::now()));
-            }
             HubMessage::Search(text) => {
                 self.hubs.search = text;
                 if self.hubs.search.trim().is_empty()
@@ -528,32 +554,33 @@ impl App {
         Some(setup)
     }
 
-    fn send_in_hub(&mut self) -> Task<Message> {
-        let Some(index) = self.shown() else { return Task::none() };
+    /// Manda o que está escrito. A conversa deste servidor está em `talk` agora.
+    pub(super) fn send_in_hub(&mut self) -> Task<Message> {
+        let Some(Other::Hub(key)) = self.talking else { return Task::none() };
+        let Some(index) = self.hub_index(key) else { return Task::none() };
         let live = &mut self.hubs.lives[index];
-        let text = clean_text(&live.draft);
-        let (Some(channel), Some(server)) = (live.channel, live.state.key) else {
-            return Task::none();
-        };
-        if live.sending.is_some() || (text.is_empty() && live.files.is_empty()) {
+        let text = clean_text(&self.talk.chat.draft);
+        let files = &mut self.talk.chat.files;
+        let Some(channel) = live.channel else { return Task::none() };
+        if live.sending.is_some() || (text.is_empty() && files.is_empty()) {
             return Task::none();
         }
-        live.draft.clear();
-        if live.files.is_empty() {
-            self.say_in_hub(index, channel, text, Vec::new());
-            return Task::none();
+        if files.is_empty() {
+            self.talk.chat.draft.clear();
+            let of = self.say_in_hub(key, channel, text.clone(), Vec::new());
+            return of.map_or_else(Task::none, |of| self.look_for_hub(key, of, &text));
         }
         let address = self.settings.servers[index].address.parse::<Address>();
         let (Ok(address), Some(me)) = (address, self.seed.and_then(Key::from_seed)) else {
             return Task::none();
         };
-        let (files, progress) = (live.files.clone(), Arc::new(AtomicU32::new(0)));
+        let (files, progress) = (std::mem::take(files), Arc::new(AtomicU32::new(0)));
+        self.talk.chat.draft.clear();
         live.sending = Some(progress.clone());
+        let going = files.clone();
         in_background(move || {
-            let count = files.len();
-            let sent = files.iter().enumerate().map(|(at, path)| {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let name = clean_file_name(&name);
+            let count = going.len();
+            let sent = going.iter().enumerate().map(|(at, file)| {
                 #[allow(
                     clippy::cast_precision_loss,
                     clippy::cast_possible_truncation,
@@ -564,37 +591,13 @@ impl App {
                     progress.store(percent as u32, Ordering::Relaxed);
                     true
                 };
-                upload((&address, &me, server), path, name, step).ok()
+                upload((&address, &me, key), &file.path, file.name.clone(), step).ok()
             });
             sent.collect::<Option<Vec<_>>>()
         })
-        .map(move |files| {
-            Message::Hub(HubMessage::Uploaded(index, channel, text.clone(), files.flatten()))
-        })
-    }
-
-    fn get_from_hub(&self, file: Attached) -> Task<Message> {
-        let saved = self.shown().and_then(|index| self.settings.servers.get(index));
-        let place = saved.and_then(|saved| {
-            Some((saved.address.parse::<Address>().ok()?, saved.key.parse::<PublicKey>().ok()?))
-        });
-        let (Some((address, server)), Some(seed)) = (place, self.seed) else {
-            return Task::none();
-        };
-        // O nome veio de outra pessoa.
-        let name = clean_file_name(&file.name);
-        let suggested = name.clone();
-        let chosen = dialog(self.main, move |dialog| dialog.set_file_name(&suggested).save_file());
-        chosen.and_then(move |chosen| {
-            let (path, address, file) = (chosen.path().to_owned(), address.clone(), file.clone());
-            let name = name.clone();
-            in_background(move || {
-                let me = Key::from_seed(seed)?;
-                download((&address, &me, server), &file, &path, |_| true).ok()?;
-                bandolargo_window::reveal(&path);
-                Some(name)
-            })
-            .map(|name| Message::Hub(HubMessage::Downloaded(name.flatten())))
+        .map(move |sent| {
+            let (text, files) = (text.clone(), files.clone());
+            Message::Hub(HubMessage::Uploaded(key, channel, text, files, sent.flatten()))
         })
     }
 }
@@ -603,14 +606,20 @@ impl App {
 mod tests {
     use std::net::Ipv4Addr;
 
+    use bandolargo_network::TransferState;
     use bandolargo_server::Server;
 
     use super::super::tests::{app, until};
     use super::*;
 
+    fn chat(app: &mut App, message: ChatMessage) {
+        let key = app.hubs.lives[0].state.key.unwrap();
+        let _ = app.update(Message::Hub(HubMessage::Chat(key, message)));
+    }
+
     fn say(app: &mut App, text: &str) {
-        let _ = app.update(Message::Hub(HubMessage::Draft(text.into())));
-        let _ = app.update(Message::Hub(HubMessage::Send));
+        chat(app, ChatMessage::Draft(text.into()));
+        chat(app, ChatMessage::Send);
     }
 
     fn texts(app: &App) -> Vec<&str> {
@@ -757,6 +766,150 @@ mod tests {
             })
         });
         (ana, leo, server, folder)
+    }
+
+    /// Imagem, arquivo e link no canal: aparecem para o outro, e o que ele salva é o original.
+    #[test]
+    fn pictures_and_links_are_shown_in_the_channel() {
+        use crate::pictures::{Picture, load_light};
+        use crate::preview::LinkCard;
+        use bandolargo_hub::LinkPreview;
+        let (mut ana, mut leo, server, folder) = toca("imagens");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let live = &app.hubs.lives[0];
+                live.channel.and_then(|id| live.state.pages.get(&id)).is_some_and(|it| it.ready)
+            })
+        });
+        let path = folder.join("grande.png");
+        image::RgbImage::from_fn(1600, 900, |x, y| image::Rgb([x as u8, y as u8, 90]))
+            .save(&path)
+            .unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        let attached = |path: &Path| Attachment {
+            path: path.to_owned(),
+            name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            size: std::fs::metadata(path).unwrap().len(),
+            picture: Some(Picture::Waiting),
+        };
+        chat(&mut ana, ChatMessage::Attached(vec![attached(&path)]));
+        assert_eq!(ana.hubs.lives[0].talk.chat.files.len(), 1);
+        chat(&mut ana, ChatMessage::Draft("olha https://exemplo.com/gol".into()));
+        chat(&mut ana, ChatMessage::Send);
+        assert!(
+            ana.hubs.lives[0].sending.is_some() && ana.hubs.lives[0].talk.chat.files.is_empty()
+        );
+        // Fora da janela não há quem rode as tarefas: aqui, é como elas fariam.
+        let address = ana.settings.servers[0].address.parse::<Address>().unwrap();
+        let me = Key::from_seed(ana.seed.unwrap()).unwrap();
+        let sent = upload((&address, &me, key), &path, "grande.png".into(), |_| true).unwrap();
+        let channel = ana.hubs.lives[0].channel.unwrap();
+        let text = "olha https://exemplo.com/gol".to_owned();
+        let files = vec![attached(&path)];
+        press(&mut ana, HubMessage::Uploaded(key, channel, text.clone(), files, Some(vec![sent])));
+        until([&mut ana, &mut leo], "chegar", |ana, leo| {
+            [ana, leo].iter().all(|app| app.hubs.lives[0].talk.chat.lines.len() == 1)
+        });
+        let of = ana.hubs.lives[0].visible()[0].post.signature.clone();
+        let link = "https://exemplo.com/gol".to_owned();
+        let preview = LinkPreview::write(&me, (key, &of), link, "Um gol".into(), None);
+        press(&mut ana, HubMessage::Looked(key, Box::new(Ask::Preview { of, preview })));
+        until([&mut ana, &mut leo], "a prévia", |ana, leo| {
+            let title = |card: &LinkCard| card.title == "Um gol";
+            [ana, leo]
+                .iter()
+                .all(|app| app.hubs.lives[0].talk.chat.lines[0].preview.as_ref().is_some_and(title))
+        });
+
+        // À vista, a imagem vem sozinha para o Leo. Para Ana, é a do computador dela.
+        let id = leo.hubs.lives[0].talk.chat.lines[0].files[0].id;
+        let here = |app: &App| {
+            let live = &app.hubs.lives[0];
+            let card = live.talk.chat.file(id).unwrap();
+            card.here(&live.shelf.snapshot).map(Path::to_owned)
+        };
+        assert!(here(&ana) == Some(path.clone()) && here(&leo).is_none());
+        press(&mut leo, HubMessage::Seen(key, id));
+        until([&mut ana, &mut leo], "a imagem", |_, leo| here(leo).is_some());
+        let kept = here(&leo).unwrap();
+        assert!(kept.starts_with(std::env::temp_dir()) && kept != path);
+        chat(&mut leo, ChatMessage::Drawn(id, load_light(&kept)));
+        let shown = |app: &App| app.hubs.lives[0].talk.chat.file(id).unwrap().picture.clone();
+        assert!(matches!(shown(&leo), Some(Picture::Ready(_, (840, _)))), "{:?}", shown(&leo));
+        chat(&mut leo, ChatMessage::Enlarge(Some(id)));
+        assert!(leo.talk_of(leo.visible_other().unwrap()).unwrap().chat.enlarged.is_some());
+        let _ = leo.escape();
+        assert!(leo.hubs.lives[0].talk.chat.enlarged.is_none() && leo.visible_hub() == Some(0));
+
+        // Um arquivo comum só vem quando ela quer, para onde ela quer. E dá para desistir.
+        let (big, target) = (folder.join("mapa.zip"), folder.join("salvo.zip"));
+        std::fs::write(&big, vec![7; 6_000_000]).unwrap();
+        let sent = upload((&address, &me, key), &big, "mapa.zip".into(), |_| true).unwrap();
+        let files = vec![Attachment { picture: None, ..attached(&big) }];
+        press(&mut ana, HubMessage::Uploaded(key, channel, "".into(), files, Some(vec![sent])));
+        until([&mut ana, &mut leo], "o mapa", |_, leo| {
+            leo.hubs.lives[0].talk.chat.lines.len() == 2
+        });
+        assert!(shown(&leo).is_some(), "a imagem continua aberta quando chega outra mensagem");
+        let map = leo.hubs.lives[0].talk.chat.lines[1].files[0].id;
+        chat(&mut leo, ChatMessage::SaveTo(map, Some(target.clone())));
+        chat(&mut leo, ChatMessage::Hold(map, true));
+        let state = |app: &App| {
+            let mut all = app.hubs.lives[0].shelf.snapshot.transfers.iter();
+            all.find(|it| it.id == map).unwrap().state.clone()
+        };
+        until([&mut ana, &mut leo], "pausar", |_, leo| {
+            matches!(state(leo), TransferState::Paused { .. } | TransferState::Kept)
+        });
+        chat(&mut leo, ChatMessage::Hold(map, false));
+        until([&mut ana, &mut leo], "salvar", |_, leo| state(leo) == TransferState::Kept);
+        assert_eq!(std::fs::read(&target).unwrap(), std::fs::read(&big).unwrap());
+        assert_eq!(std::fs::metadata(&kept).unwrap().len(), size);
+        drop((ana, leo, server));
+        assert!(!kept.exists(), "o que veio só para mostrar some");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// O vídeo toca enquanto vem do servidor. É o de `tools/film-test.ps1`.
+    #[test]
+    #[ignore = "abre a saída de som deste computador"]
+    fn a_film_plays_from_the_server() {
+        use crate::film::Showing;
+        let (mut ana, mut leo, server, folder) = toca("filme");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let film = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/filmes/h264.mp4");
+        let address = ana.settings.servers[0].address.parse::<Address>().unwrap();
+        let me = Key::from_seed(ana.seed.unwrap()).unwrap();
+        let sent = upload((&address, &me, key), Path::new(film), "gol.mp4".into(), |_| true);
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "abrir", |_, leo| leo.hubs.lives[0].channel.is_some());
+        let channel = leo.hubs.lives[0].channel.unwrap();
+        ana.say_in_hub(key, channel, String::new(), vec![sent.unwrap()]);
+        until([&mut ana, &mut leo], "chegar", |_, leo| {
+            !leo.hubs.lives[0].talk.chat.lines.is_empty()
+        });
+        let id = leo.hubs.lives[0].talk.chat.lines[0].files[0].id;
+        chat(&mut leo, ChatMessage::Volume(0));
+        chat(&mut leo, ChatMessage::Play(id));
+        let playing = |app: &App| app.hubs.lives[0].talk.showing.as_ref().map(Showing::state);
+        until([&mut ana, &mut leo], "tocar", |_, leo| {
+            let state = playing(leo);
+            assert!(state.as_ref().is_none_or(|it| it.trouble.is_none()), "{state:?}");
+            state.is_some_and(|it| it.position > std::time::Duration::from_millis(1500))
+        });
+        chat(&mut leo, ChatMessage::GoTo(0.5));
+        until([&mut ana, &mut leo], "pular", |_, leo| {
+            playing(leo).unwrap().position > std::time::Duration::from_millis(4200)
+        });
+        // Sair da página não deixa som sem dono.
+        press(&mut leo, HubMessage::Go(None));
+        until([&mut ana, &mut leo], "pausar", |_, leo| playing(leo).unwrap().paused);
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// A conversa era de quem entrou primeiro. Banido, ela recomeça sem ele, e ninguém clica em nada.

@@ -12,12 +12,12 @@ use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
 use super::alerts::Called;
-use super::{App, Message, Stage, TERMS, line};
+use super::{App, HubMessage, Message, Stage, TERMS, line};
 use crate::chat::{Author, ChatMessage, Recipient};
-use crate::friends::{Doubt, Live, Talk, Trouble};
+use crate::friends::{Doubt, Live, Other, Talk, Trouble};
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
-use crate::ui::files::Files;
+use crate::ui::files::{self, Files};
 use crate::ui::friends::{FriendsMessage, FriendsView};
 use crate::ui::menu::{self, Item, Menu, Target};
 use crate::ui::reach::behind;
@@ -36,6 +36,18 @@ pub fn to_friend(key: PublicKey, message: Message) -> Message {
             Message::Menu(Some(Menu { target: Target::Friend(key), at }))
         }
         message => message,
+    }
+}
+
+/// O mesmo, para qualquer conversa.
+pub fn to_other(other: Other, message: Message) -> Message {
+    match (other, message) {
+        (Other::Friend(key), message) => to_friend(key, message),
+        (Other::Hub(key), Message::Chat(message)) => Message::Hub(HubMessage::Chat(key, message)),
+        (Other::Hub(_), Message::Chosen(message)) => {
+            Message::Chosen(Box::new(to_other(other, *message)))
+        }
+        (Other::Hub(_), message) => message,
     }
 }
 
@@ -58,45 +70,70 @@ impl App {
             Stage::Lobby(..) => false,
             Stage::Call(_) => self.side == Some(Side::Friends),
         };
-        self.circle.open.filter(|_| has_panel && self.tab.is_none() && self.page.is_none())
+        let is_covered = self.tab.is_some() || self.page.is_some() || self.is_hub_shown();
+        self.circle.open.filter(|_| has_panel && !is_covered)
+    }
+
+    /// A conversa à vista, com um amigo ou em um servidor.
+    pub(super) fn visible_other(&self) -> Option<Other> {
+        let hub = self.visible_hub().and_then(|index| self.hubs.lives[index].state.key);
+        hub.map(Other::Hub).or_else(|| self.visible_friend().map(Other::Friend))
+    }
+
+    pub(super) fn talk_of(&self, other: Other) -> Option<&Talk> {
+        match other {
+            Other::Friend(key) => self.circle.talk(key),
+            Other::Hub(key) => self.hub_talk(key),
+        }
     }
 
     /// A conversa em `talk` está à vista.
     pub(super) fn is_chat_open(&self) -> bool {
         match self.talking {
-            Some(key) => self.visible_friend() == Some(key),
+            Some(other) => self.visible_other() == Some(other),
             None => self.side == Some(Side::Chat),
         }
     }
 
-    /// Faz algo com a conversa deste amigo no lugar da conversa da sala.
-    fn with_friend<T>(&mut self, key: PublicKey, run: impl FnOnce(&mut Self) -> T) -> T {
+    /// Faz algo com esta conversa no lugar da conversa da sala.
+    pub(super) fn with_other<T>(&mut self, other: Other, run: impl FnOnce(&mut Self) -> T) -> T {
         let swap = |app: &mut Self| {
-            if let Some(live) = app.circle.lives.get_mut(&key) {
-                std::mem::swap(&mut app.talk, &mut live.talk);
+            let talk = match other {
+                Other::Friend(key) => app.circle.lives.get_mut(&key).map(|live| &mut live.talk),
+                Other::Hub(key) => {
+                    let index = app.hub_index(key);
+                    index.map(|index| &mut app.hubs.lives[index].talk)
+                }
+            };
+            if let Some(talk) = talk {
+                std::mem::swap(&mut app.talk, talk);
             }
         };
         swap(self);
-        let before = self.talking.replace(key);
+        let before = self.talking.replace(other);
         let result = run(self);
         self.talking = before;
         swap(self);
         result
     }
 
+    fn with_friend<T>(&mut self, key: PublicKey, run: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_other(Other::Friend(key), run)
+    }
+
     pub(super) fn with_line(&self, run: impl FnOnce(&Room)) {
-        if let Some((Some(room), _)) = line(&self.stage, &self.circle, self.talking) {
+        if let Some((Some(room), _)) = line(&self.stage, (&self.circle, &self.hubs), self.talking) {
             run(room);
         }
     }
 
-    pub(super) fn write_to(&mut self, key: PublicKey, message: ChatMessage) -> Task<Message> {
-        // Entre dois, não há a quem mais mandar.
-        if !self.circle.lives.contains_key(&key) || matches!(message, ChatMessage::To(_)) {
+    pub(super) fn write_to(&mut self, other: Other, message: ChatMessage) -> Task<Message> {
+        // Só na sala se escolhe a quem mandar.
+        if self.talk_of(other).is_none() || matches!(message, ChatMessage::To(_)) {
             return Task::none();
         }
-        let task = self.with_friend(key, |app| app.write(message));
-        task.map(move |message| to_friend(key, message))
+        let task = self.with_other(other, |app| app.write(message));
+        task.map(move |message| to_other(other, message))
     }
 
     /// Anota no registro quem está do outro lado. Só quando há o que registrar: estar online não é
@@ -106,7 +143,10 @@ impl App {
             return;
         }
         let place = self.record_title();
-        let Some((_, snapshot)) = line(&self.stage, &self.circle, self.talking) else { return };
+        let Some((_, snapshot)) = line(&self.stage, (&self.circle, &self.hubs), self.talking)
+        else {
+            return;
+        };
         self.talk.journal.start();
         self.talk.journal.follow(&place, &snapshot.people);
     }
@@ -451,19 +491,16 @@ impl App {
     pub(super) fn is_friend_menu(&self) -> bool {
         self.menu.is_some_and(|menu| match menu.target {
             Target::Friend(_) => true,
-            Target::File(_) => self.visible_friend().is_some(),
+            Target::File(_) => self.visible_other().is_some(),
             _ => false,
         })
     }
 
-    fn files_of(&self, key: PublicKey) -> Option<Files<'_>> {
-        let live = self.circle.lives.get(&key)?;
-        Some(Files {
-            t: self.t(),
-            chat: &live.talk.chat,
-            snapshot: &live.snapshot,
-            showing: live.talk.showing.as_ref(),
-        })
+    fn files_of(&self, other: Other) -> Option<Files<'_>> {
+        let (_, snapshot) = line(&self.stage, (&self.circle, &self.hubs), Some(other))?;
+        let talk = self.talk_of(other)?;
+        let (chat, showing) = (&talk.chat, talk.showing.as_ref());
+        Some(Files { t: self.t(), chat, snapshot, showing, width: files::WIDTH })
     }
 
     fn friend_options(&self, target: Target) -> Option<(String, Vec<Item<'_>>)> {
@@ -481,14 +518,14 @@ impl App {
                 Some((shorten(&friend.name, 24), items))
             }
             Target::File(id) => {
-                let key = self.visible_friend()?;
-                let files = self.files_of(key)?;
+                let other = self.visible_other()?;
+                let files = self.files_of(other)?;
                 let file = files.chat.file(id)?;
                 let items = files.options(file).into_iter().map(|item| match item {
-                    Item::Action(label, message) => Item::Action(label, to_friend(key, message)),
-                    Item::Danger(label, message) => Item::Danger(label, to_friend(key, message)),
+                    Item::Action(label, message) => Item::Action(label, to_other(other, message)),
+                    Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
                     Item::Slider(bar) => {
-                        Item::Slider(bar.map(move |message| to_friend(key, message)))
+                        Item::Slider(bar.map(move |message| to_other(other, message)))
                     }
                 });
                 Some((shorten(&file.name, 28), items.collect()))
@@ -499,9 +536,9 @@ impl App {
 
     /// A tela, com o que a conversa de um amigo põe por cima dela.
     pub(super) fn with_friend_overlay(&self) -> Element<'_, Message> {
-        let enlarged = self.visible_friend().and_then(|key| {
-            let view = self.files_of(key)?.enlarged()?;
-            Some(view.map(move |message| to_friend(key, message)))
+        let enlarged = self.visible_other().and_then(|other| {
+            let view = self.files_of(other)?.enlarged()?;
+            Some(view.map(move |message| to_other(other, message)))
         });
         let menu = self.menu.filter(|_| self.is_friend_menu());
         let menu = menu.filter(|menu| self.friend_options(menu.target).is_some()).map(|menu| {

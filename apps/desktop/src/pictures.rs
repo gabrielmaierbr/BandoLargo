@@ -25,12 +25,16 @@ const LARGEST_FILE: u64 = 10 * 1024 * 1024;
 const MOST: u64 = 300 * 1024 * 1024;
 /// Lado maior do que se guarda para mostrar. Salvar usa o arquivo original.
 const SIDE: u32 = 1600;
+/// O mesmo no chat de um servidor, em que há um histórico inteiro de imagens.
+pub const LIGHT: u32 = 840;
 /// Uma imagem pequena no disco pode pedir uma memória enorme ao abrir.
 const LARGEST_SIDE: u32 = 12_000;
 const MEMORY: u64 = 256 * 1024 * 1024;
 /// Lados de uma imagem animada, do preferido ao último recurso, e a memória de todos os quadros.
 const FILM_SIDES: [u32; 4] = [480, 320, 200, 120];
 const FILM_MEMORY: usize = 96 * 1024 * 1024;
+const LIGHT_SIDES: [u32; 3] = [320, 200, 120];
+const LIGHT_MEMORY: usize = 24 * 1024 * 1024;
 /// Muitas dizem “o mais rápido possível”. Os navegadores as mostram neste ritmo.
 const USUAL_PACE: Duration = Duration::from_millis(100);
 
@@ -52,6 +56,16 @@ impl Picture {
             Self::Waiting => None,
             Self::Ready(handle, size) => Some((handle, *size)),
             Self::Moving(film) => Some((film.now(), film.size)),
+        }
+    }
+
+    /// Quanto ocupa da memória, em bytes.
+    pub fn weight(&self) -> usize {
+        let of = |(width, height): (u32, u32)| width as usize * height as usize * 4;
+        match self {
+            Self::Waiting => 0,
+            Self::Ready(_, size) => of(*size),
+            Self::Moving(film) => film.frames.len() * of(film.size),
         }
     }
 
@@ -205,7 +219,7 @@ fn frames(path: &Path, format: ImageFormat) -> Option<Frames<'static>> {
 }
 
 /// Quadros neste tamanho. `Err` quando não cabem na memória, com os que couberam.
-fn film(frames: Frames<'_>, side: u32) -> Result<Film, Film> {
+fn film(frames: Frames<'_>, side: u32, most: usize) -> Result<Film, Film> {
     let (mut shown, mut size, mut used, mut end) = (Vec::new(), (1, 1), 0, Duration::ZERO);
     // Um quadro estragado no fim não perde os outros.
     for frame in frames.map_while(Result::ok) {
@@ -221,7 +235,7 @@ fn film(frames: Frames<'_>, side: u32) -> Result<Film, Film> {
         }
         used += pixels.len();
         shown.push((Handle::from_rgba(size.0, size.1, pixels.into_raw()), end));
-        if used > FILM_MEMORY {
+        if used > most {
             return Err(Film { frames: shown, size, since: Instant::now() });
         }
     }
@@ -237,10 +251,10 @@ fn reduced((width, height): (u32, u32), side: u32) -> (u32, u32) {
 }
 
 /// Animada, no maior tamanho em que todos os quadros cabem. `None` se ela for parada.
-fn moving(path: &Path, format: ImageFormat) -> Option<Picture> {
+fn moving(path: &Path, format: ImageFormat, sides: &[u32], most: usize) -> Option<Picture> {
     let mut last = None;
-    for side in FILM_SIDES {
-        match film(frames(path, format)?, side) {
+    for side in sides {
+        match film(frames(path, format)?, *side, most) {
             Ok(film) if film.frames.len() < 2 => return None,
             Ok(film) => return Some(Picture::Moving(Arc::new(film))),
             // Longa demais até no menor: mostra o começo.
@@ -263,18 +277,27 @@ pub fn each_frame(path: &Path) -> impl Iterator<Item = (RgbaImage, Duration)> {
 
 /// Abre e reduz. Pode levar um instante: chame fora da thread da janela.
 pub fn load(path: &Path) -> Option<Picture> {
+    load_within(path, SIDE, &FILM_SIDES, FILM_MEMORY)
+}
+
+/// O mesmo, mais leve.
+pub fn load_light(path: &Path) -> Option<Picture> {
+    load_within(path, LIGHT, &LIGHT_SIDES, LIGHT_MEMORY)
+}
+
+fn load_within(path: &Path, side: u32, sides: &[u32], most: usize) -> Option<Picture> {
     let mut reader = ImageReader::new(BufReader::new(fs::File::open(path).ok()?));
     reader.limits(limits());
     // Vale o conteúdo, e não o que o nome diz.
     let reader = reader.with_guessed_format().ok()?;
-    if let Some(film) = reader.format().and_then(|format| moving(path, format)) {
+    if let Some(film) = reader.format().and_then(|format| moving(path, format, sides, most)) {
         return Some(film);
     }
     let mut decoder = reader.into_decoder().ok()?;
     let orientation = decoder.orientation().ok();
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;
-    if picture.width().max(picture.height()) > SIDE {
-        picture = picture.resize(SIDE, SIDE, FilterType::Triangle);
+    if picture.width().max(picture.height()) > side {
+        picture = picture.resize(side, side, FilterType::Triangle);
     }
     // Fotos de celular dizem para que lado ficam.
     if let Some(orientation) = orientation {

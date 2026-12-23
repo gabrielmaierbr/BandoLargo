@@ -96,8 +96,8 @@ impl App {
             || self.circle.asking.is_some()
             || self.talk.chat.enlarged.is_some()
             || self
-                .visible_friend()
-                .and_then(|key| self.circle.talk(key))
+                .visible_other()
+                .and_then(|other| self.talk_of(other))
                 .is_some_and(|talk| talk.chat.enlarged.is_some())
     }
 

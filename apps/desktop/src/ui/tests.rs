@@ -123,8 +123,7 @@ fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
 }
 
 fn no_hubs() -> &'static Hubs {
-    static NONE: LazyLock<Hubs> = LazyLock::new(Hubs::default);
-    &NONE
+    Box::leak(Box::default())
 }
 
 /// Uma conversa em um servidor, com quem manda e quem espera.
@@ -150,8 +149,9 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
             files,
             signature: String::new(),
         },
+        preview: None,
     };
-    let file = |name: &str, size| Attached { sha256: "ab".repeat(32), name: name.into(), size };
+    let file = |name: &str, size| Attached { sha256: name.into(), name: name.into(), size };
     let all = vec![
         said(
             1,
@@ -205,6 +205,8 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     state.pages.insert(1, Pages { all, more: true, ready: true });
     let mut live = HubLive::default();
     (live.state, live.channel) = (state, Some(1));
+    live.state.key = Some(PublicKey([9; 32]));
+    live.arrange(Some(PublicKey([1; 32])));
     let saved = |name: &str, address: &str| SavedServer {
         name: name.into(),
         address: address.into(),
@@ -219,6 +221,37 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         address: "bando.exemplo.com".into(),
         ..Hubs::default()
     };
+    (servers, hubs)
+}
+
+/// A mesma conversa, com imagens, um vídeo e um link.
+fn hub_with_pictures() -> (Vec<SavedServer>, Hubs) {
+    use bandolargo_hub::{Attached, Role};
+    let (servers, mut hubs) = hub(Role::Owner);
+    let live = &mut hubs.lives[0];
+    let file = |name: &str, size| Attached { sha256: name.into(), name: name.into(), size };
+    let all = &mut live.state.pages.get_mut(&1).unwrap().all;
+    all[0].post.text.clear();
+    all[0].post.files = vec![file("toca.png", 900_000)];
+    all[1].post.files = ["um.png", "dois.gif", "tres.jpg"].map(|name| file(name, 400_000)).to_vec();
+    all[2].post.text = "olha esse https://youtu.be/abc".into();
+    all[2].post.files = vec![file("jogada.mp4", 38_000_000)];
+    live.state.version += 1;
+    live.arrange(Some(PublicKey([1; 32])));
+    let ids: Vec<_> =
+        live.talk.chat.lines.iter().flat_map(|line| &line.files).map(|file| file.id).collect();
+    for (at, id) in ids.iter().take(3).enumerate() {
+        let shade = u8::try_from(60 * at).unwrap();
+        let pixels = [250 - shade, 60 + shade, 150, 255].repeat(320 * 200);
+        let handle = iced::widget::image::Handle::from_rgba(320, 200, pixels);
+        live.talk.chat.draw(*id, Some(&Picture::Ready(handle, (320, 200))));
+    }
+    live.talk.chat.lines[2].preview = Some(crate::preview::LinkCard {
+        link: "https://youtu.be/abc".into(),
+        title: "Que gol foi esse? Melhores momentos".into(),
+        site: "youtu.be".into(),
+        picture: None,
+    });
     (servers, hubs)
 }
 
@@ -1083,6 +1116,27 @@ fn play(
     screen.into_messages().collect()
 }
 
+/// Só a imagem que está à vista, ou quase, pede para vir.
+#[test]
+fn pictures_of_a_server_come_as_they_are_seen() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, hubs) = hub_with_pictures();
+    let seen = |size| {
+        let mut screen = simulate(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), size);
+        for _ in 0..3 {
+            let now = iced::window::Event::RedrawRequested(std::time::Instant::now());
+            let _ = screen.simulate([iced::Event::Window(now)]);
+        }
+        let ids = screen.into_messages().filter_map(|message| match message {
+            Message::Hub(HubMessage::Seen(_, id)) => Some(id),
+            _ => None,
+        });
+        ids.collect::<HashSet<_>>().len()
+    };
+    assert_eq!(seen(iced::Size::new(1264.0, 1100.0)), 4);
+    assert!(seen(SMALLEST) < 4, "as de cima esperam a pessoa chegar nelas");
+}
+
 #[test]
 fn stage_is_arranged_with_the_mouse() {
     use iced::mouse::{Button, Event::ButtonPressed, Event::ButtonReleased};
@@ -1721,6 +1775,10 @@ fn photos() {
         USUAL,
         CallView { server: Some(0), tiles: &telas, ..call(pt, &channel, &[]) }.view(),
     );
+    let (with_pictures, pictures) = hub_with_pictures();
+    let pictures = |t| hub_view(t, &with_pictures, &pictures).view(HubPage::Talk(0));
+    photo("servidor-imagens", true, iced::Size::new(1264.0, 1100.0), pictures(pt));
+    photo("servidor-imagens-min-en", false, SMALLEST, pictures(en));
     photo("servidor-gerenciar", true, USUAL, view(pt, HubPage::Manage(0)));
     let mut giving = hub(bandolargo_hub::Role::Owner).1;
     (giving.lives[0].state.running, giving.giving) = ("0.12.1".into(), Some(PublicKey([2; 32])));

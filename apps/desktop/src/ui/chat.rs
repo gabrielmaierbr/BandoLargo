@@ -36,6 +36,8 @@ pub struct ChatView<'a> {
     pub showing: Option<&'a Showing>,
     /// Entre dois amigos, o nome do outro: não há a quem mais escrever.
     pub friend: Option<&'a str>,
+    /// O máximo que uma imagem ou prévia ocupa.
+    pub width: f32,
 }
 
 fn send(message: ChatMessage) -> Message {
@@ -55,9 +57,9 @@ impl<'a> ChatView<'a> {
         .into()
     }
 
-    const fn files(self) -> Files<'a> {
-        let Self { t, chat, snapshot, showing, .. } = self;
-        Files { t, chat, snapshot, showing }
+    pub const fn files(self) -> Files<'a> {
+        let Self { t, chat, snapshot, showing, width, .. } = self;
+        Files { t, chat, snapshot, showing, width }
     }
 
     fn lines(self) -> Element<'a, Message> {
@@ -133,7 +135,7 @@ impl<'a> ChatView<'a> {
     }
 
     /// O texto, com os links sublinhados, e a prévia do primeiro.
-    fn words(self, index: usize, line: &'a Line) -> Element<'a, Message> {
+    pub fn words(self, index: usize, line: &'a Line) -> Element<'a, Message> {
         let links = find(&line.text);
         if links.is_empty() {
             return text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into();
@@ -158,10 +160,10 @@ impl<'a> ChatView<'a> {
         let press = send(ChatMessage::Link(index, card.link.clone()));
         let picture = card.picture.as_ref().map(|(handle, (width, height))| {
             #[allow(clippy::cast_precision_loss)]
-            let tall = files::WIDTH * *height as f32 / (*width).max(1) as f32;
+            let tall = self.width * *height as f32 / (*width).max(1) as f32;
             image::Image::new(handle.clone())
                 .width(Fill)
-                .height(tall.clamp(60.0, files::TALLEST))
+                .height(tall.clamp(60.0, self.width * files::TALLEST / files::WIDTH))
                 .content_fit(ContentFit::Cover)
                 .border_radius(iced::border::top(theme::SMALL_RADIUS))
         });
@@ -169,6 +171,7 @@ impl<'a> ChatView<'a> {
         let words = column![caption(&card.site), title].spacing(2);
         let card_view = container(column![].push(picture).push(container(words).padding([8, 10])))
             .width(Fill)
+            .max_width(self.width.max(files::WIDTH * 1.2))
             .padding(theme::EDGE)
             .style(theme::inset);
         let open = send(ChatMessage::OpenLink(card.link.clone()));
@@ -178,7 +181,7 @@ impl<'a> ChatView<'a> {
     }
 
     /// O que vai junto quando a pessoa enviar: as imagens à vista, e o nome do resto.
-    fn attachments(self, room: f32) -> Element<'a, Message> {
+    pub fn attachments(self, room: f32) -> Element<'a, Message> {
         let files = || self.chat.files.iter().enumerate();
         let pictures: Vec<_> = files()
             .filter_map(|(index, file)| Some((index, file.picture.as_ref()?.now())))

@@ -298,6 +298,7 @@ impl<'a> FriendsView<'a> {
             snapshot: &live.snapshot,
             showing: live.talk.showing.as_ref(),
             friend: Some(name),
+            width: super::files::WIDTH,
         };
         let chat = chat.view().map(move |message| to_friend(key, message));
         column![head, edge, space().height(12), chat].into()

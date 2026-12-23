@@ -445,7 +445,7 @@ pub fn tile(voice: Voice) -> impl Fn(&Theme) -> container::Style {
 
 /// Fundo de um vídeo, escuro nos dois temas.
 pub fn film(_: &Theme) -> container::Style {
-    let border = border::rounded(SMALL_RADIUS);
+    let border = border::rounded(SMALL_RADIUS).width(1).color(DARK.edge);
     container::Style { border, ..container::background(DARK.background) }
 }
 
