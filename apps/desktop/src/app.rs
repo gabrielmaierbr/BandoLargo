@@ -53,7 +53,7 @@ use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::friends::FriendsMessage;
 use crate::ui::home::Home;
-use crate::ui::hubs::HubView;
+use crate::ui::hubs::{HubCall, HubView};
 use crate::ui::lobby::Lobby;
 use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
@@ -73,13 +73,18 @@ use crate::watching::next_picture;
 mod alerts;
 mod carry;
 mod circle;
+mod faces;
 mod hubs;
 mod places;
+mod voice;
+
+use voice::Seat;
 
 use alerts::Called;
 pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::to_friend;
+use faces::Faces;
 pub use hubs::{HubMessage, HubPage, Hubs, Live as HubLive};
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
@@ -355,6 +360,9 @@ pub struct App {
     trail: places::Trail,
     /// Fotos de perfil.
     portraits: Portraits,
+    hub_faces: Faces,
+    /// O canal de voz em que estou.
+    voice: Option<Seat>,
     bad_photo: bool,
     /// O que há no registro, enquanto a página está aberta.
     logs: Option<Vec<CallLog>>,
@@ -531,6 +539,8 @@ impl App {
             circle: Circle::default(),
             trail: places::Trail::default(),
             portraits,
+            hub_faces: Faces::default(),
+            voice: None,
             bad_photo: false,
             logs: None,
             report: None,
@@ -927,6 +937,9 @@ impl App {
             Message::Dragging(on) => self.dropping = on,
             Message::Dropped(path) => {
                 self.dropping = false;
+                if self.is_hub_shown() {
+                    return self.hub(HubMessage::Chosen(vec![path]));
+                }
                 let picked = ChatMessage::Picked(vec![path]);
                 return match self.visible_friend() {
                     Some(key) => self.write_to(key, picked),
@@ -2242,6 +2255,9 @@ impl App {
         if self.leave_friend() {
             return Task::none();
         }
+        if self.is_hub_shown() && matches!(self.stage, Stage::Call(_)) {
+            return self.hub(HubMessage::Go(None));
+        }
         if self.talk.chat.enlarged.take().is_some()
             || self.question.take().is_some()
             || std::mem::take(&mut self.leave_menu)
@@ -2292,7 +2308,14 @@ impl App {
             meeting: self.servers.clone(),
             pair: false,
             door: None,
+            only: None,
+            relay: None,
         }
+    }
+
+    /// Um servidor está à vista, também por cima da chamada.
+    fn is_hub_shown(&self) -> bool {
+        self.hubs.page.is_some() && self.tab.is_none() && !matches!(self.stage, Stage::Lobby(..))
     }
 
     /// Desiste de escolher teclas, se estava escolhendo.
@@ -2305,7 +2328,8 @@ impl App {
 
     fn shortcut(&mut self, action: Action, on: bool) -> Task<Message> {
         // Escrevendo aqui, uma letra é uma letra.
-        let is_writing = self.focused && (self.side.is_some() || self.tab.is_some());
+        let has_fields = self.side.is_some() || self.tab.is_some() || self.hubs.page.is_some();
+        let is_writing = self.focused && has_fields;
         let is_letter =
             action.combo(&self.settings.shortcuts).is_some_and(|combo| combo.is_typing());
         if on && is_writing && is_letter {
@@ -2443,6 +2467,10 @@ impl App {
     /// Guarda a sala desta chamada, para voltar outro dia. `leaving` marca a hora da saída.
     fn remember_room(&mut self, leaving: bool) {
         let Stage::Call(call) = &self.stage else { return };
+        // Um canal de voz está no servidor dele, não entre as salas.
+        if self.voice.is_some() {
+            return;
+        }
         let snapshot = &call.snapshot;
         let Some(key) = snapshot.key.clone() else { return };
         let is_mine = self.is_mine(snapshot.owner);
@@ -2614,7 +2642,7 @@ impl App {
                 if self.is_mine(about.owner) && about.keeping != Keeping::Nobody {
                     about.keeping = self.keeping();
                 }
-                Ok(Call::reopen(engine, (key, about), &name, muted, self.network()))
+                Ok(Call::reopen(engine, (key, about), &name, muted, self.call_network()))
             }
             Goal::Create => {
                 let usual = || (self.t().room.name)(&name);
@@ -2669,6 +2697,7 @@ impl App {
             // A despedida leva um instante. A tela não espera.
             std::thread::spawn(move || if for_all { call.close() } else { call.leave() });
         }
+        self.leave_voice();
     }
 
     fn tick(&mut self) -> Task<Message> {
@@ -2680,6 +2709,8 @@ impl App {
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         self.follow_calls();
         self.follow_hubs();
+        self.follow_voice();
+        self.follow_faces();
         self.talk.journal.stamp(false);
         self.circle.lives.values().for_each(|live| live.talk.journal.stamp(false));
         self.follow_portraits();
@@ -2808,6 +2839,15 @@ impl App {
                     }
                     self.play(Cue::CallLeavePeer);
                 }
+                // Quem recebia os outros deixou o servidor. A conversa recomeça sem ele.
+                Event::Over(End::Closed) if self.voice_place().is_some() => {
+                    let place = self.voice_place();
+                    self.close_call(false);
+                    if let Some((index, channel)) = place {
+                        self.enter_voice(index, channel);
+                    }
+                    return;
+                }
                 Event::Over(end) => {
                     if end == End::Removed {
                         // O que está guardado não abre mais nada.
@@ -2827,6 +2867,8 @@ impl App {
                     return;
                 }
                 Event::Arrived => self.play(Cue::JoinRequest),
+                // Em um canal, ninguém manda na sala.
+                Event::HostChanged(_) if self.voice.is_some() => {}
                 Event::HostChanged(id) => {
                     self.play(Cue::MessageGroup);
                     self.news = self.new_host(id).map(|text| (text, Instant::now()));
@@ -3006,7 +3048,7 @@ impl App {
         let mut chats = has_chat.then_some(&self.talk).into_iter().chain(friend);
         if chats.any(Talk::is_moving) {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
-        } else if self.portraits.is_moving() {
+        } else if self.portraits.is_moving(self.is_hub_shown()) {
             all.push(iced::time::every(PORTRAIT).map(|_| Message::Picture));
         }
         let is_choosing = self.camera_page.is_some();
@@ -3162,13 +3204,20 @@ impl App {
             }
             .view();
         }
+        if let Some(page) = self.hubs.page.filter(|_| self.is_hub_shown()) {
+            let call = match &self.stage {
+                Stage::Call(call) => Some(HubCall {
+                    room: &call.snapshot.room,
+                    is_muted: !call.mute().sends_voice(),
+                    place: self.voice_place(),
+                }),
+                _ => None,
+            };
+            let me = self.identity.as_ref().map(|identity| identity.key());
+            let (servers, portraits) = (&self.settings.servers, &self.portraits);
+            return HubView { t, hubs: &self.hubs, servers, me, portraits, call }.view(page);
+        }
         match &self.stage {
-            Stage::Home if self.hubs.page.is_some() => {
-                let me = self.identity.as_ref().map(|identity| identity.key());
-                let servers = &self.settings.servers;
-                let view = HubView { t, hubs: &self.hubs, servers, me };
-                self.hubs.page.map_or_else(|| iced::widget::space().into(), |page| view.view(page))
-            }
             Stage::Home => Home {
                 servers: &self.settings.servers,
                 hubs: &self.hubs,
@@ -3194,6 +3243,7 @@ impl App {
                 dark: self.tone().is_dark(),
                 nickname: &self.settings.interface.nickname,
                 snapshot: &call.snapshot,
+                server: self.voice_place().map(|(index, _)| index),
                 floating: self.float.is_some(),
                 known: &self.settings.people,
                 doubted: &self.doubted,
@@ -3351,7 +3401,7 @@ pub mod tests {
         app
     }
 
-    fn call(app: &App) -> &Call {
+    pub fn call(app: &App) -> &Call {
         match &app.stage {
             Stage::Call(call) => call,
             _ => panic!("fora da chamada: {:?}", app.notice),

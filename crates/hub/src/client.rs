@@ -78,7 +78,7 @@ pub struct State {
     /// O servidor repassa a voz quando a ligação direta não se forma.
     pub relay: bool,
     /// O canal de voz em que estou, e o meu bilhete. Conta de novo quando a ligação volta.
-    voice: Option<(i64, String)>,
+    pub voice: Option<(i64, String)>,
     pub members: Vec<Member>,
     pub waiting: Vec<Member>,
     pub pages: HashMap<i64, Pages>,

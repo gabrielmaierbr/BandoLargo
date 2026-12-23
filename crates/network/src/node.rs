@@ -474,7 +474,7 @@ impl Node {
                     && is_proven(key, &proof, &peer.prints)
                 {
                     peer.identity = Some(key);
-                    if self.is_host() && self.network.blocked.contains(&key) {
+                    if self.is_host() && self.network.refuses(key) {
                         self.turn_away(from);
                     }
                 }
@@ -632,9 +632,8 @@ impl Node {
             Command::Block(blocked) => {
                 self.network.blocked = blocked;
                 if self.is_host() {
-                    let blocked = &self.network.blocked;
                     let is_blocked =
-                        |peer: &&Peer| peer.identity.is_some_and(|key| blocked.contains(&key));
+                        |peer: &&Peer| peer.identity.is_some_and(|key| self.network.refuses(key));
                     let ids: Vec<_> =
                         self.peers.iter().filter(is_blocked).map(|peer| peer.member.id).collect();
                     ids.into_iter().for_each(|id| self.turn_away(id));

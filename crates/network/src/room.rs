@@ -565,6 +565,12 @@ impl Visitor {
 }
 
 impl Network {
+    /// Quem não pode estar aqui. Em um canal de um servidor, quem decide é a administração dele.
+    pub(crate) fn refuses(&self, key: PublicKey) -> bool {
+        let is_blocked = || self.blocked.contains(&key);
+        self.only.as_ref().map_or_else(is_blocked, |only| !only.contains(&key))
+    }
+
     /// Bate na porta da sala ou, em uma conversa a dois, na do amigo.
     pub(crate) fn knock(
         &self,

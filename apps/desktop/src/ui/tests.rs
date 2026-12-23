@@ -130,13 +130,14 @@ fn no_hubs() -> &'static Hubs {
 /// Uma conversa em um servidor, com quem manda e quem espera.
 fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     use bandolargo_hub::{
-        Attached, Channel, Limits, Member, Pages, Phase, Post, Role, Said, State,
+        Attached, Channel, Limits, Member, Pages, Phase, Post, Role, Said, State, VoiceChannel,
     };
     let member = |key: u8, name: &str, role, online| Member {
         key: PublicKey([key; 32]),
         name: name.into(),
         role,
         online,
+        face: None,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -170,6 +171,13 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     ];
     let channel =
         |id, name: &str, last, keep_days| Channel { id, name: name.into(), keep_days, last };
+    let voice = |id, name: &str, people: &[u8]| VoiceChannel {
+        id,
+        name: name.into(),
+        secret: String::new(),
+        pass: String::new(),
+        people: people.iter().map(|key| PublicKey([*key; 32])).collect(),
+    };
     let mut state = State {
         phase: Phase::Open,
         server: "Toca do bando".into(),
@@ -186,6 +194,8 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
             member(2, "Leo", Role::Admin, true),
             member(3, "Bia Fernandes", Role::Member, false),
         ],
+        voices: vec![voice(1, "voz", &[1, 2]), voice(2, "jogos", &[])],
+        relay: true,
         waiting: vec![member(7, "Duda", Role::Member, true)],
         ..State::default()
     };
@@ -213,7 +223,8 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
 }
 
 fn hub_view<'a>(t: &'a Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> HubView<'a> {
-    HubView { t, hubs, servers, me: Some(PublicKey([1; 32])) }
+    let me = Some(PublicKey([1; 32]));
+    HubView { t, hubs, servers, me, portraits: portraits(), call: None }
 }
 
 fn nobody() -> &'static HashSet<String> {
@@ -372,6 +383,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         dark: true,
         nickname: "Gabriel",
         snapshot,
+        server: None,
         mute: MuteState::default(),
         shortcuts: shortcuts(),
         known: &[],
@@ -1688,6 +1700,27 @@ fn photos() {
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
     photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
+    let place = Some((0, 1));
+    let talking = super::hubs::HubCall { room: "voz", is_muted: false, place };
+    let in_call = HubView { call: Some(talking), ..hub_view(pt, &servers, &hubs) };
+    photo("servidor-chamada", true, USUAL, in_call.view(HubPage::Talk(0)));
+    photo("servidor-chamada-min", false, SMALLEST, in_call.view(HubPage::Talk(0)));
+    let channel = room(4);
+    let voices = CallView { server: Some(0), side: Some(Side::People), ..call(pt, &channel, &[]) };
+    photo("canal-voz", true, USUAL, voices.view());
+    photo(
+        "canal-voz-so",
+        true,
+        USUAL,
+        CallView { server: Some(0), ..call(pt, &alone, &[]) }.view(),
+    );
+    let telas = tiles();
+    photo(
+        "canal-voz-telas",
+        true,
+        USUAL,
+        CallView { server: Some(0), tiles: &telas, ..call(pt, &channel, &[]) }.view(),
+    );
     photo("servidor-gerenciar", true, USUAL, view(pt, HubPage::Manage(0)));
     let mut giving = hub(bandolargo_hub::Role::Owner).1;
     (giving.lives[0].state.running, giving.giving) = ("0.12.1".into(), Some(PublicKey([2; 32])));

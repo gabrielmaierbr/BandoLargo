@@ -1,6 +1,8 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
-use bandolargo_hub::{Address, Attached, Channel, Member, Phase, Refusal, Role, Said};
+use bandolargo_hub::{
+    Address, Attached, Channel, Member, Phase, Refusal, Role, Said, VoiceChannel,
+};
 use bandolargo_i18n::Texts;
 use bandolargo_network::{PublicKey, code};
 use bandolargo_storage::SavedServer;
@@ -19,6 +21,7 @@ use super::widgets::{
 };
 use super::{fonts, hint};
 use crate::app::{HubLive, HubMessage, HubPage, Hubs, Message};
+use crate::portraits::Portraits;
 
 const SIDE: f32 = 220.0;
 const PEOPLE: f32 = 296.0;
@@ -32,6 +35,17 @@ pub struct HubView<'a> {
     pub hubs: &'a Hubs,
     pub servers: &'a [SavedServer],
     pub me: Option<PublicKey>,
+    pub portraits: &'a Portraits,
+    /// A chamada em andamento, em um canal daqui ou não.
+    pub call: Option<HubCall<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct HubCall<'a> {
+    pub room: &'a str,
+    pub is_muted: bool,
+    /// O servidor na lista e o canal de voz, quando ela é de um.
+    pub place: Option<(usize, i64)>,
 }
 
 const fn send(message: HubMessage) -> Message {
@@ -57,6 +71,12 @@ fn when(at: u64) -> String {
 
 /// A partir desta, o servidor aceita passar a posse.
 const GIVES: [u32; 3] = [0, 12, 1];
+/// E desta, os canais de voz e as fotos.
+const SPEAKS: [u32; 3] = [0, 12, 2];
+
+pub fn has_faces(running: &str) -> bool {
+    version(running) >= SPEAKS
+}
 
 fn version(text: &str) -> [u32; 3] {
     let mut parts = text.split('.').map(|part| part.parse().unwrap_or(0));
@@ -226,12 +246,17 @@ impl<'a> HubView<'a> {
             }
             let people = (space.width >= ROOMY).then(|| self.people(live));
             let talk = column![self.messages(live), edge(), self.compose(live)].width(Fill);
-            row![self.channels(saved, live), talk].push(people).into()
+            row![self.channels(index, saved, live), talk].push(people).into()
         });
         column![bar(top), body].into()
     }
 
-    fn channels(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
+    fn channels(
+        self,
+        index: usize,
+        saved: &'a SavedServer,
+        live: &'a HubLive,
+    ) -> Element<'a, Message> {
         let rows = live.state.channels.iter().map(|channel| {
             let is_shown = live.channel == Some(channel.id) && live.state.found.is_none();
             let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
@@ -248,14 +273,81 @@ impl<'a> HubView<'a> {
                 .on_press(send(HubMessage::Channel(channel.id)))
                 .into()
         });
-        let head = text(self.t.hub.channels).size(12).font(fonts::BOLD);
-        let head = container(head.style(theme::tinted(|c| c.secondary))).padding([0, 10]);
-        let list = column![head].extend(rows).spacing(4);
-        container(scroll(container(list).padding(12)))
+        let head = |words, above| {
+            let head = text(words).size(12).font(fonts::BOLD);
+            let padding = Padding::from([0, 10]).top(above);
+            container(head.style(theme::tinted(|c| c.secondary))).padding(padding)
+        };
+        let voices = &live.state.voices;
+        let list = column![head(self.t.hub.channels, 0)]
+            .extend(rows)
+            .push((!voices.is_empty()).then(|| head(self.t.hub.voices, 12)))
+            .extend(voices.iter().map(|voice| self.voice(index, live, voice)))
+            .spacing(4);
+        let call = self.call.map(|call| self.in_call(call));
+        container(column![scroll(container(list).padding(12))].push(call))
             .width(SIDE)
             .height(Fill)
             .style(theme::plain(|c| c.subtle))
             .into()
+    }
+
+    /// Um canal de voz, com quem está nele. Clicar entra, ou volta à chamada.
+    fn voice(
+        self,
+        index: usize,
+        live: &'a HubLive,
+        voice: &'a VoiceChannel,
+    ) -> Element<'a, Message> {
+        let is_mine = self.call.is_some_and(|call| call.place == Some((index, voice.id)));
+        let color: Pick = if is_mine { |c| c.success } else { |c| c.secondary };
+        let name = text(shorten(&voice.name, 20)).size(13).font(fonts::MEDIUM);
+        let name = name.wrapping(text::Wrapping::None).width(Fill);
+        let line = row![super::icons::icon(Icon::Sound, 14.0, color), name].spacing(6);
+        let enter = button(container(line.align_y(Center)).center_y(Fill))
+            .kind(if is_mine { Kind::Selected } else { Kind::Quiet })
+            .padding([0, 10])
+            .width(Fill)
+            .height(theme::CONTROL_SMALL)
+            .on_press(send(HubMessage::EnterVoice(voice.id)));
+        let members = live.state.members.iter().enumerate();
+        let people = members.filter(|(_, member)| voice.people.contains(&member.key));
+        let people = people.map(|(index, member)| {
+            let face = self.face(index, member.key, &member.name, 22.0);
+            let name = text(shorten(&member.name, 18)).size(12).wrapping(text::Wrapping::None);
+            row![face, name].spacing(8).align_y(Center).into()
+        });
+        let people = column(people).spacing(4).padding(Padding::ZERO.left(28).bottom(4));
+        let has_people = !voice.people.is_empty();
+        column![enter].push(has_people.then_some(people)).spacing(4).into()
+    }
+
+    /// A chamada em andamento, enquanto se olha o servidor.
+    fn in_call(self, call: HubCall<'a>) -> Element<'a, Message> {
+        let r = &self.t.room;
+        let (icon, kind, label) = if call.is_muted {
+            (Icon::MicOff, Kind::Muted, r.mic_muted)
+        } else {
+            (Icon::Mic, Kind::Secondary, r.mic)
+        };
+        let mic = tool(icon, kind).on_press(Message::ToggleMic);
+        let leave = tool(Icon::Exit, Kind::Secondary).on_press(Message::Leave);
+        let back = small(self.t.hub.back_to_call, Kind::Primary, 0.0).width(Fill);
+        let back = back.on_press(send(HubMessage::Go(None)));
+        let name = text(shorten(call.room, 14)).size(13).font(fonts::SEMIBOLD);
+        let name = name.wrapping(text::Wrapping::None).width(Fill);
+        let line = row![name, hinted(mic, label), hinted(leave, r.leave)];
+        let content = column![line.spacing(6).align_y(Center), back].spacing(8);
+        column![edge(), container(content).padding(12)].into()
+    }
+
+    fn face(self, index: usize, key: PublicKey, name: &str, size: f32) -> Element<'a, Message> {
+        let photo = if Some(key) == self.me {
+            self.portraits.of(None)
+        } else {
+            self.portraits.of_member(key)
+        };
+        avatar(name, index + 1, size, Voice::Quiet, photo)
     }
 
     fn messages(self, live: &'a HubLive) -> Element<'a, Message> {
@@ -328,7 +420,7 @@ impl<'a> HubView<'a> {
         });
         let files = said.post.files.iter().map(|file| self.file(file));
         let content = column![head].push(words).extend(files).spacing(4).width(Fill);
-        let face = avatar(name, index.unwrap_or(0) + 1, FACE, Voice::Quiet, None);
+        let face = self.face(index.unwrap_or(0), said.author, name, FACE);
         row![face, content].spacing(10).into()
     }
 
@@ -406,7 +498,7 @@ impl<'a> HubView<'a> {
         let name = if member.online { name } else { name.style(theme::tinted(|c| c.secondary)) };
         let words = column![name].push(role.map(caption)).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(member.online));
-        row![avatar(&member.name, index + 1, FACE, Voice::Quiet, None), words.width(Fill), dot]
+        row![self.face(index, member.key, &member.name, FACE), words.width(Fill), dot]
             .spacing(10)
             .align_y(Center)
             .into()
@@ -486,9 +578,10 @@ impl<'a> HubView<'a> {
         });
         let is_admin = is_open && role >= Role::Admin;
         let channels = is_admin.then(|| self.manage_channels(live));
+        let voices = (is_admin && has_faces(&live.state.running)).then(|| self.manage_voices(live));
         let members = is_open.then(|| self.manage_members(live));
         let left = [Some(address.width(Fill).into()), name, kit, Some(self.leave(live))];
-        let right = [channels, members];
+        let right = [channels, voices, members];
         let columns = super::widgets::columns(
             true,
             [left.into_iter().flatten().collect(), right.into_iter().flatten().collect()],
@@ -541,6 +634,33 @@ impl<'a> HubView<'a> {
             row![name, keep, drop].spacing(8).align_y(Center).into()
         });
         let head = text(t.channels).size(14).font(fonts::SEMIBOLD);
+        card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
+    }
+
+    fn manage_voices(self, live: &'a HubLive) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let name = &self.hubs.new_voice;
+        let ready = (!name.trim().is_empty()).then(|| send(HubMessage::AddVoice));
+        let name = input(t.new_voice, name, |name| send(HubMessage::NewVoice(name)));
+        let add = action(self.t.friends.add, Kind::Secondary, theme::SMALL);
+        let new = row![name.on_submit_maybe(ready.clone()), add.on_press_maybe(ready)].spacing(8);
+        let rows = live.state.voices.iter().map(|voice| {
+            let name = text(shorten(&voice.name, 24)).size(14).font(fonts::SEMIBOLD);
+            let icon = super::icons::icon(Icon::Sound, 14.0, |c| c.secondary);
+            let line = row![icon, name.width(Fill)].spacing(8).align_y(Center);
+            if self.hubs.dropping_voice == Some(voice.id) {
+                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
+                let yes = small(t.drop_sure, Kind::Danger, theme::MEDIUM);
+                return line
+                    .push(no.on_press(send(HubMessage::AskDropVoice(None))))
+                    .push(yes.on_press(send(HubMessage::DropVoice(voice.id))))
+                    .into();
+            }
+            let drop = tool(Icon::Close, Kind::Quiet);
+            let drop = drop.on_press(send(HubMessage::AskDropVoice(Some(voice.id))));
+            line.push(hinted(drop, t.drop_channel)).into()
+        });
+        let head = text(t.voices).size(14).font(fonts::SEMIBOLD);
         card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
     }
 

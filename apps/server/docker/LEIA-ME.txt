@@ -11,7 +11,8 @@ mande para ninguém além de quem vai hospedar.
 LIGAR COM DOCKER (Linux, ou Windows com o Docker Desktop)
   1. Copie esta pasta para o computador que vai hospedar.
   2. Abra um terminal nela e rode:   docker compose up -d
-  3. Libere a porta 47800 (TCP) no firewall do computador e, em uma VPS, no painel do provedor.
+  3. Libere a porta 47800, em TCP e em UDP, no firewall do computador e, em uma VPS, no painel do
+     provedor. Sem a UDP o servidor funciona, mas não ajuda quem tem uma rede difícil na voz.
   4. No BandoLargo, entre com o IP ou o domínio dele. Por exemplo: bando.exemplo.com
 
 LIGAR SEM DOCKER NO WINDOWS
@@ -35,4 +36,5 @@ BOM SABER
   Quem hospeda consegue ler os canais e os arquivos, e responde por eles. Se receber um aviso de
   conteúdo ilegal, tire do ar na hora e procure a polícia ou um advogado antes de apagar provas.
   Em servidor.toml: approval, aceitar cada pessoa nova; file_mb, tamanho de cada arquivo;
-  total_gb, espaço para todos eles. Depois de mudar: docker compose restart
+  total_gb, espaço para todos eles; relay, repassar a voz de quem não se liga direto.
+  Depois de mudar: docker compose restart

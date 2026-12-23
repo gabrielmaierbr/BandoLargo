@@ -4,12 +4,13 @@
 //! os quadros, cada um em JPEG, em um formato só nosso.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bandolargo_network::{MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo};
+use bandolargo_network::{MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
 use iced::Rectangle;
 use iced::widget::image::Handle;
 use image::RgbaImage;
@@ -44,20 +45,30 @@ struct Portrait {
 #[derive(Debug, Default)]
 pub struct Portraits {
     all: HashMap<Option<PeerId>, Portrait>,
+    /// As dos membros dos servidores.
+    members: HashMap<PublicKey, Portrait>,
     /// Com outro programa na frente, as animadas param, para não gastar a placa de vídeo.
     pub is_still: bool,
 }
 
 impl Portraits {
     pub fn of(&self, id: Option<PeerId>) -> Option<&Handle> {
-        let portrait = self.all.get(&id)?;
+        self.show(self.all.get(&id)?)
+    }
+
+    pub fn of_member(&self, key: PublicKey) -> Option<&Handle> {
+        self.show(self.members.get(&key)?)
+    }
+
+    fn show<'a>(&self, portrait: &'a Portrait) -> Option<&'a Handle> {
         let film = portrait.film.as_ref().filter(|_| !self.is_still);
         film.map(Film::now).or(portrait.shown.as_ref())
     }
 
-    /// Alguma se move agora.
-    pub fn is_moving(&self) -> bool {
-        !self.is_still && self.all.values().any(|portrait| portrait.film.is_some())
+    /// Alguma se move agora. As dos membros só contam com um servidor à vista.
+    pub fn is_moving(&self, has_members: bool) -> bool {
+        let members = self.members.values().filter(|_| has_members);
+        !self.is_still && self.all.values().chain(members).any(|it| it.film.is_some())
     }
 
     /// A minha, e a versão animada dela.
@@ -67,18 +78,15 @@ impl Portraits {
     }
 
     pub fn set(&mut self, id: Option<PeerId>, photo: Photo, motion: Photo) {
-        let Some(photo) = photo else {
-            self.all.remove(&id);
-            return;
-        };
-        if self.all.get(&id).is_none_or(|known| known.photo != photo) {
-            let shown = pictures::open_small(&photo, LARGEST).map(|(handle, _)| handle);
-            self.all.insert(id, Portrait { photo, shown, motion: None, film: None });
-        }
-        if let Some(known) = self.all.get_mut(&id).filter(|known| known.motion != motion) {
-            known.film = motion.as_deref().and_then(read_frames);
-            known.motion = motion;
-        }
+        put(&mut self.all, id, photo, motion);
+    }
+
+    pub fn set_member(&mut self, key: PublicKey, photo: Photo, motion: Photo) {
+        put(&mut self.members, key, photo, motion);
+    }
+
+    pub fn keep_members(&mut self, wants: impl Fn(&PublicKey) -> bool) {
+        self.members.retain(|key, _| wants(key));
     }
 
     /// As de quem está na sala agora. A minha fica.
@@ -87,6 +95,21 @@ impl Portraits {
         for person in people {
             self.set(Some(person.id), person.photo.clone(), person.motion.clone());
         }
+    }
+}
+
+fn put<K: Copy + Eq + Hash>(all: &mut HashMap<K, Portrait>, id: K, photo: Photo, motion: Photo) {
+    let Some(photo) = photo else {
+        all.remove(&id);
+        return;
+    };
+    if all.get(&id).is_none_or(|known| known.photo != photo) {
+        let shown = pictures::open_small(&photo, LARGEST).map(|(handle, _)| handle);
+        all.insert(id, Portrait { photo, shown, motion: None, film: None });
+    }
+    if let Some(known) = all.get_mut(&id).filter(|known| known.motion != motion) {
+        known.film = motion.as_deref().and_then(read_frames);
+        known.motion = motion;
     }
 }
 
@@ -323,12 +346,14 @@ mod tests {
         assert_eq!(usize::from(motion[MARK.len()]), 100_usize.div_ceil(3));
         let mut portraits = Portraits::default();
         portraits.set(None, Some(made.photo.clone().into()), Some(motion.clone().into()));
-        assert!(portraits.is_moving() && portraits.mine().1.is_some());
+        assert!(portraits.is_moving(false) && portraits.mine().1.is_some());
         let still = |portraits: &Portraits| portraits.all[&None].shown.as_ref().unwrap().id();
         assert_ne!(portraits.of(None).unwrap().id(), still(&portraits));
         // Com outro programa na frente, fica parada.
         portraits.is_still = true;
-        assert!(!portraits.is_moving() && portraits.of(None).unwrap().id() == still(&portraits));
+        assert!(
+            !portraits.is_moving(false) && portraits.of(None).unwrap().id() == still(&portraits)
+        );
         // Cortada, ou com quadros demais, não derruba nada: fica a parada.
         let mut many = motion.clone();
         many[MARK.len()] = 255;

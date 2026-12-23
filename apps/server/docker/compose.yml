@@ -6,8 +6,10 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      # Para usar outra porta, mude só o número da esquerda.
+      # Para usar outra porta, mude só o número da esquerda, igual nas duas linhas.
       - "47800:47800"
+      # A voz, quando duas pessoas não se ligam direto.
+      - "47800:47800/udp"
     volumes:
       # O chat, os arquivos e a configuração. Copiar esta pasta é o backup.
       - ./dados:/dados

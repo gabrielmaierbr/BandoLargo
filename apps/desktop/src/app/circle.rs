@@ -442,7 +442,8 @@ impl App {
             portraits: &self.portraits,
             friends: &self.settings.friends,
             circle: &self.circle,
-            can_invite: matches!(&self.stage, Stage::Call(call) if call.snapshot.invite.is_some()),
+            can_invite: self.voice.is_none()
+                && matches!(&self.stage, Stage::Call(call) if call.snapshot.invite.is_some()),
         }
     }
 

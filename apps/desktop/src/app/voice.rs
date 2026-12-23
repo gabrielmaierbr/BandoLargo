@@ -1,0 +1,125 @@
+//! Canais de voz de um servidor: a chamada de sempre, com a porta aberta aos membros.
+
+use std::time::Instant;
+
+use bandolargo_hub::{Address, Ask, Phase, VoiceChannel};
+use bandolargo_network::{
+    About, Invite, Keeping, Key as RoomKey, Network, PublicKey, RelayPass, Ticket,
+};
+
+use super::{App, Goal, HubPage, Stage};
+
+/// O canal em que estou.
+#[derive(Debug)]
+pub struct Seat {
+    server: PublicKey,
+    channel: i64,
+    ticket: Ticket,
+    /// Quem pode estar nele e a senha de agora, como contei à chamada.
+    only: Vec<PublicKey>,
+    secret: String,
+    relay: Option<RelayPass>,
+}
+
+/// Também em IPv6, com a porta sempre à mostra.
+fn relay_address(Address { host, port }: &Address) -> String {
+    if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
+}
+
+impl App {
+    /// O servidor da lista e o canal de voz em que estou.
+    pub(super) fn voice_place(&self) -> Option<(usize, i64)> {
+        let seat = self.voice.as_ref()?;
+        let index = self.hubs.lives.iter().position(|it| it.state.key == Some(seat.server))?;
+        Some((index, seat.channel))
+    }
+
+    /// Entra com um clique, e sai de onde estava.
+    pub(super) fn enter_voice(&mut self, index: usize, channel: i64) {
+        if self.voice_place() == Some((index, channel)) {
+            self.hubs.page = None;
+            return;
+        }
+        let Some(live) = self.hubs.lives.get(index) else { return };
+        let state = &live.state;
+        let voice = state.voices.iter().find(|voice| voice.id == channel);
+        let address = self.settings.servers.get(index).map(|it| it.address.parse::<Address>());
+        let (Some(voice), Some(server), Some(Ok(address)), Ok(ticket)) =
+            (voice.cloned(), state.key, address, Ticket::random())
+        else {
+            return;
+        };
+        let VoiceChannel { name, secret, pass, .. } = voice;
+        let only = state.members.iter().map(|member| member.key).collect();
+        let relay = state.relay.then(|| RelayPass { server: relay_address(&address), ticket });
+        if matches!(self.stage, Stage::Call(_)) {
+            self.close_call(false);
+        }
+        // Antes de ligar: o servidor precisa conhecer o bilhete.
+        self.hubs.lives[index]
+            .ask(Ask::Voice { channel: Some(channel), ticket: ticket.to_string() });
+        self.voice = Some(Seat { server, channel, ticket, only, secret: secret.clone(), relay });
+        let invite =
+            Invite { addresses: Vec::new(), secret, server: self.servers.first().cloned() };
+        let about = About { owner: None, keeping: Keeping::Nobody, ..name.as_str().into() };
+        self.prepare(Goal::Reopen(RoomKey { invite, pass }, about));
+        self.enter();
+        if matches!(self.stage, Stage::Call(_)) {
+            self.hubs.page = None;
+        } else {
+            self.stage = Stage::Home;
+            self.leave_voice();
+        }
+    }
+
+    /// Como a chamada se liga. Em um canal, só com os membros, e com o repasse de reserva.
+    pub(super) fn call_network(&self) -> Network {
+        let network = self.network();
+        match &self.voice {
+            Some(seat) => {
+                Network { only: Some(seat.only.clone()), relay: seat.relay.clone(), ..network }
+            }
+            None => network,
+        }
+    }
+
+    /// Conta que saí, e volta à página do servidor.
+    pub(super) fn leave_voice(&mut self) {
+        let place = self.voice_place();
+        let Some(seat) = self.voice.take() else { return };
+        let Some((index, _)) = place else { return };
+        self.hubs.lives[index].ask(Ask::Voice { channel: None, ticket: seat.ticket.to_string() });
+        self.hubs.page.get_or_insert(HubPage::Talk(index));
+    }
+
+    /// Mantém a chamada em dia com o servidor: quem é membro, a senha, e se o canal ainda existe.
+    pub(super) fn follow_voice(&mut self) {
+        let place = self.voice_place();
+        let Some(seat) = &mut self.voice else { return };
+        let Stage::Call(call) = &self.stage else { return self.leave_voice() };
+        // Sem o servidor na lista, não há mais canal.
+        let Some((index, channel)) = place else {
+            self.voice = None;
+            return self.close_call(false);
+        };
+        let state = &self.hubs.lives[index].state;
+        if state.phase.is_over() {
+            return self.close_call(false);
+        }
+        // Fora do ar, a conversa continua: ela não passa pelo servidor.
+        if state.phase != Phase::Open || state.voices.is_empty() {
+            return;
+        }
+        let Some(voice) = state.voices.iter().find(|voice| voice.id == channel) else {
+            self.news = Some((self.t().hub.gone.to_owned(), Instant::now()));
+            return self.close_call(false);
+        };
+        let only: Vec<_> = state.members.iter().map(|member| member.key).collect();
+        let shown = call.snapshot.invite.as_ref().filter(|_| call.snapshot.is_host);
+        let is_old = shown.is_some_and(|invite| invite.secret != voice.secret);
+        if is_old || seat.only != only || seat.secret != voice.secret {
+            (seat.only, seat.secret) = (only.clone(), voice.secret.clone());
+            call.room().set_only(only, voice.secret.clone());
+        }
+    }
+}

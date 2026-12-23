@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use bandolargo_meeting_point::Server;
 use bandolargo_network::{
     About, End, Event, Identity, Invite, Keeping, Key, MOST_MOTION, MOST_PHOTO, Network, PeerId,
-    Phase, Photo, Preview, Reach, Refusal, Room, Sink, Sinks, is_open,
+    Phase, Photo, Preview, PublicKey, Reach, Refusal, Room, Sink, Sinks, is_open,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -600,6 +600,43 @@ fn blocked_people_stay_out() {
     again.event(|event| *event == Event::Over(End::Refused(Refusal::Denied)));
     let leo = enter("Leo", &identity());
     leo.meets(2);
+}
+
+/// Em um canal de um servidor, a senha não basta: só entram os membros. E quem clica junto cai na
+/// mesma conversa.
+#[test]
+fn a_channel_is_only_for_its_members() {
+    let people: Vec<_> = (0..4).map(|_| identity().unwrap()).collect();
+    let only: Vec<_> = people[..3].iter().map(|it| it.key()).collect();
+    let key = closed_room();
+    let enter = |name: &'static str, identity: Option<Arc<Identity>>, only: &[PublicKey]| {
+        let network = Network { identity, only: Some(only.to_vec()), ..network() };
+        let about = About { keeping: Keeping::Nobody, ..About::from("voz") };
+        let key = key.clone();
+        Friend::new(|sinks| Room::reopen(key, about, name, (false, false), network, sinks))
+    };
+    let together = [("Ana", 0), ("Bia", 1), ("Leo", 2)];
+    let mut inside = together.map(|(name, at)| enter(name, Some(people[at].clone()), &only));
+    inside.iter().for_each(|friend| friend.meets(2));
+    assert_eq!(inside.iter().filter(|friend| friend.is_host()).count(), 1);
+    // Eva descobriu a senha: não entra com a identidade dela, nem sem nenhuma.
+    for identity in [Some(people[3].clone()), None] {
+        let mut eve = enter("Ana", identity, &only);
+        eve.event(|event| *event == Event::Over(End::Refused(Refusal::Denied)));
+    }
+    // Deixou de ser membro: sai, mesmo que fosse quem recebia os outros.
+    let gone = inside.iter().position(Friend::is_host).unwrap();
+    let left: Vec<_> = only.iter().filter(|key| **key != only[gone]).copied().collect();
+    for (at, friend) in inside.iter().enumerate() {
+        if at != gone {
+            friend.room.set_only(left.clone(), key.invite.secret.clone());
+        }
+    }
+    for (at, friend) in inside.iter_mut().enumerate() {
+        if at != gone {
+            friend.event(|event| *event == Event::Over(End::Closed));
+        }
+    }
 }
 
 /// Quem criou a sala é reconhecido ao voltar, e só ele pode pedir a sala de volta.

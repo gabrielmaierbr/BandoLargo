@@ -213,9 +213,8 @@ impl Node {
         }
         let Some(hosting) = &mut self.hosting else { return };
         let invited = request.returning.is_none() && hosting.invite.accepts(&request.secret);
-        let is_member = |key| self.network.only.as_ref().is_none_or(|only| only.contains(&key));
         let is_blocked = match request.key {
-            Some(key) => self.network.blocked.contains(&key) || !is_member(key),
+            Some(key) => self.network.refuses(key),
             None => self.network.only.is_some(),
         };
         if !invited && returning.is_none() {

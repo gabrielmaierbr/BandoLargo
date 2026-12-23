@@ -14,7 +14,7 @@ use bandolargo_network::{PublicKey, clean_file_name, clean_name, clean_text};
 use bandolargo_storage::SavedServer;
 use iced::Task;
 
-use super::{App, Message, Stage, dialog, in_background};
+use super::{App, Message, dialog, in_background};
 use crate::journal;
 use crate::ui::files::size;
 
@@ -55,6 +55,11 @@ pub enum HubMessage {
     AskDrop(Option<i64>),
     Drop(i64),
     Keep(Channel),
+    EnterVoice(i64),
+    NewVoice(String),
+    AddVoice,
+    AskDropVoice(Option<i64>),
+    DropVoice(i64),
     Rename,
     Admit(PublicKey, bool),
     SetRole(PublicKey, Role),
@@ -105,12 +110,14 @@ pub struct Hubs {
     pub new_channel: String,
     /// Canal que a pessoa talvez queira apagar.
     pub dropping: Option<i64>,
+    pub new_voice: String,
+    pub dropping_voice: Option<i64>,
     /// Quem talvez receba a posse do servidor.
     pub giving: Option<PublicKey>,
 }
 
 impl Live {
-    fn ask(&self, ask: Ask) {
+    pub(super) fn ask(&self, ask: Ask) {
         if let Some(client) = &self.client {
             client.ask(ask);
         }
@@ -155,10 +162,7 @@ impl App {
     }
 
     fn is_talk_shown(&self, index: usize) -> bool {
-        self.hubs.page == Some(HubPage::Talk(index))
-            && matches!(self.stage, Stage::Home)
-            && self.tab.is_none()
-            && self.focused
+        self.hubs.page == Some(HubPage::Talk(index)) && self.is_hub_shown() && self.focused
     }
 
     /// Liga-se aos servidores da lista que ainda não têm ligação, e ouve os que têm.
@@ -289,7 +293,8 @@ impl App {
         match message {
             HubMessage::Go(page) => {
                 self.hubs.page = page;
-                (self.hubs.dropping, self.hubs.giving) = (None, None);
+                (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
+                self.hubs.giving = None;
                 (self.hubs.name, self.hubs.search) = Default::default();
                 if let Some(index) = self.shown() {
                     let saved = &self.settings.servers[index];
@@ -464,6 +469,21 @@ impl App {
                 ask(self, Ask::DropChannel { id });
             }
             HubMessage::Keep(channel) => ask(self, Ask::ChangeChannel(channel)),
+            HubMessage::EnterVoice(id) => {
+                if let Some(index) = shown {
+                    self.enter_voice(index, id);
+                }
+            }
+            HubMessage::NewVoice(name) => self.hubs.new_voice = name,
+            HubMessage::AddVoice => {
+                let name = std::mem::take(&mut self.hubs.new_voice);
+                ask(self, Ask::NewVoice { name });
+            }
+            HubMessage::AskDropVoice(id) => self.hubs.dropping_voice = id,
+            HubMessage::DropVoice(id) => {
+                self.hubs.dropping_voice = None;
+                ask(self, Ask::DropVoice { id });
+            }
             HubMessage::Rename => {
                 let name = self.hubs.name.clone();
                 ask(self, Ask::RenameServer { name });
@@ -706,6 +726,131 @@ mod tests {
         });
         assert!(ana.settings.servers.len() == 1 && ana.hubs.code.is_empty());
         drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn press(app: &mut App, message: HubMessage) {
+        drop(app.handle(Message::Hub(message)));
+    }
+
+    /// Ana, a dona, e Leo, com foto, em um servidor com um canal de voz.
+    fn toca(name: &str) -> (App, App, Server, PathBuf) {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let owner = ana.identity.as_ref().map(|it| it.key());
+        let folder = std::env::temp_dir().join(format!("bando-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let setup = Setup { port: 0, approval: false, ..Setup::new("Toca", owner).unwrap() };
+        let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
+        let photo = image::RgbImage::from_pixel(64, 64, image::Rgb([200, 40, 90]));
+        let mut file = std::io::Cursor::new(Vec::new());
+        photo.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+        leo.portraits.set(None, Some(file.into_inner().into()), None);
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Address(format!("127.0.0.1:{}", server.address.port())));
+            press(app, HubMessage::Enter);
+        }
+        until([&mut ana, &mut leo], "ver o canal", |ana, leo| {
+            [ana, leo].iter().all(|it| {
+                let state = &it.hubs.lives[0].state;
+                state.voices.len() == 1 && state.members.len() == 2
+            })
+        });
+        (ana, leo, server, folder)
+    }
+
+    /// A conversa era de quem entrou primeiro. Banido, ela recomeça sem ele, e ninguém clica em nada.
+    #[test]
+    fn the_talk_goes_on_when_the_first_one_is_banned() {
+        use crate::app::Stage;
+        use crate::app::tests::call;
+        let (mut ana, mut leo, server, folder) = toca("banido");
+        let channel = ana.hubs.lives[0].state.voices[0].id;
+        press(&mut leo, HubMessage::EnterVoice(channel));
+        until([&mut ana, &mut leo], "Leo abrir", |_, leo| call(leo).snapshot.is_host);
+        press(&mut ana, HubMessage::EnterVoice(channel));
+        until([&mut ana, &mut leo], "conversar", |ana, _| {
+            let people = &call(ana).snapshot.people;
+            people.len() == 1 && people[0].identity.is_some()
+        });
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Ban(leo.identity.as_ref().unwrap().key()));
+        press(&mut ana, HubMessage::Go(None));
+        until([&mut ana, &mut leo], "Ana ficar no canal, sem Leo", |ana, leo| {
+            let Stage::Call(call) = &ana.stage else { return false };
+            let state = &ana.hubs.lives[0].state;
+            matches!(leo.stage, Stage::Home)
+                && call.snapshot.is_host
+                && call.snapshot.people.is_empty()
+                && state.voices[0].people.len() == 1
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Um clique, e os dois conversam no mesmo canal, com a foto de cada um na lista.
+    #[test]
+    fn a_voice_channel_is_one_click_away() {
+        use crate::app::Stage;
+        use crate::app::tests::call;
+        let hub = press;
+        let (mut ana, mut leo, server, folder) = toca("canal");
+        let key = leo.identity.as_ref().unwrap().key();
+        until([&mut ana, &mut leo], "a foto", |ana, _| ana.portraits.of_member(key).is_some());
+
+        let channel = ana.hubs.lives[0].state.voices[0].id;
+        hub(&mut ana, HubMessage::EnterVoice(channel));
+        assert!(ana.hubs.page.is_none() && ana.voice_place() == Some((0, channel)));
+        until([&mut ana, &mut leo], "Leo ver Ana no canal", |ana, leo| {
+            matches!(ana.stage, Stage::Call(_))
+                && leo.hubs.lives[0].state.voices[0].people.len() == 1
+        });
+        until([&mut ana, &mut leo], "Ana abrir", |ana, _| call(ana).snapshot.key.is_some());
+        hub(&mut leo, HubMessage::EnterVoice(channel));
+        until([&mut ana, &mut leo], "conversar", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let people = &call(app).snapshot.people;
+                people.len() == 1 && people[0].connected && people[0].identity.is_some()
+            })
+        });
+        // O servidor à vista durante a chamada, com mensagens. Voltar, ou clicar no canal, leva
+        // de volta a ela.
+        hub(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        say(&mut leo, "da chamada");
+        until([&mut ana, &mut leo], "a mensagem", |_, leo| texts(leo) == ["da chamada"]);
+        hub(&mut leo, HubMessage::EnterVoice(channel));
+        assert!(leo.hubs.page.is_none() && matches!(leo.stage, Stage::Call(_)));
+        // Não vira uma sala salva, e a senha não vai para a lista.
+        assert!(ana.settings.rooms.is_empty() && leo.settings.rooms.is_empty());
+
+        // A senha muda quando alguém deixa o servidor. Quem está na chamada nem percebe.
+        let eve = Key::from_seed([9; 32]).unwrap();
+        let address: Address = leo.settings.servers[0].address.parse().unwrap();
+        let eve = Client::open(address, eve, "Eva".into(), None, None);
+        until([&mut ana, &mut leo], "Eva", |ana, _| ana.hubs.lives[0].state.members.len() == 3);
+        let old = call(&ana).snapshot.invite.clone().unwrap().secret;
+        eve.ask(Ask::Leave { erase: false });
+        until([&mut ana, &mut leo], "a senha nova", |ana, leo| {
+            let new = &ana.hubs.lives[0].state.voices[0].secret;
+            let is_new =
+                |app: &App| call(app).snapshot.invite.as_ref().is_some_and(|it| it.secret == *new);
+            *new != old && is_new(ana) && is_new(leo) && call(ana).snapshot.people[0].connected
+        });
+
+        // Banido, sai da chamada na hora, e a de quem fica continua.
+        hub(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        hub(&mut ana, HubMessage::Ban(key));
+        hub(&mut ana, HubMessage::Go(None));
+        until([&mut ana, &mut leo], "Leo sair", |ana, leo| {
+            matches!(leo.stage, Stage::Home) && call(ana).snapshot.people.is_empty()
+        });
+        assert!(leo.voice.is_none());
+        let _ = ana.update(Message::Leave);
+        assert_eq!(ana.hubs.page, Some(HubPage::Talk(0)));
+        until([&mut ana, &mut leo], "o canal vazio", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people.is_empty()
+        });
+        drop((ana, leo, eve, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::{
-    Action, Feed, Path, PeerId, Person, Phase, Reach, Snapshot, clean_name, code,
+    Action, Feed, Path, PeerId, Person, Phase, Reach, Role, Snapshot, clean_name, code,
 };
 use bandolargo_session::{CUTS, MuteState};
 use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
@@ -29,7 +29,7 @@ use super::stage::{self, Owner, Stage, StageMessage, Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, card, footer, scroll, small, title, with_icon};
 use super::{fonts, widgets};
-use crate::app::{Message, Question};
+use crate::app::{HubMessage, HubPage, Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::film::Showing;
@@ -68,6 +68,8 @@ pub struct CallView<'a> {
     pub dark: bool,
     pub nickname: &'a str,
     pub snapshot: &'a Snapshot,
+    /// Em um canal de voz, o lugar do servidor na lista. Não há convite, nem anfitrião à mostra.
+    pub server: Option<usize>,
     /// A janela flutuante está aberta.
     pub floating: bool,
     /// Pessoas de outras chamadas.
@@ -190,6 +192,15 @@ impl<'a> CallView<'a> {
         screen.push(choosing.view()).into()
     }
 
+    /// O que posso fazer aqui. Em um canal, quem manda é a administração do servidor.
+    fn role(self) -> Role {
+        if self.server.is_some() { Role::Guest } else { self.snapshot.role() }
+    }
+
+    fn is_host(self, person: &Person) -> bool {
+        person.is_host && self.server.is_none()
+    }
+
     fn my_voice(self) -> Voice {
         Status::mine(self.mute).voice(self.am_speaking)
     }
@@ -272,7 +283,7 @@ impl<'a> CallView<'a> {
         let t = &self.t.room;
         let mut items = vec![self.person_volume(person)];
         items.extend(self.watch_options(person));
-        if self.snapshot.role().can(Action::RemovePerson) {
+        if self.role().can(Action::RemovePerson) {
             if person.connected {
                 items.push(Item::Action(t.make_host, Message::MakeHost(person.id)));
             }
@@ -430,6 +441,16 @@ impl<'a> CallView<'a> {
             Kind::Secondary,
             (theme::SMALL, theme::CONTROL_SMALL),
         );
+        let place = match self.server {
+            Some(index) => {
+                let go = HubMessage::Go(Some(HubPage::Talk(index)));
+                let size = (theme::SMALL, theme::CONTROL_SMALL);
+                let label = self.t.hub.server;
+                with_icon(Icon::Shield, label, (12.0, 6.0), Kind::Secondary, size)
+                    .on_press(Message::Hub(go))
+            }
+            None => copy.on_press(Message::CopyInvite),
+        };
         let side = |icon, label: String, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
             let width = if side == Side::People { PEOPLE } else { theme::SMALL };
@@ -457,7 +478,7 @@ impl<'a> CallView<'a> {
             side(Icon::Chat, chat, Side::Chat),
             side(Icon::People, t.people_button.to_owned(), Side::People),
             friends::toggle(self.t, self.friends.circle, is_friends, size.width >= ROOMY, open),
-            copy.on_press(Message::CopyInvite),
+            place,
         ]
         .spacing(10)
         .align_y(Center);
@@ -477,6 +498,10 @@ impl<'a> CallView<'a> {
     /// Logo depois de criar, até alguém entrar.
     fn empty(self, size: Size) -> Element<'a, Message> {
         let t = &self.t.room;
+        if self.server.is_some() {
+            let alone = column![icons::symbol(self.dark, 72.0), title(t.only_you)];
+            return container(alone.spacing(14).align_x(Center)).center(Fill).into();
+        }
         let invite = self.snapshot.invite.as_ref();
         let code = invite.map_or_else(|| "…".to_owned(), ToString::to_string);
         // Com vários endereços o convite é longo.
@@ -538,7 +563,7 @@ impl<'a> CallView<'a> {
     }
 
     fn me(self, size: Size) -> Element<'a, Message> {
-        let host = self.snapshot.is_host.then_some(self.t.room.host);
+        let host = (self.snapshot.is_host && self.server.is_none()).then_some(self.t.room.host);
         let status = Status::mine(self.mute);
         let cut = status.reduced.to_string();
         Tile {
@@ -563,7 +588,7 @@ impl<'a> CallView<'a> {
             index,
             voice: voice_of(person, self.speaking),
             photo: self.portraits.of(Some(person.id)),
-            badge: person.is_host.then_some(self.t.room.host),
+            badge: self.is_host(person).then_some(self.t.room.host),
             ping: self.pings.of(person.id).map(|ping| (ping, self.t.room.ping_hint)),
             waiting: (!person.connected).then_some(if person.returning {
                 self.t.room.returning
@@ -671,7 +696,7 @@ impl<'a> CallView<'a> {
 
     /// Sozinho, sair já encerra.
     fn can_end(self) -> bool {
-        self.snapshot.role().can(Action::CloseRoom) && !self.snapshot.people.is_empty()
+        self.role().can(Action::CloseRoom) && !self.snapshot.people.is_empty()
     }
 
     /// Fica logo acima de Sair.
@@ -761,7 +786,7 @@ impl<'a> CallView<'a> {
     /// Quem está na sala, como está a conexão e o que o anfitrião pode fazer.
     fn list(self) -> Element<'a, Message> {
         let t = &self.t.room;
-        let role = self.snapshot.role();
+        let role = self.role();
         let approval = role.can(Action::ReviewArrivals).then(|| {
             widgets::option(t.approval, t.approval_hint, self.snapshot.approval, Message::Approval)
         });
@@ -809,6 +834,7 @@ impl<'a> CallView<'a> {
                 let path = match path {
                     Path::Local => t.path_local,
                     Path::Internet => t.path_internet,
+                    Path::Relayed => t.path_relayed,
                 };
                 (t.quality)(
                     path,
@@ -832,7 +858,7 @@ impl<'a> CallView<'a> {
             .then(|| caption(self.t.safety.is_blocked).style(theme::tinted(|c| c.danger)));
         let code = person.identity.map(|key| caption((t.their_code)(&code(key))));
         let name = row![text(&person.name).size(14).font(fonts::BOLD)]
-            .push(person.is_host.then(|| caption(t.host)))
+            .push(self.is_host(person).then(|| caption(t.host)))
             .push(is_owner.then(|| caption(t.owner)))
             .push((person.reduced > 0).then(|| {
                 caption(format!("−{}%", person.reduced)).style(theme::tinted(|c| c.warning))
@@ -849,7 +875,7 @@ impl<'a> CallView<'a> {
         ]
         .spacing(10)
         .align_y(Center);
-        let role = self.snapshot.role();
+        let role = self.role();
         let screen = person.stream.screen.map(|_| {
             let label =
                 if person.watched.screen { self.t.share.unwatch } else { self.t.share.watch };
