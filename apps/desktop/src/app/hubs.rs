@@ -183,9 +183,15 @@ impl Live {
 
     /// Canais com algo por ler.
     pub fn unread(&self, saved: &SavedServer) -> usize {
-        let is_new =
-            |it: &&Channel| it.last > saved.seen.get(&it.id.to_string()).copied().unwrap_or(0);
-        self.state.channels.iter().filter(is_new).count()
+        self.unread_channels(saved).count()
+    }
+
+    pub fn unread_channels<'a>(
+        &'a self,
+        saved: &'a SavedServer,
+    ) -> impl Iterator<Item = &'a Channel> {
+        let seen = |id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
+        self.state.channels.iter().filter(move |it| it.last > seen(it.id))
     }
 }
 

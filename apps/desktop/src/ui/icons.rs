@@ -53,6 +53,7 @@ icons! {
     Mic => r#"<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>"#,
     Minimize => r#"<path d="M2 12h20"/>"#,
     MicOff => r#"<path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8"/>"#,
+    More => r#"<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>"#,
     Outside => r#"<path d="M14 3h7v7M21 3l-9.5 9.5M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>"#,
     Pause => r#"<path stroke-width="4" d="M8 5.5v13M16 5.5v13"/>"#,
     Play => r##"<path fill="#fff" d="M8 5l11 7-11 7z"/>"##,

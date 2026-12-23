@@ -183,44 +183,6 @@ pub fn status<'a>(
     })
 }
 
-/// O cartão da tela inicial: os servidores da lista, e criar mais um.
-pub fn list<'a>(t: &'a Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> Element<'a, Message> {
-    let create = small(t.hub.create, Kind::Secondary, theme::MEDIUM);
-    let create = (servers.len() < SavedServer::MOST)
-        .then(|| create.on_press(send(HubMessage::Go(Some(HubPage::Create)))));
-    let head = row![super::icons::icon(Icon::Shield, 20.0, |c| c.text), title(t.hub.title)];
-    let head = row![head.spacing(8).align_y(Center), space::horizontal()].push(create);
-    let rows = servers.iter().enumerate().map(|(index, saved)| {
-        let live = hubs.lives.get(index);
-        let words = match status(t, saved, live) {
-            Some((words, color)) => caption(words).style(theme::tinted(color)),
-            None => {
-                let members = live.map_or(0, |live| {
-                    live.state.members.iter().filter(|member| member.online).count()
-                });
-                caption((t.hub.online)(&members.to_string())).style(theme::tinted(|c| c.success))
-            }
-        };
-        let unread = live.map_or(0, |live| live.unread(saved));
-        let unread = (unread > 0).then(|| {
-            container(text(unread.to_string()).size(12).font(fonts::BOLD))
-                .padding([3, 8])
-                .style(theme::badge(|c| c.accent))
-        });
-        let name = text(shorten(&saved.name, 40)).size(14).font(fonts::BOLD);
-        let (label, page) = if saved.address.is_empty() {
-            (t.hub.manage, HubPage::Manage(index))
-        } else {
-            (t.hub.open, HubPage::Talk(index))
-        };
-        let open =
-            small(label, Kind::Secondary, theme::SMALL).on_press(send(HubMessage::Go(Some(page))));
-        let line = row![column![name, words].spacing(4).width(Fill)].push(unread).push(open);
-        column![edge(), line.spacing(10).align_y(Center)].spacing(12).into()
-    });
-    card(column![head.align_y(Center)].extend(rows).spacing(12)).width(Fill).into()
-}
-
 impl<'a> HubView<'a> {
     pub fn view(self, page: HubPage) -> Element<'a, Message> {
         match page {
@@ -299,7 +261,9 @@ impl<'a> HubView<'a> {
             Kind::Secondary,
             (theme::MEDIUM, theme::CONTROL_SMALL),
         );
-        let top = row![self.back(None), column![name, below], space::horizontal()]
+        let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
+        let face = avatar(&saved.name, index + 1, 32.0, Voice::Quiet, photo);
+        let top = row![self.back(None), face, column![name, below], space::horizontal()]
             .push(search)
             .push(manage.on_press(send(HubMessage::Go(Some(HubPage::Manage(index))))))
             .spacing(10)
@@ -664,7 +628,20 @@ impl<'a> HubView<'a> {
             let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)))
                 .on_submit_maybe(ready.clone());
             let save = action(t.save, Kind::Primary, theme::SMALL).on_press_maybe(ready);
-            card(field(t.name, row![name, save].spacing(8))).width(Fill).into()
+            // A imagem do servidor, com o recorte da foto de perfil.
+            let image = (version(&live.state.running) >= [0, 13, 0]).then(|| {
+                let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
+                let face = avatar(&saved.name, index + 1, 56.0, Voice::Quiet, photo);
+                let choose = small(self.t.settings.photo_choose, Kind::Secondary, theme::LARGE);
+                let choose = choose.on_press(send(HubMessage::ChooseImage));
+                let remove = live.state.image.as_ref().map(|_| {
+                    small(t.drop_image, Kind::Quiet, theme::MEDIUM)
+                        .on_press(send(HubMessage::DropImage))
+                });
+                row![face, choose].push(remove).spacing(12).align_y(Center)
+            });
+            let name = field(t.name, row![name, save].spacing(8));
+            card(column![].push(image).push(name).spacing(16)).width(Fill).into()
         });
         let running = &live.state.running;
         let has_channels = is_open && live.state.can(self.me, Power::Channels);

@@ -2381,6 +2381,27 @@ impl App {
         self.hubs.page.is_some() && self.tab.is_none() && !matches!(self.stage, Stage::Lobby(..))
     }
 
+    pub(crate) fn home(&self) -> Home<'_> {
+        Home {
+            t: self.t(),
+            servers: &self.settings.servers,
+            hubs: &self.hubs,
+            dark: self.tone().is_dark(),
+            nickname: &self.settings.interface.nickname,
+            portraits: &self.portraits,
+            invite: &self.invite,
+            bad_invite: self.bad_invite,
+            welcome: self.welcome,
+            rooms: &self.settings.rooms,
+            now: now(),
+            forgetting: self.forgetting,
+            renaming: self.renaming.as_ref().map(|(index, name)| (*index, name.as_str())),
+            me: self.identity.as_ref().map(|identity| identity.key()),
+            open: &self.open_rooms,
+            friends: self.friends_view(),
+        }
+    }
+
     /// Desiste de escolher teclas, se estava escolhendo.
     fn stop_recording(&mut self) {
         self.robbed = None;
@@ -3292,28 +3313,15 @@ impl App {
             };
             let me = self.identity.as_ref().map(|identity| identity.key());
             let (servers, portraits) = (&self.settings.servers, &self.portraits);
-            return HubView { t, hubs: &self.hubs, servers, me, portraits, call }.view(page);
+            let view = HubView { t, hubs: &self.hubs, servers, me, portraits, call }.view(page);
+            let shown = match page {
+                HubPage::Talk(index) | HubPage::Manage(index) => index,
+                HubPage::Create | HubPage::Enter => usize::MAX,
+            };
+            return iced::widget::row![self.home().rail(Some(shown)), view].into();
         }
         match &self.stage {
-            Stage::Home => Home {
-                servers: &self.settings.servers,
-                hubs: &self.hubs,
-                t,
-                dark: self.tone().is_dark(),
-                nickname: &self.settings.interface.nickname,
-                portraits: &self.portraits,
-                invite: &self.invite,
-                bad_invite: self.bad_invite,
-                welcome: self.welcome,
-                rooms: &self.settings.rooms,
-                now: now(),
-                forgetting: self.forgetting,
-                renaming: self.renaming.as_ref().map(|(index, name)| (*index, name.as_str())),
-                me: self.identity.as_ref().map(|identity| identity.key()),
-                open: &self.open_rooms,
-                friends: self.friends_view(),
-            }
-            .view(),
+            Stage::Home => self.home().view(),
             Stage::Lobby(..) => self.lobby().view(),
             Stage::Call(call) => CallView {
                 t,

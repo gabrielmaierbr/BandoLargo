@@ -258,7 +258,10 @@ fn a_click_hides_the_ring_and_holding_does_not_repeat() {
     keyboard.run(walk(true));
     assert!(matches!(keyboard.press(Named::Enter)[..], [Message::Friends(_)]));
     keyboard.tab();
-    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::OpenSettings]));
+    assert!(matches!(
+        keyboard.press(Named::Enter)[..],
+        [Message::Hub(HubMessage::Go(Some(HubPage::Create)))]
+    ));
     let mut held = press_key(Key::Named(Named::Enter), None);
     if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { repeat, .. }) = &mut held {
         *repeat = true;

@@ -669,7 +669,8 @@ fn friends_are_reachable() {
             let mut all = circle();
             let sent = click(with_friends(t, &all), size, f.copy);
             assert!(matches!(sent[..], [Message::Friends(Said::CopyId)]), "{sent:?}");
-            let sent = click(home(t).view(), size, t.settings.configure);
+            let nameless = Home { nickname: "", ..home(t) }.view();
+            let sent = click(nameless, size, t.settings.configure);
             assert!(matches!(sent[..], [Message::OpenProfile]), "{sent:?}");
             // Sem um ID escrito, não há o que adicionar.
             assert!(click(with_friends(t, &all), size, f.add).is_empty());
@@ -712,27 +713,45 @@ fn friends_are_reachable() {
     }
 }
 
-/// Só quem criou a sala troca o nome dela, e só enquanto ninguém está lá.
+/// O que dá para fazer com cada sala: só quem criou troca o nome, e só enquanto ninguém está lá.
 #[test]
 fn only_my_rooms_can_be_renamed() {
+    use super::menu::Item;
     let mut saved = saved_rooms();
     saved[0].key = "aberta".into();
     let open = HashSet::from(["aberta".to_owned()]);
-    let tall = Size::new(1280.0, 1100.0);
     for language in Language::ALL {
         let t = language.texts();
-        let pencils = |open| {
-            let view = Home { rooms: &saved, open, ..home(t) }.view();
-            let mut sent = keyboard::sent_by(view, tall);
-            sent.retain(|it| matches!(it, Message::AskRename(_)));
-            sent
+        let options = |index, open| {
+            let view = Home { rooms: &saved, open, ..home(t) };
+            let (_, items) = view.room_options(index).unwrap();
+            let all = items.into_iter().filter_map(|item| match item {
+                Item::Action(label, message) | Item::Danger(label, message) => {
+                    Some((label.to_owned(), message))
+                }
+                Item::Slider(_) => None,
+            });
+            all.collect::<Vec<_>>()
         };
-        assert!(matches!(pencils(nobody())[..], [Message::AskRename(Some(0))]));
-        assert!(pencils(&open).is_empty(), "com gente lá");
-        let view = |name| Home { rooms: &saved, renaming: Some((0, name)), ..home(t) }.view();
-        let sent = click(view("Toca"), tall, t.hub.save);
-        assert!(matches!(sent[..], [Message::RenameSaved]), "{sent:?}");
-        assert!(click(view("  "), tall, t.hub.save).is_empty());
+        let labels = |all: &[(String, Message)]| -> Vec<_> {
+            all.iter().map(|(label, _)| label.clone()).collect()
+        };
+        let mine = options(0, nobody());
+        let h = &t.home;
+        assert_eq!(labels(&mine), [h.reopen, h.unfavorite, h.rename, h.forget]);
+        assert!(matches!(mine[0].1, Message::Reopen(0)));
+        assert!(matches!(mine[1].1, Message::Favorite(0)));
+        assert!(matches!(mine[2].1, Message::AskRename(Some(0))));
+        assert!(matches!(mine[3].1, Message::AskForget(Some(0))));
+        assert_eq!(labels(&options(0, &open)), [h.join, h.unfavorite, h.forget], "com gente lá");
+        let theirs = labels(&options(2, nobody()));
+        assert_eq!(theirs, [h.join, h.favorite, h.forget], "só quem criou reabre");
+        for size in [SMALLEST, USUAL] {
+            let view = |name| Home { rooms: &saved, renaming: Some((0, name)), ..home(t) }.view();
+            let sent = click(view("Toca"), size, t.hub.save);
+            assert!(matches!(sent[..], [Message::RenameSaved]), "{sent:?}");
+            assert!(click(view("  "), size, t.hub.save).is_empty());
+        }
     }
 }
 
@@ -779,9 +798,20 @@ fn a_server_shows_what_each_one_may_do() {
         assert!(matches!(sent.next(), Some(HubMessage::Export)));
         let mut sent = press(HubPage::Enter, t.hub.enter);
         assert!(matches!(sent.next(), Some(HubMessage::Enter)));
-        let view = Home { servers: &servers, hubs: &hubs, ..home(t) }.view();
-        let sent = click(view, tall, t.hub.open);
-        assert!(matches!(sent[..], [Message::Hub(HubMessage::Go(Some(HubPage::Talk(0))))]));
+        // Da tela inicial: abrir, entrar na voz e ir ao canal com algo por ler.
+        for size in [SMALLEST, tall] {
+            let view = || Home { servers: &servers, hubs: &hubs, ..home(t) }.view();
+            let mut sent = keyboard::sent_by(view(), Size::new(size.width, 1400.0));
+            sent.retain(|it| matches!(it, Message::Hub(_)));
+            let is_it = |wanted: &dyn Fn(&HubMessage) -> bool| {
+                sent.iter().any(|it| matches!(it, Message::Hub(it) if wanted(it)))
+            };
+            assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Talk(0))))), "{sent:?}");
+            assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Manage(1))))));
+            assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Create)))));
+            assert!(is_it(&|it| matches!(it, HubMessage::JoinVoice(0, 1))));
+            assert!(is_it(&|it| matches!(it, HubMessage::OpenChannel(0, 2))));
+        }
 
         // Quem só participa conversa, e sai quando quiser.
         let (mut servers, mut hubs) = hub(Role::Member);
@@ -867,9 +897,9 @@ fn open_rooms_and_friends_are_one_click_away() {
         let tall = Size::new(1280.0, 900.0);
         // Com um convite vazio, o outro “Entrar” está apagado.
         let view = Home { invite: "", rooms: &saved[1..2], open: &open, ..home(t) }.view();
-        let mut screen = simulate(view, tall);
-        let label = screen.find(t.home.reopen);
-        assert!(label.is_err(), "ainda diz reabrir");
+        let mut sent = keyboard::sent_by(view, tall);
+        sent.retain(|it| matches!(it, Message::Reopen(0)));
+        assert_eq!(sent.len(), 2, "na lista, e no que está acontecendo agora");
         let friends = FriendsView { can_invite: true, ..friends(t, &all) };
         let mut keyboard = keyboard::sent_by(Home { friends, ..home(t) }.view(), tall);
         keyboard.retain(|it| matches!(it, Message::Friends(FriendsMessage::Invite(_))));
@@ -1451,21 +1481,20 @@ fn main_buttons_are_reachable(language: Language) {
         let sent = click(home(t).view(), size, t.home.join);
         assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
         let saved = saved_rooms();
-        let view = |forgetting| Home { rooms: &saved[..1], forgetting, ..home(t) }.view();
-        let tall = Size::new(size.width, 900.0);
-        let sent = click(view(None), tall, t.home.reopen);
-        assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
-        // Fixadas e recentes ficam separadas, e cada botão sabe de qual sala é.
-        let both = Home { rooms: &saved[..2], ..home(t) }.view();
-        let mut both = simulate(both, tall);
-        assert!(both.find(t.home.fixed).is_ok() && both.find(t.home.recent).is_ok());
-        let sent = click(Home { rooms: &saved[1..2], ..home(t) }.view(), tall, t.home.reopen);
-        assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
-        let locked = || Home { rooms: &saved[2..], ..home(t) }.view();
-        assert!(simulate(locked(), tall).find(t.home.reopen).is_err(), "só quem criou reabre");
-        let sent = click(view(None), tall, t.home.forget);
-        assert!(matches!(sent[..], [Message::AskForget(Some(0))]), "{sent:?}");
-        let sent = click(view(Some(0)), tall, t.home.forget);
+        let view = |forgetting| Home { rooms: &saved, forgetting, ..home(t) }.view();
+        // Cada sala da lista abre a sua, com o teclado também.
+        let sent = keyboard::sent_by(view(None), Size::new(size.width, 900.0));
+        for index in 0..saved.len() {
+            let is_it = |it: &Message| matches!(it, Message::Reopen(at) if *at == index);
+            assert!(sent.iter().any(is_it), "{index}: {sent:?}");
+        }
+        if size == USUAL {
+            let mut both = simulate(view(None), size);
+            assert!(both.find(t.home.fixed).is_ok() && both.find(t.home.recent).is_ok());
+            let sent = click(view(None), size, saved[0].name.as_str());
+            assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
+        }
+        let sent = click(view(Some(0)), size, t.home.forget);
         assert!(matches!(sent[..], [Message::Forget(0)]), "{sent:?}");
         // Sem convite, só dá para criar.
         let uninvited = || Home { invite: "", ..home(t) }.view();
@@ -1779,6 +1808,10 @@ fn photos() {
         state.banned = vec![state.waiting[0].clone()];
         state.version += 1;
     }
+    let beside = Home { servers: &servers, hubs: &graded, rooms: &saved, ..home(pt) };
+    let page = hub_view(pt, &servers, &graded).view(HubPage::Talk(0));
+    photo("servidor-faixa", true, USUAL, iced::widget::row![beside.rail(Some(0)), page].into());
+    photo("inicio-faixa-min", false, SMALLEST, Home { dark: false, ..beside }.view());
     photo("servidor-cargos", true, USUAL, hub_view(pt, &servers, &graded).view(HubPage::Talk(0)));
     graded.editing = Some(crate::app::Editing::Channel(2));
     let tall = iced::Size::new(1264.0, 1400.0);

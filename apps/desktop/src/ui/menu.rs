@@ -39,6 +39,8 @@ pub enum Target {
     Said(PeerId),
     /// Alguém da lista de amigos.
     Friend(PublicKey),
+    /// Sala da lista, pelo lugar nela.
+    Room(usize),
 }
 
 impl Target {
@@ -118,19 +120,25 @@ pub fn with_menu<'a>(
     content: impl Into<Element<'a, Message>>,
     target: Target,
 ) -> Element<'a, Message> {
-    let spot = Element::new(Spot { content: content.into(), target });
+    let spot = spot(content, target);
     let open = Message::Menu(Some(Menu { target, at: None }));
     reach(spot, move |press| matches!(press, Press::Use | Press::Menu).then(|| open.clone())).into()
 }
 
 /// Só o botão direito.
 pub fn spot<'a>(content: impl Into<Element<'a, Message>>, target: Target) -> Element<'a, Message> {
-    Element::new(Spot { content: content.into(), target })
+    Element::new(Spot { content: content.into(), target, by_left: false })
+}
+
+/// Um botão que abre as opções onde o mouse está. Pelo teclado, o próprio botão as abre no meio.
+pub fn opener<'a>(button: impl Into<Element<'a, Message>>, target: Target) -> Element<'a, Message> {
+    Element::new(Spot { content: button.into(), target, by_left: true })
 }
 
 struct Spot<'a> {
     content: Element<'a, Message>,
     target: Target,
+    by_left: bool,
 }
 
 impl Widget<Message, Theme, Renderer> for Spot<'_> {
@@ -179,11 +187,20 @@ impl Widget<Message, Theme, Renderer> for Spot<'_> {
         viewport: &Rectangle,
     ) {
         let Some(inner) = layout.children().next() else { return };
-        let child = self.content.as_widget_mut();
-        let tree = &mut tree.children[0];
-        child.update(tree, event, inner, cursor, renderer, clipboard, shell, viewport);
+        let pressed = match event {
+            Event::Mouse(mouse::Event::ButtonPressed(button)) => Some(*button),
+            _ => None,
+        };
+        let opens = pressed == Some(mouse::Button::Right)
+            || (self.by_left && pressed == Some(mouse::Button::Left));
+        // No botão de opções, a vez é dele antes da do conteúdo.
+        if !(opens && self.by_left) {
+            let child = self.content.as_widget_mut();
+            let tree = &mut tree.children[0];
+            child.update(tree, event, inner, cursor, renderer, clipboard, shell, viewport);
+        }
         if !shell.is_event_captured()
-            && matches!(event, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)))
+            && opens
             && let Some(at) = cursor.position_over(layout.bounds())
         {
             shell.publish(Message::Menu(Some(Menu { target: self.target, at: Some(at) })));
