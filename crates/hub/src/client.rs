@@ -1,0 +1,464 @@
+//! O lado de quem entra: mantém a ligação, junta o que chega e insiste quando ela cai.
+
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use aws_lc_rs::digest::{Context, SHA256};
+use bandolargo_protocol::PublicKey;
+
+use crate::line::Packet;
+use crate::{
+    Address, Ask, Attached, Bell, Channel, Hello, Key, Limits, Line, Member, Post, Purpose,
+    Refusal, Result, Role, Said, Tell, Trouble, VERSION, connect,
+};
+
+/// Espera antes de cada nova tentativa.
+const RETRY: [u64; 5] = [1, 2, 5, 10, 30];
+/// De quanto em quanto tempo confere os prazos, sem nada para fazer.
+const TURN: Duration = Duration::from_secs(5);
+const PING: Duration = Duration::from_secs(20);
+/// Sem ouvir nada por este tempo, a ligação caiu sem avisar.
+const SILENCE: Duration = Duration::from_secs(50);
+const ANSWER: Duration = Duration::from_secs(20);
+/// Pedaço de um arquivo.
+const PIECE: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Connecting,
+    /// Falta um administrador aceitar.
+    Waiting,
+    Open,
+    /// Caiu, e está tentando voltar.
+    Lost,
+    Refused(Refusal),
+    /// Neste endereço há agora outro servidor, com outra chave.
+    Changed,
+}
+
+impl Phase {
+    /// Não adianta tentar de novo.
+    pub const fn is_over(self) -> bool {
+        matches!(self, Self::Refused(_) | Self::Changed)
+    }
+}
+
+/// Um canal já aberto aqui.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pages {
+    /// Da mais antiga à mais nova.
+    pub all: Vec<Said>,
+    /// Há outras antes destas.
+    pub more: bool,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct State {
+    pub phase: Phase,
+    pub server: String,
+    pub key: Option<PublicKey>,
+    pub role: Role,
+    pub limits: Option<Limits>,
+    pub channels: Vec<Channel>,
+    pub members: Vec<Member>,
+    pub waiting: Vec<Member>,
+    pub pages: HashMap<i64, Pages>,
+    pub found: Option<(String, Vec<Said>)>,
+    /// O que escrevi e ainda não chegou.
+    pub unsent: Vec<(u64, Post)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// Uma mensagem nova, de outra pessoa.
+    Said(Box<Said>),
+    /// Alguém espera para entrar.
+    Knocked(String),
+    Trouble(Trouble),
+}
+
+/// A ligação com um servidor. Descartar a encerra.
+#[derive(Debug)]
+pub struct Client {
+    asks: Sender<Ask>,
+    events: Mutex<Receiver<Event>>,
+    state: Arc<Mutex<State>>,
+    closed: Arc<AtomicBool>,
+    bell: Arc<Mutex<Option<Bell>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+        self.ring();
+    }
+}
+
+impl Client {
+    /// `known` é a chave deste servidor na última visita. `code`, o que ele mostra a quem o ligou.
+    pub fn open(
+        address: Address,
+        me: Key,
+        name: String,
+        known: Option<PublicKey>,
+        code: Option<String>,
+    ) -> Self {
+        let (asks, asked) = channel();
+        let (tells, events) = channel();
+        let state = Arc::new(Mutex::new(State { key: known, ..State::default() }));
+        let closed = Arc::new(AtomicBool::new(false));
+        let bell = Arc::<Mutex<Option<Bell>>>::default();
+        let mut worker = Worker {
+            address,
+            me,
+            name,
+            code,
+            asked,
+            tells,
+            state: state.clone(),
+            closed: closed.clone(),
+            bell: bell.clone(),
+        };
+        thread::spawn(move || worker.run());
+        Self { asks, events: Mutex::new(events), state, closed, bell }
+    }
+
+    fn ring(&self) {
+        if let Some(bell) = &*lock(&self.bell) {
+            bell.ring();
+        }
+    }
+
+    pub fn ask(&self, ask: Ask) {
+        if let Ask::Say { ticket, post } = &ask {
+            lock(&self.state).unsent.push((*ticket, post.clone()));
+        }
+        let _ = self.asks.send(ask);
+        self.ring();
+    }
+
+    pub fn state(&self) -> State {
+        lock(&self.state).clone()
+    }
+
+    /// Lê sem copiar o histórico.
+    pub fn with<T>(&self, read: impl FnOnce(&State) -> T) -> T {
+        read(&lock(&self.state))
+    }
+
+    pub fn poll(&self) -> Option<Event> {
+        lock(&self.events).try_recv().ok()
+    }
+}
+
+struct Worker {
+    address: Address,
+    me: Key,
+    name: String,
+    code: Option<String>,
+    asked: Receiver<Ask>,
+    tells: Sender<Event>,
+    state: Arc<Mutex<State>>,
+    closed: Arc<AtomicBool>,
+    bell: Arc<Mutex<Option<Bell>>>,
+}
+
+impl Worker {
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+
+    fn run(&mut self) {
+        let mut tries = 0;
+        while !self.is_closed() {
+            let was_open = self.visit().unwrap_or_else(|_| self.was_open());
+            if lock(&self.state).phase.is_over() {
+                return;
+            }
+            tries = if was_open { 0 } else { tries + 1 };
+            {
+                let mut state = lock(&self.state);
+                state.phase = if state.server.is_empty() { Phase::Connecting } else { Phase::Lost };
+                state.members.iter_mut().for_each(|member| member.online = false);
+            }
+            let until = Instant::now() + Duration::from_secs(RETRY[tries.min(RETRY.len() - 1)]);
+            while Instant::now() < until && !self.is_closed() {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    fn was_open(&self) -> bool {
+        lock(&self.state).phase == Phase::Open
+    }
+
+    fn visit(&mut self) -> Result<bool> {
+        let known = lock(&self.state).key;
+        let mut line = match connect(&self.address, &self.me, known) {
+            Ok(line) => line,
+            Err(error) => {
+                let tls = error.downcast_ref::<io::Error>().and_then(io::Error::get_ref);
+                let tls = tls.and_then(|error| error.downcast_ref::<rustls::Error>());
+                if matches!(tls, Some(rustls::Error::InvalidCertificate(_))) && known.is_some() {
+                    lock(&self.state).phase = Phase::Changed;
+                }
+                return Err(error);
+            }
+        };
+        lock(&self.state).key = Some(line.other);
+        *lock(&self.bell) = Some(line.bell());
+        let purpose = Purpose::Talk { code: self.code.clone() };
+        line.send(&Hello { version: VERSION, name: self.name.clone(), purpose })?;
+        let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+        while !self.is_closed() {
+            loop {
+                match self.asked.try_recv() {
+                    // O que se escreve fora do ar espera em `unsent`.
+                    Ok(ask) if self.was_open() => line.send(&ask)?,
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return Ok(true),
+                }
+            }
+            match line.receive::<Tell>(TURN)? {
+                Some(Packet::Message(tell)) => {
+                    heard = Instant::now();
+                    self.hear(tell, &mut line)?;
+                    if lock(&self.state).phase.is_over() {
+                        break;
+                    }
+                }
+                Some(Packet::Data(_)) => {}
+                None if heard.elapsed() > SILENCE => return Err("o servidor sumiu".into()),
+                None => {}
+            }
+            if pinged.elapsed() > PING {
+                pinged = Instant::now();
+                line.send(&Ask::Ping)?;
+            }
+        }
+        line.close();
+        Ok(true)
+    }
+
+    fn hear(&mut self, tell: Tell, line: &mut Line) -> io::Result<()> {
+        let mut state = lock(&self.state);
+        match tell {
+            Tell::Welcome { server, role, limits, channels } => {
+                // Já serviu.
+                self.code = None;
+                (state.phase, state.server, state.role) = (Phase::Open, server, role);
+                (state.limits, state.channels) = (Some(limits), channels);
+                // Do que estava aberto, pede de novo: algo pode ter mudado enquanto isso.
+                let opened: Vec<_> = state.pages.keys().copied().collect();
+                state.pages.clear();
+                for channel in opened {
+                    line.send(&Ask::History { channel, before: None })?;
+                }
+                for (ticket, post) in state.unsent.clone() {
+                    line.send(&Ask::Say { ticket, post })?;
+                }
+            }
+            Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
+            Tell::Refused(why) => state.phase = Phase::Refused(why),
+            Tell::Members { members, waiting } => {
+                let known = |key| state.waiting.iter().any(|it| it.key == key);
+                for new in waiting.iter().filter(|it| !known(it.key)) {
+                    let _ = self.tells.send(Event::Knocked(new.name.clone()));
+                }
+                (state.members, state.waiting) = (members, waiting);
+            }
+            Tell::Channels(channels) => {
+                state.pages.retain(|id, _| channels.iter().any(|channel| channel.id == *id));
+                state.channels = channels;
+            }
+            Tell::Renamed { server } => state.server = server,
+            Tell::YourRole(role) => state.role = role,
+            Tell::Said { said, ticket } => {
+                state.unsent.retain(|(waiting, _)| Some(*waiting) != ticket);
+                let channel = said.post.channel;
+                if let Some(channel) = state.channels.iter_mut().find(|it| it.id == channel) {
+                    channel.last = channel.last.max(said.id);
+                }
+                if let Some(limits) = &mut state.limits {
+                    limits.used += said.post.files.iter().map(|file| file.size).sum::<u64>();
+                }
+                if said.author != self.me.public() {
+                    let _ = self.tells.send(Event::Said(Box::new(said.clone())));
+                }
+                if let Some(pages) = state.pages.get_mut(&channel).filter(|it| it.ready)
+                    && pages.all.iter().all(|old| old.id != said.id)
+                {
+                    pages.all.push(said);
+                }
+            }
+            Tell::Page { channel, mut all, more } => {
+                let pages = state.pages.entry(channel).or_default();
+                all.retain(|new| pages.all.iter().all(|old| old.id != new.id));
+                pages.all.splice(0..0, all);
+                pages.all.sort_by_key(|said| said.id);
+                (pages.more, pages.ready) = (more, true);
+            }
+            Tell::Found { text, all } => state.found = Some((text, all)),
+            Tell::Deleted { id, channel } => {
+                if let Some(pages) = state.pages.get_mut(&channel) {
+                    pages.all.retain(|said| said.id != id);
+                }
+                if let Some((_, found)) = &mut state.found {
+                    found.retain(|said| said.id != id);
+                }
+            }
+            Tell::Sorry { why, ticket } => {
+                state.unsent.retain(|(waiting, _)| Some(*waiting) != ticket);
+                let _ = self.tells.send(Event::Trouble(why));
+            }
+            Tell::Ready { .. } | Tell::Done | Tell::Pong => {}
+        }
+        Ok(())
+    }
+}
+
+fn hex(hash: &[u8]) -> String {
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Lê até encher `buffer`, ou até o arquivo acabar.
+fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut len = 0;
+    while len < buffer.len() {
+        match file.read(&mut buffer[len..]) {
+            Ok(0) => break,
+            Ok(more) => len += more,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(len)
+}
+
+fn begin(
+    (address, me, known): (&Address, &Key, PublicKey),
+    purpose: Purpose,
+) -> Result<(Line, u64)> {
+    let mut line = connect(address, me, Some(known))?;
+    line.send(&Hello { version: VERSION, name: String::new(), purpose })?;
+    match line.wait::<Tell>(ANSWER)? {
+        Packet::Message(Tell::Ready { from }) => Ok((line, from)),
+        Packet::Message(Tell::Sorry { why, .. }) => Err(format!("{why:?}").into()),
+        _ => Err("o servidor não aceitou o arquivo".into()),
+    }
+}
+
+/// Manda um arquivo, para depois citá-lo em uma mensagem. Roda na thread de quem chama. `on_step`
+/// recebe quanto já foi, de 0 a 1, e devolve falso para desistir.
+///
+/// # Errors
+/// Quando o arquivo não abre, o servidor não aceita ou a ligação cai.
+pub fn upload(
+    place: (&Address, &Key, PublicKey),
+    path: &Path,
+    name: String,
+    mut on_step: impl FnMut(f32) -> bool,
+) -> Result<Attached> {
+    let mut file = File::open(path)?;
+    let mut buffer = vec![0; PIECE];
+    let (mut context, mut size) = (Context::new(&SHA256), 0_u64);
+    loop {
+        let len = fill(&mut file, &mut buffer)?;
+        if len == 0 {
+            break;
+        }
+        context.update(&buffer[..len]);
+        size += len as u64;
+    }
+    let sha256 = hex(context.finish().as_ref());
+    let purpose = Purpose::Upload { sha256: sha256.clone(), size };
+    let (mut line, mut at) = begin(place, purpose)?;
+    if at < size {
+        file.seek(SeekFrom::Start(at))?;
+        while at < size {
+            let len = fill(&mut file, &mut buffer)?;
+            if len == 0 {
+                return Err("o arquivo mudou no caminho".into());
+            }
+            line.send_data(&buffer[..len])?;
+            at += len as u64;
+            #[allow(clippy::cast_precision_loss)]
+            if !on_step(at as f32 / size as f32) {
+                return Err("desistência".into());
+            }
+        }
+        // Conferir e gravar um arquivo grande leva um tempo.
+        match line.wait::<Tell>(6 * ANSWER)? {
+            Packet::Message(Tell::Done) => {}
+            _ => return Err("o arquivo não chegou inteiro".into()),
+        }
+    }
+    line.close();
+    Ok(Attached { sha256, name, size })
+}
+
+/// Recebe um arquivo em `path`. O que já veio de outra vez não vem de novo.
+///
+/// # Errors
+/// Quando não há onde gravar, a ligação cai ou o conteúdo não confere.
+pub fn download(
+    place: (&Address, &Key, PublicKey),
+    file: &Attached,
+    path: &Path,
+    mut on_step: impl FnMut(f32) -> bool,
+) -> Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".parte");
+    let mut out =
+        OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&partial)?;
+    let (mut context, mut at, mut buffer) = (Context::new(&SHA256), 0_u64, vec![0; PIECE]);
+    loop {
+        let len = fill(&mut out, &mut buffer)?;
+        if len == 0 || at + len as u64 > file.size {
+            break;
+        }
+        context.update(&buffer[..len]);
+        at += len as u64;
+    }
+    out.set_len(at)?;
+    out.seek(SeekFrom::Start(at))?;
+    if at < file.size {
+        let purpose = Purpose::Download { sha256: file.sha256.clone(), from: at };
+        let (mut line, _) = begin(place, purpose)?;
+        while at < file.size {
+            let Packet::Data(data) = line.wait::<Tell>(ANSWER)? else {
+                return Err("o arquivo não existe mais".into());
+            };
+            context.update(&data);
+            out.write_all(&data)?;
+            at += data.len() as u64;
+            #[allow(clippy::cast_precision_loss)]
+            if at > file.size || !on_step(at as f32 / file.size as f32) {
+                return Err("desistência".into());
+            }
+        }
+        line.close();
+    }
+    out.sync_all()?;
+    drop(out);
+    if hex(context.finish().as_ref()) != file.sha256 {
+        std::fs::remove_file(&partial)?;
+        return Err("o arquivo chegou estragado".into());
+    }
+    std::fs::rename(&partial, path)?;
+    Ok(())
+}

@@ -1,0 +1,74 @@
+# Compila o servidor, monta a imagem do Docker e prova que ela funciona. Só publica quando pedido.
+name: Servidor
+on:
+  push:
+    branches: [linux]
+    paths: ['apps/server/**', 'crates/hub/**', 'crates/protocol/**', 'Cargo.lock', '.github/workflows/server.yml']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publicar a imagem
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  compilar:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ matrix.arch }}" }
+      - run: cargo test --locked -p bandolargo-server -p bandolargo-hub
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p bandolargo-server
+      - run: |
+          mkdir -p pronto/${{ matrix.arch }}
+          cp target/${{ matrix.target }}/release/bandolargo-servidor pronto/${{ matrix.arch }}/
+          strip pronto/${{ matrix.arch }}/bandolargo-servidor; ls -la pronto/*
+      - uses: actions/upload-artifact@v4
+        with: { name: "servidor-${{ matrix.arch }}", path: pronto }
+  imagem:
+    needs: compilar
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'servidor-*', path: apps/server/docker, merge-multiple: true }
+      - run: chmod +x apps/server/docker/*/bandolargo-servidor
+      - uses: Swatinem/rust-cache@v2
+        with: { key: prova }
+      - name: Prova com o compose de verdade
+        run: |
+          image=ghcr.io/gabrielmaierbr/bandolargo-servidor:latest
+          docker build -t "$image" apps/server/docker
+          mkdir prova && cp apps/server/docker/compose.yml prova/ && cd prova
+          docker compose up -d --pull never; sleep 4; docker compose logs
+          code=$(docker compose logs | grep -oE '[A-Z2-9]{4}(-[A-Z2-9]{4}){3}')
+          export BANDO_SERVIDOR=127.0.0.1:47800
+          test() { (cd .. && cargo test --locked -q -p bandolargo-server a_running -- --ignored --nocapture); }
+          BANDO_CODIGO="$code" test
+          # Reinicia, e o que foi dito continua lá.
+          docker compose down && docker compose up -d --pull never; sleep 4
+          test | tee saida; grep -q 'mensagens de antes: 1' saida
+          docker exec bandolargo /servidor saude
+          docker images "$image"; docker stats --no-stream bandolargo; sudo ls -la dados
+      - name: Publicar
+        if: ${{ inputs.publish }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/server/Cargo.toml)
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx create --use
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            -t "ghcr.io/${{ github.repository_owner }}/bandolargo-servidor:$version" \
+            -t "ghcr.io/${{ github.repository_owner }}/bandolargo-servidor:latest" apps/server/docker

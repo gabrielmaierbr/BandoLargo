@@ -1,0 +1,100 @@
+//! `servidor.toml`: o que faz um servidor ser aquele servidor, e não outro.
+//!
+//! O programa escreve este arquivo ao criar um, e quem hospeda só o copia para a pasta de dados.
+
+use std::fmt::Write as _;
+use std::path::Path;
+use std::{fs, io};
+
+use bandolargo_protocol::PublicKey;
+use serde::{Deserialize, Serialize};
+
+use crate::{Key, Limits, PORT, Result, clean_title};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    /// Depois de ligado, o nome é o que o dono der pelo programa.
+    pub name: String,
+    pub port: u16,
+    /// Quem tiver isto consegue se passar pelo servidor. Em hexadecimal.
+    pub key: String,
+    /// Quem criou. Sem isto, é quem usar o código mostrado no terminal.
+    pub owner: Option<PublicKey>,
+    /// Quem chega pela primeira vez espera um administrador aceitar.
+    pub approval: bool,
+    /// Por arquivo, em MB.
+    pub file_mb: u64,
+    /// Somando todos os arquivos, em GB.
+    pub total_gb: u64,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            name: "Servidor do bando".to_owned(),
+            port: PORT,
+            key: String::new(),
+            owner: None,
+            approval: true,
+            file_mb: 100,
+            total_gb: 20,
+        }
+    }
+}
+
+impl Setup {
+    pub const FILE: &str = "servidor.toml";
+
+    /// Um servidor novo, com chave própria.
+    ///
+    /// # Errors
+    /// Quando o sistema não consegue sortear.
+    pub fn new(name: &str, owner: Option<PublicKey>) -> Result<Self> {
+        let key = Key::random_seed()?.iter().fold(String::new(), |mut all, byte| {
+            let _ = write!(all, "{byte:02x}");
+            all
+        });
+        let name = clean_title(name);
+        let default = Self::default();
+        let name = if name.is_empty() { default.name.clone() } else { name };
+        Ok(Self { name, key, owner, ..default })
+    }
+
+    pub fn key(&self) -> Option<Key> {
+        // O mesmo formato de uma chave pública: 32 bytes em hexadecimal.
+        Key::from_seed(self.key.parse::<PublicKey>().ok()?.0)
+    }
+
+    pub const fn limits(&self) -> Limits {
+        let file = self.file_mb.saturating_mul(1_000_000);
+        Limits { file, total: self.total_gb.saturating_mul(1_000_000_000), used: 0 }
+    }
+
+    pub fn text(&self) -> String {
+        let values = toml::to_string(self).unwrap_or_default();
+        format!(
+            "# Servidor do BandoLargo. Guarde uma cópia: sem a chave, ele vira outro servidor.\n\
+             # Não mostre a ninguém: quem tiver a chave pode se passar por ele.\n{values}"
+        )
+    }
+
+    /// # Errors
+    /// Quando o arquivo não existe, ou não dá para entender.
+    pub fn read(folder: &Path) -> Result<Self> {
+        let setup: Self = toml::from_str(&fs::read_to_string(folder.join(Self::FILE))?)?;
+        if setup.key().is_none() {
+            return Err("a chave em servidor.toml está estragada".into());
+        }
+        Ok(setup)
+    }
+
+    /// # Errors
+    /// Quando a pasta não aceita escrita.
+    pub fn write(&self, folder: &Path) -> io::Result<()> {
+        fs::create_dir_all(folder)?;
+        let (path, temporary) = (folder.join(Self::FILE), folder.join("servidor.tmp"));
+        fs::write(&temporary, self.text())?;
+        fs::rename(temporary, path)
+    }
+}

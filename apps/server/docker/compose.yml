@@ -1,0 +1,21 @@
+# Servidor do BandoLargo. Nesta pasta: docker compose up -d
+services:
+  bandolargo:
+    image: ghcr.io/gabrielmaierbr/bandolargo-servidor:latest
+    container_name: bandolargo
+    restart: unless-stopped
+    init: true
+    ports:
+      # Para usar outra porta, mude só o número da esquerda.
+      - "47800:47800"
+    volumes:
+      # O chat, os arquivos e a configuração. Copiar esta pasta é o backup.
+      - ./dados:/dados
+    # O programa só escreve em /dados, e não precisa de mais nada.
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE

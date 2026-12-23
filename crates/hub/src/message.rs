@@ -1,0 +1,258 @@
+//! O que se diz pela ligação. Campos novos entram com valor padrão, e uma versão antiga os ignora.
+
+use bandolargo_protocol::PublicKey;
+use serde::{Deserialize, Serialize};
+
+use crate::Key;
+
+/// Muda só quando os dois lados deixam de se entender.
+pub const VERSION: u32 = 1;
+
+/// Nome de servidor ou canal, sem o que não se vê.
+pub fn clean_title(title: &str) -> String {
+    let title: String =
+        title.chars().filter(|letter| !letter.is_control()).take(40).collect::<String>();
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A primeira coisa que o programa diz.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hello {
+    pub version: u32,
+    pub name: String,
+    pub purpose: Purpose,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Purpose {
+    /// Conversar. O código é o que o servidor mostra a quem o ligou, e faz desta pessoa a dona.
+    Talk { code: Option<String> },
+    /// Mandar um arquivo, em pedaços, depois do `Ready`.
+    Upload { sha256: String, size: u64 },
+    /// Receber um, a partir deste ponto.
+    Download { sha256: String, from: u64 },
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    #[default]
+    Member,
+    /// Aceita gente, cria canais e apaga mensagens dos outros.
+    Admin,
+    /// Quem criou. Só ele escolhe os administradores.
+    Owner,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    pub key: PublicKey,
+    pub name: String,
+    pub role: Role,
+    #[serde(default)]
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Channel {
+    pub id: i64,
+    pub name: String,
+    /// Apaga sozinho depois destes dias. `None` guarda para sempre.
+    #[serde(default)]
+    pub keep_days: Option<u32>,
+    /// A mensagem mais nova, para saber se há algo por ler.
+    #[serde(default)]
+    pub last: i64,
+}
+
+/// Um arquivo em uma mensagem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attached {
+    pub sha256: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// O que se escreve, assinado por quem escreveu: nem quem hospeda consegue trocar uma palavra.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Post {
+    pub channel: i64,
+    /// Milésimos desde 1970, no relógio de quem escreveu.
+    pub at: u64,
+    pub text: String,
+    #[serde(default)]
+    pub files: Vec<Attached>,
+    pub signature: String,
+}
+
+impl Post {
+    pub const MOST_FILES: usize = 10;
+
+    fn signed(&self, server: PublicKey) -> Vec<u8> {
+        let Self { channel, at, text, files, .. } = self;
+        let content = serde_json::json!([server, channel, at, text, files]);
+        format!("BandoLargo servidor 1\0{content}").into_bytes()
+    }
+
+    pub fn write(
+        me: &Key,
+        server: PublicKey,
+        (channel, at): (i64, u64),
+        text: String,
+        files: Vec<Attached>,
+    ) -> Self {
+        let post = Self { channel, at, text, files, signature: String::new() };
+        let signature = me.sign(&post.signed(server));
+        Self { signature, ..post }
+    }
+
+    pub fn is_from(&self, author: PublicKey, server: PublicKey) -> bool {
+        Key::is_signed(author, &self.signed(server), &self.signature)
+    }
+}
+
+/// Uma mensagem guardada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    pub id: i64,
+    pub author: PublicKey,
+    /// O nome que tinha ao escrever.
+    pub name: String,
+    pub post: Post,
+}
+
+/// O que o programa pede.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Ask {
+    /// `ticket` volta na resposta, para o programa saber qual chegou.
+    Say {
+        ticket: u64,
+        post: Post,
+    },
+    /// As anteriores a esta, ou as últimas.
+    History {
+        channel: i64,
+        before: Option<i64>,
+    },
+    Search {
+        text: String,
+    },
+    Delete {
+        id: i64,
+    },
+    Admit {
+        key: PublicKey,
+        yes: bool,
+    },
+    SetRole {
+        key: PublicKey,
+        role: Role,
+    },
+    /// Tira do servidor e não deixa voltar, ou deixa de novo.
+    Ban {
+        key: PublicKey,
+        on: bool,
+    },
+    NewChannel {
+        name: String,
+    },
+    ChangeChannel(Channel),
+    /// Com tudo o que há nele.
+    DropChannel {
+        id: i64,
+    },
+    RenameServer {
+        name: String,
+    },
+    /// Sai do servidor. As mensagens ficam, ou vão junto.
+    Leave {
+        erase: bool,
+    },
+    Ping,
+}
+
+/// O que cabe neste servidor, em bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    pub file: u64,
+    pub total: u64,
+    #[serde(default)]
+    pub used: u64,
+}
+
+/// O que o servidor conta.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Tell {
+    Welcome {
+        server: String,
+        role: Role,
+        limits: Limits,
+        channels: Vec<Channel>,
+    },
+    /// Um administrador precisa aceitar. A ligação continua, à espera.
+    Waiting {
+        server: String,
+    },
+    Refused(Refusal),
+    Members {
+        members: Vec<Member>,
+        waiting: Vec<Member>,
+    },
+    Channels(Vec<Channel>),
+    Renamed {
+        server: String,
+    },
+    YourRole(Role),
+    Said {
+        said: Said,
+        ticket: Option<u64>,
+    },
+    /// Da mais antiga à mais nova. `more`: há outras antes.
+    Page {
+        channel: i64,
+        all: Vec<Said>,
+        more: bool,
+    },
+    Found {
+        text: String,
+        all: Vec<Said>,
+    },
+    Deleted {
+        id: i64,
+        channel: i64,
+    },
+    /// O pedido não foi aceito. `ticket` se era uma mensagem.
+    Sorry {
+        why: Trouble,
+        ticket: Option<u64>,
+    },
+    /// Pode mandar o arquivo a partir deste ponto. No tamanho dele, já está tudo lá.
+    Ready {
+        from: u64,
+    },
+    Done,
+    Pong,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    Version,
+    Banned,
+    /// Não aceitaram, ou o servidor está cheio.
+    No,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trouble {
+    NotAllowed,
+    /// O canal, a mensagem ou o arquivo não existe mais.
+    Gone,
+    TooBig,
+    Full,
+    /// Muitos pedidos de uma vez.
+    TooFast,
+    /// O servidor não conseguiu gravar.
+    Broken,
+}

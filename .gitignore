@@ -38,3 +38,8 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Executáveis e dados do servidor, ao montar a imagem aqui
+/apps/server/docker/amd64/
+/apps/server/docker/arm64/
+/dados/

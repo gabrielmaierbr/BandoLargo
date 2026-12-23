@@ -1,0 +1,35 @@
+SERVIDOR DO BANDOLARGO
+
+O que há aqui
+  compose.yml            como o Docker liga o servidor
+  dados/servidor.toml    a identidade e a configuração deste servidor
+
+Guarde uma cópia da pasta "dados". Quem tiver o servidor.toml pode se passar pelo servidor: não
+mande para ninguém além de quem vai hospedar.
+
+LIGAR COM DOCKER (Linux, ou Windows com o Docker Desktop)
+  1. Copie esta pasta para o computador que vai hospedar.
+  2. Abra um terminal nela e rode:   docker compose up -d
+  3. Libere a porta 47800 (TCP) no firewall do computador e, em uma VPS, no painel do provedor.
+  4. No BandoLargo, entre com o IP ou o domínio dele. Por exemplo: bando.exemplo.com
+
+LIGAR SEM DOCKER NO WINDOWS
+  Ponha o bandolargo-servidor.exe nesta pasta e abra-o. A janela precisa ficar aberta.
+
+NO DIA A DIA
+  Ver se está ligado     docker compose ps
+  Ver as mensagens       docker compose logs
+  Atualizar              docker compose pull   e depois   docker compose up -d
+  Desligar               docker compose down
+
+BACKUP
+  Desligue, copie a pasta "dados" e ligue de novo. Para mudar de computador, leve a pasta inteira.
+
+DOMÍNIO
+  Crie um registro A (e AAAA, se tiver IPv6) apontando para o IP. Na Cloudflare, deixe a nuvem
+  cinza: a laranja só passa sites.
+
+BOM SABER
+  Quem hospeda consegue ler os canais e os arquivos, e responde por eles.
+  Em servidor.toml: approval, aceitar cada pessoa nova; file_mb, tamanho de cada arquivo;
+  total_gb, espaço para todos eles. Depois de mudar: docker compose restart
