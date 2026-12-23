@@ -147,8 +147,10 @@ fn corner(bounds: Rectangle, index: usize) -> Rectangle {
 
 fn middle(bounds: Rectangle) -> Rectangle {
     let center = bounds.center();
-    let at = Point::new(center.x - LARGE / 2.0, center.y - LARGE / 2.0);
-    Rectangle::new(at, Size::new(LARGE, LARGE))
+    // Em uma foto pequena, ele também encolhe.
+    let side = LARGE.min(bounds.width * 0.62);
+    let at = Point::new(center.x - side / 2.0, center.y - side / 2.0);
+    Rectangle::new(at, Size::new(side, side))
 }
 
 fn strip(bounds: Rectangle) -> Rectangle {

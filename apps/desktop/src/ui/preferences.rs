@@ -11,12 +11,13 @@ use super::icons::Icon;
 use super::lobby::{self, Lobby};
 use super::motion::enter;
 use super::share::{self, ShareMessage};
-use super::theme::{self, Kind};
+use super::theme::{self, Kind, Voice};
 use super::widgets::{
-    action, alert, caption, card, columns, field, input, option, scroll, segmented, select,
-    shorten, slide, title,
+    action, alert, avatar, caption, card, columns, field, input, option, scroll, segmented, select,
+    shorten, slide, small, title,
 };
-use crate::app::Message;
+use crate::app::{Message, PhotoMessage};
+use crate::portraits::Portraits;
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
 
@@ -64,6 +65,10 @@ pub struct Preferences<'a> {
     pub dark: bool,
     pub language: Language,
     pub theme: ThemeChoice,
+    pub nickname: &'a str,
+    pub portraits: &'a Portraits,
+    /// A última imagem escolhida não abriu.
+    pub bad_photo: bool,
     pub sounds: &'a Sounds,
     pub shortcuts: &'a Shortcuts,
     /// Esperando as teclas desta ação.
@@ -252,7 +257,6 @@ impl<'a> Preferences<'a> {
                 .into()
         });
         let robbed = self.robbed.map(|action| caption((t.moved)(label(action))));
-        let head = column![title(t.tab), caption(t.hint)].spacing(2);
         // O aviso some no mesmo grupo, para não tirar o foco de quem usa o teclado.
         let mode = column![column![mode].push(missing).spacing(16), column(rows).spacing(12)];
         let left = card(mode.push(robbed).spacing(20)).into();
@@ -273,7 +277,7 @@ impl<'a> Preferences<'a> {
         let words =
             column![text(t.window).size(14).font(super::fonts::BOLD), caption(t.window_hint)];
         let right = card(column![words.spacing(2), column(fixed).spacing(12)].spacing(16)).into();
-        Self::page(head, is_wide, [vec![left], vec![right]])
+        Self::page(title(t.tab), is_wide, [vec![left], vec![right]])
     }
 
     fn stream(self, is_wide: bool) -> Element<'a, Message> {
@@ -290,12 +294,11 @@ impl<'a> Preferences<'a> {
         ]
         .spacing(8);
         let format = column![share::format(self.t, self.video), caption(t.format_hint)];
-        let head = column![title(t.settings), caption(t.settings_hint)].spacing(2);
         let picture = card(share::quality(self.t, self.video));
         let encoding =
             column![format.spacing(6), share::encoder(self.t, self.video, self.cards)].spacing(16);
         let cards = [vec![picture.into(), card(upload).into()], vec![card(encoding).into()]];
-        Self::page(head, is_wide, cards)
+        Self::page(title(t.settings), is_wide, cards)
     }
 
     fn connection(self, is_wide: bool) -> Element<'a, Message> {
@@ -417,12 +420,28 @@ impl<'a> Preferences<'a> {
             &self.theme,
             Message::Theme,
         );
+        let face = avatar(self.nickname, 0, 64.0, Voice::Quiet, self.portraits.of(None));
+        let send = Message::Photo;
+        let choose = small(t.photo_choose, Kind::Secondary, theme::MEDIUM);
+        let remove = self.portraits.mine().map(|_| {
+            let remove = small(t.photo_remove, Kind::Quiet, theme::MEDIUM);
+            remove.on_press(send(PhotoMessage::Remove))
+        });
+        let buttons = row![choose.on_press(send(PhotoMessage::Choose))].push(remove).spacing(8);
+        let trouble =
+            self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
+        let words = column![text(t.photo).size(14).font(super::fonts::SEMIBOLD), buttons];
+        let photo = row![face, words.push(trouble).spacing(8)].spacing(16).align_y(Center);
         let looks = column![field(t.language, languages), field(t.theme, themes)].spacing(16);
         let tray = &self.t.tray;
         let to_tray = self
             .to_tray
             .map(|on| card(option(tray.option, tray.option_hint, on, Message::CloseToTray)));
         let right = to_tray.into_iter().map(Into::into).collect();
-        Self::page(title(t.look), is_wide, [vec![card(looks).into()], right])
+        Self::page(
+            title(t.look),
+            is_wide,
+            [vec![card(photo).width(Fill).into(), card(looks).into()], right],
+        )
     }
 }

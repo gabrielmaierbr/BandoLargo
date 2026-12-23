@@ -1,5 +1,6 @@
 //! Peças que se repetem nas telas, já no padrão da interface.
 
+use iced::widget::image::{self, Handle};
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Text, center, column, container, pick_list, row, space, text};
 use iced::{Center, Element, Fill, Theme};
@@ -9,7 +10,7 @@ use super::fonts;
 use super::icons::{self, Icon};
 use super::reach::{Press, reach, step, toggle};
 use super::switch::switch;
-use super::theme::{self, Kind, Pick};
+use super::theme::{self, Kind, Pick, Voice};
 
 /// Deixa os campos com a mesma altura dos botões.
 const FIELD: [f32; 2] = [9.9, 12.0];
@@ -264,6 +265,9 @@ pub fn scroll<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Elem
 }
 
 /// Até duas iniciais do nome.
+/// Contorno de quem fala, em volta das iniciais ou da foto.
+const EDGE: f32 = 2.0;
+
 pub fn initials(name: &str) -> String {
     let mut words = name.split_whitespace();
     let first = words.next().unwrap_or("?");
@@ -278,10 +282,19 @@ pub fn avatar<'a, Message: 'a>(
     name: &str,
     index: usize,
     size: f32,
-    speaking: bool,
+    voice: Voice,
+    photo: Option<&Handle>,
 ) -> Element<'a, Message> {
-    let letters = text(initials(name)).size(size * 0.33).font(fonts::BOLD);
-    container(letters).center(size).style(theme::avatar(index, speaking)).into()
+    let face: Element<'_, Message> = match photo {
+        Some(photo) => image::Image::new(photo.clone())
+            .width(Fill)
+            .height(Fill)
+            .border_radius(theme::RADIUS - EDGE)
+            .into(),
+        None => text(initials(name)).size(size * 0.33).font(fonts::BOLD).into(),
+    };
+    let padding = if photo.is_some() { EDGE } else { 0.0 };
+    container(face).center(size).padding(padding).style(theme::avatar(index, voice)).into()
 }
 
 #[cfg(test)]

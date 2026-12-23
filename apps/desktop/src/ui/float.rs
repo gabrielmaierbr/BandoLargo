@@ -13,11 +13,12 @@ use super::button::{button, mark};
 use super::frame;
 use super::icons::Icon;
 use super::reach::behind;
-use super::stage::{Face, Owner, Tile, is_talking};
-use super::theme::{self, Kind};
+use super::stage::{Face, Owner, Tile, is_talking, voice_of};
+use super::theme::{self, Kind, Voice};
 use super::widgets::{avatar, shorten};
 use super::{fonts, screen};
 use crate::app::Message;
+use crate::portraits::Portraits;
 
 pub const USUAL: Size = Size::new(360.0, 203.0);
 pub const SMALLEST: Size = Size::new(220.0, 124.0);
@@ -48,6 +49,7 @@ pub struct Float<'a> {
     pub speaking: &'a [PeerId],
     pub am_speaking: bool,
     pub mute: MuteState,
+    pub portraits: &'a Portraits,
     pub hovered: bool,
 }
 
@@ -100,13 +102,17 @@ impl<'a> Float<'a> {
 
     /// Eu e os outros, com quem fala em destaque.
     fn people(self) -> Element<'a, Message> {
-        let me = (self.nickname, self.am_speaking);
+        let muted = self.mute.is_mic_muted() || self.mute.is_deafened();
+        let me = (None, self.nickname, Voice::of(self.am_speaking, muted));
         let others = self.snapshot.people.iter();
-        let others = others.map(|person| (&*person.name, is_talking(person, self.speaking)));
+        let others =
+            others.map(|person| (Some(person.id), &*person.name, voice_of(person, self.speaking)));
         // Uma sala cheia cabe até na menor janela.
         let (size, gap) = if self.snapshot.people.len() < 10 { (44.0, 10) } else { (28.0, 6) };
         let faces = std::iter::once(me).chain(others).enumerate();
-        let faces = faces.map(|(index, (name, speaking))| avatar(name, index, size, speaking));
+        let faces = faces.map(|(index, (id, name, voice))| {
+            avatar(name, index, size, voice, self.portraits.of(id))
+        });
         container(row(faces).spacing(gap).wrap().vertical_spacing(gap).align_x(Center))
             .center(Fill)
             .padding(12)
@@ -121,7 +127,7 @@ impl<'a> Float<'a> {
             return space().into();
         }
         let names = text(names.join(", ")).size(12).font(fonts::BOLD);
-        let tag = container(names).padding([3, 8]).style(theme::tile(true));
+        let tag = container(names).padding([3, 8]).style(theme::tile(Voice::Speaking));
         container(tag).align_bottom(Fill).padding(8).into()
     }
 

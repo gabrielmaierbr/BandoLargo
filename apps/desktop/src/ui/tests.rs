@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Arrival, Blocked, Each, Feed, FileId, Invite, Path, PeerId, Person, Phase, PublicKey, Reach,
-    Snapshot, Stream, Transfer, TransferState,
+    Arrival, Blocked, Each, Feed, FileId, Invite, Keeping, Path, PeerId, Person, Phase, PublicKey,
+    Reach, Snapshot, Stream, Transfer, TransferState,
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{
@@ -33,6 +33,7 @@ use crate::app::{DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::pictures::Picture;
 use crate::ping::Pings;
+use crate::portraits::Portraits;
 use crate::shortcuts::Action;
 use crate::update::Status;
 
@@ -65,6 +66,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         t,
         dark: true,
         nickname: "Gabriel",
+        portraits: portraits(),
         invite: "BANDO-K7QWMRT4XH2PZN8CASWAVABKXLRHTKY",
         bad_invite: false,
         notice: None,
@@ -81,9 +83,12 @@ fn saved_rooms() -> Vec<SavedRoom> {
         name: name.to_owned(),
         people: people.iter().map(|name| (*name).to_owned()).collect(),
         last: 1_800_000_000 - hours * 3600,
-        key: String::new(),
+        // A mais antiga só abre com quem a criou.
+        key: if hours > 24 { "BANDO -".to_owned() } else { String::new() },
         favorite: hours == 0,
         owner: None,
+        only_owner: hours > 24,
+        passing: false,
     };
     vec![
         room("Sala de Gabriel", &["Leo", "Bia"], 0),
@@ -104,6 +109,10 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         t,
         nickname: "Gabriel",
         creating: true,
+        portraits: portraits(),
+        owns: true,
+        keep: true,
+        guests: false,
         room_name: "",
         back_to: None,
         inputs: devices,
@@ -144,6 +153,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         watches_me: Each::default(),
         plays: Vec::new(),
         identity: None,
+        photo: None,
     }
 }
 
@@ -177,6 +187,7 @@ fn room(people: usize) -> Snapshot {
         phase: Phase::InRoom,
         room: "Sala de Gabriel".to_owned(),
         owner: Some(PublicKey([0; 32])),
+        keeping: Keeping::Everyone,
         is_host: true,
         invite: Some(Invite {
             addresses: vec!["192.168.0.10:47800".parse().unwrap()],
@@ -219,6 +230,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         side: None,
         chat: silent_chat(),
         showing: None,
+        portraits: portraits(),
         news: None,
         dropping: false,
         audio: audio(),
@@ -232,6 +244,29 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         sharing: None,
         full_screen: None,
     }
+}
+
+/// Eu e a segunda pessoa com foto, para os dois casos aparecerem.
+fn portraits() -> &'static Portraits {
+    static ALL: std::sync::OnceLock<Portraits> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all = Portraits::default();
+        for (id, from, to) in
+            [(None, [255, 60, 150], [40, 20, 90]), (Some(PeerId(1)), [250, 200, 60], [20, 90, 120])]
+        {
+            let mix = |x: u32, part: usize| {
+                u8::try_from((from[part] * (223 - x) + to[part] * x) / 223).unwrap()
+            };
+            let photo = image::RgbImage::from_fn(224, 224, |x, y| {
+                let x = (x + y) / 2;
+                image::Rgb([mix(x, 0), mix(x, 1), mix(x, 2)])
+            });
+            let mut file = std::io::Cursor::new(Vec::new());
+            photo.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+            all.set(id, Some(file.into_inner().into()));
+        }
+        all
+    })
 }
 
 fn silent_chat() -> &'static Chat {
@@ -386,6 +421,9 @@ fn preferences<'a>(
         tab,
         language: Language::Spanish,
         theme: ThemeChoice::Dark,
+        nickname: "Gabriel",
+        portraits: portraits(),
+        bad_photo: false,
         sounds,
         shortcuts: shortcuts(),
         recording: None,
@@ -733,6 +771,8 @@ fn main_buttons_are_reachable(language: Language) {
         let tall = Size::new(size.width, 900.0);
         let sent = click(view(None), tall, t.home.reopen);
         assert!(matches!(sent[..], [Message::Reopen(0)]), "{sent:?}");
+        let locked = || Home { rooms: &saved[2..], ..home(t) }.view();
+        assert!(simulate(locked(), tall).find(t.home.reopen).is_err(), "só quem criou reabre");
         let sent = click(view(None), tall, t.home.forget);
         assert!(matches!(sent[..], [Message::AskForget(Some(0))]), "{sent:?}");
         let sent = click(view(Some(0)), tall, t.home.forget);
@@ -889,8 +929,7 @@ fn every_label_fits_its_fixed_button() {
         // Com ícone: tamanho do texto mais 4, e o espaço entre os dois.
         labels.push((h.settings, theme::MEDIUM, 12.0, SEMIBOLD, 22.0));
         labels.extend(
-            [r.invite, r.copied, r.people_button, s.back]
-                .map(|label| (label, theme::SMALL, 12.0, SEMIBOLD, 22.0)),
+            [r.invite, r.copied, s.back].map(|label| (label, theme::SMALL, 12.0, SEMIBOLD, 22.0)),
         );
         let k = &t.keys;
         labels.push((k.press, theme::LARGE, 13.0, SEMIBOLD, 0.0));
@@ -979,6 +1018,10 @@ fn photos() {
         Home { dark: false, notice, bad_invite: true, ..home(es) }.view(),
     );
     photo("lobby", true, USUAL, lobby(pt, &devices).view());
+    let usual = Lobby { alone: false, ..lobby(pt, &devices) };
+    photo("lobby-guardar", true, USUAL, usual.view());
+    let usual = Lobby { alone: false, ..lobby(es, &devices) };
+    photo("lobby-guardar-min-es", false, SMALLEST, usual.view());
     let silent = Lobby { has_microphone: false, ..lobby(en, &devices) };
     photo("lobby-min-en", false, SMALLEST, silent.view());
     photo("vazia", true, USUAL, call(pt, &alone, &[]).view());
@@ -1215,6 +1258,7 @@ fn photos() {
         speaking: &speaking,
         am_speaking: false,
         mute: quiet,
+        portraits: portraits(),
         hovered,
     };
     photo("flutuante", true, super::float::USUAL, small(false).view());

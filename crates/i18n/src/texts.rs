@@ -143,6 +143,8 @@ pub struct LobbyTexts {
     pub output: &'static str,
     pub system_default: &'static str,
     pub join_muted: &'static str,
+    pub keep: &'static str,
+    pub guests: &'static str,
     pub enter: &'static str,
     pub no_microphone: &'static str,
     pub internet: &'static str,
@@ -240,6 +242,7 @@ pub struct EndTexts {
     pub wrong_invite: &'static str,
     pub full: &'static str,
     pub version: &'static str,
+    pub asleep: &'static str,
     pub unreachable: &'static str,
     pub no_path: &'static str,
     pub failed: fn(&str) -> String,
@@ -248,6 +251,10 @@ pub struct EndTexts {
 /// Preferências.
 #[derive(Debug)]
 pub struct SettingsTexts {
+    pub photo: &'static str,
+    pub photo_choose: &'static str,
+    pub photo_remove: &'static str,
+    pub photo_bad: &'static str,
     pub title: &'static str,
     pub back: &'static str,
     pub voice: &'static str,
@@ -413,7 +420,6 @@ pub struct ShareTexts {
     pub sound_failed: fn(&str) -> String,
     pub cannot_show: fn(&str) -> String,
     pub settings: &'static str,
-    pub settings_hint: &'static str,
 }
 
 /// Webcam.
@@ -452,7 +458,6 @@ pub struct KeyTexts {
     pub window_enter: &'static str,
     pub window_menu: &'static str,
     pub enter: &'static str,
-    pub hint: &'static str,
     pub mode: &'static str,
     pub open: &'static str,
     pub push: &'static str,

@@ -13,10 +13,11 @@ use super::icons::{self, Icon};
 use super::menu::{Menu, Target, spot, with_menu};
 use super::mosaic::{self, Mosaic};
 use super::reach::{Press, reach};
-use super::theme::{self, Kind, Pick};
+use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, small};
 use super::{fonts, screen, widgets};
 use crate::app::Message;
+use crate::portraits::Portraits;
 
 /// Pessoas embaixo das telas, quando sobra altura.
 const STRIP: f32 = 52.0;
@@ -57,6 +58,10 @@ pub enum StageMessage {
 pub fn is_talking(person: &Person, speaking: &[PeerId]) -> bool {
     let can = person.connected && !person.mic_muted && !person.deafened;
     can && speaking.contains(&person.id)
+}
+
+pub fn voice_of(person: &Person, speaking: &[PeerId]) -> Voice {
+    Voice::of(is_talking(person, speaking), person.mic_muted || person.deafened)
 }
 
 /// Câmera à vista. Sem `id`, a minha.
@@ -108,7 +113,8 @@ pub struct Stage<'a> {
     pub nickname: &'a str,
     pub snapshot: &'a Snapshot,
     pub speaking: &'a [PeerId],
-    pub am_speaking: bool,
+    pub mine_voice: Voice,
+    pub portraits: &'a Portraits,
     pub tiles: &'a [Tile],
     pub focus: Option<Owner>,
     /// Volume mais alto que se pode escolher.
@@ -176,24 +182,24 @@ impl<'a> Stage<'a> {
         found.map_or(0, |index| index + 1)
     }
 
-    fn is_talking(self, id: Option<PeerId>) -> bool {
+    fn voice(self, id: Option<PeerId>) -> Voice {
         match id {
-            None => self.am_speaking,
-            Some(_) => self.person(id).is_some_and(|it| is_talking(it, self.speaking)),
+            None => self.mine_voice,
+            Some(_) => self.person(id).map_or(Voice::Quiet, |it| voice_of(it, self.speaking)),
         }
     }
 
     fn tile(self, tile: &'a Tile, is_focused: bool) -> Element<'a, Message> {
         let owner = tile.owner;
-        let (speaking, person) = match owner {
-            Owner::Camera(id) | Owner::Person(id) => (self.is_talking(id), self.person(id)),
-            Owner::Me | Owner::Peer(_) => (false, None),
+        let (voice, person) = match owner {
+            Owner::Camera(id) | Owner::Person(id) => (self.voice(id), self.person(id)),
+            Owner::Me | Owner::Peer(_) => (Voice::Quiet, None),
         };
         let back: Pick = match owner {
             Owner::Person(_) => |c| c.surface,
             _ => |_| iced::Color::BLACK,
         };
-        let picture = container(self.picture(tile, is_focused, speaking))
+        let picture = container(self.picture(tile, is_focused, voice))
             .width(Fill)
             .height(Fill)
             .clip(true)
@@ -226,7 +232,7 @@ impl<'a> Stage<'a> {
             .width(Fill)
             .height(Fill)
             .clip(true)
-            .style(theme::tile(speaking));
+            .style(theme::tile(voice));
         if owner == Owner::Person(None) {
             return card.into();
         }
@@ -263,11 +269,12 @@ impl<'a> Stage<'a> {
         })
     }
 
-    fn picture(self, tile: &'a Tile, is_focused: bool, speaking: bool) -> Element<'a, Message> {
+    fn picture(self, tile: &'a Tile, is_focused: bool, voice: Voice) -> Element<'a, Message> {
         let t = &self.t.share;
         match (tile.owner, &tile.screen) {
             (Owner::Person(id), _) => {
-                container(avatar(&tile.name, self.index(id), 68.0, speaking)).center(Fill).into()
+                let face = self.portraits.of(id);
+                container(avatar(&tile.name, self.index(id), 68.0, voice, face)).center(Fill).into()
             }
             (Owner::Me, None) => self.mine(tile),
             (Owner::Peer(id), None) => {
@@ -325,20 +332,20 @@ impl<'a> Stage<'a> {
         #[allow(clippy::cast_precision_loss)]
         let count = (self.snapshot.people.len() + 1) as f32;
         let each = ((width + STRIP_GAP) / count - STRIP_GAP).min(180.0);
-        let me = (None, self.nickname, self.am_speaking, false, false);
+        let me = (None, self.nickname, self.mine_voice, false, false);
         let others = self.snapshot.people.iter().map(|person| {
-            let speaking = is_talking(person, self.speaking);
-            (Some(person.id), person.name.as_str(), speaking, person.mic_muted, person.deafened)
+            let voice = voice_of(person, self.speaking);
+            (Some(person.id), person.name.as_str(), voice, person.mic_muted, person.deafened)
         });
         let people = std::iter::once(me).chain(others).enumerate();
-        let cards = people.map(|(index, (id, name, speaking, muted, deafened))| {
+        let cards = people.map(|(index, (id, name, voice, muted, deafened))| {
             let mark = if deafened {
                 Some(icons::icon(Icon::HeadphonesOff, 14.0, |c| c.warning))
             } else {
                 muted.then(|| icons::icon(Icon::MicOff, 14.0, |c| c.danger))
             };
             let words = text(name).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-            let picture = avatar(name, index, 32.0, speaking);
+            let picture = avatar(name, index, 32.0, voice, self.portraits.of(id));
             let content = row![picture, container(words).width(Fill).clip(true)]
                 .push(mark)
                 .spacing(8)
@@ -347,7 +354,7 @@ impl<'a> Stage<'a> {
                 .padding([0, 10])
                 .center_y(STRIP)
                 .width(each)
-                .style(theme::tile(speaking));
+                .style(theme::tile(voice));
             match id {
                 Some(id) => with_menu(card, Target::Person(id)),
                 None => card.into(),

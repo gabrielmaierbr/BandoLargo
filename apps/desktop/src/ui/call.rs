@@ -8,6 +8,7 @@ use bandolargo_network::{
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
+use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, opaque, responsive, row, space, stack, text};
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 
@@ -23,8 +24,8 @@ use super::menu::{self, Item, Menu, Target, spot, with_menu};
 use super::motion::{enter, unfold};
 use super::reach::behind;
 use super::share::ShareMessage;
-use super::stage::{self, Owner, Stage, StageMessage, is_talking};
-use super::theme::{self, Kind, Pick};
+use super::stage::{self, Owner, Stage, StageMessage, voice_of};
+use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, alert, avatar, caption, card, footer, scroll, small, title, with_icon,
 };
@@ -35,6 +36,7 @@ use crate::chat::Chat;
 use crate::film::Showing;
 use crate::people::volume_of;
 use crate::ping::Pings;
+use crate::portraits::Portraits;
 use crate::shortcuts::{Action as Shortcut, name};
 
 /// Abaixo desta largura o painel do lado passa por cima do palco.
@@ -48,6 +50,8 @@ const GAP: f32 = 12.0;
 const CHEVRON: f32 = 36.0;
 /// Painel de pessoas ou do chat.
 const PANEL: f32 = 300.0;
+/// “Participantes” não cabe no tamanho dos outros.
+const PEOPLE: f32 = 130.0;
 
 /// O que está aberto ao lado do palco.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +80,7 @@ pub struct CallView<'a> {
     /// O nome que o anfitrião está escrevendo.
     pub room_name: &'a str,
     pub mute: MuteState,
+    pub portraits: &'a Portraits,
     pub shortcuts: &'a Shortcuts,
     pub speaking: &'a [PeerId],
     pub am_speaking: bool,
@@ -179,13 +184,19 @@ impl<'a> CallView<'a> {
         screen.push(choosing.view()).into()
     }
 
-    const fn stage(self) -> Stage<'a> {
+    fn my_voice(self) -> Voice {
+        let muted = self.mute.is_mic_muted() || self.mute.is_deafened();
+        Voice::of(self.am_speaking, muted)
+    }
+
+    fn stage(self) -> Stage<'a> {
         Stage {
             t: self.t,
             nickname: self.nickname,
             snapshot: self.snapshot,
             speaking: self.speaking,
-            am_speaking: self.am_speaking,
+            mine_voice: self.my_voice(),
+            portraits: self.portraits,
             tiles: self.tiles,
             focus: self.focus,
             limit: self.audio.limit(),
@@ -382,7 +393,8 @@ impl<'a> CallView<'a> {
         );
         let side = |icon, label: String, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
-            with_icon(icon, label, (12.0, 6.0), kind, (theme::SMALL, theme::CONTROL_SMALL))
+            let width = if side == Side::People { PEOPLE } else { theme::SMALL };
+            with_icon(icon, label, (12.0, 6.0), kind, (width, theme::CONTROL_SMALL))
                 .on_press(Message::ToggleSide(side))
         };
         let chat = match self.chat.unread {
@@ -552,7 +564,8 @@ impl<'a> CallView<'a> {
         Tile {
             name: self.nickname,
             index: 0,
-            speaking: self.am_speaking,
+            voice: self.my_voice(),
+            photo: self.portraits.of(None),
             badge: host,
             ping: None,
             waiting: None,
@@ -567,7 +580,8 @@ impl<'a> CallView<'a> {
         let card = Tile {
             name: &person.name,
             index,
-            speaking: is_talking(person, self.speaking),
+            voice: voice_of(person, self.speaking),
+            photo: self.portraits.of(Some(person.id)),
             badge: person.is_host.then_some(self.t.room.host),
             ping: self.pings.of(person.id).map(|ping| (ping, self.t.room.ping_hint)),
             waiting: (!person.connected).then_some(if person.returning {
@@ -733,9 +747,7 @@ impl<'a> CallView<'a> {
         let people = self.snapshot.people.iter().enumerate();
         let people = people.map(|(index, person)| self.entry(index + 1, person));
         let count = (self.snapshot.people.len() + 1).to_string();
-        let hint = (!self.snapshot.people.is_empty()).then(|| caption(t.volume_hint));
         let content = column![title(t.people_button), caption((t.people)(&count))]
-            .push(hint)
             .spacing(4)
             .push(space::vertical().height(8))
             .push(column(people).spacing(8))
@@ -783,9 +795,9 @@ impl<'a> CallView<'a> {
             .push(caption(format!("{percent}%")))
             .spacing(6)
             .align_y(Center);
-        let speaking = is_talking(person, self.speaking);
+        let voice = voice_of(person, self.speaking);
         let who = row![
-            avatar(&person.name, index, 36.0, speaking),
+            avatar(&person.name, index, 36.0, voice, self.portraits.of(Some(person.id))),
             column![name, caption(state)].push(code).push(doubt).spacing(2)
         ]
         .spacing(10)
@@ -795,20 +807,20 @@ impl<'a> CallView<'a> {
             let label =
                 if person.watched.screen { self.t.share.unwatch } else { self.t.share.watch };
             let watch = StageMessage::Watch(Feed::Screen, person.id, !person.watched.screen);
-            small(label, Kind::Secondary, theme::MEDIUM).on_press(Message::Stage(watch))
+            small(label, Kind::Secondary, 0.0).width(Fill).on_press(Message::Stage(watch))
         });
         let camera = person.stream.camera.map(|_| {
             let t = &self.t.camera;
             let label = if person.watched.camera { t.hide } else { t.show };
             let watch = StageMessage::Watch(Feed::Camera, person.id, !person.watched.camera);
-            small(label, Kind::Secondary, theme::MEDIUM).on_press(Message::Stage(watch))
+            small(label, Kind::Secondary, 0.0).width(Fill).on_press(Message::Stage(watch))
         });
         let actions = role.can(Action::RemovePerson).then(|| {
             let make_host = person.connected.then_some(Message::MakeHost(person.id));
             row![
                 small(t.remove, Kind::Secondary, 96.0)
                     .on_press(Message::Ask(Question::Remove(person.id))),
-                small(t.make_host, Kind::Secondary, 132.0).on_press_maybe(make_host),
+                small(t.make_host, Kind::Secondary, 0.0).width(Fill).on_press_maybe(make_host),
             ]
             .spacing(8)
         });
@@ -877,7 +889,8 @@ pub fn hinted<'a>(
 struct Tile<'a> {
     name: &'a str,
     index: usize,
-    speaking: bool,
+    voice: Voice,
+    photo: Option<&'a Handle>,
     badge: Option<&'a str>,
     /// Latência em milissegundos, e o que ela quer dizer.
     ping: Option<(u32, &'a str)>,
@@ -952,7 +965,8 @@ impl<'a> Tile<'a> {
                     // Acompanha o cartão, que cresce com a janela.
                     (self.size.height * 0.33).clamp(56.0, 96.0)
                 },
-                self.speaking,
+                self.voice,
+                self.photo,
             );
             // No menor cartão, o apelido precisa da parte de baixo só para ele.
             if tiny {
@@ -969,7 +983,7 @@ impl<'a> Tile<'a> {
             .width(self.size.width)
             .height(self.size.height)
             .clip(true)
-            .style(theme::tile(self.speaking))
+            .style(theme::tile(self.voice))
             .into()
     }
 }

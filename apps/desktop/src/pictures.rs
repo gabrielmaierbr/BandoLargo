@@ -74,9 +74,11 @@ impl Film {
     }
 }
 
+pub const KINDS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+
 pub fn is_picture(name: &str) -> bool {
     let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase());
-    kind.is_some_and(|kind| ["png", "jpg", "jpeg", "webp", "gif"].contains(&kind.as_str()))
+    kind.is_some_and(|kind| KINDS.contains(&kind.as_str()))
 }
 
 /// Onde ficam as que chegaram nesta chamada. Descartar apaga todas.

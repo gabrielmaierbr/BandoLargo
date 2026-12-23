@@ -96,14 +96,14 @@ impl Call {
     pub fn host(
         engine: Engine,
         name: &str,
-        room: &str,
+        about: About,
         muted: bool,
         network: Network,
     ) -> Result<Self, String> {
         let (voices, screens) = (Voices::default(), Screens::default());
         let sinks = sinks(engine.speakers(), voices.clone(), screens.clone());
         let room =
-            Room::host(name, room, (muted, false), network, sinks).map_err(|e| e.to_string())?;
+            Room::host(name, about, (muted, false), network, sinks).map_err(|e| e.to_string())?;
         Ok(Self::new(room, engine, muted, voices, screens))
     }
 

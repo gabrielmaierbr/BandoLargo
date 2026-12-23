@@ -6,13 +6,17 @@ use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Bottom, Center, Element, Fill, FillPortion};
 
 use super::button::{Button, button, mark};
+use super::cover::cover;
 use super::frame::bar;
+use super::hint::{self, hint};
 use super::icons::{self, Icon};
 use super::motion::enter;
-use super::theme::{self, Kind};
+use super::reach::toggle;
+use super::theme::{self, Kind, Voice};
 use super::widgets::{action, alert, avatar, card, field, footer, input, scroll, title, with_icon};
 use super::{fonts, widgets};
-use crate::app::Message;
+use crate::app::{Message, PhotoMessage};
+use crate::portraits::Portraits;
 use crate::update::Status;
 
 /// Abaixo desta largura as duas escolhas ficam uma sobre a outra.
@@ -28,6 +32,7 @@ pub struct Home<'a> {
     pub t: &'a Texts,
     pub dark: bool,
     pub nickname: &'a str,
+    pub portraits: &'a Portraits,
     pub invite: &'a str,
     pub bad_invite: bool,
     /// Por que a última chamada acabou.
@@ -116,9 +121,7 @@ impl<'a> Home<'a> {
         let nickname = input(t.nickname_hint, self.nickname, Message::Nickname)
             .on_submit_maybe(self.main_action());
         let who =
-            row![avatar(self.nickname, 0, 56.0, false), field(t.nickname, nickname).width(Fill),]
-                .spacing(16)
-                .align_y(Bottom);
+            row![self.photo(), field(t.nickname, nickname).width(Fill)].spacing(16).align_y(Bottom);
         let choices: Element<'_, Message> = if side_by_side {
             let line = container(space()).width(1).height(Fill).style(theme::plain(|c| c.edge));
             row![self.join(true), line, self.create(true)].spacing(24).height(CHOICE).into()
@@ -126,6 +129,14 @@ impl<'a> Home<'a> {
             column![self.join(false), divider(), self.create(false)].spacing(20).into()
         };
         card(column![who, divider(), choices].spacing(20)).width(Fill).into()
+    }
+
+    /// Clicar escolhe outra.
+    fn photo(self) -> Element<'a, Message> {
+        let face = avatar(self.nickname, 0, 56.0, Voice::Quiet, self.portraits.of(None));
+        let choose = Message::Photo(PhotoMessage::Choose);
+        let face = cover(face, choose.clone()).middle(Icon::Camera, false);
+        hint(toggle(face, choose), self.t.settings.photo_choose, hint::Side::Above)
     }
 
     /// Salas em que a pessoa já esteve, para voltar sem convite.
@@ -157,7 +168,8 @@ impl<'a> Home<'a> {
             let reopen = self.has_name().then_some(Message::Reopen(index));
             (
                 small(t.forget, Kind::Quiet).on_press(Message::AskForget(Some(index))),
-                small(t.reopen, Kind::Secondary).on_press_maybe(reopen),
+                small(if room.is_locked() { t.join } else { t.reopen }, Kind::Secondary)
+                    .on_press_maybe(reopen),
             )
         };
         let name = text(widgets::shorten(&room.name, 40)).size(14).font(fonts::BOLD);

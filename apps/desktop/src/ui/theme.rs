@@ -379,11 +379,39 @@ pub fn badge(pick: Pick) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// Cartão de uma pessoa. Quem fala ganha contorno verde.
-pub fn tile(speaking: bool) -> impl Fn(&Theme) -> container::Style {
+/// Como está a voz de alguém, na cor do contorno.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Voice {
+    #[default]
+    Quiet,
+    Speaking,
+    /// Com o microfone ou tudo desligado.
+    Muted,
+}
+
+impl Voice {
+    pub const fn of(speaking: bool, muted: bool) -> Self {
+        match (muted, speaking) {
+            (true, _) => Self::Muted,
+            (_, true) => Self::Speaking,
+            _ => Self::Quiet,
+        }
+    }
+
+    const fn edge(self, c: &Colors, quiet: Color) -> Color {
+        match self {
+            Self::Quiet => quiet,
+            Self::Speaking => c.success,
+            Self::Muted => c.danger,
+        }
+    }
+}
+
+/// Cartão de uma pessoa. Quem fala ganha contorno verde, e quem está mudo, vermelho.
+pub fn tile(voice: Voice) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);
-        let edge = if speaking { c.success } else { c.edge };
+        let edge = voice.edge(c, c.edge);
         container::Style { border: frame(edge).width(2), ..container::background(c.surface) }
     }
 }
@@ -394,11 +422,11 @@ pub fn film(_: &Theme) -> container::Style {
     container::Style { border, ..container::background(DARK.background) }
 }
 
-pub fn avatar(index: usize, speaking: bool) -> impl Fn(&Theme) -> container::Style {
+pub fn avatar(index: usize, voice: Voice) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);
         let (fill, ink) = c.avatars[index % c.avatars.len()];
-        let edge = if speaking { c.success } else { fill };
+        let edge = voice.edge(c, fill);
         container::Style {
             text_color: Some(ink),
             border: frame(edge).width(2),

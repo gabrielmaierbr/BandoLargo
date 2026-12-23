@@ -41,6 +41,9 @@ pub struct Interface {
     pub close_to_tray: bool,
     /// A pessoa já sabe que ele fica lá.
     pub knows_tray: bool,
+    /// A sala que eu crio fica guardada, e os outros também podem abri-la.
+    pub keep_rooms: bool,
+    pub guests_reopen: bool,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
@@ -66,6 +69,8 @@ impl Default for Interface {
             download_folder: None,
             close_to_tray: true,
             knows_tray: false,
+            keep_rooms: true,
+            guests_reopen: false,
             resume: None,
         }
     }
@@ -314,9 +319,23 @@ pub struct SavedRoom {
     /// Chave de quem a criou.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// Só quem a criou pode abri-la. Para os outros, `key` vem sem a senha.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_owner: bool,
+    /// Guardada só até voltar de uma atualização no meio da chamada.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub passing: bool,
 }
 
 impl SavedRoom {
+    /// No lugar da senha, quando esta pessoa não pode abrir a sala.
+    pub const LOCKED: &str = "-";
+
+    /// Só dá para entrar com ela já aberta.
+    pub fn is_locked(&self) -> bool {
+        self.key.ends_with(" -")
+    }
+
     /// Quantas salas, e quantas pessoas de cada uma.
     pub const MOST: usize = 12;
     pub const MOST_PEOPLE: usize = 14;
@@ -492,6 +511,23 @@ impl Store {
         fs::create_dir_all(&self.0).ok()?;
         self.write("identity", &file).ok()?;
         Some(new.to_owned())
+    }
+
+    /// A foto desta pessoa, pequena, em JPEG.
+    pub fn photo(&self) -> Option<Vec<u8>> {
+        fs::read(self.path("photo", "jpg")).ok()
+    }
+
+    pub fn save_photo(&self, photo: Option<&[u8]>) -> io::Result<()> {
+        let path = self.path("photo", "jpg");
+        match photo {
+            Some(photo) => {
+                fs::create_dir_all(&self.0)?;
+                fs::write(path, photo)
+            }
+            None if path.exists() => fs::remove_file(path),
+            None => Ok(()),
+        }
     }
 
     /// Sem as que vieram de outro computador, que aqui não abrem.

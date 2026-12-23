@@ -11,12 +11,13 @@ use super::frame::bar;
 use super::icons::Icon;
 use super::motion::enter;
 use super::reach::toggle;
-use super::theme::{self, Kind};
+use super::theme::{self, Kind, Voice};
 use super::widgets::{
     action, alert, avatar, caption, card, field, footer, input, option, scroll, select, title,
     volume, with_icon,
 };
 use crate::app::{DeviceChoice, Message};
+use crate::portraits::Portraits;
 
 const TWO_COLUMNS: f32 = 700.0;
 /// Com a janela grande, os cartões também crescem.
@@ -30,6 +31,12 @@ pub struct Lobby<'a> {
     pub t: &'a Texts,
     pub nickname: &'a str,
     pub creating: bool,
+    pub portraits: &'a Portraits,
+    /// A sala é minha, nova ou guardada.
+    pub owns: bool,
+    /// Guardar a sala nova, e deixar os outros abrirem a que é minha.
+    pub keep: bool,
+    pub guests: bool,
     /// Nome escolhido para a sala nova. Vazio usa o de sempre.
     pub room_name: &'a str,
     /// Nome da sala guardada para a qual a pessoa volta.
@@ -145,7 +152,7 @@ impl<'a> Lobby<'a> {
         let enter = ready.then_some(Message::Enter);
         let face = container(
             column![
-                avatar(self.nickname, 0, 64.0, false),
+                avatar(self.nickname, 0, 64.0, Voice::Quiet, self.portraits.of(None)),
                 text(self.nickname).size(14).font(fonts::BOLD),
             ]
             .spacing(8)
@@ -165,6 +172,11 @@ impl<'a> Lobby<'a> {
             toggle(check, message(!on))
         };
         let muted = check(t.join_muted, self.muted, Message::JoinMuted);
+        // Sem ponto de encontro o convite muda a cada vez, e não há o que guardar.
+        let keep =
+            (self.creating && !self.alone).then(|| check(t.keep, self.keep, Message::KeepRoom));
+        let guests = (self.owns && !self.alone && (self.keep || !self.creating))
+            .then(|| check(t.guests, self.guests, Message::GuestsReopen));
         let internet = (self.creating && self.alone).then(|| {
             column![check(t.internet, self.internet, Message::Internet), caption(t.internet_hint),]
                 .spacing(4)
@@ -186,6 +198,8 @@ impl<'a> Lobby<'a> {
             .push(field(self.t.home.nickname, nickname))
             .push(room)
             .push(muted)
+            .push(keep)
+            .push(guests)
             .push(internet)
             .spacing(12);
         let content = if side_by_side {
