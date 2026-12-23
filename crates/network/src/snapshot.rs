@@ -272,6 +272,20 @@ pub enum Event {
     Over(End),
 }
 
+/// O que impediu a conexão direta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// As redes parecem comuns: um firewall, um antivírus ou uma VPN pode estar no caminho.
+    Unknown,
+    /// Esta rede não deixa passar chamadas.
+    MineBlocked,
+    TheirsBlocked,
+    /// As duas trocam de porta para cada destino.
+    BothStrict,
+    /// As duas pessoas saem para a internet pelo mesmo endereço.
+    SameAddress,
+}
+
 /// Por que a chamada acabou ou nem começou.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
@@ -287,7 +301,7 @@ pub enum End {
     /// Ninguém respondeu nos endereços do convite.
     Unreachable,
     /// O anfitrião respondeu, mas a conexão direta não se formou.
-    NoDirectPath,
+    NoDirectPath(Why),
     /// A sala está fechada, e só quem a criou pode abri-la.
     Asleep,
     Failed(String),

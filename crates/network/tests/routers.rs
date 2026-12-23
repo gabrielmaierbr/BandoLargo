@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use bandolargo_hub::Switch;
 use bandolargo_meeting_point as meeting_point;
-use bandolargo_network::{End, Event, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket};
+use bandolargo_network::{
+    End, Event, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
+};
 
 /// Os dois servidores que contam como somos vistos.
 const OUTSIDE: [&str; 2] = ["203.0.113.1:3478", "203.0.113.2:3478"];
@@ -18,12 +20,16 @@ const OUTSIDE: [&str; 2] = ["203.0.113.1:3478", "203.0.113.2:3478"];
 const RELAY: &str = "203.0.113.9:47800";
 
 /// Como o roteador escolhe a porta de fora.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// A mesma para todos os destinos.
     Steady,
     /// Uma sorteada para cada destino, entre tantas.
     Shifty(u16),
+    /// A mesma para os servidores que a verificam, e uma sorteada para cada pessoa.
+    Sly(u16),
+    /// Como a que troca, mas só um dos servidores consegue responder.
+    HalfSeen(u16),
 }
 
 struct Home {
@@ -55,10 +61,19 @@ impl Home {
 
     /// O endereço de fora com que `from` fala com `to`.
     fn leave(&mut self, from: SocketAddr, to: SocketAddr) -> SocketAddr {
-        let key = (from, (self.kind != Kind::Steady).then_some(to));
+        let is_server = OUTSIDE.iter().any(|server| *server == to.to_string());
+        let is_steady = match self.kind {
+            Kind::Steady => true,
+            Kind::Sly(_) => is_server,
+            Kind::Shifty(_) | Kind::HalfSeen(_) => false,
+        };
+        let key = (from, (!is_steady).then_some(to));
         let port = self.chosen.get(&key).copied().unwrap_or_else(|| {
             loop {
-                let most = if let Kind::Shifty(most) = self.kind { most } else { 20_000 };
+                let most = match self.kind {
+                    Kind::Steady => 20_000,
+                    Kind::Shifty(most) | Kind::Sly(most) | Kind::HalfSeen(most) => most,
+                };
                 let port = 1024 + self.random(most);
                 if !self.ports.contains_key(&port) {
                     self.chosen.insert(key, port);
@@ -125,6 +140,10 @@ impl World {
                     let ip = Ipv4Addr::new(to[0], to[1], to[2], to[3]);
                     let to = SocketAddr::new(ip.into(), u16::from_be_bytes([to[4], to[5]]));
                     let from = homes[at].leave(inside, to);
+                    let is_mute = matches!(homes[at].kind, Kind::HalfSeen(_)) && to == servers[1];
+                    if is_mute {
+                        continue;
+                    }
                     if servers.contains(&to) {
                         homes[at].arrive(from.port(), to, &answer(data, from));
                     } else if to == relay {
@@ -242,9 +261,26 @@ fn a_shifty_router_meets_a_steady_one() {
     host.unwrap();
 }
 
+/// As duas redes parecem comuns, e uma delas não é. Antes, ninguém procurava outra porta.
+#[test]
+fn a_router_that_only_looks_steady_still_connects() {
+    let runs = [
+        ([Kind::Steady, Kind::Sly(6000)], 31),
+        ([Kind::Sly(6000), Kind::Steady], 37),
+        ([Kind::Steady, Kind::HalfSeen(6000)], 41),
+        ([Kind::HalfSeen(6000), Kind::Steady], 43),
+    ];
+    let runs = runs.map(|(kinds, seed)| thread::spawn(move || (kinds, talk(kinds, seed))));
+    for run in runs {
+        let (kinds, result) = run.join().unwrap();
+        println!("{kinds:?}: {result:?}");
+        result.unwrap();
+    }
+}
+
 #[test]
 fn two_shifty_routers_say_why() {
-    assert_eq!(talk([Kind::Shifty(60_000); 2], 17), Err(End::NoDirectPath));
+    assert_eq!(talk([Kind::Shifty(60_000); 2], 17), Err(End::NoDirectPath(Why::BothStrict)));
 }
 
 /// O servidor do grupo liga na hora quem não se ligaria nunca.

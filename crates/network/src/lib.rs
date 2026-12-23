@@ -47,7 +47,7 @@ pub use relay::RelayPass;
 pub use room::{MediaSender, Room};
 pub use snapshot::{
     About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,
-    TransferState,
+    TransferState, Why,
 };
 
 pub use traversal::{Nat, check_nat};

@@ -13,7 +13,7 @@ use bandolargo_protocol::{Control, Member, PeerId, Reply, Request, Response};
 
 use super::{Command, Hosting, Node};
 use crate::peer::Peer;
-use crate::snapshot::{About, End, Event};
+use crate::snapshot::{About, End, Event, Why};
 
 /// Quanto tempo o lugar de quem caiu fica guardado.
 const KEEP_PLACE: Duration = Duration::from_secs(60);
@@ -93,7 +93,7 @@ impl Node {
                 // Não há quem mais esperar.
                 let is_alone = self.members.len() == 1;
                 let is_late = now.duration_since(self.born) > FIRST_WAIT;
-                let end = if gone.is_empty() { End::NoDirectPath } else { End::Lost };
+                let end = if gone.is_empty() { End::NoDirectPath(Why::Unknown) } else { End::Lost };
                 return (is_alone && (is_late || !gone.is_empty())).then_some(end);
             }
             if !gone.is_empty() {

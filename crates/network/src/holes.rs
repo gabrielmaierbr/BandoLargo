@@ -5,6 +5,9 @@
 //! o outro lado procura até acertar uma qualquer. Com 256 abertas, mil e duzentas tentativas
 //! acertam 99 de cada 100 vezes. Se as duas redes forem assim, não há o que fazer.
 //!
+//! Há redes que respondem igual aos servidores e trocam a porta para as pessoas. Quando as duas
+//! parecem comuns e a ligação não se forma, cada lado faz as duas partes.
+//!
 //! Só começa quando a ligação comum não se formou.
 
 use std::net::SocketAddr;
@@ -30,6 +33,8 @@ const OPEN_AFTER: Duration = Duration::from_millis(1200);
 const SEEK_AFTER: Duration = Duration::from_millis(2200);
 /// Um pacote pode se perder, e o caminho também se fecha sem uso.
 const OPEN_AGAIN: Duration = Duration::from_secs(3);
+/// As duas redes parecem comuns: dá mais tempo à ligação de sempre.
+const BOTH_AFTER: Duration = Duration::from_millis(2500);
 const TURN: Duration = Duration::from_millis(15);
 /// Caminhos achados que contam. Os outros só dariam trabalho.
 const ENOUGH: usize = 4;
@@ -39,19 +44,23 @@ const ENOUGH: usize = 4;
 enum Part {
     Open(SocketAddr),
     Seek(Vec<SocketAddr>),
+    /// Não se sabe qual das duas redes atrapalha.
+    Both(SocketAddr, Vec<SocketAddr>),
 }
 
 /// Compara como cada lado é visto de fora. `None` se a ligação comum é o que há.
 fn part(mine: &[SocketAddr], theirs: &[SocketAddr]) -> Option<Part> {
     let theirs: Vec<_> = theirs.iter().copied().filter(SocketAddr::is_ipv4).collect();
     let (my, their) = (mine.first()?, theirs.first()?);
+    // Atrás do mesmo roteador, muitos nem devolvem o que sai para o próprio endereço.
     if my.ip() == their.ip() {
         return None;
     }
     match (mine.len() > 1, theirs.len() > 1) {
         (true, false) => Some(Part::Open(*their)),
         (false, true) => Some(Part::Seek(theirs)),
-        _ => None,
+        (false, false) => Some(Part::Both(*their, theirs)),
+        (true, true) => None,
     }
 }
 
@@ -69,40 +78,48 @@ impl Dig {
         let part = part(mine, theirs)?;
         let ports = match &part {
             Part::Open(_) => Vec::new(),
-            Part::Seek(seen) => ports(seen, random_ports().ok()?),
+            Part::Seek(seen) | Part::Both(_, seen) => ports(seen, random_ports().ok()?),
         };
         Some(Self { part, since: now, opened: None, ports, tried: 0, found: 0 })
     }
 
     /// Faz a sua parte. Devolve quando voltar, e as portas daqui que o outro lado acertou.
     pub fn work(&mut self, sockets: &mut Sockets, now: Instant) -> (Instant, Vec<SocketAddr>) {
-        let elapsed = now.duration_since(self.since);
-        match &self.part {
-            Part::Open(them) => {
-                if elapsed < OPEN_AFTER {
-                    return (self.since + OPEN_AFTER, Vec::new());
-                }
-                if self.opened.is_none_or(|at| now.duration_since(at) > OPEN_AGAIN) {
-                    self.opened = Some(now);
-                    sockets.open_holes(*them);
-                }
-                let mut hits = sockets.hits(them.ip());
-                hits.truncate(ENOUGH - self.found);
-                self.found += hits.len();
-                (now + TURN, hits)
+        let late = if matches!(self.part, Part::Both(..)) { BOTH_AFTER } else { Duration::ZERO };
+        let start = self.since + late;
+        let mut hits = Vec::new();
+        let mut wake = now + TURN;
+        if let Part::Open(them) | Part::Both(them, _) = &self.part {
+            if now < start + OPEN_AFTER {
+                return (start + OPEN_AFTER, Vec::new());
             }
-            Part::Seek(seen) => {
-                let Some(elapsed) = elapsed.checked_sub(SEEK_AFTER) else {
-                    return (self.since + SEEK_AFTER, Vec::new());
-                };
-                let due = (elapsed.as_micros() / EVERY.as_micros()) as usize;
-                for port in self.ports.iter().take(due).skip(self.tried) {
-                    sockets.seek(SocketAddr::new(seen[0].ip(), *port));
-                }
-                self.tried = self.tried.max(due.min(self.ports.len()));
-                (now + TURN, Vec::new())
+            if self.opened.is_none_or(|at| now.duration_since(at) > OPEN_AGAIN) {
+                self.opened = Some(now);
+                sockets.open_holes(*them);
             }
+            hits = sockets.hits(them.ip());
+            hits.truncate(ENOUGH - self.found);
+            self.found += hits.len();
         }
+        if let Part::Seek(seen) | Part::Both(_, seen) = &self.part {
+            let Some(elapsed) = now.checked_duration_since(start + SEEK_AFTER) else {
+                wake = if hits.is_empty() && self.opened.is_none() {
+                    start + SEEK_AFTER
+                } else {
+                    wake
+                };
+                return (wake, hits);
+            };
+            let due = (elapsed.as_micros() / EVERY.as_micros()) as usize;
+            // Algumas operadoras também trocam o endereço: a vez é de um de cada vez.
+            let mut places: Vec<_> = seen.iter().map(SocketAddr::ip).collect();
+            places.dedup();
+            for (at, port) in self.ports.iter().enumerate().take(due).skip(self.tried) {
+                sockets.seek(SocketAddr::new(places[at % places.len()], *port));
+            }
+            self.tried = self.tried.max(due.min(self.ports.len()));
+        }
+        (wake, hits)
     }
 }
 
@@ -153,8 +170,10 @@ mod tests {
         let shifty = [at("201.4.5.6:50000"), at("201.4.5.6:50007")];
         assert_eq!(part(&steady, &shifty), Some(Part::Seek(shifty.to_vec())));
         assert_eq!(part(&shifty, &steady), Some(Part::Open(steady[0])));
-        // As duas iguais, uma sem resposta de fora, e as duas atrás do mesmo roteador.
-        assert_eq!(part(&steady, &[at("9.9.9.9:1")]), None);
+        // As duas parecem comuns: se nada se formar, cada lado faz as duas partes.
+        let other = at("9.9.9.9:1");
+        assert_eq!(part(&steady, &[other]), Some(Part::Both(other, vec![other])));
+        // As duas trocam de porta, uma sem resposta de fora, e as duas atrás do mesmo roteador.
         assert_eq!(part(&shifty, &[at("9.9.9.9:1"), at("9.9.9.9:2")]), None);
         assert_eq!(part(&shifty, &[]), None);
         assert_eq!(part(&shifty, &[at("201.4.5.6:700")]), None);

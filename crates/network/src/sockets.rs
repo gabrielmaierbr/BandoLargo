@@ -22,12 +22,17 @@ const MAX_SOCKETS: usize = 8;
 /// Depois da primeira resposta, quanto esperar pela segunda. Ela só diz como é a rede.
 const SECOND_ANSWER: Duration = Duration::from_millis(700);
 
+/// Quanto esperar pelas outras placas. As de máquinas virtuais nunca respondem.
+const ASIDE: Duration = Duration::from_millis(300);
+
 pub struct Sockets {
     sockets: HashMap<SocketAddr, Wire>,
     /// Na rota principal.
     main: SocketAddr,
     /// Quem conta como nos veem de fora. O primeiro também mantém o caminho aberto.
     outside: Vec<Traversal>,
+    /// O mesmo, pelas outras placas de rede. Uma VPN pode ser a principal e não deixar passar nada.
+    aside: Vec<(SocketAddr, Traversal)>,
     relay: Option<Relay>,
     /// Portas abertas à espera de que alguém acerte uma. Ver [`crate::holes`].
     holes: Vec<Wire>,
@@ -93,6 +98,7 @@ impl Sockets {
             sockets,
             main,
             outside: Vec::new(),
+            aside: Vec::new(),
             relay: None,
             holes: Vec::new(),
             dug_at: Instant::now(),
@@ -115,14 +121,36 @@ impl Sockets {
         if wire.set_read_timeout(Some(Duration::from_millis(50))).is_err() {
             return;
         }
+        let others = self.sockets.keys().filter(|address| **address != self.main);
+        self.aside = others
+            .filter_map(|local| {
+                let server = network.stun.first()?;
+                Some((*local, Traversal::open(*local, server)?))
+            })
+            .collect();
+        for (local, _) in &self.aside {
+            let _ = self.sockets[local].set_nonblocking(true);
+        }
+        let patience = Instant::now() + ASIDE;
         let mut limit = Instant::now() + GATHER_LIMIT;
         let mut buffer = [0; 2048];
         let mut is_seen = false;
         while Instant::now() < limit
             && (self.outside.iter().any(|it| it.public.is_none())
+                || (Instant::now() < patience
+                    && self.aside.iter().any(|(_, it)| it.public.is_none()))
                 || self.relay.as_ref().is_some_and(|it| !it.is_ready))
         {
             self.outside.iter_mut().filter(|it| it.public.is_none()).for_each(|it| it.insist(wire));
+            for (local, traversal) in &mut self.aside {
+                let wire = &self.sockets[local];
+                traversal.insist(wire);
+                while let Ok((len, from)) = wire.recv_from(&mut buffer) {
+                    if traversal.owns(from) {
+                        traversal.receive(&buffer[..len]);
+                    }
+                }
+            }
             if let Some(relay) = &mut self.relay {
                 relay.keep(wire);
             }
@@ -136,6 +164,10 @@ impl Sockets {
                     limit = limit.min(Instant::now() + SECOND_ANSWER);
                 }
             }
+        }
+        // Quem as lê depois espera parado, em vez de girar.
+        for (local, _) in &self.aside {
+            let _ = self.sockets[local].set_nonblocking(false);
         }
     }
 
@@ -156,6 +188,11 @@ impl Sockets {
         }
         for outside in self.public() {
             all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
+        }
+        for (local, traversal) in &self.aside {
+            if let Some(public) = traversal.public.filter(|public| public != local) {
+                all.push(Candidate::server_reflexive(public, *local, "udp")?);
+            }
         }
         if let Some(relay) = self.relay.as_ref().filter(|it| it.is_ready) {
             all.push(Candidate::relayed(relay.address, self.main, "udp")?);
@@ -205,6 +242,11 @@ impl Sockets {
         {
             outside.keep(wire);
         }
+        if !self.unplugged {
+            for (local, traversal) in &mut self.aside {
+                traversal.keep(&self.sockets[local]);
+            }
+        }
         if !self.unplugged
             && let (Some(relay), Some(wire)) = (&mut self.relay, self.sockets.get(&self.main))
         {
@@ -215,7 +257,11 @@ impl Sockets {
     /// Fica com o datagrama se ele for de um servidor de fora.
     pub fn takes(&mut self, from: SocketAddr, to: SocketAddr, data: &[u8]) -> bool {
         if to != self.main {
-            return false;
+            let aside = self.aside.iter_mut().find(|(local, it)| *local == to && it.owns(from));
+            return aside.is_some_and(|(_, traversal)| {
+                traversal.receive(data);
+                true
+            });
         }
         match self.outside.iter_mut().find(|it| it.owns(from)) {
             Some(outside) => {

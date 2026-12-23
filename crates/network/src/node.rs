@@ -379,7 +379,11 @@ impl Node {
             self.missed(id);
         } else if id == self.host {
             if !self.entered {
-                return Some(if peer.connected { End::Lost } else { End::NoDirectPath });
+                return Some(if peer.connected {
+                    End::Lost
+                } else {
+                    End::NoDirectPath(peer.why())
+                });
             }
             self.lost_host();
         }

@@ -224,9 +224,9 @@ impl<'a> Home<'a> {
         } else {
             format!("{} · {}", self.ago(room), names(room.people.iter().map(String::as_str)))
         };
-        let detail = caption(shorten(&detail, 26)).wrapping(text::Wrapping::None);
+        let detail = caption(shorten(&detail, 24)).wrapping(text::Wrapping::None);
         let line =
-            Self::line(icon.into(), shorten(&room.name, 18), detail.into(), is_open.then(live_dot));
+            Self::line(icon.into(), shorten(&room.name, 23), detail.into(), is_open.then(live_dot));
         let line = line.on_press_maybe(self.has_name().then_some(Message::Reopen(index)));
         let target = Target::Room(index);
         let more = tool(Icon::More, Kind::Quiet)

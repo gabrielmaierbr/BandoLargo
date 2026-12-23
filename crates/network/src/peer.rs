@@ -1,6 +1,6 @@
 //! Conexão direta e cifrada com uma pessoa.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,7 @@ use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
 use crate::pace::Pace;
 use crate::photo::Arriving;
-use crate::snapshot::Path;
+use crate::snapshot::{Path, Why};
 use crate::sockets::Sockets;
 use crate::{Photo, Picture, Result, Sink};
 
@@ -59,9 +59,19 @@ fn public(sdp: &str) -> Vec<SocketAddr> {
         })
         .collect();
     // O mesmo caminho aparece uma vez para cada mídia.
-    all.sort_unstable();
-    all.dedup();
+    let mut known = HashSet::new();
+    all.retain(|address| known.insert(*address));
+    // Os primeiros são os da placa principal. Só eles dizem como é a rede.
+    let count = sdp.lines().find_map(|line| line.trim().strip_prefix(MAIN)?.parse().ok());
+    all.truncate(count.unwrap_or(usize::MAX));
     all
+}
+
+/// Quantos dos caminhos vistos de fora são da placa principal.
+const MAIN: &str = "a=x-bando-principal:";
+
+fn with_count(sdp: String, sockets: &Sockets) -> String {
+    format!("{sdp}{MAIN}{}\r\n", sockets.public().len())
 }
 
 pub struct Peer {
@@ -94,6 +104,8 @@ pub struct Peer {
     pub prints: Prints,
     /// A procura por uma porta, se as redes pedirem.
     dig: Option<Dig>,
+    /// Como a internet vê cada lado: eu e ela.
+    ways: (Vec<SocketAddr>, Vec<SocketAddr>),
     rtc: Rtc,
     offer: Option<SdpPendingOffer>,
     /// Número da proposta que fiz.
@@ -167,6 +179,7 @@ impl Peer {
             identity: None,
             prints: Prints::default(),
             dig: None,
+            ways: Default::default(),
             rtc,
             offer: None,
             attempt: 0,
@@ -201,7 +214,7 @@ impl Peer {
         changes.add_channel(CONTROL.into());
         let (offer, waiting) = changes.apply().ok_or("oferta vazia")?;
         peer.offer = Some(waiting);
-        let offer = offer.to_sdp_string();
+        let offer = with_count(offer.to_sdp_string(), sockets);
         peer.prints.mine = print_of(&offer);
         Ok((offer, peer))
     }
@@ -215,9 +228,10 @@ impl Peer {
     ) -> Result<(String, Self)> {
         let mut peer = Self::new(member, sink, sockets)?;
         let answer = peer.rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer)?)?;
-        let answer = answer.to_sdp_string();
+        let answer = with_count(answer.to_sdp_string(), sockets);
         peer.prints = Prints { mine: print_of(&answer), theirs: print_of(offer) };
-        peer.dig = Dig::new(&sockets.public(), &public(offer), peer.created);
+        peer.ways = (sockets.public(), public(offer));
+        peer.dig = Dig::new(&peer.ways.0, &peer.ways.1, peer.created);
         Ok((answer, peer))
     }
 
@@ -232,7 +246,8 @@ impl Peer {
         self.created = Instant::now();
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
         self.prints.theirs = print_of(answer);
-        self.dig = Dig::new(mine, &public(answer), self.created);
+        self.ways = (mine.to_vec(), public(answer));
+        self.dig = Dig::new(&self.ways.0, &self.ways.1, self.created);
         Ok(self.rtc.sdp_api().accept_answer(offer, SdpAnswer::from_sdp_string(answer)?)?)
     }
 
@@ -270,6 +285,18 @@ impl Peer {
             }
         }
         Some(wake)
+    }
+
+    /// Por que a conexão não se formou, pelo que se sabe das duas redes.
+    pub fn why(&self) -> Why {
+        let (mine, theirs) = &self.ways;
+        match (mine.as_slice(), theirs.as_slice()) {
+            ([], _) => Why::MineBlocked,
+            (_, []) => Why::TheirsBlocked,
+            ([one, ..], [other, ..]) if one.ip() == other.ip() => Why::SameAddress,
+            ([_, _, ..], [_, _, ..]) => Why::BothStrict,
+            _ => Why::Unknown,
+        }
     }
 
     fn is_silent(&self, now: Instant) -> bool {
@@ -579,6 +606,12 @@ mod tests {
             a=candidate:2 1 udp 1694498559 200.1.2.3 41000 typ srflx raddr 0.0.0.0 rport 0\r\n\
             a=candidate:2 1 udp 1694498559 200.1.2.3 41000 typ srflx raddr 0.0.0.0 rport 0\r\n\
             a=candidate:x\r\n";
-        assert_eq!(public(sdp), ["200.1.2.3:41000".parse().unwrap()]);
+        let first: SocketAddr = "200.1.2.3:41000".parse().unwrap();
+        assert_eq!(public(sdp), [first]);
+        // Por outra placa. Uma versão antiga não separa, e a nova olha só a principal.
+        let other = "a=candidate:3 1 udp 1694498558 100.9.9.9:1 9 typ srflx raddr 0.0.0.0 rport 0";
+        let other = other.replace("100.9.9.9:1 9", "100.9.9.9 900");
+        assert_eq!(public(&format!("{sdp}{other}\r\n")).len(), 2);
+        assert_eq!(public(&format!("{sdp}{other}\r\n{MAIN}1\r\n")), [first]);
     }
 }

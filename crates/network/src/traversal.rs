@@ -143,6 +143,8 @@ pub enum Nat {
     Open,
     /// Chega quem este computador também estiver chamando. Basta para quase todos.
     Moderate,
+    /// Só um dos servidores respondeu: não dá para comparar.
+    Unsure,
     /// Cada ligação sai por uma porta diferente. Duas redes assim não se ligam.
     Strict,
     /// Nada voltou: a rede não deixa passar chamadas.
@@ -152,8 +154,10 @@ pub enum Nat {
 fn judge(local: SocketAddr, seen: [Option<SocketAddr>; 2]) -> Nat {
     let (one, two) = match seen {
         [None, None] => return Nat::Blocked,
-        [Some(one), two] => (one, two.unwrap_or(one)),
-        [None, Some(two)] => (two, two),
+        [Some(one), Some(two)] => (one, two),
+        [Some(only), None] | [None, Some(only)] => {
+            return if only == local { Nat::Open } else { Nat::Unsure };
+        }
     };
     if one == local {
         Nat::Open
@@ -213,8 +217,9 @@ mod tests {
         assert_eq!(judge(local, [one, one]), Nat::Moderate);
         assert_eq!(judge(local, [one, two]), Nat::Strict);
         assert_eq!(judge(local, [Some(local), Some(local)]), Nat::Open);
-        // Um servidor fora do ar não muda o resultado.
-        assert_eq!(judge(local, [None, one]), Nat::Moderate);
+        // Com uma resposta só, nada de chute.
+        assert_eq!(judge(local, [None, one]), Nat::Unsure);
+        assert_eq!(judge(local, [Some(local), None]), Nat::Open);
         assert_eq!(judge(local, [None, None]), Nat::Blocked);
     }
 

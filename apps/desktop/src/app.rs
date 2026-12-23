@@ -14,8 +14,8 @@ use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey,
     MEETING_POINTS, Nat, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, STUN_TOO,
-    Snapshot, Stream, TransferState, check_meeting, check_nat, clean_file_name, clean_name, code,
-    is_open, size_of,
+    Snapshot, Stream, TransferState, Why, check_meeting, check_nat, clean_file_name, clean_name,
+    code, is_open, size_of,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place};
@@ -3045,7 +3045,16 @@ impl App {
             End::Removed => t.removed.to_owned(),
             End::Refused(Refusal::Version) => t.version.to_owned(),
             End::Unreachable => t.unreachable.to_owned(),
-            End::NoDirectPath => t.no_path.to_owned(),
+            End::NoDirectPath(why) => {
+                let why = match why {
+                    Why::Unknown => t.no_path,
+                    Why::MineBlocked => t.path_mine_blocked,
+                    Why::TheirsBlocked => t.path_theirs_blocked,
+                    Why::BothStrict => t.path_both_strict,
+                    Why::SameAddress => t.path_same_address,
+                };
+                format!("{why} {}", t.path_server)
+            }
             End::Failed(reason) => (t.failed)(reason),
         })
     }

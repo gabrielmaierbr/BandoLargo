@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "bandolargo"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "bandolargo-audio",
  "bandolargo-hotkeys",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "bandolargo-server"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "aws-lc-rs",
  "bandolargo-hub",

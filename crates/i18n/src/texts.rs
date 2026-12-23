@@ -173,6 +173,11 @@ pub struct EndTexts {
     pub asleep: &'static str,
     pub unreachable: &'static str,
     pub no_path: &'static str,
+    pub path_mine_blocked: &'static str,
+    pub path_theirs_blocked: &'static str,
+    pub path_both_strict: &'static str,
+    pub path_same_address: &'static str,
+    pub path_server: &'static str,
     pub failed: fn(&str) -> String,
 }
 
@@ -214,6 +219,7 @@ pub struct SettingsTexts {
     pub nat_unknown: &'static str,
     pub nat_open: &'static str,
     pub nat_moderate: &'static str,
+    pub nat_unsure: &'static str,
     pub nat_strict: &'static str,
     pub nat_blocked: &'static str,
     pub check: &'static str,

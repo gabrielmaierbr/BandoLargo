@@ -458,6 +458,7 @@ impl<'a> Preferences<'a> {
             Some(NatTest::Running) => (t.testing, |c| c.secondary),
             Some(NatTest::Done(Nat::Open)) => (t.nat_open, |c| c.success),
             Some(NatTest::Done(Nat::Moderate)) => (t.nat_moderate, |c| c.success),
+            Some(NatTest::Done(Nat::Unsure)) => (t.nat_unsure, |c| c.warning),
             Some(NatTest::Done(Nat::Strict)) => (t.nat_strict, |c| c.warning),
             Some(NatTest::Done(Nat::Blocked)) => (t.nat_blocked, |c| c.danger),
         };
