@@ -633,11 +633,11 @@ fn films_answer_to_the_mouse() {
 
 /// Dois cliques na barra maximizam, e só. Mover depende de o mouse andar com o botão apertado.
 #[test]
+#[cfg_attr(not(windows), ignore = "no Linux a barra da janela é a do sistema")]
 fn double_click_never_starts_a_move() {
     use iced::mouse::{Button, Event::ButtonPressed, Event::ButtonReleased};
     let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
-    // Só a barra: a chamada inteira demora a se desenhar em um computador lento, e os dois cliques
-    // deixariam de ser um duplo.
+    // Só a barra, para dois cliques seguidos valerem como duplo também em um computador lento.
     let bar = |steps: &[(f32, f32, Option<iced::mouse::Event>)]| {
         play(super::frame::bar(iced::widget::space()), steps)
     };
