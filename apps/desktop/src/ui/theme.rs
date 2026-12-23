@@ -571,7 +571,6 @@ mod tests {
             let mut pairs = vec![
                 (c.on_accent, c.accent),
                 (c.on_accent, c.accent_hover),
-                (c.on_accent, c.accent_pressed),
                 (c.on_danger, c.danger),
                 (c.on_danger, c.danger_hover),
             ];

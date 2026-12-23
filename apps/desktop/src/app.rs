@@ -210,6 +210,8 @@ pub enum Message {
     AutoUpdate(bool),
     LookForUpdate,
     Updated(Status),
+    /// De tempos em tempos, sem ninguém pedir: procura e já baixa.
+    FollowUpdates,
     DownloadUpdate,
     InstallUpdate,
     /// Chegou uma imagem nova: basta redesenhar.
@@ -375,7 +377,7 @@ impl App {
             opening.map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme().map(Message::SystemTheme),
             if settings.interface.auto_update {
-                Task::done(Message::LookForUpdate)
+                Task::done(Message::FollowUpdates)
             } else {
                 Task::none()
             },
@@ -889,7 +891,11 @@ impl App {
                     return self.look_for_update();
                 }
             }
-            // Quem pediu decide se baixa. Sozinho, o programa já emenda uma coisa na outra.
+            Message::FollowUpdates => {
+                self.downloads = true;
+                return self.look_for_update();
+            }
+            // Quem pediu decide se baixa.
             Message::LookForUpdate => {
                 self.downloads = false;
                 return self.look_for_update();
@@ -2312,7 +2318,7 @@ impl App {
         ];
         if self.settings.interface.auto_update {
             let wait = if self.update == Status::Failed { update::RETRY } else { update::EVERY };
-            all.push(iced::time::every(wait).map(|_| Message::LookForUpdate));
+            all.push(iced::time::every(wait).map(|_| Message::FollowUpdates));
         }
         let is_downloading = matches!(self.update, Status::Downloading(..));
         if is_downloading || !matches!(self.stage, Stage::Home) {
@@ -2631,6 +2637,28 @@ mod tests {
             let _ = a.update(Message::Tick);
             let _ = b.update(Message::Tick);
         }
+    }
+
+    /// Sozinho, o programa baixa o que achar. Pelo botão, espera a pessoa pedir.
+    #[test]
+    fn updates_wait_only_for_who_asked() {
+        let found = || Message::Updated(Status::Found("9.9.9".into()));
+        let mut app = app("Ana");
+        let _ = app.update(Message::LookForUpdate);
+        assert_eq!(app.update, Status::Checking);
+        let _ = app.update(found());
+        assert_eq!(app.update, Status::Found("9.9.9".into()));
+        let _ = app.update(Message::DownloadUpdate);
+        assert_eq!(app.update, Status::Downloading("9.9.9".into(), 0));
+        let _ = app.update(Message::Updated(Status::Ready("9.9.9".into())));
+        // Pronta, nada a tira do lugar até reiniciar.
+        let _ = app.update(Message::FollowUpdates);
+        assert_eq!(app.update, Status::Ready("9.9.9".into()));
+
+        let mut app = self::app("Leo");
+        let _ = app.update(Message::FollowUpdates);
+        let _ = app.update(found());
+        assert_eq!(app.update, Status::Downloading("9.9.9".into(), 0));
     }
 
     #[test]
