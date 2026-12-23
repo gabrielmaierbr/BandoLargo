@@ -10,10 +10,11 @@ npx.cmd wrangler login
 npx.cmd wrangler deploy
 ```
 
-O programa usa dois, um principal e um de reserva, na lista `MEETING_POINTS` de `crates/network/src/lib.rs`. O anfitrião atende nos dois, e quem entra usa o que responder. Publicar o de reserva:
+O programa usa dois, um principal e um de reserva, na lista `MEETING_POINTS` de `crates/network/src/lib.rs`. O anfitrião atende nos dois, e quem entra usa o que responder. Os do projeto são publicados assim, e não com o comando acima, que criaria outro servidor:
 
 ```powershell
 npx.cmd wrangler deploy --config wrangler.reserva.jsonc
+npx.cmd wrangler deploy --config wrangler.principal.jsonc
 ```
 
 Quem distribuir uma versão própria precisa publicar os seus e trocar a lista. O domínio precisa estar ativo na conta da Cloudflare: veja `routes`.

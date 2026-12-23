@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // O servidor principal do projeto. Quem distribuir uma versão própria usa wrangler.jsonc.
+  // Publicar: npx wrangler deploy --config wrangler.principal.jsonc
+  "name": "bandolargo-servidor",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // O endereço padrão da Cloudflare mostra o nome da conta.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "bandolargo-servidor.gmaier.com.br", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "4780", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // Nada das visitas fica registrado.
+  "observability": { "enabled": false }
+}
