@@ -14,7 +14,7 @@ use super::icons::Icon;
 use super::menu::{Target, spot, with_menu};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
-    action, avatar, caption, footer, input, quiet, scroll, shorten, small, title,
+    action, avatar, caption, footer, input, quiet, scroll, shorten, small, title, with_icon,
 };
 use crate::app::{Message, to_friend};
 use crate::friends::{Circle, Doubt, Live, Trouble};
@@ -309,18 +309,25 @@ pub fn toggle<'a>(
     t: &'a Texts,
     circle: &Circle,
     is_open: bool,
+    is_named: bool,
     open: Message,
 ) -> Element<'a, Message> {
-    let kind = match (is_open, circle.unread()) {
-        (true, _) => Kind::Selected,
-        (false, 0) => Kind::Secondary,
-        (false, _) => Kind::Primary,
+    let title = t.friends.title;
+    let (kind, label) = match (is_open, circle.unread()) {
+        (true, _) => (Kind::Selected, title.to_owned()),
+        (false, 0) => (Kind::Secondary, title.to_owned()),
+        (false, unread @ 1..=9) => (Kind::Primary, format!("{title} ({unread})")),
+        (false, _) => (Kind::Primary, format!("{title} (9+)")),
     };
+    if is_named {
+        let size = (theme::SMALL, theme::CONTROL_SMALL);
+        return with_icon(Icon::Friend, label, (12.0, 6.0), kind, size).on_press(open).into();
+    }
     let button = button(iced::widget::center(mark(Icon::Friend, 15.0)))
         .kind(kind)
         .padding(0)
         .width(theme::CONTROL_SMALL)
         .height(theme::CONTROL_SMALL)
         .on_press(open);
-    super::hint::hint(button, t.friends.title, super::hint::Side::Below)
+    super::hint::hint(button, title, super::hint::Side::Below)
 }

@@ -22,14 +22,26 @@ const EXPIRED = 4003;
 const HOST_GONE = 4004;
 
 /**
- * Retransmissor (TURN), para quando duas redes não se ligam direto. Só existe com a chave guardada
- * nos segredos `TURN_KEY_ID` e `TURN_KEY_SECRET`. Cada senha vale por estas horas.
+ * Retransmissor (TURN), para quando duas redes não se ligam direto. Só existe com os segredos
+ * `TURN_KEY_ID`, `TURN_KEY_SECRET`, `ACCOUNT_ID` e `USAGE_TOKEN`: sem poder medir o gasto, não
+ * entrega senha nenhuma.
  */
-const RELAY_SECONDS = 12 * 3600;
 const RELAY_SERVER = "turn.cloudflare.com:3478";
 const RELAY_API = "https://rtc.live.cloudflare.com/v1/turn/keys";
-/** Senhas por dia, somando todos: passando disto, só ligação direta até o dia seguinte. */
-const RELAY_PER_DAY = 200;
+const USAGE_API = "https://api.cloudflare.com/client/v4/graphql";
+/** Cada senha vale por estas horas. */
+const RELAY_SECONDS = 12 * 3600;
+/**
+ * O que pode ser gasto em 31 dias corridos, na conta toda. São 1.000 GB grátis por mês. A folga
+ * cobre o que ainda passa entre a medição e o corte.
+ */
+const RELAY_GB = 500;
+/** Senhas valendo ao mesmo tempo. Todas precisam caber em um corte só. */
+const RELAY_PASSES = 40;
+/** Intervalo entre as medições, enquanto houver senha valendo. */
+const MEASURE = 60 * 1000;
+/** Tantas medições perdidas seguidas valem como limite atingido. */
+const BLIND = 3;
 
 const PATH = /^\/v1\/room\/([0-9a-f]{64})$/;
 const OWNER = /^[0-9a-f]{64}$/;
@@ -55,33 +67,143 @@ export default {
 
 /** Entrega uma senha nos cabeçalhos. Nada sobre quem pediu é salvo, nem contado à Cloudflare. */
 async function relay(env) {
-  const refusal = () => new Response(null, { status: 404, headers: { "X-Bando": "1" } });
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_SECRET) return refusal();
-  const today = new Date().toISOString().slice(0, 10);
-  const counter = env.ROOMS.get(env.ROOMS.idFromName(`relay ${today}`));
-  if (!(await counter.count(RELAY_PER_DAY))) return refusal();
-  const url = `${env.RELAY_API ?? RELAY_API}/${env.TURN_KEY_ID}/credentials/generate-ice-servers`;
-  const answer = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.TURN_KEY_SECRET}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ ttl: RELAY_SECONDS }),
-  }).catch(() => null);
-  if (!answer?.ok) return refusal();
-  const { iceServers } = await answer.json();
-  const found = iceServers?.find((server) => server.username && server.credential);
-  if (!found) return refusal();
+  const isReady =
+    env.RELAY && env.TURN_KEY_ID && env.TURN_KEY_SECRET && env.ACCOUNT_ID && env.USAGE_TOKEN;
+  const pass = isReady && (await env.RELAY.get(env.RELAY.idFromName("relay")).issue());
+  if (!pass) return new Response(null, { status: 404, headers: { "X-Bando": "1" } });
   const headers = {
     "X-Bando": "1",
     "X-Bando-Relay": RELAY_SERVER,
-    "X-Bando-User": found.username,
-    "X-Bando-Password": found.credential,
+    "X-Bando-User": pass.user,
+    "X-Bando-Password": pass.password,
     "X-Bando-Seconds": String(RELAY_SECONDS),
     "Cache-Control": "no-store",
   };
   return new Response(null, { status: 404, headers });
+}
+
+/** Um só para todos: entrega as senhas, mede o gasto e cancela tudo quando chega no limite. */
+export class Relay extends DurableObject {
+  /** O fim da fila. Um pedido por vez, para dois não passarem pela mesma vaga. */
+  last = Promise.resolve();
+
+  issue() {
+    const next = this.last.then(() => this.issueNow());
+    this.last = next.catch(() => null);
+    return this.last;
+  }
+
+  async issueNow() {
+    const passes = await this.passes();
+    if (passes.length >= RELAY_PASSES || !(await this.hasRoom())) return null;
+    const answer = await this.ask("credentials/generate-ice-servers", { ttl: RELAY_SECONDS });
+    if (!answer?.ok) return null;
+    const { iceServers } = await answer.json();
+    const found = iceServers?.find((server) => server.username && server.credential);
+    if (!found) return null;
+    passes.push({ user: found.username, until: Date.now() + RELAY_SECONDS * 1000 });
+    await this.ctx.storage.put("passes", passes);
+    if ((await this.ctx.storage.getAlarm()) === null) await this.measureLater();
+    return { user: found.username, password: found.credential };
+  }
+
+  /** As que ainda valem. */
+  async passes() {
+    const all = (await this.ctx.storage.get("passes")) ?? [];
+    return all.filter((pass) => pass.until > Date.now());
+  }
+
+  /** Há saldo? Sem conseguir medir, não há. */
+  async hasRoom() {
+    let known = await this.ctx.storage.get("usage");
+    if (!known || Date.now() - known.at >= MEASURE / 2) {
+      known = { at: Date.now(), bytes: await this.measure() };
+      await this.ctx.storage.put("usage", known);
+    }
+    return known.bytes !== null && known.bytes < this.limit();
+  }
+
+  limit() {
+    return Number(this.env.RELAY_GB ?? RELAY_GB) * 1e9;
+  }
+
+  /** O que a Cloudflare mandou por retransmissor nos últimos 31 dias, em bytes. */
+  async measure() {
+    const day = (back) => new Date(Date.now() - back * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    const query = `query ($account: string!, $from: Date!, $to: Date!) {
+      viewer { accounts(filter: { accountTag: $account }) {
+        callsTurnUsageAdaptiveGroups(limit: 1, filter: { date_geq: $from, date_leq: $to }) {
+          sum { egressBytes }
+        }
+      } }
+    }`;
+    const variables = { account: this.env.ACCOUNT_ID, from: day(30), to: day(0) };
+    try {
+      const answer = await fetch(this.env.USAGE_API ?? USAGE_API, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.env.USAGE_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const { data, errors } = await answer.json();
+      const groups = data?.viewer?.accounts?.[0]?.callsTurnUsageAdaptiveGroups;
+      if (!answer.ok || errors?.length || !Array.isArray(groups)) return null;
+      // Sem uso nenhum, a lista vem vazia.
+      const bytes = groups.length === 0 ? 0 : groups[0].sum?.egressBytes;
+      return Number.isFinite(bytes) ? bytes : null;
+    } catch {
+      return null;
+    }
+  }
+
+  ask(what, body) {
+    const url = `${this.env.RELAY_API ?? RELAY_API}/${this.env.TURN_KEY_ID}/${what}`;
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.env.TURN_KEY_SECRET}`,
+        "Content-Type": "application/json",
+      },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => null);
+  }
+
+  measureLater() {
+    return this.ctx.storage.setAlarm(Date.now() + Number(this.env.MEASURE ?? MEASURE));
+  }
+
+  /** Mede de novo. Passou do limite, ou às cegas por tempo demais: cancela todas as senhas. */
+  alarm() {
+    const next = this.last.then(() => this.watch());
+    this.last = next.catch(() => null);
+    return next;
+  }
+
+  async watch() {
+    let passes = await this.passes();
+    if (passes.length > 0) {
+      const bytes = await this.measure();
+      await this.ctx.storage.put("usage", { at: Date.now(), bytes });
+      const missed = bytes === null ? ((await this.ctx.storage.get("missed")) ?? 0) + 1 : 0;
+      await this.ctx.storage.put("missed", missed);
+      if (missed >= BLIND || (bytes !== null && bytes >= this.limit())) {
+        const cut = await Promise.all(passes.map((pass) => this.revoke(pass.user)));
+        // O que não deu para cancelar fica para a próxima volta.
+        passes = passes.filter((_, index) => !cut[index]);
+      }
+    }
+    await this.ctx.storage.put("passes", passes);
+    if (passes.length > 0) await this.measureLater();
+  }
+
+  async revoke(user) {
+    const answer = await this.ask(`credentials/${encodeURIComponent(user)}/revoke`);
+    return answer?.ok === true;
+  }
 }
 
 export class Room extends DurableObject {
@@ -89,19 +211,6 @@ export class Room extends DurableObject {
     super(ctx, env);
     // Respondido sem acordar a sala.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-  }
-
-  /** Conta mais uma senha de hoje. Falso quando já foram todas. */
-  async count(most) {
-    const used = (await this.ctx.storage.get("used")) ?? 0;
-    if (used >= most) return false;
-    await this.ctx.storage.put("used", used + 1);
-    // O dia acaba, e o contador não serve mais para nada.
-    if ((await this.ctx.storage.getAlarm()) === null) {
-      await this.ctx.storage.put("empty", Date.now() + 2 * 24 * 3600 * 1000);
-      await this.ctx.storage.setAlarm(Date.now() + 2 * 24 * 3600 * 1000);
-    }
-    return true;
   }
 
   async fetch(request) {

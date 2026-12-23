@@ -1222,6 +1222,8 @@ fn main_buttons_are_reachable(language: Language) {
         assert!(matches!(sent[..], [Message::Chat(ChatMessage::Copy(3))]), "{sent:?}");
         let sent = click(call(t, &full, &[]).view(), size, t.chat.button);
         assert!(matches!(sent[..], [Message::ToggleSide(Side::Chat)]), "{sent:?}");
+        let sent = click(call(t, &full, &[]).view(), USUAL, t.friends.title);
+        assert!(matches!(sent[..], [Message::ToggleSide(Side::Friends)]), "{sent:?}");
         let one = room(1);
         let open = || CallView { side: Some(Side::People), ..call(t, &one, &[]) }.view();
         let sent = click(open(), size, t.room.remove);
@@ -1309,6 +1311,8 @@ fn every_label_fits_its_fixed_button() {
         labels.push((y.leave, theme::MEDIUM, 14.0, BOLD, 0.0));
         let f = &t.friends;
         labels.push((f.add, theme::SMALL, 14.0, BOLD, 0.0));
+        let unread = format!("{} (9+)", f.title);
+        labels.push((&unread, theme::SMALL, 12.0, SEMIBOLD, 22.0));
         labels.push((f.switch_on, theme::MEDIUM, 14.0, BOLD, 0.0));
         labels.extend([f.copy, f.copied].map(|l| (l, theme::SMALL, 12.0, BOLD, 0.0)));
         let answers = [f.accept, f.refuse, f.yes_remove, y.block, a.cancel];
@@ -1344,7 +1348,8 @@ fn every_label_fits_its_fixed_button() {
         // Com ícone: tamanho do texto mais 4, e o espaço entre os dois.
         labels.push((h.settings, theme::MEDIUM, 12.0, SEMIBOLD, 22.0));
         labels.extend(
-            [r.invite, r.copied, s.back].map(|label| (label, theme::SMALL, 12.0, SEMIBOLD, 22.0)),
+            [r.invite, r.copied, s.back, f.title]
+                .map(|label| (label, theme::SMALL, 12.0, SEMIBOLD, 22.0)),
         );
         let k = &t.keys;
         labels.push((k.press, theme::LARGE, 13.0, SEMIBOLD, 0.0));

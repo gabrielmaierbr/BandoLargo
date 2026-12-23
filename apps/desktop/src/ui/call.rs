@@ -51,6 +51,8 @@ const CHEVRON: f32 = 36.0;
 const PANEL: f32 = 300.0;
 /// “Participantes” não cabe no tamanho dos outros.
 const PEOPLE: f32 = 130.0;
+/// Abaixo disto o botão dos amigos fica só com o ícone, para o nome da sala caber.
+const ROOMY: f32 = 960.0;
 
 /// O que está aberto ao lado do palco.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +152,7 @@ impl<'a> CallView<'a> {
             let above = self.side.filter(|_| is_narrow);
             let above = above.map(|side| container(opaque(self.panel(side))).align_right(Fill));
             let middle = stack![row![middle].push(beside).height(Fill)].push(above);
-            let page = column![self.top(), middle, self.dock(size)];
+            let page = column![self.top(size), middle, self.dock(size)];
             stack![page]
                 .push(self.leave_menu.then(|| self.menu(size)))
                 .push(self.audio_menu.then(|| self.reductions(size)))
@@ -416,7 +418,7 @@ impl<'a> CallView<'a> {
         column![frame::bar(space()), enter(24_u64, container(wait).center(Fill))].into()
     }
 
-    fn top(self) -> Element<'a, Message> {
+    fn top(self, size: Size) -> Element<'a, Message> {
         let t = &self.t.room;
         let people = self.snapshot.people.len() + 1;
         let status =
@@ -452,9 +454,9 @@ impl<'a> CallView<'a> {
             column![text(&self.snapshot.room).size(14).font(fonts::BOLD), caption(status)],
             space::horizontal(),
             hint(float, t.float, hint::Side::Below),
-            friends::toggle(self.t, self.friends.circle, is_friends, open),
             side(Icon::Chat, chat, Side::Chat),
             side(Icon::People, t.people_button.to_owned(), Side::People),
+            friends::toggle(self.t, self.friends.circle, is_friends, size.width >= ROOMY, open),
             copy.on_press(Message::CopyInvite),
         ]
         .spacing(10)

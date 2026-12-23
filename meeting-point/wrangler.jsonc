@@ -6,9 +6,16 @@
   // Para usar um domínio seu, que precisa estar ativo na Cloudflare, tire as barras:
   // "routes": [{ "pattern": "bando.exemplo.com.br", "custom_domain": true }],
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      // Só aqui, e não na reserva: um só lugar conta o gasto do retransmissor.
+      { "name": "RELAY", "class_name": "Relay" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Relay"] }
+  ],
   "ratelimits": [
     { "name": "LIMIT", "namespace_id": "4780", "simple": { "limit": 60, "period": 60 } }
   ],
