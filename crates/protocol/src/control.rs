@@ -155,6 +155,13 @@ pub enum Control {
         of: u8,
         data: String,
     },
+    /// Entre amigos: vem para esta sala.
+    Call {
+        invite: String,
+        room: String,
+    },
+    /// O convite do amigo chegou, e a pessoa está sendo avisada.
+    Ringing,
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
@@ -232,6 +239,8 @@ mod tests {
             Control::Photo("QUJD".into()),
             Control::Motion { part: 0, of: 2, data: "QUJD".into() },
             Control::Reduced(50),
+            Control::Call { invite: "BANDO-X".into(), room: "Sala".into() },
+            Control::Ringing,
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),

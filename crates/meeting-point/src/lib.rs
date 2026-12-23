@@ -64,6 +64,14 @@ impl Server {
     /// # Panics
     /// Quando o sistema não libera uma porta.
     pub fn start() -> Self {
+        Self::start_with(None)
+    }
+
+    /// O mesmo, entregando a senha de um retransmissor: endereço, nome e senha.
+    ///
+    /// # Panics
+    /// Quando o sistema não libera uma porta.
+    pub fn start_with(relay: Option<[String; 3]>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -74,7 +82,8 @@ impl Server {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         let (rooms, is_closed) = (rooms.clone(), is_closed.clone());
-                        thread::spawn(move || attend(stream, &rooms, &is_closed));
+                        let relay = relay.clone();
+                        thread::spawn(move || attend(stream, &rooms, relay.as_ref(), &is_closed));
                     }
                     Err(_) => thread::sleep(TURN),
                 }
@@ -139,12 +148,21 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
     Ok(Visitor { room: room.to_owned(), id, is_host })
 }
 
-fn attend(stream: TcpStream, rooms: &Rooms, closed: &AtomicBool) {
+fn attend(stream: TcpStream, rooms: &Rooms, relay: Option<&[String; 3]>, closed: &AtomicBool) {
     let _ = stream.set_nonblocking(false);
     let (out, to_send) = channel();
     let mut visitor = None;
     #[allow(clippy::result_large_err)] // A biblioteca pede este tipo.
     let check = |request: &Request, answer: Response| {
+        if request.uri().path() == "/v1/relay" {
+            let mut refusal = refuse(StatusCode::NOT_FOUND);
+            let names = ["X-Bando-Relay", "X-Bando-User", "X-Bando-Password"];
+            for (name, value) in names.into_iter().zip(relay.into_iter().flatten()) {
+                refusal.headers_mut().insert(name, value.parse().unwrap());
+            }
+            refusal.headers_mut().insert("X-Bando-Seconds", 43_200.into());
+            return Err(refusal);
+        }
         visitor = Some(admit(request, rooms, out).map_err(refuse)?);
         Ok(answer)
     };

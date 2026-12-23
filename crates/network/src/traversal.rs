@@ -1,7 +1,7 @@
 //! Descobre como este computador é visto de fora, perguntando a um servidor STUN (RFC 8489).
 //!
-//! Atravessa quase todos os roteadores. Entre duas redes muito restritas faltaria um
-//! retransmissor (TURN), que existiu até a 0.9.0: ver o commit `6b10577`.
+//! Atravessa quase todos os roteadores. Para as duas redes que ainda
+//! assim não se ligam, ver [`crate::relay`].
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::Result;
 
 /// Espera pela resposta antes de entrar sem ela.
-const GATHER_LIMIT: Duration = Duration::from_millis(2500);
+pub const GATHER_LIMIT: Duration = Duration::from_millis(2500);
 /// Uma pergunta pode se perder no caminho.
 const ASK_AGAIN: Duration = Duration::from_millis(500);
 /// Roteadores esquecem o caminho depois de 30 s sem uso.
@@ -26,12 +26,13 @@ type Mark = [u8; 12];
 pub struct Traversal {
     server: SocketAddr,
     mark: Mark,
+    asked: bool,
     asked_at: Instant,
     /// Nosso endereço visto de fora.
     pub public: Option<SocketAddr>,
 }
 
-fn resolve(server: &str) -> Option<SocketAddr> {
+pub fn resolve(server: &str) -> Option<SocketAddr> {
     server.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)
 }
 
@@ -85,7 +86,15 @@ impl Traversal {
         let server = server.filter(|_| local.is_ipv4()).and_then(resolve)?;
         let mut mark = Mark::default();
         aws_lc_rs::rand::fill(&mut mark).ok()?;
-        Some(Self { server, mark, asked_at: Instant::now(), public: None })
+        Some(Self { server, mark, asked: false, asked_at: Instant::now(), public: None })
+    }
+
+    /// Pergunta, e repete enquanto a resposta não vem.
+    pub fn insist(&mut self, socket: &UdpSocket) {
+        if self.public.is_none() && (!self.asked || self.asked_at.elapsed() > ASK_AGAIN) {
+            self.asked = true;
+            self.ask(socket);
+        }
     }
 
     fn ask(&mut self, socket: &UdpSocket) {
@@ -98,11 +107,8 @@ impl Traversal {
         let limit = Instant::now() + GATHER_LIMIT;
         let mut buffer = [0; 2048];
         socket.set_read_timeout(Some(Duration::from_millis(50)))?;
-        self.ask(socket);
         while self.public.is_none() && Instant::now() < limit {
-            if self.asked_at.elapsed() > ASK_AGAIN {
-                self.ask(socket);
-            }
+            self.insist(socket);
             if let Ok((len, from)) = socket.recv_from(&mut buffer)
                 && self.owns(from)
             {
@@ -129,24 +135,47 @@ impl Traversal {
     }
 }
 
-/// O que o teste de conexão descobriu.
+/// Como a rede desta pessoa trata quem vem de fora.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    /// Nosso endereço público.
-    Answered(SocketAddr),
-    /// O servidor não existe ou não respondeu.
-    Silent,
+pub enum Nat {
+    /// Não há roteador no caminho.
+    Open,
+    /// Chega quem este computador também estiver chamando. Basta para quase todos.
+    Moderate,
+    /// Cada ligação sai por uma porta diferente. Com outra rede assim, só pelo retransmissor.
+    Strict,
+    /// Nada voltou: a rede não deixa passar chamadas.
+    Blocked,
 }
 
-/// Pergunta ao servidor STUN qual é o nosso endereço. Demora até alguns segundos.
-pub fn check_stun(server: &str) -> Outcome {
-    let answer = || {
-        let socket = UdpSocket::bind((crate::sockets::main_ip().ok()?, 0)).ok()?;
-        let mut traversal = Traversal::open(socket.local_addr().ok()?, Some(server))?;
-        traversal.gather(&socket).ok()?;
-        traversal.public
+fn judge(local: SocketAddr, seen: [Option<SocketAddr>; 2]) -> Nat {
+    let (one, two) = match seen {
+        [None, None] => return Nat::Blocked,
+        [Some(one), two] => (one, two.unwrap_or(one)),
+        [None, Some(two)] => (two, two),
     };
-    answer().map_or(Outcome::Silent, Outcome::Answered)
+    if one == local {
+        Nat::Open
+    } else if one == two {
+        Nat::Moderate
+    } else {
+        Nat::Strict
+    }
+}
+
+/// Pergunta a dois servidores STUN como nos veem. Demora até alguns segundos.
+pub fn check_nat() -> Nat {
+    let look = || {
+        let socket = UdpSocket::bind((crate::sockets::main_ip().ok()?, 0)).ok()?;
+        let local = socket.local_addr().ok()?;
+        let seen = [crate::STUN, crate::STUN_TOO].map(|server| {
+            let mut traversal = Traversal::open(local, Some(server))?;
+            traversal.gather(&socket).ok()?;
+            traversal.public
+        });
+        Some(judge(local, seen))
+    };
+    look().unwrap_or(Nat::Blocked)
 }
 
 #[cfg(test)]
@@ -176,9 +205,21 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "pergunta a um servidor público da internet"]
-    fn public_server_answers() {
-        assert!(matches!(check_stun(crate::STUN), Outcome::Answered(_)));
-        assert_eq!(check_stun("nao.existe.invalid:3478"), Outcome::Silent);
+    fn two_answers_tell_what_the_network_is_like() {
+        let at = |text: &str| Some(text.parse::<SocketAddr>().unwrap());
+        let local = at("192.168.0.7:50000").unwrap();
+        let (one, two) = (at("200.1.2.3:41000"), at("200.1.2.3:41001"));
+        assert_eq!(judge(local, [one, one]), Nat::Moderate);
+        assert_eq!(judge(local, [one, two]), Nat::Strict);
+        assert_eq!(judge(local, [Some(local), Some(local)]), Nat::Open);
+        // Um servidor fora do ar não muda o resultado.
+        assert_eq!(judge(local, [None, one]), Nat::Moderate);
+        assert_eq!(judge(local, [None, None]), Nat::Blocked);
+    }
+
+    #[test]
+    #[ignore = "pergunta a servidores públicos da internet"]
+    fn this_network_has_an_answer() {
+        println!("{:?}", check_nat());
     }
 }

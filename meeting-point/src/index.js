@@ -21,13 +21,25 @@ const TOO_MUCH = 4002;
 const EXPIRED = 4003;
 const HOST_GONE = 4004;
 
+/**
+ * Retransmissor (TURN), para quando duas redes não se ligam direto. Só existe com a chave guardada
+ * nos segredos `TURN_KEY_ID` e `TURN_KEY_SECRET`. Cada senha vale por estas horas.
+ */
+const RELAY_SECONDS = 12 * 3600;
+const RELAY_SERVER = "turn.cloudflare.com:3478";
+const RELAY_API = "https://rtc.live.cloudflare.com/v1/turn/keys";
+/** Senhas por dia, somando todos: passando disto, só ligação direta até o dia seguinte. */
+const RELAY_PER_DAY = 200;
+
 const PATH = /^\/v1\/room\/([0-9a-f]{64})$/;
 const OWNER = /^[0-9a-f]{64}$/;
 
 export default {
   async fetch(request, env) {
-    const path = PATH.exec(new URL(request.url).pathname);
-    if (!path || request.headers.get("Upgrade") !== "websocket") {
+    const { pathname } = new URL(request.url);
+    const isRelay = pathname === "/v1/relay";
+    const path = PATH.exec(pathname);
+    if ((!path && !isRelay) || request.headers.get("Upgrade") !== "websocket") {
       return new Response("Ponto de encontro do BandoLargo\n", { status: path ? 426 : 200 });
     }
     // A Cloudflare sempre informa o endereço. Só em testes neste computador ele é local.
@@ -36,15 +48,60 @@ export default {
     if (!isTest && !(await env.LIMIT.limit({ key: visitor })).success) {
       return new Response(null, { status: 429 });
     }
+    if (isRelay) return relay(env);
     return env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(request);
   },
 };
+
+/** Entrega uma senha nos cabeçalhos. Nada sobre quem pediu é salvo, nem contado à Cloudflare. */
+async function relay(env) {
+  const refusal = () => new Response(null, { status: 404, headers: { "X-Bando": "1" } });
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_SECRET) return refusal();
+  const today = new Date().toISOString().slice(0, 10);
+  const counter = env.ROOMS.get(env.ROOMS.idFromName(`relay ${today}`));
+  if (!(await counter.count(RELAY_PER_DAY))) return refusal();
+  const url = `${env.RELAY_API ?? RELAY_API}/${env.TURN_KEY_ID}/credentials/generate-ice-servers`;
+  const answer = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.TURN_KEY_SECRET}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ttl: RELAY_SECONDS }),
+  }).catch(() => null);
+  if (!answer?.ok) return refusal();
+  const { iceServers } = await answer.json();
+  const found = iceServers?.find((server) => server.username && server.credential);
+  if (!found) return refusal();
+  const headers = {
+    "X-Bando": "1",
+    "X-Bando-Relay": RELAY_SERVER,
+    "X-Bando-User": found.username,
+    "X-Bando-Password": found.credential,
+    "X-Bando-Seconds": String(RELAY_SECONDS),
+    "Cache-Control": "no-store",
+  };
+  return new Response(null, { status: 404, headers });
+}
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     // Respondido sem acordar a sala.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  /** Conta mais uma senha de hoje. Falso quando já foram todas. */
+  async count(most) {
+    const used = (await this.ctx.storage.get("used")) ?? 0;
+    if (used >= most) return false;
+    await this.ctx.storage.put("used", used + 1);
+    // O dia acaba, e o contador não serve mais para nada.
+    if ((await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.put("empty", Date.now() + 2 * 24 * 3600 * 1000);
+      await this.ctx.storage.setAlarm(Date.now() + 2 * 24 * 3600 * 1000);
+    }
+    return true;
   }
 
   async fetch(request) {

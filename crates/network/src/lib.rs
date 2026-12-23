@@ -18,6 +18,7 @@ mod pace;
 mod peer;
 mod photo;
 mod proof;
+mod relay;
 mod room;
 mod seal;
 mod snapshot;
@@ -33,7 +34,7 @@ pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of}
 pub use feed::{Each, Feed};
 pub use friends::{Book, Contact, Door, FriendEvent, Friends, read_code};
 pub use identity::{Identity, code};
-pub use meeting::check as check_meeting;
+pub use meeting::{check as check_meeting, is_open};
 pub use proof::{Content, Proof, Statement};
 pub use room::{MediaSender, Room};
 pub use snapshot::{
@@ -41,7 +42,7 @@ pub use snapshot::{
     TransferState,
 };
 
-pub use traversal::{Outcome, check_stun};
+pub use traversal::{Nat, check_nat};
 
 /// JPEG quadrado e pequeno, ou nada.
 pub type Photo = Option<Arc<[u8]>>;
@@ -66,6 +67,8 @@ pub const MEETING_POINTS: [&str; 2] =
     ["bandolargo-servidor.gmaier.com.br", "bandolargo-reserva.gmaier.com.br"];
 /// Servidor público que só conta qual é o nosso endereço.
 pub const STUN: &str = "stun.cloudflare.com:3478";
+/// Responde o mesmo, de outro endereço. A diferença entre os dois diz como é a rede.
+pub const STUN_TOO: &str = "turn.cloudflare.com:3478";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -114,6 +117,8 @@ pub struct Network {
     /// Pontos de encontro, que apresentam quem chega: o principal e os de reserva. O anfitrião
     /// atende em todos, e quem entra usa o que responder.
     pub meeting: Vec<String>,
+    /// Usa só o retransmissor, para testá-lo.
+    pub only_relay: bool,
     /// Conversa só entre dois amigos: ninguém mais entra, e acaba quando um deles sai.
     pub pair: bool,
     /// A porta do amigo para quem liguei, no lugar da sala.

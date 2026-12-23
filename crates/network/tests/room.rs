@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use bandolargo_meeting_point::Server;
 use bandolargo_network::{
     About, End, Event, Identity, Invite, Keeping, Key, MOST_MOTION, MOST_PHOTO, Network, PeerId,
-    Phase, Photo, Preview, Reach, Refusal, Room, Sink, Sinks,
+    Phase, Photo, Preview, Reach, Refusal, Room, Sink, Sinks, is_open,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -695,6 +695,20 @@ fn only_the_creator_reopens_when_so_decided() {
         friend.meets(1);
     }
     assert!(ana.is_host() && ana.key() == key);
+}
+
+#[test]
+fn an_open_room_is_seen_from_outside() {
+    let ana =
+        Friend::new(|sinks| Room::host("Ana", "Sala", (false, false), network(), sinks).unwrap());
+    let invite = ana.invite();
+    let servers = network().meeting;
+    until("aberta", || (is_open(&servers, &invite.secret) == Some(true)).then_some(()));
+    // Olhar não é bater: quem está na sala não percebe.
+    assert!(ana.room.snapshot().people.is_empty() && ana.room.snapshot().arrivals.is_empty());
+    ana.room.close();
+    until("fechada", || (is_open(&servers, &invite.secret) == Some(false)).then_some(()));
+    assert_eq!(is_open(&["127.0.0.1:1".to_owned()], &invite.secret), None);
 }
 
 #[test]

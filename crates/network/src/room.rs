@@ -268,6 +268,12 @@ impl Room {
         self.command(Command::Reduce(cut));
     }
 
+    /// Chama para uma sala o amigo com quem é esta conversa. Se ele receber, volta um
+    /// [`Event::Ringing`]. As versões até a 0.10.0 não entendem, e nada volta.
+    pub fn call(&self, invite: &Invite, room: &str) {
+        self.command(Command::Call(invite.to_string(), room.to_owned()));
+    }
+
     /// Quem não entra nas salas que eu abrir. Quem já estiver em uma sai dela.
     pub fn set_blocked(&self, blocked: Vec<PublicKey>) {
         self.command(Command::Block(blocked));

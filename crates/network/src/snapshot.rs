@@ -32,6 +32,8 @@ pub enum Phase {
 pub enum Path {
     Local,
     Internet,
+    /// Pelo retransmissor, porque a ligação direta não se formou.
+    Relayed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +256,13 @@ pub enum Event {
         /// Número da mensagem de que faz parte. Zero, veio sozinho.
         group: u32,
     },
+    /// Um amigo me chamou para uma sala.
+    Called {
+        invite: Invite,
+        room: String,
+    },
+    /// O amigo que chamei recebeu o convite.
+    Ringing,
     /// Um arquivo que aceitei está guardado.
     FileKept(FileId),
     /// Alguém pediu para entrar.

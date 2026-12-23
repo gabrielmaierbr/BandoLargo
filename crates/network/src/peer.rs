@@ -39,8 +39,36 @@ const STATS_EVERY: Duration = Duration::from_millis(500);
 const SILENCE_LIMIT: Duration = Duration::from_secs(3);
 /// Espera pela conexão direta.
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
+/// Vídeo por uma ligação retransmitida, em bits por segundo. O retransmissor é gratuito até um
+/// limite por mês, dividido por todos.
+const RELAYED_VIDEO: u32 = 8_000_000;
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
+/// Os caminhos que a outra pessoa ofereceu.
+#[derive(Default)]
+struct Ways {
+    relayed: Vec<SocketAddr>,
+    /// Como a internet a vê.
+    public: Option<SocketAddr>,
+}
+
+impl Ways {
+    fn of(sdp: &str) -> Self {
+        let mut ways = Self::default();
+        for line in sdp.lines().filter_map(|line| line.trim().strip_prefix("a=candidate:")) {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let [_, _, _, _, ip, port, _, kind, ..] = words[..] else { continue };
+            let (Ok(ip), Ok(port)) = (ip.parse(), port.parse()) else { continue };
+            match kind {
+                "relay" => ways.relayed.push(SocketAddr::new(ip, port)),
+                "srflx" => ways.public = Some(SocketAddr::new(ip, port)),
+                _ => {}
+            }
+        }
+        ways
+    }
+}
 
 pub struct Peer {
     pub member: Member,
@@ -68,6 +96,7 @@ pub struct Peer {
     /// Quem ela provou ser.
     pub identity: Option<PublicKey>,
     pub prints: Prints,
+    ways: Ways,
     rtc: Rtc,
     offer: Option<SdpPendingOffer>,
     /// Número da proposta que fiz.
@@ -139,6 +168,7 @@ impl Peer {
             reduced: 0,
             identity: None,
             prints: Prints::default(),
+            ways: Ways::default(),
             rtc,
             offer: None,
             attempt: 0,
@@ -189,6 +219,7 @@ impl Peer {
         let answer = peer.rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer)?)?;
         let answer = answer.to_sdp_string();
         peer.prints = Prints { mine: print_of(&answer), theirs: print_of(offer) };
+        peer.ways = Ways::of(offer);
         Ok((answer, peer))
     }
 
@@ -202,6 +233,7 @@ impl Peer {
         self.created = Instant::now();
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
         self.prints.theirs = print_of(answer);
+        self.ways = Ways::of(answer);
         Ok(self.rtc.sdp_api().accept_answer(offer, SdpAnswer::from_sdp_string(answer)?)?)
     }
 
@@ -383,8 +415,10 @@ impl Peer {
             return false;
         }
         self.last_heard = now;
-        self.path = Some(path);
-        self.address = Some(from);
+        // O retransmissor pode ser o dela. O endereço que vale é o que ela contou.
+        let is_relayed = self.ways.relayed.contains(&from);
+        self.path = Some(if is_relayed { Path::Relayed } else { path });
+        self.address = if is_relayed { self.ways.public } else { Some(from) };
         // Um erro aqui aparece como conexão encerrada na próxima volta.
         let _ = self.rtc.handle_input(input);
         true
@@ -500,7 +534,8 @@ impl Peer {
 
     /// Quanto do que elas pedem cabe nesta conexão.
     pub fn video_limit(&self, bitrate: u32) -> u32 {
-        self.band.limit(bitrate, Instant::now())
+        let most = if self.path == Some(Path::Relayed) { RELAYED_VIDEO } else { u32::MAX };
+        self.band.limit(bitrate, Instant::now()).min(most)
     }
 
     /// Despede-se, para a outra pessoa não esperar pelo silêncio.
@@ -515,5 +550,21 @@ const fn ours(codec: WireCodec) -> Option<Codec> {
         WireCodec::H264 => Some(Codec::H264),
         WireCodec::Av1 => Some(Codec::Av1),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_ways_in_the_offer() {
+        let sdp = "v=0\r\na=candidate:1 1 udp 2130706175 192.168.0.7 50000 typ host\r\n\
+            a=candidate:2 1 udp 1694498559 200.1.2.3 41000 typ srflx raddr 0.0.0.0 rport 0\r\n\
+            a=candidate:3 1 udp 16777215 141.101.90.9 39000 typ relay raddr 0.0.0.0 rport 0\r\n\
+            a=candidate:x\r\n";
+        let ways = Ways::of(sdp);
+        assert_eq!(ways.relayed, ["141.101.90.9:39000".parse().unwrap()]);
+        assert_eq!(ways.public, Some("200.1.2.3:41000".parse().unwrap()));
     }
 }

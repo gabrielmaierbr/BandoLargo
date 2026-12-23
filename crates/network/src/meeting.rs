@@ -16,12 +16,16 @@ use bandolargo_protocol::{Refusal, Request, Response};
 use rustls::ClientConfig;
 use rustls_platform_verifier::BuilderVerifierExt;
 use tungstenite::client::IntoClientRequest;
+use tungstenite::handshake::client::{
+    ClientHandshake, Request as HttpRequest, Response as HttpResponse,
+};
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
 
 use crate::entrance::{DECISION, Knock};
 use crate::node::Command;
+use crate::relay::Pass;
 use crate::seal::{Mark, Seal, random_owner};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -82,23 +86,51 @@ fn connector() -> io::Result<Connector> {
     Ok(Connector::Rustls(Arc::new(config)))
 }
 
+type Handshake = Result<(Socket, HttpResponse), tungstenite::HandshakeError<Client>>;
+type Client = ClientHandshake<MaybeTlsStream<TcpStream>>;
+
+fn address(server: &str, path: &str) -> String {
+    let scheme = if is_here(server) { "ws" } else { "wss" };
+    format!("{scheme}://{server}/v1/{path}")
+}
+
+fn call(server: &str, request: HttpRequest) -> io::Result<Handshake> {
+    let stream = dial(server)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    let connector = if is_here(server) { Connector::Plain } else { connector()? };
+    Ok(client_tls_with_config(request, stream, None, Some(connector)))
+}
+
+/// Uma senha para o retransmissor, nos cabeçalhos de uma recusa. `None` se o servidor não tiver.
+pub fn relay(server: &str) -> Option<Pass> {
+    let request = address(server, "relay").into_client_request().ok()?;
+    let Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) =
+        call(server, request).ok()?
+    else {
+        return None;
+    };
+    let header = |name| answer.headers().get(name)?.to_str().ok().map(str::to_owned);
+    let seconds: u64 = header("X-Bando-Seconds")?.parse().ok()?;
+    Some(Pass {
+        server: header("X-Bando-Relay")?,
+        user: header("X-Bando-User")?,
+        password: header("X-Bando-Password")?,
+        until: Instant::now() + Duration::from_secs(seconds.min(48 * 3600)),
+    })
+}
+
 /// `owner` e geração, para o anfitrião.
 fn connect(server: &str, room: &str, host: Option<(&str, u64)>) -> io::Result<Socket> {
-    let here = is_here(server);
-    let scheme = if here { "ws" } else { "wss" };
-    let address = format!("{scheme}://{server}/v1/room/{room}");
+    let address = address(server, &format!("room/{room}"));
     let mut request = address.into_client_request().map_err(failed)?;
     if let Some((owner, epoch)) = host {
         let headers = request.headers_mut();
         headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
         headers.insert("X-Bando-Epoch", epoch.into());
     }
-    let stream = dial(server)?;
-    stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    let connector = if here { Connector::Plain } else { connector()? };
-    match client_tls_with_config(request, stream, None, Some(connector)) {
+    match call(server, request)? {
         Ok((socket, _)) => {
             tcp(&socket).set_read_timeout(Some(TURN))?;
             Ok(socket)
@@ -431,6 +463,21 @@ fn knock_once(
     }
     // Quem pediu para esperar existe, só não decidiu.
     Err(if is_waiting { ErrorKind::ConnectionAborted } else { ErrorKind::TimedOut }.into())
+}
+
+/// Se há alguém na sala desta senha. Só olha: ninguém lá fica sabendo. `None` sem resposta.
+pub fn is_open(servers: &[String], secret: &str) -> Option<bool> {
+    let room = Seal::new(secret)?.room()?;
+    // O anfitrião atende em todos: basta o primeiro que responder.
+    servers.iter().find_map(|server| match connect(server, &room, None) {
+        Ok(mut socket) => {
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            Some(true)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    })
 }
 
 /// Confere se o servidor existe e é um ponto de encontro. Demora até alguns segundos.

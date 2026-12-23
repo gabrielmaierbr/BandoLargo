@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_meeting_point::Server;
 use bandolargo_network::{
-    Book, Contact, End, Event, FriendEvent, Friends, Identity, Network, PublicKey, Room, code,
+    Book, Contact, End, Event, FriendEvent, Friends, Identity, Invite, Network, PublicKey, Room,
+    code,
 };
 
 struct Friend {
@@ -21,6 +22,8 @@ struct Friend {
     links: usize,
     said: Vec<String>,
     ends: Vec<End>,
+    called: Option<(Invite, String)>,
+    ringing: bool,
 }
 
 impl Friend {
@@ -42,6 +45,8 @@ impl Friend {
             links: 0,
             said: Vec::new(),
             ends: Vec::new(),
+            called: None,
+            ringing: false,
         };
         friend.open();
         friend
@@ -97,6 +102,8 @@ impl Friend {
                     assert!(proof.unwrap().is_valid());
                     self.said.push(text);
                 }
+                Some(Event::Called { invite, room }) => self.called = Some((invite, room)),
+                Some(Event::Ringing) => self.ringing = true,
                 Some(Event::Over(end)) => {
                     let farewell = end == End::Closed;
                     self.desk.as_ref().unwrap().ended(*key, *link, true, farewell);
@@ -178,6 +185,18 @@ fn friends_meet_by_code_and_talk() {
     ana.say("voltei");
     until(&mut [&mut ana, &mut leo], "conversa nova", |it| {
         it[1].said.last().is_some_and(|it| it == "voltei")
+    });
+}
+
+#[test]
+fn a_friend_is_called_to_a_room() {
+    let server = Server::start();
+    let (mut ana, mut leo) = pair(&[&server]);
+    let invite = Invite { server: Some("x".into()), ..Invite::new(Vec::new()).unwrap() };
+    ana.room.as_ref().unwrap().2.call(&invite, "Toca");
+    until(&mut [&mut ana, &mut leo], "chamado", |it| {
+        it[1].called.as_ref().is_some_and(|(got, room)| *got == invite && room == "Toca")
+            && it[0].ringing
     });
 }
 
