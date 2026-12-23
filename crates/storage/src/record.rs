@@ -34,8 +34,8 @@ impl Record {
     /// para registros de acesso.
     pub const DAYS: u64 = 183;
 
-    /// `Data/Record`, ao lado das preferências.
-    pub fn beside_program() -> io::Result<Self> {
+    /// `Record`, ao lado das preferências.
+    pub fn open() -> io::Result<Self> {
         Ok(Self::at(&place::data().ok_or(io::ErrorKind::NotFound)?))
     }
 

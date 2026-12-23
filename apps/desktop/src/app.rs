@@ -18,7 +18,7 @@ use bandolargo_network::{
     is_open, size_of,
 };
 use bandolargo_session::Change;
-use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
+use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place};
 use bandolargo_video::{Film, PLAYS_FILMS};
 use bandolargo_window::{Awake, Firewall, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
 use iced::advanced::widget::operation::focusable::unfocus;
@@ -67,7 +67,7 @@ use crate::ui::toast;
 use crate::ui::tray as ui_tray;
 use crate::ui::widgets::shorten;
 
-use crate::update::{self, Status};
+use crate::update::{self, ADOPT, Status};
 use crate::watching::next_picture;
 
 mod alerts;
@@ -152,6 +152,8 @@ pub enum Message {
     DismissNotice,
     /// Um aviso que continua valendo: a pessoa já sabe.
     Dismiss(Told),
+    /// Usa a conta que está ao lado do programa, ou a esquece.
+    OtherAccount(bool),
     /// Aceita ou não o convite deste amigo.
     AnswerCall(PublicKey, bool),
     /// As salas salvas com gente agora.
@@ -466,12 +468,14 @@ pub struct App {
     outdated: bool,
     /// Ainda sem apelido gravado.
     welcome: bool,
+    /// O nome de outra conta, ao lado deste programa.
+    other_account: Option<String>,
 }
 
 impl App {
     pub fn open() -> (Self, Task<Message>) {
         bandolargo_window::follow_folder();
-        let store = Store::beside_program().ok();
+        let store = Store::open().ok();
         let settings = store.as_ref().map(Store::load).unwrap_or_default();
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
         let language = settings.interface.language.as_deref().and_then(Language::from_locale);
@@ -490,6 +494,7 @@ impl App {
             },
         ];
         let mut app = Self::new(settings, store, Some(cues));
+        app.other_account = app.look_beside();
         app.main = Some(main);
         app.tray = tray;
         app.focused = visible;
@@ -510,6 +515,7 @@ impl App {
         Self {
             language: chosen.unwrap_or_else(Language::detect),
             welcome: settings.interface.nickname.is_empty(),
+            other_account: None,
             settings,
             store,
             not_saved: false,
@@ -1135,6 +1141,14 @@ impl App {
                 self.update = Status::NotInstalled;
                 return self.resume();
             }
+            Message::OtherAccount(false) => {
+                self.other_account = None;
+                place::ignore_other();
+            }
+            Message::OtherAccount(true) => {
+                update::come_back(&[ADOPT]);
+                return self.quit();
+            }
             Message::CloseToTray(on) => {
                 self.settings.interface.close_to_tray = on;
                 self.persist();
@@ -1227,6 +1241,15 @@ impl App {
         // O ícone sai junto, em vez de ficar até o mouse passar por ele.
         self.tray = None;
         iced::exit()
+    }
+
+    /// Há uma conta com nome ao lado do programa, e não é esta?
+    fn look_beside(&self) -> Option<String> {
+        let other = Store::at(&place::other()?);
+        let mine = self.store.as_ref().and_then(Store::secret);
+        let theirs = other.secret().filter(|theirs| Some(theirs) != mine.as_ref())?;
+        drop(theirs);
+        Some(other.load().interface.nickname).filter(|name| !name.trim().is_empty())
     }
 
     /// Sai da sala por um instante, e anota como voltar.

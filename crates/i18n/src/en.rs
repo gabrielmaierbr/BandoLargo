@@ -214,7 +214,10 @@ pub(crate) static TEXTS: Texts = Texts {
         contrast: "High contrast",
         system: "System",
         language: "Language",
-        not_saved: "Settings could not be saved in this folder. They last until you close the program.",
+        other_account: |a0| format!("There is another account next to this program: {a0}."),
+        use_other: "Use that account",
+        keep_this: "Keep this one",
+        not_saved: "Settings could not be saved. They last until you close the program.",
     },
     update: UpdateTexts {
         tab: "Updates",

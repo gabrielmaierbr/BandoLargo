@@ -214,7 +214,10 @@ pub(crate) static TEXTS: Texts = Texts {
         contrast: "Alto contraste",
         system: "Del sistema",
         language: "Idioma",
-        not_saved: "No se pudieron guardar las preferencias en esta carpeta. Valen hasta que cierres el programa.",
+        other_account: |a0| format!("Hay otra cuenta junto a este programa: {a0}."),
+        use_other: "Usar esa cuenta",
+        keep_this: "Seguir con esta",
+        not_saved: "No se pudieron guardar las preferencias. Valen hasta que cierres el programa.",
     },
     update: UpdateTexts {
         tab: "Actualizaciones",

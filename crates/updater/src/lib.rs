@@ -9,7 +9,7 @@
 //! programa é um AppImage, e é o próprio arquivo dele que é trocado.
 //!
 //! O pacote é um zip com uma pasta, e nela o programa e as licenças. Ele é baixado para
-//! `Data/Update`, e o que está dentro entra no lugar do atual ao abrir de novo. As preferências
+//! `BandoLargo-atualizacao`, ao lado do programa, e o que está dentro entra no lugar do atual ao abrir de novo. As preferências
 //! nunca vão no pacote nem são tocadas.
 
 mod package;
@@ -275,7 +275,8 @@ impl Updater {
         current: &str,
         (system, program): (System, PathBuf),
     ) -> Option<Self> {
-        let folder = program.parent()?.join("Data").join("Update");
+        // Ao lado do programa: a troca só muda nomes, e isso não atravessa de um disco para outro.
+        let folder = program.parent()?.join("BandoLargo-atualizacao");
         let (releases, current) = (releases.to_owned(), current.to_owned());
         Some(Self { news, releases, key, current, system, program, folder })
     }
@@ -444,13 +445,7 @@ impl Updater {
     /// Quando não há versão pronta ou a pasta não deixa trocar. Nesse caso tudo fica como estava.
     pub fn install(&self, words: &[&str]) -> Result<()> {
         self.swap()?;
-        let mut program = std::process::Command::new(&self.program);
-        // São do AppImage que está fechando. O novo descobre as dele.
-        for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
-            program.env_remove(name);
-        }
-        program.args(words).spawn()?;
-        Ok(())
+        open(&self.program, words)
     }
 
     /// Troca o arquivo do programa, sem abrir o novo.
@@ -491,24 +486,11 @@ impl Updater {
 
     /// Apaga o que sobrou da versão anterior, que ainda pode estar fechando.
     pub fn clean_up(&self) {
-        let (previous, folder) = (self.folder.join(PREVIOUS), self.folder.clone());
-        if !previous.exists() {
-            return;
+        clean_up(self.folder.clone());
+        // Onde ficava até a 0.12.3.
+        if let Some(data) = self.program.parent().map(|home| home.join("Data")) {
+            clean_up(data.join("Update"));
         }
-        thread::spawn(move || {
-            for _ in 0..30 {
-                thread::sleep(Duration::from_secs(1));
-                if fs::remove_file(&previous).is_ok() {
-                    for name in [SIGNATURE, PACKAGE] {
-                        let _ = fs::remove_file(folder.join(name));
-                    }
-                    let _ = fs::remove_dir_all(folder.join(UNPACKED));
-                    // Só some se estiver vazia.
-                    let _ = fs::remove_dir(&folder);
-                    return;
-                }
-            }
-        });
     }
 
     /// Descarta o que foi baixado.
@@ -520,6 +502,50 @@ impl Updater {
             }
         }
     }
+}
+
+fn open(program: &Path, words: &[&str]) -> Result<()> {
+    let mut program = std::process::Command::new(program);
+    // São do AppImage que está fechando. O novo descobre as dele.
+    for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+        program.env_remove(name);
+    }
+    program.args(words).spawn()?;
+    Ok(())
+}
+
+/// Abre outra vez este programa.
+///
+/// # Errors
+/// Quando o sistema não deixa.
+pub fn launch(words: &[&str]) -> Result<()> {
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    open(&image.map_or_else(std::env::current_exe, Ok)?, words)
+}
+
+fn clean_up(folder: PathBuf) {
+    let previous = folder.join(PREVIOUS);
+    if !previous.exists() {
+        return;
+    }
+    thread::spawn(move || {
+        for _ in 0..30 {
+            thread::sleep(Duration::from_secs(1));
+            if fs::remove_file(&previous).is_ok() {
+                for name in [SIGNATURE, PACKAGE] {
+                    let _ = fs::remove_file(folder.join(name));
+                }
+                let _ = fs::remove_dir_all(folder.join(UNPACKED));
+                // Só some se estiver vazia.
+                if fs::remove_dir(&folder).is_ok()
+                    && let Some(data) = folder.parent().filter(|it| it.ends_with("Data"))
+                {
+                    let _ = fs::remove_dir(data);
+                }
+                return;
+            }
+        }
+    });
 }
 
 /// No Linux um arquivo só abre como programa se tiver permissão.

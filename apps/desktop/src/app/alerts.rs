@@ -9,6 +9,7 @@ use super::{App, Goal, Message, Stage};
 use crate::ui::icons::Icon;
 use crate::ui::theme::Kind;
 use crate::ui::toast::Toast;
+use crate::ui::widgets::shorten;
 use crate::update::Status;
 
 /// Quanto tempo um convite de amigo fica à vista.
@@ -69,6 +70,16 @@ impl App {
         }
         if let Some((news, _)) = &self.news {
             all.push(Toast::new(|c| c.info, news).icon(Icon::Chat).close(Message::DismissNotice));
+        }
+        let other = self.other_account.as_ref();
+        if let Some(name) = other.filter(|_| matches!(self.stage, Stage::Home)) {
+            let words = (t.settings.other_account)(&shorten(name, 24));
+            all.push(
+                Toast::new(|c| c.info, words)
+                    .icon(Icon::Person)
+                    .action(t.settings.keep_this, Kind::Secondary, Message::OtherAccount(false))
+                    .action(t.settings.use_other, Kind::Primary, Message::OtherAccount(true)),
+            );
         }
         let still = [self.call_alerts(), self.other_alerts()];
         all.extend(still.into_iter().flatten().filter_map(|(told, toast)| {

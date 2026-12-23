@@ -2,7 +2,7 @@
 //!
 //! Das chamadas, guarda só o que é preciso para voltar às salas, com as senhas cifradas.
 
-mod place;
+pub mod place;
 mod record;
 mod secret;
 
@@ -492,8 +492,8 @@ struct Versioned<T> {
 pub struct Store(PathBuf);
 
 impl Store {
-    /// `Data/Settings` na pasta do programa. No Linux, na da pessoa se aquela não aceitar escrita.
-    pub fn beside_program() -> io::Result<Self> {
+    /// Na pasta da pessoa. Ver [`place`].
+    pub fn open() -> io::Result<Self> {
         Ok(Self::at(&place::data().ok_or(io::ErrorKind::NotFound)?))
     }
 

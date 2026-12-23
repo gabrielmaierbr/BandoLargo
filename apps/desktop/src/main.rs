@@ -24,15 +24,20 @@ mod ui;
 mod update;
 mod watching;
 
+use bandolargo_storage::place;
+
 fn main() -> iced::Result {
     graphics::prefer_x11();
     // Antes de trocar a versão: a cópia aberta pode estar no meio de uma chamada.
     if !tray::claim() || update::take_over() {
         return Ok(());
     }
+    // Antes de ler qualquer coisa. Se não der, o que já estava continua valendo.
+    let _ = place::settle(std::env::args().skip(1).any(|word| word == update::ADOPT));
     graphics::prefer_direct3d12();
     let result = bootstrap::run();
     bandolargo_video::settle(std::time::Duration::from_secs(3));
     journal::settle(std::time::Duration::from_secs(3));
+    update::follow_through();
     result
 }

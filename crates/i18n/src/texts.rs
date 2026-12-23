@@ -237,6 +237,9 @@ pub struct SettingsTexts {
     pub contrast: &'static str,
     pub system: &'static str,
     pub language: &'static str,
+    pub other_account: fn(&str) -> String,
+    pub use_other: &'static str,
+    pub keep_this: &'static str,
     pub not_saved: &'static str,
 }
 

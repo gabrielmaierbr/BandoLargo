@@ -68,7 +68,7 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 
 ## O que fica no seu computador
 
-Tudo fica na pasta `Data`, ao lado do programa:
+Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.local/share/BandoLargo` no Linux. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
 - **Preferências:** nome, foto, idioma, tema, aparelhos de som e qualidade.
 - **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
@@ -78,7 +78,7 @@ Tudo fica na pasta `Data`, ao lado do programa:
 - **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 6 meses.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
-No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê. Se a pasta do programa não aceitar escrita, os dados ficam em `~/.local/share/BandoLargo`.
+No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê.
 
 Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB do chat, que chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
 
@@ -89,8 +89,8 @@ A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apaga
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
 - **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
 - **Corrigir:** nome e foto em Preferências, Meu perfil.
-- **Apagar o registro:** feche o programa e apague a pasta `Record`, dentro de `Data`. Não há botão para isso, para ninguém perder uma prova sem querer.
-- **Apagar tudo:** feche o programa e apague a pasta `Data`.
+- **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para isso, para ninguém perder uma prova sem querer.
+- **Apagar tudo:** feche o programa e apague a pasta `BandoLargo` indicada acima.
 
 Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 6 meses. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
 

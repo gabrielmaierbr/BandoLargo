@@ -1,10 +1,10 @@
 //! O ícone ao lado do relógio, e uma cópia só do programa aberta.
 
-use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bandolargo_i18n::Texts;
 use bandolargo_session::MuteState;
+use bandolargo_storage::place;
 use bandolargo_window::{Instance, Tray, TrayEvent, TrayMenu};
 use tokio::sync::Notify;
 
@@ -55,12 +55,11 @@ pub fn menu(t: &Texts, mute: Option<MuteState>) -> TrayMenu {
     all.into_iter().map(|(label, event)| (label.to_owned(), event)).collect()
 }
 
-/// Falso quando o programa já está aberto. A janela de lá aparece, e este deve fechar.
+/// Falso quando esta conta já está aberta, mesmo por outra cópia do programa. A janela de lá
+/// aparece, e este deve fechar.
 pub fn claim() -> bool {
-    // No AppImage, o arquivo que a pessoa abriu, e não a pasta temporária de onde ele roda.
-    let program = std::env::var_os("APPIMAGE").map(PathBuf::from);
-    let Some(program) = program.or_else(|| std::env::current_exe().ok()) else { return true };
-    let instance = Instance::claim(&program, || send(TrayEvent::Open));
+    let Some(data) = place::data() else { return true };
+    let instance = Instance::claim(&data, || send(TrayEvent::Open));
     let is_first = instance.is_some();
     *lock(&HELD) = instance;
     is_first

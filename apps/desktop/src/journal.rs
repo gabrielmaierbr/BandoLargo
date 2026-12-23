@@ -215,7 +215,7 @@ impl Journal {
     }
 
     pub fn open(servers: Vec<String>) -> Self {
-        let record = Record::beside_program().ok();
+        let record = Record::open().ok();
         if let Some(record) = &record {
             record.forget_old(now() / 1000);
         }

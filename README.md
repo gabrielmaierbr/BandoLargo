@@ -30,7 +30,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 
 ## Usar
 
-Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `BandoLargo` onde quiser. Não precisa instalar. As preferências ficam na pasta `Data`, ao lado do programa, e ele se atualiza sozinho. Quem está no Windows e quem está no Linux conversam na mesma sala.
+Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `BandoLargo` onde quiser. Não precisa instalar. Ele se atualiza sozinho. A conta e as preferências ficam na sua pasta de usuário, então qualquer cópia do programa abre a mesma conta. Para tê-las ao lado do programa, como em um pen drive, crie ali um arquivo vazio chamado `portatil.txt`. Quem está no Windows e quem está no Linux conversam na mesma sala.
 
 ### Windows
 

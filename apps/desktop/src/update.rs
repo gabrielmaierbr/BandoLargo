@@ -1,9 +1,10 @@
 //! Versões novas do programa: procurar, avisar e trocar.
 
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use bandolargo_updater::Updater;
+use bandolargo_updater::{Updater, launch};
 
 use bandolargo_window::HIDDEN;
 
@@ -46,6 +47,25 @@ pub fn install(updater: &Updater, words: &[&str]) -> bool {
         tray::claim();
     }
     done
+}
+
+/// Aberto para usar a conta que está ao lado do programa.
+pub const ADOPT: &str = "--usar-conta-ao-lado";
+
+static AGAIN: Mutex<Option<&[&str]>> = Mutex::new(None);
+
+/// Ao fechar, abre de novo com estas opções.
+pub fn come_back(words: &'static [&str]) {
+    *AGAIN.lock().unwrap_or_else(PoisonError::into_inner) = Some(words);
+}
+
+/// A última coisa que o programa faz.
+pub fn follow_through() {
+    let words = AGAIN.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(words) = words {
+        tray::release();
+        let _ = launch(words);
+    }
 }
 
 /// O que se sabe sobre versões novas.

@@ -34,7 +34,9 @@ fn inside(folder: &str, path: &Path) -> Option<PathBuf> {
     let path = path.strip_prefix(folder).ok()?;
     let is_plain = path.components().all(|part| matches!(part, Component::Normal(_)));
     let first = path.components().next()?.as_os_str();
-    let is_data = ["Data", "dados"].iter().any(|name| first.eq_ignore_ascii_case(name));
+    let is_data = ["Data", "dados", "BandoLargo-atualizacao"]
+        .iter()
+        .any(|name| first.eq_ignore_ascii_case(name));
     (is_plain && !is_data).then(|| path.to_owned())
 }
 
