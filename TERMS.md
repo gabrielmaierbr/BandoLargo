@@ -1,6 +1,6 @@
 # Termos de uso
 
-Valem desde 23 de dezembro de 2026. Se mudarem, o programa mostra os novos antes de você continuar.
+Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Se mudarem, o programa mostra os novos antes de você continuar.
 
 O BandoLargo é um programa gratuito e de código aberto, sem fins comerciais, para conversar por voz, tela e câmera com quem você conhece.
 
@@ -13,14 +13,15 @@ O BandoLargo é um programa gratuito e de código aberto, sem fins comerciais, p
 
 ## O que fica registrado
 
-Cada participante de uma sala guarda, no próprio computador e por 30 dias, as mensagens do chat, quem as escreveu, a hora, os nomes dos arquivos enviados e o endereço de internet (IP) de cada um. Cada mensagem leva a assinatura do computador de quem a escreveu. Esse registro pode ser entregue às autoridades por qualquer participante. Voz, telas, câmeras, imagens e o conteúdo dos arquivos não são gravados pelo programa.
+Cada participante de uma sala, e cada amigo com quem você conversa, tem salvas no próprio computador, por 6 meses, as mensagens do chat, quem as escreveu, a hora, os nomes dos arquivos enviados e o endereço de internet (IP) de cada um. Cada mensagem leva a assinatura do computador de quem a escreveu. Esse registro pode ser entregue às autoridades por qualquer participante. Voz, telas, câmeras, imagens e o conteúdo dos arquivos não são gravados pelo programa.
 
 O autor do projeto não recebe nem consegue ler nada disso. Veja a [política de privacidade](PRIVACY.md).
 
 ## Se alguém fizer algo errado
 
+- **Não apague a pasta do programa:** nela está a sua prova.
 - **Denuncie:** botão direito na mensagem ou na pessoa, ou em Preferências, Privacidade. O programa monta um arquivo para você levar às autoridades. Nada é enviado sozinho.
-- **Bloqueie:** você deixa de ouvir, ler e ver a pessoa, e ela não entra nas salas que você abrir.
+- **Bloqueie:** você deixa de ouvir, ler e ver a pessoa. Ela sai dos seus amigos e não entra nas salas que você abrir.
 - **No Brasil:** em perigo, ligue 190. Para crimes em geral, procure uma delegacia ou a delegacia online do seu estado. Para exploração infantil, Disque 100 ou Polícia Federal. Não salve nem repasse imagens ilegais.
 
 ## Sem garantia
@@ -33,4 +34,4 @@ O código é aberto: quem usa uma versão modificada por outra pessoa não tem a
 
 Pela [página do projeto](https://github.com/gabrielmaierbr/BandoLargo/issues). Ela é pública: não escreva dados pessoais nem detalhes de uma denúncia. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
 
-Autoridades podem usar o mesmo contato. O autor não tem o conteúdo das conversas nem a lista de quem usa o programa.
+Autoridades podem usar o mesmo contato. O autor não tem o conteúdo das conversas nem a lista de quem usa o programa: o registro existe só nos computadores de quem participou, e é neles que uma investigação o encontra.

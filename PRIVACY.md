@@ -1,8 +1,8 @@
 # Política de privacidade
 
-Vale desde 23 de dezembro de 2026, para o BandoLargo 0.9.0 ou mais novo. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
+Vale desde 23 de dezembro de 2026, para o BandoLargo 0.10.0 ou mais novo. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
 
-**Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai direto entre os computadores, cifrada. O que fica guardado fica no seu computador e no de quem estava na sala, por 30 dias.
+**Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai direto entre os computadores, cifrada. O que fica salvo fica no seu computador e no de quem conversou com você, por 6 meses.
 
 ## Quem é o responsável
 
@@ -10,15 +10,15 @@ O autor do projeto, [@gabrielmaierbr](https://github.com/gabrielmaierbr), pessoa
 
 ## O que passa pelos servidores do projeto
 
-Dois servidores, um principal e um de reserva, apresentam quem tem o convite a quem abriu a sala. Eles não recebem voz, tela, câmera, mensagens nem arquivos.
+Dois servidores, um principal e um de reserva, apresentam quem tem o convite a quem abriu a sala, e os amigos uns aos outros. Eles não recebem voz, tela, câmera, mensagens nem arquivos.
 
 | | |
 |---|---|
-| **O que veem** | O IP de quem se conecta, um número de sala que não revela o convite, os horários e o tamanho das mensagens de entrada |
-| **O que não veem** | A senha do convite, apelidos e o conteúdo dos pedidos, que chegam cifrados |
-| **Para quê** | Ligar as pessoas que pediram para entrar na mesma sala, e barrar excesso de conexões |
+| **O que veem** | O IP de quem se conecta, um número de sala que não revela o convite, os horários e o tamanho das mensagens de entrada. Com a lista de amigos ligada, também um número fixo, calculado do seu ID, enquanto o programa está aberto |
+| **O que não veem** | A senha do convite, apelidos, IDs, quem é amigo de quem e o conteúdo dos pedidos, que chegam cifrados |
+| **Para quê** | Ligar as pessoas que pediram para entrar na mesma sala, ou que são amigas, e barrar excesso de conexões |
 | **Base legal** | Execução do serviço pedido por você (LGPD, art. 7º, V) e segurança (art. 7º, IX) |
-| **O que guardam** | Só uma marca de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha. Não há registro de visitas |
+| **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. Não há registro de visitas |
 
 ## Outros serviços
 
@@ -32,7 +32,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**. Entre apenas em salas de gente em quem você confia.
 
-Cada participante guarda no próprio computador, por **30 dias**:
+No computador de cada participante ficam salvos, por **6 meses**:
 
 - as mensagens do chat, quem as escreveu e a hora;
 - quem entrou e saiu, com apelido, código do computador, IP e porta;
@@ -42,14 +42,25 @@ Mensagens particulares ficam só nos dois computadores da conversa. **Para quê:
 
 Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permite conferir depois que a mensagem saiu dali e não foi alterada.
 
+## Amigos
+
+Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a lista de amigos ligada:
+
+- **Os seus amigos** veem quando você está com o programa aberto, e os computadores de vocês ficam ligados direto. Por isso, **eles podem ver o seu IP mesmo fora de uma sala**.
+- **Quem só tem o seu ID** pode mandar um pedido, e consegue descobrir se o programa está aberto. Não vê o seu IP nem o seu nome.
+- As mensagens vão direto entre os dois computadores e ficam no registro dos dois, por 6 meses.
+
+Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, Privacidade. Desligada, ninguém encontra você pelo ID.
+
 ## O que fica no seu computador
 
 Tudo fica na pasta `Data`, ao lado do programa:
 
-- **Preferências:** apelido, foto, idioma, tema, aparelhos de som e qualidade.
+- **Preferências:** nome, foto, idioma, tema, aparelhos de som e qualidade.
 - **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
+- **Amigos:** ID, chaves públicas e último nome.
 - **Pessoas com quem você falou:** último apelido, data, volume, código e se está bloqueada.
-- **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 30 dias.
+- **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 6 meses.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
 No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê. Se a pasta do programa não aceitar escrita, os dados ficam em `~/.local/share/BandoLargo`.
@@ -61,11 +72,11 @@ Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você ac
 A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apagar os seus dados. Como eles ficam com você, dá para fazer isso sem pedir a ninguém:
 
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
-- **Corrigir:** apelido e foto em Preferências, Aparência e idioma.
-- **Apagar o registro:** Preferências, Privacidade, Apagar registro.
+- **Corrigir:** nome e foto em Preferências, Meu perfil.
+- **Apagar o registro:** feche o programa e apague a pasta `Record`, dentro de `Data`. Não há botão para isso, para ninguém perder uma prova sem querer.
 - **Apagar tudo:** feche o programa e apague a pasta `Data`.
 
-Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 30 dias. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
+Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 6 meses. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
 
 ## Crianças e adolescentes
 

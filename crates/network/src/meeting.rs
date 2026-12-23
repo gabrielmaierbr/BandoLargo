@@ -322,7 +322,7 @@ impl Attendant {
         match Request::read(&mut content.as_slice()) {
             Ok(Some(request)) => {
                 guests.insert(guest, gone);
-                let _ = self.commands.send(Command::Knock(Knock::new(request, line)));
+                let _ = self.commands.send(Command::Knock(Box::new(Knock::new(request, line))));
             }
             Ok(None) => {
                 let _ = line.write(&Response::Refused(Refusal::Version));

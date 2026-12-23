@@ -97,7 +97,7 @@ impl Hosting {
 impl Node {
     pub(super) fn manage(&mut self, command: Command) {
         match command {
-            Command::Knock(knock) => self.greet(knock),
+            Command::Knock(knock) => self.greet(*knock),
             Command::NewInvite => {
                 self.renew_invite();
                 self.publish();

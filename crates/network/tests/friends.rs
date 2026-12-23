@@ -29,7 +29,11 @@ impl Friend {
         let mut friend = Self {
             identity: Arc::new(identity),
             name,
-            servers: servers.iter().map(|server| server.address.clone()).collect(),
+            servers: match std::env::var("BANDO_MEETING") {
+                // O de verdade, rodando neste computador.
+                Ok(real) => vec![real],
+                Err(_) => servers.iter().map(|server| server.address.clone()).collect(),
+            },
             desk: None,
             book: Book::default(),
             wants: Vec::new(),

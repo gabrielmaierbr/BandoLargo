@@ -48,7 +48,7 @@ pub enum Command {
         to: SocketAddr,
         data: Vec<u8>,
     },
-    Knock(Knock),
+    Knock(Box<Knock>),
     /// Voz codificada e quando foi captada.
     Voice(u64, Arc<[u8]>),
     /// Som da tela.

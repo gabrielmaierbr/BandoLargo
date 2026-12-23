@@ -15,7 +15,9 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Webcam, com prévia antes de aparecer para os outros
 - Telas e câmeras em mosaico: arraste para trocar de lugar, puxe o canto para mudar o tamanho e use o botão direito para as opções
 - Chat de grupo e privado, com imagens, vídeos e prévia dos links na conversa, até dez por mensagem, que não passa por servidor
-- Registro das conversas só no computador de quem participou, por 30 dias, com botões para denunciar e bloquear
+- Lista de amigos pelo ID, que mostra quem está online, com conversa particular fora das salas
+- Perfil com nome e foto, também animada
+- Registro das conversas só no computador de quem participou, por 6 meses, com botões para denunciar e bloquear
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
 - Cancelamento de eco e redução de ruído, feitos no próprio computador
 - Ganho automático no microfone e no que você ouve, e volume de até 250% para cada pessoa
@@ -48,9 +50,9 @@ Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, 
 
 ## Como as pessoas se encontram
 
-Um [ponto de encontro](meeting-point), com outro de reserva, apresenta quem tem o convite a quem criou a sala. Ele recebe os pedidos lacrados e não vê senha, voz nem tela. Depois disso, a chamada vai direto entre os computadores. O programa não abre portas nem pede permissão ao firewall.
+Um [ponto de encontro](meeting-point), com outro de reserva, apresenta quem tem o convite a quem criou a sala, e os amigos uns aos outros. Ele recebe os pedidos lacrados e não vê senha, voz nem tela. Depois disso, a chamada vai direto entre os computadores. O programa não abre portas nem pede permissão ao firewall.
 
-O que cada parte enxerga e guarda está na [política de privacidade](PRIVACY.md). As regras de uso estão nos [termos](TERMS.md).
+O que cada parte enxerga e salva está na [política de privacidade](PRIVACY.md). As regras de uso estão nos [termos](TERMS.md).
 
 ## Compilar
 

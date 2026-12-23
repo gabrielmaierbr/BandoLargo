@@ -17,7 +17,7 @@ try {
     }
     $env:BANDO_MEETING = '127.0.0.1:8787'
     foreach ($round in 1..$Rounds) {
-        cargo test -q -p bandolargo-network --no-fail-fast --test meeting --test room -- --include-ignored
+        cargo test -q -p bandolargo-network --no-fail-fast --test meeting --test room --test friends -- --include-ignored
         if ($LASTEXITCODE -ne 0) { $failed = $true }
     }
     if ($App) {

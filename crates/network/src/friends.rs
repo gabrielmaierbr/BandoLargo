@@ -362,7 +362,7 @@ impl Desk {
                     _ => {}
                 }
             }
-            Ask::Door(Command::Knock(knock)) => self.receive(knock),
+            Ask::Door(Command::Knock(knock)) => self.receive(*knock),
             Ask::Door(_) => {}
             Ask::Answered(target, outcome) => {
                 self.asking -= 1;
@@ -557,7 +557,7 @@ impl Desk {
         if request.returning.is_some() {
             // Caiu e quer voltar à mesma conversa.
             match self.links.get(&key) {
-                Some(link) => _ = link.commands.send(Command::Knock(knock.with(request))),
+                Some(link) => _ = link.commands.send(Command::Knock(Box::new(knock.with(request)))),
                 None => refuse(knock),
             }
         } else if request.secret != self.code {
@@ -570,7 +570,7 @@ impl Desk {
         } else {
             match Room::receive_friend(self.code.clone(), &self.name, self.pair_network()) {
                 Ok(room) => {
-                    let _ = room.sender().send(Command::Knock(knock.with(request)));
+                    let _ = room.sender().send(Command::Knock(Box::new(knock.with(request))));
                     self.add_link(key, room);
                 }
                 Err(_) => refuse(knock),
