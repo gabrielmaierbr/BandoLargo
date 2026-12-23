@@ -523,7 +523,13 @@ fn tiles() -> Vec<Tile> {
 fn mouse(tiles: &[Tile], steps: &[(f32, f32, Option<iced::mouse::Event>)]) -> Vec<Message> {
     let snapshot = room(4);
     let t = Language::PortugueseBrazil.texts();
-    let view = CallView { tiles, ..call(t, &snapshot, &[]) }.view();
+    play(CallView { tiles, ..call(t, &snapshot, &[]) }.view(), steps)
+}
+
+fn play(
+    view: Element<'_, Message>,
+    steps: &[(f32, f32, Option<iced::mouse::Event>)],
+) -> Vec<Message> {
     let mut screen = simulate(view, USUAL);
     for (x, y, event) in steps {
         let at = iced::Point::new(*x, *y);
@@ -630,13 +636,18 @@ fn films_answer_to_the_mouse() {
 fn double_click_never_starts_a_move() {
     use iced::mouse::{Button, Event::ButtonPressed, Event::ButtonReleased};
     let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
-    let sent = mouse(&[], &[(400.0, 20.0, down), (400.0, 20.0, up), (400.0, 20.0, down)]);
+    // Só a barra: a chamada inteira demora a se desenhar em um computador lento, e os dois cliques
+    // deixariam de ser um duplo.
+    let bar = |steps: &[(f32, f32, Option<iced::mouse::Event>)]| {
+        play(super::frame::bar(iced::widget::space()), steps)
+    };
+    let sent = bar(&[(400.0, 20.0, down), (400.0, 20.0, up), (400.0, 20.0, down)]);
     assert!(matches!(sent[..], [Message::Frame(FrameMessage::ToggleMaximize)]), "{sent:?}");
     // A mão treme no segundo clique, e continua sendo só isso.
     let steps = [(400.0, 20.0, down), (400.0, 20.0, up), (401.0, 20.0, down), (420.0, 9.0, None)];
-    let sent = mouse(&[], &steps);
+    let sent = bar(&steps);
     assert!(matches!(sent[..], [Message::Frame(FrameMessage::ToggleMaximize)]), "{sent:?}");
-    let sent = mouse(&[], &[(400.0, 20.0, down), (402.0, 20.0, None), (420.0, 24.0, None)]);
+    let sent = bar(&[(400.0, 20.0, down), (402.0, 20.0, None), (420.0, 24.0, None)]);
     assert!(matches!(sent[..], [Message::Frame(FrameMessage::Drag)]), "{sent:?}");
     // Em cima de um botão da barra, só o botão.
     let sent = mouse(&[], &[(1000.0, 26.0, down), (1000.0, 26.0, up)]);

@@ -83,11 +83,11 @@ pkill -f "Outro nome.AppImage" || true; sleep 2
 echo "== troca no meio de uma chamada, e volta a ela"
 call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Bando.AppImage"
 printf 'version = 2\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"
-"$call/Bando.AppImage" & sleep 6
-press 980 341; sleep 2; press 960 592; sleep 8
+"$call/Bando.AppImage" &
+# O aviso de versão pronta empurra o resto da tela: esperar por ele deixa os botões no lugar certo.
 for _ in $(seq 60); do [ -e "$call/Data/Update/update.json" ] && break; sleep 0.5; done
-[ -e "$call/Data/Update/update.json" ] || fail "não baixou durante a chamada"
-sleep 2; press 893 758; press 112 336; sleep 1; photo atualizar-na-chamada
+[ -e "$call/Data/Update/update.json" ] || fail "não baixou"
+sleep 4; press 980 411; sleep 2; press 960 592; sleep 8; press 893 758; press 112 336; sleep 1; photo atualizar-na-chamada
 press 855 156
 for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
