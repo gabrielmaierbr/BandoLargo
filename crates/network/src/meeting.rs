@@ -41,6 +41,8 @@ const RETRY: [u64; 4] = [1, 3, 10, 30];
 const REPLACED: u16 = 4001;
 /// Não há mais anfitrião.
 const HOST_GONE: u16 = 4004;
+/// O recado ficou à espera de quem está fora.
+const LEFT: u16 = 4005;
 
 /// Situação da conexão com o servidor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -102,14 +104,29 @@ fn call(server: &str, request: HttpRequest) -> io::Result<Handshake> {
     Ok(client_tls_with_config(request, stream, None, Some(connector)))
 }
 
-/// `owner` e geração, para o anfitrião.
-fn connect(server: &str, room: &str, host: Option<(&str, u64)>) -> io::Result<Socket> {
+/// Como se apresentar em uma sala.
+#[derive(Clone, Copy)]
+enum As<'a> {
+    Guest,
+    /// Prova de dono e geração.
+    Host(&'a str, u64),
+    /// Com um recado que pode ficar à espera. O mesmo nome troca o anterior.
+    Writer(&'a str),
+}
+
+fn connect(server: &str, room: &str, who: As<'_>) -> io::Result<Socket> {
     let address = address(server, &format!("room/{room}"));
     let mut request = address.into_client_request().map_err(failed)?;
-    if let Some((owner, epoch)) = host {
-        let headers = request.headers_mut();
-        headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
-        headers.insert("X-Bando-Epoch", epoch.into());
+    let headers = request.headers_mut();
+    match who {
+        As::Guest => {}
+        As::Host(owner, epoch) => {
+            headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
+            headers.insert("X-Bando-Epoch", epoch.into());
+        }
+        As::Writer(name) => {
+            headers.insert("X-Bando-Letter", name.parse().map_err(failed)?);
+        }
     }
     match call(server, request)? {
         Ok((socket, _)) => {
@@ -232,7 +249,7 @@ impl Attendant {
         let mut failures = 0;
         while !closed.load(Ordering::Relaxed) {
             let mut trouble = Status::Down;
-            match connect(&self.server, &self.room, Some((&self.owner, self.epoch))) {
+            match connect(&self.server, &self.room, As::Host(&self.owner, self.epoch)) {
                 Ok(mut socket) => {
                     failures = 0;
                     self.report(Status::Online);
@@ -352,7 +369,7 @@ fn reach(servers: &[String], room: &str) -> io::Result<(String, Socket)> {
     for server in servers {
         let (server, room, sender) = (server.clone(), room.to_owned(), sender.clone());
         thread::spawn(move || {
-            let _ = sender.send(connect(&server, &room, None).map(|socket| (server, socket)));
+            let _ = sender.send(connect(&server, &room, As::Guest).map(|socket| (server, socket)));
         });
     }
     drop(sender);
@@ -446,11 +463,52 @@ fn knock_once(
     Err(if is_waiting { ErrorKind::ConnectionAborted } else { ErrorKind::TimedOut }.into())
 }
 
+/// Deixa o pedido à espera de quem está fora, em todos os servidores: o primeiro em que a pessoa
+/// aparecer o entrega. `name` é de quem manda, e um recado novo troca o anterior. Sem `request`,
+/// apaga o que estava lá. Devolve se algum servidor aceitou.
+pub fn leave(servers: &[String], secret: &str, name: &str, request: Option<&Request>) -> bool {
+    let sealed = || {
+        let seal = Seal::new(secret)?;
+        let mut content = Vec::new();
+        let sealed = match request {
+            Some(request) => {
+                request.write(&mut content).ok()?;
+                seal.close(&content, None)?.0
+            }
+            None => content,
+        };
+        Some((seal.room()?, sealed))
+    };
+    let Some((room, sealed)) = sealed() else { return false };
+    let leave_at = |server: &String| -> io::Result<bool> {
+        let mut socket = connect(server, &room, As::Writer(name))?;
+        socket.send(Message::binary(sealed.clone())).map_err(failed)?;
+        let limit = Instant::now() + 2 * TIMEOUT;
+        while Instant::now() < limit {
+            match read(&mut socket).map_err(failed)? {
+                // A pessoa acabou de abrir o programa, e respondeu ela mesma.
+                Some(Message::Binary(_)) => {
+                    let _ = socket.close(None);
+                    let _ = socket.flush();
+                    return Ok(true);
+                }
+                Some(Message::Close(frame)) => {
+                    return Ok(frame.is_some_and(|frame| u16::from(frame.code) == LEFT));
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
+    };
+    // Um que não conhece recados, ou está fora do ar, só não conta.
+    servers.iter().filter(|server| leave_at(server).unwrap_or(false)).count() > 0
+}
+
 /// Se há alguém na sala desta senha. Só olha: ninguém lá fica sabendo. `None` sem resposta.
 pub fn is_open(servers: &[String], secret: &str) -> Option<bool> {
     let room = Seal::new(secret)?.room()?;
     // O anfitrião atende em todos: basta o primeiro que responder.
-    servers.iter().find_map(|server| match connect(server, &room, None) {
+    servers.iter().find_map(|server| match connect(server, &room, As::Guest) {
         Ok(mut socket) => {
             let _ = socket.close(None);
             let _ = socket.flush();
@@ -480,7 +538,7 @@ pub fn check(server: &str) -> bool {
     thread::spawn(move || {
         // Uma sala que ninguém criou: o servidor certo responde que ela não existe.
         let empty = Seal::new(&random_owner().unwrap_or_default()).and_then(|seal| seal.room());
-        let answer = empty.map(|room| connect(&server, &room, None));
+        let answer = empty.map(|room| connect(&server, &room, As::Guest));
         let is_right = answer
             .is_some_and(|answer| answer.is_err_and(|error| error.kind() == ErrorKind::NotFound));
         let _ = sender.send(is_right);
@@ -496,9 +554,9 @@ mod tests {
     #[ignore = "liga para um site da internet"]
     fn encrypted_connection_reaches_the_internet() {
         // Não é um ponto de encontro, mas responder já prova a conexão cifrada.
-        let error = connect("developers.cloudflare.com", &"a".repeat(64), None).unwrap_err();
+        let error = connect("developers.cloudflare.com", &"a".repeat(64), As::Guest).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ConnectionRefused, "{error}");
-        let wrong = connect("wrong.host.badssl.com", &"a".repeat(64), None).unwrap_err();
+        let wrong = connect("wrong.host.badssl.com", &"a".repeat(64), As::Guest).unwrap_err();
         assert_eq!(wrong.kind(), ErrorKind::Other, "certificado errado aceito");
     }
 }

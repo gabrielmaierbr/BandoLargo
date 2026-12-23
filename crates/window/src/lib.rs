@@ -35,7 +35,7 @@ pub use linux::{
 mod firewall;
 pub use firewall::{Firewall, ask_firewall, firewall, open_firewall};
 mod instance;
-pub use instance::Instance;
+pub use instance::{Instance, ONLY};
 mod startup;
 pub use startup::{HIDDEN, follow_folder, start_with_system, starts_with_system};
 #[cfg(not(windows))]

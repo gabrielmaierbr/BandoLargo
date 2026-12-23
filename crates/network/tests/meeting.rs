@@ -115,3 +115,38 @@ fn preferences_test_tells_right_from_wrong_servers() {
     assert!(!check_meeting("127.0.0.1:9"));
     assert!(!check_meeting("não é um servidor"));
 }
+
+fn write(room: &str, letter: &str, data: &[u8]) -> u16 {
+    let address = format!("ws://{}/v1/room/{room}", server());
+    let mut request = address.into_client_request().unwrap();
+    request.headers_mut().insert("X-Bando-Letter", letter.repeat(64).parse().unwrap());
+    let (mut socket, _) = connect(request).unwrap();
+    socket.send(Message::binary(data.to_vec())).unwrap();
+    close_code(&mut socket)
+}
+
+#[test]
+fn letters_wait_once_and_have_limits() {
+    let room = room();
+    assert_eq!(write(&room, "a", b"primeira"), 4005);
+    assert_eq!(write(&room, "a", b"segunda"), 4005);
+    assert_eq!(write(&room, "b", b"outra"), 4005);
+    assert_eq!(write(&room, "b", b""), 4005);
+    assert_eq!(write(&room, "c", &[0; 5000]), 4002);
+    // Quem deixa um pedido não abre a sala para os outros.
+    assert_eq!(join(&room, None).err(), Some(404));
+    let mut host = join(&room, Some(("d", 1))).unwrap();
+    let letter = binary(&mut host);
+    assert_eq!(&letter[4..], b"segunda");
+    // Sem resposta, continua lá para a próxima vez.
+    drop(host);
+    let mut host = join(&room, Some(("d", 2))).unwrap();
+    assert_eq!(binary(&mut host), letter);
+    host.send(Message::binary([&letter[..4], b"recebido"].concat())).unwrap();
+    host.send(Message::text("ping")).unwrap();
+    assert!(host.read().unwrap().is_text());
+    drop(host);
+    let mut host = join(&room, Some(("d", 3))).unwrap();
+    host.send(Message::text("ping")).unwrap();
+    assert!(host.read().unwrap().is_text(), "o pedido lido voltou");
+}

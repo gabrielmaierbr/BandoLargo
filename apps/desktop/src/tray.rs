@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use bandolargo_i18n::Texts;
 use bandolargo_session::MuteState;
 use bandolargo_storage::place;
-use bandolargo_window::{Instance, Tray, TrayEvent, TrayMenu};
+use bandolargo_window::{Instance, ONLY, Tray, TrayEvent, TrayMenu};
 use tokio::sync::Notify;
 
 static EVENTS: Mutex<Vec<TrayEvent>> = Mutex::new(Vec::new());
@@ -55,11 +55,13 @@ pub fn menu(t: &Texts, mute: Option<MuteState>) -> TrayMenu {
     all.into_iter().map(|(label, event)| (label.to_owned(), event)).collect()
 }
 
-/// Falso quando esta conta já está aberta, mesmo por outra cópia do programa. A janela de lá
-/// aparece, e este deve fechar.
+/// Falso quando o programa já está aberto neste computador, venha de que pasta vier. A janela de lá
+/// aparece, e este deve fechar. `BANDO_OUTRO` separa as cópias de teste da que está em uso.
 pub fn claim() -> bool {
     let Some(data) = place::data() else { return true };
-    let instance = Instance::claim(&data, || send(TrayEvent::Open));
+    let only =
+        std::env::var("BANDO_OUTRO").map_or_else(|_| ONLY.to_owned(), |it| format!("{ONLY}-{it}"));
+    let instance = Instance::claim(&only, &data, || send(TrayEvent::Open));
     let is_first = instance.is_some();
     *lock(&HELD) = instance;
     is_first

@@ -10,6 +10,7 @@ use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use bandolargo_protocol::{Approach, PublicKey, group_letters};
 
 use crate::friends::{hex, unhex};
+use crate::seal::Seal;
 
 const PURPOSE: &[u8] = b"BandoLargo identidade 1\0";
 const FRIENDSHIP: &[u8] = b"BandoLargo amigo 1\0";
@@ -91,6 +92,11 @@ impl Identity {
     }
 
     /// Apresenta-se a quem tem este ID.
+    /// O nome dos meus recados para este ID: sempre o mesmo, e não diz de quem são.
+    pub(crate) fn letter(&self, to: &str) -> Option<String> {
+        Seal::new(&format!("{}recado{to}", self.door_pass()))?.owner()
+    }
+
     pub(crate) fn approach(&self, to: &str) -> Approach {
         let mut mailbox = [0; 32];
         if let Ok(public) = self.mailbox.compute_public_key() {

@@ -20,6 +20,9 @@ const MAX_GUEST_MESSAGES: u32 = 4;
 const REPLACED: u16 = 4001;
 const TOO_MUCH: u16 = 4002;
 const HOST_GONE: u16 = 4004;
+const LEFT: u16 = 4005;
+const MAX_LETTER: usize = 4 * 1024;
+const MAX_LETTERS: usize = 32;
 const TURN: Duration = Duration::from_millis(5);
 
 enum Out {
@@ -38,6 +41,36 @@ struct Room {
     owner: Option<String>,
     host: Option<Host>,
     guests: HashMap<u32, Sender<Out>>,
+    /// Pedidos à espera do anfitrião, por remetente. Aqui não vencem.
+    letters: HashMap<String, Vec<u8>>,
+}
+
+/// O número de um pedido à espera sai do começo do nome dele, para a resposta achar o caminho.
+fn number_of(letter: &str) -> u32 {
+    u32::from_str_radix(&letter[..8], 16).unwrap_or_default()
+}
+
+impl Room {
+    fn tell(&self, number: u32, data: &[u8]) {
+        if let Some(host) = &self.host {
+            let _ = host.out.send(Out::Data([&number.to_be_bytes()[..], data].concat()));
+        }
+    }
+
+    /// Grava, troca ou, sem conteúdo, apaga o pedido deste remetente.
+    fn write(&mut self, letter: &str, data: &[u8]) -> bool {
+        if data.is_empty() {
+            self.letters.remove(letter);
+            return true;
+        }
+        let is_full = self.letters.len() >= MAX_LETTERS && !self.letters.contains_key(letter);
+        if data.len() > MAX_LETTER || is_full {
+            return false;
+        }
+        self.letters.insert(letter.to_owned(), data.to_vec());
+        self.tell(number_of(letter), data);
+        true
+    }
 }
 
 type Rooms = Arc<Mutex<HashMap<String, Room>>>;
@@ -93,6 +126,10 @@ struct Visitor {
     room: String,
     id: u32,
     is_host: bool,
+    /// O nome do pedido que ele traz.
+    letter: Option<String>,
+    /// Sem anfitrião: só deixa o pedido.
+    is_writer: bool,
 }
 
 fn refuse(status: StatusCode) -> ErrorResponse {
@@ -115,6 +152,9 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
     let mut rooms = lock(rooms);
     let place = rooms.entry(room.to_owned()).or_default();
     let is_host = header("X-Bando-Owner").is_some();
+    let is_name = |it: &&str| it.len() == 64 && it.bytes().all(|it| it.is_ascii_hexdigit());
+    let letter = header("X-Bando-Letter").filter(is_name).map(str::to_owned);
+    let is_writer = !is_host && letter.is_some() && place.host.is_none();
     if let Some(owner) = header("X-Bando-Owner") {
         let epoch = header("X-Bando-Epoch").and_then(|epoch| epoch.parse().ok());
         let epoch = epoch.filter(|_| owner.len() == 64).ok_or(StatusCode::BAD_REQUEST)?;
@@ -129,6 +169,9 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
         for (_, guest) in place.guests.drain() {
             let _ = guest.send(Out::Close(HOST_GONE));
         }
+        place.letters.iter().for_each(|(name, data)| place.tell(number_of(name), data));
+    } else if is_writer {
+        // Nada a fazer até o pedido chegar.
     } else if place.host.is_none() {
         return Err(StatusCode::NOT_FOUND);
     } else if place.guests.len() >= MAX_GUESTS {
@@ -136,7 +179,7 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
     } else {
         place.guests.insert(id, out);
     }
-    Ok(Visitor { room: room.to_owned(), id, is_host })
+    Ok(Visitor { room: room.to_owned(), id, is_host, letter, is_writer })
 }
 
 fn attend(stream: TcpStream, rooms: &Rooms, closed: &AtomicBool) {
@@ -202,38 +245,54 @@ fn serve(
         let is_too_much =
             data.len() > MAX_MESSAGE || (!visitor.is_host && sent > MAX_GUEST_MESSAGES);
         if is_too_much {
-            let frame = CloseFrame { code: TOO_MUCH.into(), reason: "".into() };
-            let _ = socket.close(Some(frame));
-            let _ = socket.flush();
-            return;
+            return hang_up(socket, TOO_MUCH);
         }
-        pass(visitor, rooms, &data);
+        if let Some(code) = pass(visitor, rooms, &data) {
+            return hang_up(socket, code);
+        }
     }
 }
 
-fn pass(visitor: &Visitor, rooms: &Rooms, data: &[u8]) {
-    let rooms = lock(rooms);
-    let Some(room) = rooms.get(&visitor.room) else { return };
+fn hang_up(socket: &mut WebSocket<TcpStream>, code: u16) {
+    let _ = socket.close(Some(CloseFrame { code: code.into(), reason: "".into() }));
+    let _ = socket.flush();
+}
+
+/// Devolve com que código desligar, quando acabou.
+fn pass(visitor: &Visitor, rooms: &Rooms, data: &[u8]) -> Option<u16> {
+    let mut rooms = lock(rooms);
+    let room = rooms.get_mut(&visitor.room)?;
+    if let Some(letter) = visitor.letter.as_ref().filter(|_| visitor.is_writer || data.is_empty()) {
+        return Some(if room.write(letter, data) { LEFT } else { TOO_MUCH });
+    }
     if !visitor.is_host {
-        if let Some(host) = room.host.as_ref().filter(|_| !data.is_empty()) {
-            let _ = host.out.send(Out::Data([&visitor.id.to_be_bytes()[..], data].concat()));
+        if !data.is_empty() {
+            room.tell(visitor.id, data);
         }
-        return;
+        return None;
     }
     // Número do convidado na frente. Sem mais nada, é para desligar.
-    let Some((guest, content)) = data.split_first_chunk::<4>() else { return };
-    if let Some(guest) = room.guests.get(&u32::from_be_bytes(*guest)) {
+    let (guest, content) = data.split_first_chunk::<4>()?;
+    let number = u32::from_be_bytes(*guest);
+    if let Some(guest) = room.guests.get(&number) {
         let _ = guest.send(if content.is_empty() {
             Out::Close(1000)
         } else {
             Out::Data(content.to_vec())
         });
+    } else if !content.is_empty() {
+        // A resposta a um pedido que esperava: já foi lido.
+        room.letters.retain(|name, _| number_of(name) != number);
     }
+    None
 }
 
 fn leave(visitor: &Visitor, rooms: &Rooms) {
     let mut rooms = lock(rooms);
     let Some(room) = rooms.get_mut(&visitor.room) else { return };
+    if visitor.is_writer {
+        return;
+    }
     if !visitor.is_host {
         room.guests.remove(&visitor.id);
         if let Some(host) = &room.host {

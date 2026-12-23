@@ -60,7 +60,7 @@ pub enum FriendEvent {
     Wants(Contact),
     /// A pessoa a quem pedi aceitou.
     Accepted(Contact),
-    /// O pedido para este ID chegou, e falta a pessoa responder.
+    /// O pedido para este ID chegou, ou espera por ela, e falta a pessoa responder.
     Delivered(String),
     /// Uma conversa com este amigo está se formando. Troca a anterior.
     Linked { key: PublicKey, link: u64, room: Room },
@@ -101,6 +101,8 @@ enum Target {
 enum Outcome {
     /// A pessoa está com o programa aberto.
     Noted,
+    /// Não está, e o pedido espera por ela.
+    Left,
     Absent,
 }
 
@@ -373,11 +375,11 @@ impl Desk {
                         // demais: repete, cada vez com menos pressa.
                         if self.links.contains_key(key) { LOOK_AGAIN } else { self.fall(*key) }
                     }
-                    (Target::Asked(code), Outcome::Noted) => {
+                    (Target::Asked(code), Outcome::Noted | Outcome::Left) => {
                         let _ = self.events.send(FriendEvent::Delivered(code.clone()));
                         LOOK_AGAIN
                     }
-                    (Target::Friend(_), Outcome::Absent) => LOOK_AGAIN,
+                    (Target::Friend(_), Outcome::Absent | Outcome::Left) => LOOK_AGAIN,
                     (Target::Asked(_), Outcome::Absent) => ASK_AGAIN,
                 };
                 // Pode ter saído da lista, ou já ser hora de procurar de novo.
@@ -413,6 +415,16 @@ impl Desk {
     }
 
     fn set_book(&mut self, book: Book) {
+        // De quem desisti, o pedido não pode chegar depois.
+        for given_up in self.book.asked.iter().filter(|asked| !book.asked.contains(asked)) {
+            let code = given_up.clone();
+            if !book.friends.iter().any(|(key, _)| self::code(*key) == code)
+                && let Some(letter) = self.me.letter(&code)
+            {
+                let servers = self.network.meeting.clone();
+                thread::spawn(move || meeting::leave(&servers, &code, &letter, None));
+            }
+        }
         self.book = book;
         let (me, friends) = (&self.me, &self.book.friends);
         self.doors.retain(|key, _| friends.iter().any(|(friend, _)| friend == key));
@@ -475,8 +487,17 @@ impl Desk {
                 (_, Some(door)) => door.knock(&servers, &empty(&door.code, &name)),
                 (_, None) => Err(io::ErrorKind::NotFound.into()),
             };
-            let is_here = matches!(answer, Ok(Response::Noted));
-            let outcome = if is_here { Outcome::Noted } else { Outcome::Absent };
+            let outcome = match (answer, &target) {
+                (Ok(Response::Noted), _) => Outcome::Noted,
+                (_, Target::Asked(code)) => {
+                    let request = Request { approach: Some(me.approach(code)), ..empty("", &name) };
+                    let is_left = me.letter(code).is_some_and(|letter| {
+                        meeting::leave(&servers, code, &letter, Some(&request))
+                    });
+                    if is_left { Outcome::Left } else { Outcome::Absent }
+                }
+                _ => Outcome::Absent,
+            };
             let _ = asks.send(Ask::Answered(target, outcome));
         });
     }

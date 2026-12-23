@@ -188,6 +188,63 @@ fn friends_meet_by_code_and_talk() {
     });
 }
 
+/// O pedido espera por quem está fora, chega uma vez só, e a resposta também.
+#[test]
+fn a_request_waits_for_whoever_is_away() {
+    let (first, second) = (Server::start(), Server::start());
+    let (mut ana, mut leo) =
+        (Friend::new("Ana", &[&first, &second]), Friend::new("Leo", &[&first, &second]));
+    leo.quit(false);
+    thread::sleep(Duration::from_millis(500));
+    ana.ask(&leo);
+    until(&mut [&mut ana], "à espera", |it| it[0].delivered.len() == 1);
+    // Insistir, abrindo de novo, não faz chegar dois.
+    ana.quit(false);
+    ana.open();
+    until(&mut [&mut ana], "de novo", |it| it[0].delivered.len() == 2);
+    ana.quit(false);
+    // Os dois nunca estiveram abertos juntos.
+    leo.open();
+    until(&mut [&mut leo], "chegou", |it| !it[0].wants.is_empty());
+    for _ in 0..100 {
+        leo.follow();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(leo.wants.len(), 1);
+    let contact = leo.wants.remove(0);
+    assert_eq!((contact.key, contact.name.as_str()), (ana.identity.key(), "Ana"));
+    // Já entregue, não volta a cada vez que ele abre.
+    leo.quit(false);
+    leo.open();
+    for _ in 0..150 {
+        leo.follow();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(leo.wants.is_empty());
+    leo.befriend(&contact);
+    ana.open();
+    until(&mut [&mut ana, &mut leo], "ligados", together);
+}
+
+#[test]
+fn a_request_given_up_never_arrives() {
+    let server = Server::start();
+    let (mut ana, mut leo) = (Friend::new("Ana", &[&server]), Friend::new("Leo", &[&server]));
+    leo.quit(false);
+    thread::sleep(Duration::from_millis(500));
+    ana.ask(&leo);
+    until(&mut [&mut ana], "à espera", |it| it[0].delivered.len() == 1);
+    ana.book.asked.clear();
+    ana.desk.as_ref().unwrap().set_book(ana.book.clone());
+    thread::sleep(Duration::from_secs(1));
+    leo.open();
+    for _ in 0..200 {
+        leo.follow();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(leo.wants.is_empty());
+}
+
 #[test]
 fn a_friend_is_called_to_a_room() {
     let server = Server::start();

@@ -3,6 +3,9 @@
 // Apresenta quem quer entrar a quem criou a sala, e sai do caminho: a chamada vai direto entre
 // os computadores. As mensagens chegam lacradas com a senha do convite, que nunca passa por
 // aqui. O servidor só vê um número de sala, que não revela a senha, e o tamanho das mensagens.
+//
+// Um pedido de amizade a quem está com o programa fechado espera aqui, ainda lacrado, e é apagado
+// assim que a pessoa o recebe.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -15,11 +18,18 @@ const GUEST_LIMIT = 3 * 60 * 1000;
 /** Por quanto tempo a sala continua sendo de quem a criou depois que ele some. */
 const KEEP_OWNER = 10 * 60 * 1000;
 
+/** Um pedido à espera, e quantos cabem em cada porta. */
+const MAX_LETTER = 4 * 1024;
+const MAX_LETTERS = 32;
+const KEEP_LETTER = 30 * 24 * 60 * 60 * 1000;
+
 /** Outro anfitrião assumiu a sala. */
 const REPLACED = 4001;
 const TOO_MUCH = 4002;
 const EXPIRED = 4003;
 const HOST_GONE = 4004;
+/** O pedido ficou à espera. */
+const LEFT = 4005;
 
 /**
  * Carimbo de horário: assina que um resumo (SHA-256) já existia agora. Nada é guardado, e o resumo
@@ -28,6 +38,8 @@ const HOST_GONE = 4004;
 const STAMP = /^\/v1\/stamp\/([0-9a-f]{64})$/;
 const PATH = /^\/v1\/room\/([0-9a-f]{64})$/;
 const OWNER = /^[0-9a-f]{64}$/;
+/** De quem é o pedido. O mesmo remetente tem sempre um só, e o número não diz quem ele é. */
+const LETTER = /^[0-9a-f]{64}$/;
 
 export default {
   async fetch(request, env) {
@@ -78,7 +90,11 @@ export class Room extends DurableObject {
 
   async fetch(request) {
     const owner = request.headers.get("X-Bando-Owner");
-    return owner === null ? this.receiveGuest() : this.receiveHost(owner, request);
+    if (owner !== null) return this.receiveHost(owner, request);
+    const letter = request.headers.get("X-Bando-Letter");
+    if (letter === null || !LETTER.test(letter)) return this.receiveGuest();
+    // Só para desistir do pedido, ou para quem não está.
+    return this.host() ? this.receiveGuest(letter) : this.accept("writer", { letter });
   }
 
   /** `leaving` está de saída, mesmo que ainda pareça aberto. */
@@ -110,10 +126,35 @@ export class Room extends DurableObject {
     for (const old of this.ctx.getWebSockets("host")) close(old, REPLACED);
     // Os que falavam com o anterior precisam bater de novo.
     for (const guest of this.ctx.getWebSockets("guest")) close(guest, HOST_GONE);
-    return this.accept("host", { epoch });
+    const answer = this.accept("host", { epoch });
+    for (const [name, letter] of await this.letters()) {
+      if (letter.at + KEEP_LETTER > Date.now()) this.tellHost(numberOf(name), letter.data);
+    }
+    return answer;
   }
 
-  async receiveGuest() {
+  /** Os pedidos à espera, pelo nome em que foram gravados. */
+  letters(prefix = "") {
+    return this.ctx.storage.list({ prefix: `letter:${prefix}` });
+  }
+
+  /** Grava, troca ou, sem conteúdo, apaga o pedido deste remetente. */
+  async write(letter, message) {
+    const name = `letter:${letter}`;
+    if (message.byteLength === 0) {
+      await this.ctx.storage.delete(name);
+      return true;
+    }
+    const all = await this.letters();
+    if (message.byteLength > MAX_LETTER || (all.size >= MAX_LETTERS && !all.has(name))) return false;
+    await this.ctx.storage.put(name, { at: Date.now(), data: message });
+    await this.wakeIn(KEEP_LETTER);
+    // Pode ter chegado enquanto isso gravava.
+    if (this.host()) this.tellHost(numberOf(name), message);
+    return true;
+  }
+
+  async receiveGuest(letter) {
     if (!this.host()) return new Response(null, { status: 404, headers: { "X-Bando": "1" } });
     const isOpen = (socket) => socket.readyState === WebSocket.OPEN;
     if (this.ctx.getWebSockets("guest").filter(isOpen).length >= MAX_GUESTS) {
@@ -121,7 +162,7 @@ export class Room extends DurableObject {
     }
     const number = crypto.getRandomValues(new Uint32Array(1))[0];
     await this.wakeIn(GUEST_LIMIT);
-    return this.accept("guest", { number, since: Date.now(), sent: 0 });
+    return this.accept("guest", { number, since: Date.now(), sent: 0, letter });
   }
 
   accept(kind, details) {
@@ -135,14 +176,24 @@ export class Room extends DurableObject {
     return this.ctx.getTags(socket).includes("host");
   }
 
-  webSocketMessage(socket, message) {
+  async webSocketMessage(socket, message) {
     if (typeof message === "string") return;
+    if (this.ctx.getTags(socket).includes("writer")) {
+      const { letter } = socket.deserializeAttachment();
+      return close(socket, (await this.write(letter, message)) ? LEFT : TOO_MUCH);
+    }
     if (this.isHost(socket)) {
       if (message.byteLength > MAX_MESSAGE) return close(socket, TOO_MUCH);
       // Número do convidado na frente. Sem mais nada, é para desligar.
       if (message.byteLength < 4) return;
-      const guest = this.guest(new DataView(message).getUint32(0));
-      if (!guest) return;
+      const number = new DataView(message).getUint32(0);
+      const guest = this.guest(number);
+      if (!guest) {
+        // A resposta a um pedido que esperava: já foi lido.
+        const read = message.byteLength > 4 ? await this.letters(prefixOf(number)) : new Map();
+        if (read.size > 0) await this.ctx.storage.delete([...read.keys()]);
+        return;
+      }
       if (message.byteLength === 4) close(guest, 1000);
       else guest.send(message.slice(4));
       return;
@@ -154,6 +205,10 @@ export class Room extends DurableObject {
       return this.dismiss(socket, TOO_MUCH);
     }
     if (message.byteLength > 0) this.tellHost(details.number, message);
+    else if (details.letter) {
+      await this.write(details.letter, message);
+      close(socket, LEFT);
+    }
   }
 
   /** Desliga um convidado e avisa já, sem esperar que ele se despeça. */
@@ -179,7 +234,9 @@ export class Room extends DurableObject {
   }
 
   async left(socket) {
-    if (!this.isHost(socket)) {
+    const tags = this.ctx.getTags(socket);
+    if (tags.includes("writer")) return;
+    if (tags.includes("guest")) {
       this.tellHost(socket.deserializeAttachment().number, new ArrayBuffer(0));
     } else if (!this.host(socket)) {
       for (const guest of this.ctx.getWebSockets("guest")) close(guest, HOST_GONE);
@@ -204,15 +261,28 @@ export class Room extends DurableObject {
       else next = Math.min(next ?? left, left);
     }
     if (!this.host()) {
-      const left = ((await this.ctx.storage.get("empty")) ?? now) + KEEP_OWNER - now;
-      if (left <= 0) {
-        await this.ctx.storage.deleteAll();
-        return;
-      }
-      next = Math.min(next ?? left, left);
+      const since = await this.ctx.storage.get("empty");
+      const left = (since ?? 0) + KEEP_OWNER - now;
+      if (left > 0) next = Math.min(next ?? left, left);
+      else await this.ctx.storage.delete(["owner", "empty"]);
+    }
+    for (const [name, letter] of await this.letters()) {
+      const left = letter.at + KEEP_LETTER - now;
+      if (left <= 0) await this.ctx.storage.delete(name);
+      else next = Math.min(next ?? left, left);
     }
     if (next !== null) await this.ctx.storage.setAlarm(now + next + 1000);
+    else if (!this.host()) await this.ctx.storage.deleteAll();
   }
+}
+
+/** O número de um pedido à espera sai do começo do nome dele, para a resposta achar o caminho. */
+function numberOf(name) {
+  return Number.parseInt(name.slice("letter:".length, "letter:".length + 8), 16);
+}
+
+function prefixOf(number) {
+  return number.toString(16).padStart(8, "0");
 }
 
 function close(socket, code) {

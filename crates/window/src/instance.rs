@@ -1,9 +1,13 @@
-//! Uma cópia aberta por vez de cada programa. Com a janela na bandeja, abrir de novo a traz de
-//! volta, em vez de abrir outra.
+//! Uma cópia aberta por vez neste computador, venha de que pasta vier. Abrir de novo traz de volta
+//! a janela que já existe, mesmo minimizada ou na bandeja.
 
 use std::path::Path;
 
-/// Nome curto para um caminho, igual em qualquer versão do programa (FNV-1a).
+/// O nome que vale para o computador inteiro.
+pub const ONLY: &str = "BandoLargo-unico";
+
+/// Nome curto para um caminho, igual em qualquer versão do programa (FNV-1a). Até a 0.13.2, só ele
+/// valia: segue reservado, para aquelas versões também não abrirem junto com esta.
 fn name(program: &Path) -> String {
     let path = program.to_string_lossy();
     // O Windows não diferencia maiúsculas nos caminhos.
@@ -15,15 +19,24 @@ fn name(program: &Path) -> String {
 }
 
 /// Este é o programa aberto. Descartar deixa outro assumir.
-pub struct Instance(#[allow(dead_code)] system::Held);
+pub struct Instance(#[allow(dead_code)] Vec<system::Held>);
 
 impl Instance {
     /// `None` quando ele já está aberto, e então a janela de lá aparece. `on_call` roda, em outra
     /// thread, quando alguém tenta abrir de novo.
     ///
     /// Se o sistema não deixar conferir, vale abrir.
-    pub fn claim(program: &Path, on_call: impl Fn() + Send + 'static) -> Option<Self> {
-        system::claim(&name(program), on_call).map(Self)
+    pub fn claim(
+        only: &str,
+        data: &Path,
+        on_call: impl Fn() + Send + Clone + 'static,
+    ) -> Option<Self> {
+        let names = [only.to_owned(), name(data)];
+        names
+            .iter()
+            .map(|name| system::claim(name, on_call.clone()))
+            .collect::<Option<_>>()
+            .map(Self)
     }
 }
 
@@ -118,13 +131,16 @@ mod tests {
     fn second_copy_calls_the_first() {
         let path = std::env::temp_dir().join(format!("bando-{}.exe", std::process::id()));
         let (sender, calls) = channel();
-        let first = Instance::claim(&path, move || sender.send(()).unwrap()).unwrap();
+        let only = format!("bando-teste-{}", std::process::id());
+        let first = Instance::claim(&only, &path, move || sender.send(()).unwrap()).unwrap();
         assert!(calls.try_recv().is_err());
-        assert!(Instance::claim(&path, || {}).is_none());
-        calls.recv_timeout(Duration::from_secs(2)).expect("a primeira não foi chamada");
-        // Outra pasta é outro programa.
-        assert!(Instance::claim(&path.with_extension("outro"), || {}).is_some());
+        // De outra pasta também não abre, e a de uma versão antiga, que só conhece a pasta, também não.
+        for (only, path) in [(&*only, path.with_extension("outro")), ("bando-antiga", path.clone())]
+        {
+            assert!(Instance::claim(only, &path, || {}).is_none());
+            calls.recv_timeout(Duration::from_secs(2)).expect("a primeira não foi chamada");
+        }
         drop(first);
-        assert!(Instance::claim(&path, || {}).is_some());
+        assert!(Instance::claim(&only, &path, || {}).is_some());
     }
 }
