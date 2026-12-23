@@ -464,14 +464,13 @@ impl<'a> CallView<'a> {
         frame::bar(bar)
     }
 
-    /// Até onde o convite alcança.
-    fn reach(self) -> (&'a str, Pick) {
+    /// Só quando o convite não alcança quem está em outra rede.
+    fn unreachable(self) -> Option<&'a str> {
         let t = &self.t.room;
         match self.snapshot.reach {
-            Reach::Checking => (t.reach_connecting, |c| c.secondary),
-            Reach::Meeting => (t.reach_meeting, |c| c.success),
-            Reach::MeetingDown => (t.reach_meeting_down, |c| c.warning),
-            Reach::MeetingLost => (t.reach_meeting_lost, |c| c.warning),
+            Reach::Checking | Reach::Meeting => None,
+            Reach::MeetingDown => Some(t.reach_meeting_down),
+            Reach::MeetingLost => Some(t.reach_meeting_lost),
         }
     }
 
@@ -482,18 +481,14 @@ impl<'a> CallView<'a> {
         let code = invite.map_or_else(|| "…".to_owned(), ToString::to_string);
         // Com vários endereços o convite é longo.
         let size_of_code = if code.len() > 48 { 13 } else { 16 };
-        let (reach, color) = self.reach();
+        let warning = self.unreachable();
         let content = move || {
             let mut content = column![].spacing(14).align_x(Center);
             if size.height > LOW {
                 content = content.push(icons::symbol(self.dark, 72.0));
             }
             let content = content
-                .push(
-                    column![title(t.empty_title), widgets::quiet(t.empty_text)]
-                        .spacing(4)
-                        .align_x(Center),
-                )
+                .push(title(t.empty_title))
                 .push(
                     container(
                         text(code.clone())
@@ -514,13 +509,7 @@ impl<'a> CallView<'a> {
                     )
                     .on_press_maybe(invite.is_some().then_some(Message::CopyInvite)),
                 ))
-                .push(
-                    column![]
-                        .push(caption(reach).style(theme::tinted(color)).center())
-                        .push(caption(t.firewall))
-                        .spacing(2)
-                        .align_x(Center),
-                );
+                .push(warning.map(|it| caption(it).style(theme::tinted(|c| c.warning)).center()));
             card(content).padding(24).max_width(560)
         };
         // Com espaço, no meio do palco. Sem ele, rola.
