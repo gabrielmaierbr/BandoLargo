@@ -265,7 +265,7 @@ impl App {
         // Insistir não toca de novo.
         if is_new {
             self.is_calling |= !self.focused;
-            self.play(Cue::MessagePrivate);
+            self.play(Cue::FriendCall);
         }
     }
 
@@ -311,7 +311,7 @@ impl App {
         self.persist();
         self.news = Some(((self.t().friends.asked_you)(&contact.name), Instant::now()));
         self.is_calling |= !self.focused;
-        self.play(Cue::MessagePrivate);
+        self.play(Cue::FriendRequest);
     }
 
     fn befriended(&mut self, contact: &Contact) {
@@ -322,7 +322,7 @@ impl App {
             friend.name.clone_from(&contact.name);
             friend.bond = Bond::Friends;
             self.news = Some(((self.t().friends.now_friends)(&contact.name), Instant::now()));
-            self.play(Cue::MessagePrivate);
+            self.play(Cue::FriendRequest);
             self.persist();
         }
         // Se desisti do pedido enquanto isso, a rede fica sabendo.

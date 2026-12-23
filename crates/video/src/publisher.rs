@@ -105,6 +105,26 @@ impl Control {
     }
 }
 
+/// Transmissões que ainda usam a placa.
+static RUNNING: AtomicU32 = AtomicU32::new(0);
+
+struct Running;
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Espera as transmissões descartadas largarem a placa. Com ela ocupada por um jogo, um programa que
+/// sai no meio disso pode ficar preso, sem fechar.
+pub fn settle(limit: Duration) {
+    let until = Instant::now() + limit;
+    while RUNNING.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Transmissão em andamento. Descartar encerra.
 pub struct Publisher {
     control: Arc<Control>,
@@ -152,7 +172,9 @@ impl Publisher {
         });
         let job = Job { format, origin, control: control.clone(), stats: Arc::clone(&stats) };
         let end = Arc::clone(&ended);
+        RUNNING.fetch_add(1, Ordering::SeqCst);
         let thread = thread::spawn(move || {
+            let _running = Running;
             let result = job.run(on_frame);
             if !job.is_stopping() {
                 let reason = result.err().map(|error| error.to_string());

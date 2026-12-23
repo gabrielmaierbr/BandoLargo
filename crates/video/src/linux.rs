@@ -148,3 +148,6 @@ mod tests {
         assert!(matches!(publisher.ended(), Some(Some(_))));
     }
 }
+
+/// Aqui quem codifica é o processador, e sair no meio não prende nada.
+pub const fn settle(_: std::time::Duration) {}

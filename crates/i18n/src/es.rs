@@ -565,7 +565,10 @@ pub(crate) static TEXTS: Texts = Texts {
         file_offer: "Alguien envió un archivo",
         file_done: "Archivo guardado",
         message_all: "Mensaje en el chat",
-        message_private: "Mensaje privado o pedido para entrar",
+        message_private: "Mensaje privado",
+        friend_call: "Un amigo te invitó a una sala",
+        join_request: "Solicitud para entrar en la sala",
+        friend_request: "Solicitud de amistad recibida o aceptada",
     },
     // Protótipos.
     common: CommonTexts { language: "Idioma" },

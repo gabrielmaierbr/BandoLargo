@@ -697,4 +697,7 @@ pub struct CueTexts {
     pub file_done: &'static str,
     pub message_all: &'static str,
     pub message_private: &'static str,
+    pub friend_call: &'static str,
+    pub join_request: &'static str,
+    pub friend_request: &'static str,
 }

@@ -30,6 +30,9 @@ cues! {
     CallLeaveSelf => "call_leave_self",
     CallLeavePeer => "call_leave_peer",
     CallEnded => "call_ended",
+    FriendCall => "friend_call",
+    JoinRequest => "join_request",
+    FriendRequest => "friend_request",
     MicOn => "mic_on",
     MicOff => "mic_off",
     DeafenOn => "deafen_on",
@@ -151,7 +154,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_valid_short_and_audible() {
-        assert_eq!(Cue::ALL.len(), 22);
+        assert_eq!(Cue::ALL.len(), 25);
         for cue in Cue::ALL {
             let samples = parse(cue.file()).unwrap_or_else(|| panic!("{cue:?} fora do formato"));
             assert!((4_800..=48_000).contains(&samples.len()), "{cue:?}: {}", samples.len());

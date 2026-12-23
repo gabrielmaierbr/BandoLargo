@@ -23,6 +23,8 @@ use windows::core::{Error, Interface, PCWSTR, Result};
 
 /// Um na tela, um publicado, um sendo escrito e um de folga.
 const RING_SIZE: usize = 4;
+/// Várias sendo escritas ao mesmo tempo, com a janela também atrasada pela placa.
+const LONG_RING: usize = 8;
 const TIMEOUT_MS: u32 = 1000;
 
 /// Referência a uma textura da captura que outro dispositivo pode abrir.
@@ -52,12 +54,19 @@ pub struct TextureRing {
     pub marks: Marks,
     size: (u32, u32),
     slots: Vec<Slot>,
+    most: usize,
 }
 
 impl TextureRing {
     pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext) -> Result<Self> {
         let marks = Marks::new(device, context)?;
-        Ok(Self { device: device.clone(), marks, size: (0, 0), slots: Vec::new() })
+        let (size, slots, most) = ((0, 0), Vec::new(), RING_SIZE);
+        Ok(Self { device: device.clone(), marks, size, slots, most })
+    }
+
+    /// Para quem pede a imagem seguinte sem esperar a anterior.
+    pub fn long(device: &ID3D11Device, context: &ID3D11DeviceContext) -> Result<Self> {
+        Ok(Self { most: LONG_RING, ..Self::new(device, context)? })
     }
 
     /// Entrega uma textura livre para `draw` preencher e espera a placa terminar.
@@ -86,7 +95,7 @@ impl TextureRing {
         let free = self.slots.iter_mut().position(|slot| Arc::get_mut(&mut slot.shared).is_some());
         let index = match free {
             Some(index) => index,
-            None if self.slots.len() < RING_SIZE => {
+            None if self.slots.len() < self.most => {
                 self.slots.push(self.create_slot()?);
                 self.slots.len() - 1
             }

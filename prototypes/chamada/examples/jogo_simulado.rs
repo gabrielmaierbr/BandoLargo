@@ -2,7 +2,8 @@
 //! placa ocupada. Fecha sozinho depois dos segundos dados.
 //!
 //! Com largura e altura, fica atrás das outras janelas, mais leve, e pode ser maior que a tela:
-//! `jogo_simulado 60 3840 2160`. É como se mede 4K em um monitor menor.
+//! `jogo_simulado 60 3840 2160`. É como se mede 4K em um monitor menor. Um quarto número diz
+//! quanto pesa cada quadro: 200 é leve, 3000 ocupa uma placa forte.
 #![allow(unsafe_code)]
 
 use std::time::{Duration, Instant};
@@ -39,9 +40,9 @@ unsafe extern "system" fn window(handle: HWND, code: u32, w: WPARAM, l: LPARAM) 
 unsafe fn compile(
     entry: windows::core::PCSTR,
     target: windows::core::PCSTR,
-    is_light: bool,
+    weight: i32,
 ) -> Result<ID3DBlob> {
-    let shader = if is_light { SHADER.replace("3000", "200") } else { SHADER.to_owned() };
+    let shader = SHADER.replace("3000", &weight.to_string());
     let mut code = None;
     unsafe {
         D3DCompile(
@@ -65,6 +66,7 @@ fn main() -> Result<()> {
     let number = |index| std::env::args().nth(index).and_then(|text| text.parse::<i32>().ok());
     let seconds = u64::from(number(1).unwrap_or(120).unsigned_abs());
     let size = number(2).zip(number(3));
+    let weight = number(4).unwrap_or(if size.is_some() { 200 } else { 3000 });
     // SAFETY: tudo na mesma thread, com ponteiros de variáveis locais vivas em cada chamada.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -135,9 +137,9 @@ fn main() -> Result<()> {
             std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
         };
         let (mut vertex, mut pixel, mut constants) = (None, None, None);
-        let code = compile(s!("vs"), s!("vs_5_0"), size.is_some())?;
+        let code = compile(s!("vs"), s!("vs_5_0"), weight)?;
         device.CreateVertexShader(bytes(&code), None, Some(&raw mut vertex))?;
-        let code = compile(s!("ps"), s!("ps_5_0"), size.is_some())?;
+        let code = compile(s!("ps"), s!("ps_5_0"), weight)?;
         device.CreatePixelShader(bytes(&code), None, Some(&raw mut pixel))?;
         let buffer = D3D11_BUFFER_DESC {
             ByteWidth: 16,

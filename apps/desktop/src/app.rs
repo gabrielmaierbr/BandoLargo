@@ -2761,7 +2761,7 @@ impl App {
                     self.close_call(false);
                     return;
                 }
-                Event::Arrived => self.play(Cue::MessagePrivate),
+                Event::Arrived => self.play(Cue::JoinRequest),
                 Event::HostChanged(id) => {
                     self.play(Cue::MessageGroup);
                     self.news = self.new_host(id).map(|text| (text, Instant::now()));

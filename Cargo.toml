@@ -6,6 +6,7 @@ exclude = ["vendor"]
 # Nenhuma janela é desenhada mais de 90 vezes por segundo. Ver vendor/README.md.
 [patch.crates-io]
 iced_winit = { path = "vendor/iced_winit" }
+windows-capture = { path = "vendor/windows-capture" }
 
 [workspace.package]
 version = "0.0.0"

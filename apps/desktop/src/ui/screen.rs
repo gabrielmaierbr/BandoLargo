@@ -7,8 +7,9 @@ use bandolargo_video::{Frame, Screen, adapter, import, refresh};
 use iced::widget::shader;
 use iced::{Element, Fill, Rectangle, mouse, wgpu};
 
-/// Texturas abertas ao mesmo tempo por tela. Cobre todas as que o decodificador reutiliza.
-const MAX_IMAGES: usize = 4;
+/// Texturas abertas ao mesmo tempo por tela. Cobre todas as que o decodificador e a minha prévia
+/// reutilizam: abrir de novo a cada imagem custaria caro.
+const MAX_IMAGES: usize = 8;
 
 /// Como desenhar. O padrão mostra a imagem inteira, sem cortar nem distorcer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
