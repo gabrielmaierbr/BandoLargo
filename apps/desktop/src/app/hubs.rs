@@ -339,6 +339,12 @@ impl App {
                 });
                 self.invite.clear();
                 self.persist();
+                // Já na lista, mas agora com o código de dono: precisa se apresentar de novo.
+                if !self.hubs.code.trim().is_empty()
+                    && let Some(live) = self.hubs.lives.get_mut(index)
+                {
+                    *live = Live::default();
+                }
                 self.follow_hubs();
                 return self.hub(HubMessage::Go(Some(HubPage::Talk(index))));
             }
@@ -658,6 +664,37 @@ mod tests {
         until([&mut ana, &mut leo], "Leo sair", |ana, _| {
             ana.hubs.lives[0].state.members.len() == 1
         });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Entrar sem o código e só depois lembrar dele também faz de alguém o dono.
+    #[test]
+    fn the_owner_code_works_on_a_second_try() {
+        let hub = |app: &mut App, message| drop(app.handle(Message::Hub(message)));
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let folder = std::env::temp_dir().join(format!("bando-codigo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let setup = Setup { port: 0, ..Setup::new("Toca", None).unwrap() };
+        let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
+        let address = format!("127.0.0.1:{}", server.address.port());
+        let enter = |app: &mut App, code: &str| {
+            let _ = app.update(Message::Pasted(Some(address.clone())));
+            let _ = app.update(Message::PrepareJoin);
+            hub(app, HubMessage::Code(code.into()));
+            hub(app, HubMessage::Enter);
+        };
+        enter(&mut ana, "");
+        until([&mut ana, &mut leo], "esperar", |ana, _| {
+            ana.hubs.lives[0].state.phase == Phase::Waiting
+        });
+        enter(&mut ana, server.code.as_ref().unwrap());
+        until([&mut ana, &mut leo], "ser dona", |ana, _| {
+            let state = &ana.hubs.lives[0].state;
+            state.phase == Phase::Open && state.role == Role::Owner
+        });
+        assert!(ana.settings.servers.len() == 1 && ana.hubs.code.is_empty());
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

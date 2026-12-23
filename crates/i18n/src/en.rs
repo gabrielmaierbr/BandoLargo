@@ -31,7 +31,7 @@ pub(crate) static TEXTS: Texts = Texts {
         hours_ago: |a0| format!("{a0} h ago"),
         day_ago: "1 day ago",
         days_ago: |a0| format!("{a0} days ago"),
-        bad_invite: "This invite is incomplete. Copy it again and paste it here.",
+        bad_invite: "This is not an invite or a server address. Copy it again and paste it here.",
         welcome: "Welcome to BandoLargo",
         welcome_text: "No account, no sign-up. Pick a nickname and create a room, or paste the invite you received.",
     },

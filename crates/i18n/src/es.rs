@@ -31,7 +31,7 @@ pub(crate) static TEXTS: Texts = Texts {
         hours_ago: |a0| format!("hace {a0} h"),
         day_ago: "hace 1 día",
         days_ago: |a0| format!("hace {a0} días"),
-        bad_invite: "Esta invitación no está completa. Cópiala de nuevo y pégala aquí.",
+        bad_invite: "Esto no es una invitación ni la dirección de un servidor. Cópiala de nuevo y pégala aquí.",
         welcome: "Te damos la bienvenida a BandoLargo",
         welcome_text: "Sin cuenta ni registro. Elige un apodo y crea una sala, o pega la invitación que recibiste.",
     },
