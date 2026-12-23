@@ -58,10 +58,6 @@ pub struct Lobby<'a> {
     pub output_volume: u16,
     /// O maior volume que os controles mostram.
     pub limit: u16,
-    /// Permissão para receber gente de fora da rede.
-    pub internet: bool,
-    /// Sem ponto de encontro, só a porta do roteador deixa alguém de fora entrar.
-    pub alone: bool,
 }
 
 /// Voltar, sempre no topo à esquerda.
@@ -172,15 +168,9 @@ impl<'a> Lobby<'a> {
             toggle(check, message(!on))
         };
         let muted = check(t.join_muted, self.muted, Message::JoinMuted);
-        // Sem ponto de encontro o convite muda a cada vez, e não há o que guardar.
-        let keep =
-            (self.creating && !self.alone).then(|| check(t.keep, self.keep, Message::KeepRoom));
-        let guests = (self.owns && !self.alone && (self.keep || !self.creating))
+        let keep = self.creating.then(|| check(t.keep, self.keep, Message::KeepRoom));
+        let guests = (self.owns && (self.keep || !self.creating))
             .then(|| check(t.guests, self.guests, Message::GuestsReopen));
-        let internet = (self.creating && self.alone).then(|| {
-            column![check(t.internet, self.internet, Message::Internet), caption(t.internet_hint),]
-                .spacing(4)
-        });
         let nickname = input(self.t.home.nickname_hint, self.nickname, Message::Nickname)
             .on_submit_maybe(enter.clone());
         let room = self.creating.then(|| {
@@ -200,7 +190,7 @@ impl<'a> Lobby<'a> {
             .push(muted)
             .push(keep)
             .push(guests)
-            .push(internet)
+            .push(caption(t.kept_note))
             .spacing(12);
         let content = if side_by_side {
             content.push(space::vertical()).push(buttons)

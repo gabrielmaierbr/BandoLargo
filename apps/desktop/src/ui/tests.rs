@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Arrival, Blocked, Each, Feed, FileId, Invite, Keeping, Path, PeerId, Person, Phase, PublicKey,
-    Reach, Snapshot, Stream, Transfer, TransferState,
+    Arrival, Each, Feed, FileId, Invite, Keeping, Path, PeerId, Person, Phase, PublicKey, Reach,
+    Snapshot, Stream, Transfer, TransferState,
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{
@@ -24,7 +24,7 @@ use super::frame::FrameMessage;
 use super::home::Home;
 use super::lobby::Lobby;
 use super::menu::{Menu, Target};
-use super::preferences::{Preferences, Tab};
+use super::preferences::{Preferences, ServersTest, Tab};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
 use super::stage::{Owner, StageMessage, Tile};
 use super::theme::Tone;
@@ -129,8 +129,6 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         reduce_noise: false,
         output_volume: 85,
         limit: Audio::USUAL_LIMIT,
-        internet: true,
-        alone: true,
     }
 }
 
@@ -195,7 +193,7 @@ fn room(people: usize) -> Snapshot {
             secret: "K7QWMRT4XH2PZN8C".to_owned(),
             server: None,
         }),
-        reach: Reach::LocalOnly,
+        reach: Reach::Meeting,
         approval: true,
         arrivals: Vec::new(),
         people: names.iter().enumerate().take(people).map(person).collect(),
@@ -538,8 +536,7 @@ fn preferences<'a>(
         in_call: false,
         to_tray: Some(true),
         previews: true,
-        test: None,
-        meeting_test: None,
+        servers_test: None,
         show_level: true,
     }
 }
@@ -1107,8 +1104,7 @@ fn every_label_fits_its_fixed_button() {
         labels.extend(small.map(|label| (label, theme::SMALL, 14.0, BOLD, 0.0)));
         labels.push((a.cancel, theme::MEDIUM, 14.0, BOLD, 0.0));
         labels.push((r.choose_other, theme::MEDIUM, 12.0, BOLD, 0.0));
-        labels.push((s.meeting_test, theme::MEDIUM, 14.0, BOLD, 0.0));
-        labels.push((s.test, theme::MEDIUM, 14.0, BOLD, 0.0));
+        labels.push((s.meeting_test, theme::LARGE, 14.0, BOLD, 0.0));
         labels.push((r.renew, theme::LARGE, 12.0, BOLD, 0.0));
         labels.push((r.remove, 96.0, 12.0, BOLD, 0.0));
         labels.push((r.make_host, 132.0, 12.0, BOLD, 0.0));
@@ -1221,9 +1217,9 @@ fn photos() {
         Home { dark: false, notice, bad_invite: true, ..home(es) }.view(),
     );
     photo("lobby", true, USUAL, lobby(pt, &devices).view());
-    let usual = Lobby { alone: false, ..lobby(pt, &devices) };
+    let usual = lobby(pt, &devices);
     photo("lobby-guardar", true, USUAL, usual.view());
-    let usual = Lobby { alone: false, ..lobby(es, &devices) };
+    let usual = lobby(es, &devices);
     photo("lobby-guardar-min-es", false, SMALLEST, usual.view());
     let silent = Lobby { has_microphone: false, ..lobby(en, &devices) };
     photo("lobby-min-en", false, SMALLEST, silent.view());
@@ -1381,9 +1377,9 @@ fn photos() {
     let look =
         Preferences { not_saved: true, ..preferences(en, Tab::Look, &net, &sounds, &devices) };
     photo("pref-visual", true, SMALLEST, look.view());
-    let answer = (pt.settings.test_ok)("200.1.2.3");
+    let answer = ServersTest::Done(vec![true, false]);
     let tested = Preferences {
-        test: Some(&answer),
+        servers_test: Some(&answer),
         ..preferences(pt, Tab::Connection, &net, &sounds, &devices)
     };
     photo("pref-conexao", true, USUAL, tested.view());
@@ -1516,16 +1512,10 @@ fn photos() {
     let small = CallView { dark: false, side: Some(Side::People), ..call(es, &busy, &speaking) };
     photo("painel-min-es", false, SMALLEST, small.view());
     let mut wide = room(0);
-    wide.reach = Reach::Open("200.1.2.3:47800".parse().unwrap());
-    let outside = ["[2804:14c:65d1:4a2b:8c1f:22ff:fe3a:9b01]:47800", "200.1.2.3:47800"];
-    let addresses = &mut wide.invite.as_mut().unwrap().addresses;
-    addresses.extend(outside.map(|text| text.parse::<std::net::SocketAddr>().unwrap()));
-    photo("vazia-internet", true, USUAL, call(pt, &wide, &[]).view());
-    wide.reach = Reach::Blocked(Blocked::SharedAddress);
+    wide.reach = Reach::MeetingDown;
     photo("vazia-bloqueada-min", true, SMALLEST, call(pt, &wide, &[]).view());
     wide.reach = Reach::Meeting;
     let met = wide.invite.as_mut().unwrap();
-    met.addresses.clear();
     met.server = Some("bando.exemplo.workers.dev".into());
     photo("vazia-encontro", true, USUAL, call(pt, &wide, &[]).view());
     wide.invite = None;

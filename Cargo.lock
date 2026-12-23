@@ -439,6 +439,7 @@ dependencies = [
  "bandolargo-hotkeys",
  "bandolargo-i18n",
  "bandolargo-links",
+ "bandolargo-meeting-point",
  "bandolargo-network",
  "bandolargo-session",
  "bandolargo-storage",

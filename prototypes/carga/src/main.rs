@@ -71,7 +71,7 @@ fn speech() -> Vec<Vec<u8>> {
 
 fn network() -> Network {
     Network {
-        meeting: Some(SERVER.to_owned()),
+        meeting: vec![SERVER.to_owned()],
         stun: Some("stun.cloudflare.com:3478".to_owned()),
         ..Network::default()
     }

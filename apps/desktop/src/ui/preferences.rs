@@ -6,6 +6,7 @@ use bandolargo_storage::{Network, Shortcuts, Sounds, ThemeChoice, Video};
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill, FillPortion};
 
+use super::fonts;
 use super::frame::bar;
 use super::icons::Icon;
 use super::lobby::{self, Lobby};
@@ -31,6 +32,14 @@ const WIDEST: f32 = 1760.0;
 const SOURCE: &str = "https://github.com/gabrielmaierbr/BandoLargo";
 const NEWS: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases/latest";
 const TROUBLE: &str = "https://github.com/gabrielmaierbr/BandoLargo/issues";
+
+/// O teste dos servidores, pedido pela pessoa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServersTest {
+    Running,
+    /// Se cada um respondeu, na ordem da lista.
+    Done(Vec<bool>),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -90,8 +99,7 @@ pub struct Preferences<'a> {
     /// Buscar a prévia dos links que mando.
     pub previews: bool,
     /// Resultado do último teste.
-    pub test: Option<&'a str>,
-    pub meeting_test: Option<&'a str>,
+    pub servers_test: Option<&'a ServersTest>,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
 }
@@ -306,20 +314,34 @@ impl<'a> Preferences<'a> {
     fn connection(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.settings;
         let net = self.network;
-        let internet = option(t.internet, t.internet_hint, net.internet, Message::Internet);
         let previews = option(t.previews, t.previews_hint, self.previews, Message::Previews);
-        let meeting = row![
-            input("bando.exemplo.workers.dev", &net.meeting, Message::Meeting),
-            action(t.meeting_test, Kind::Secondary, theme::MEDIUM)
-                .on_press_maybe((!net.meeting.trim().is_empty()).then_some(Message::TestMeeting)),
+        let head = row![
+            column![text(t.servers).size(14).font(fonts::SEMIBOLD), caption(t.servers_text)]
+                .spacing(4)
+                .width(Fill),
+            action(t.meeting_test, Kind::Secondary, theme::LARGE).on_press_maybe(
+                (!matches!(self.servers_test, Some(ServersTest::Running)))
+                    .then_some(Message::TestServers)
+            ),
         ]
-        .spacing(8);
-        let stun = row![
-            input("stun.exemplo.org:3478", &net.stun, Message::Stun),
-            action(t.test, Kind::Secondary, theme::MEDIUM)
-                .on_press_maybe((!net.stun.trim().is_empty()).then_some(Message::TestStun)),
-        ]
-        .spacing(8);
+        .spacing(16)
+        .align_y(Center);
+        let result = self.servers_test.map(|test| match test {
+            ServersTest::Running => column![caption(t.testing)],
+            ServersTest::Done(works) => {
+                let names = [t.server_main, t.server_backup];
+                let lines = names.iter().zip(works).map(|(name, works)| {
+                    let status = if *works {
+                        caption(t.server_ok).style(theme::tinted(|c| c.success))
+                    } else {
+                        caption(t.server_bad).style(theme::tinted(|c| c.warning))
+                    };
+                    row![caption(*name), space::horizontal(), status].into()
+                });
+                column(lines).spacing(4)
+            }
+        });
+        let servers = column![head].push(result).spacing(12);
         let turn = row![
             field(t.turn, input("turn.exemplo.org:3478", &net.turn_server, Message::TurnServer))
                 .width(FillPortion(2)),
@@ -331,14 +353,8 @@ impl<'a> Preferences<'a> {
             .width(Fill),
         ]
         .spacing(8);
-        let result = |test: Option<&'a str>| test.map(|result| text(result).size(14));
-        let meeting = field(t.meeting, meeting).push(result(self.meeting_test));
-        let stun = field(t.stun, stun).push(caption(t.stun_hint)).push(result(self.test));
         let turn = column![turn, caption(t.turn_hint)].spacing(6);
-        let cards = [
-            vec![card(meeting).into(), card(internet).into(), card(previews).into()],
-            vec![card(stun).into(), card(turn).into()],
-        ];
+        let cards = [vec![card(servers).into(), card(previews).into()], vec![card(turn).into()]];
         Self::page(title(t.connection), is_wide, cards)
     }
 

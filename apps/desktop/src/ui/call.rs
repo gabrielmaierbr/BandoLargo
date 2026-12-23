@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::{
-    Action, Arrival, Blocked, Feed, Path, PeerId, Person, Phase, Reach, Snapshot, clean_name, code,
+    Action, Arrival, Feed, Path, PeerId, Person, Phase, Reach, Snapshot, clean_name, code,
 };
 use bandolargo_session::{CUTS, MuteState};
 use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
@@ -479,18 +479,10 @@ impl<'a> CallView<'a> {
     fn reach(self) -> (&'a str, Pick) {
         let t = &self.t.room;
         match self.snapshot.reach {
-            Reach::LocalOnly => (t.local_only, |c| c.secondary),
-            Reach::Checking if self.snapshot.invite.is_none() => {
-                (t.reach_connecting, |c| c.secondary)
-            }
-            Reach::Checking => (t.reach_checking, |c| c.secondary),
+            Reach::Checking => (t.reach_connecting, |c| c.secondary),
             Reach::Meeting => (t.reach_meeting, |c| c.success),
             Reach::MeetingDown => (t.reach_meeting_down, |c| c.warning),
             Reach::MeetingLost => (t.reach_meeting_lost, |c| c.warning),
-            Reach::Open(_) => (t.reach_open, |c| c.success),
-            Reach::Blocked(Blocked::NoRouter) => (t.reach_no_router, |c| c.warning),
-            Reach::Blocked(Blocked::Refused) => (t.reach_refused, |c| c.warning),
-            Reach::Blocked(Blocked::SharedAddress) => (t.reach_shared, |c| c.warning),
         }
     }
 

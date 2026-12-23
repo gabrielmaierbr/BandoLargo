@@ -11,8 +11,8 @@ use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    About, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Network, Outcome,
-    PeerId, PublicKey, Refusal, Stream, TransferState, Turn, check_meeting, check_stun,
+    About, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, MEETING_POINTS,
+    Network, PeerId, PublicKey, Refusal, STUN, Stream, TransferState, Turn, check_meeting,
     clean_file_name, clean_name, code, size_of,
 };
 use bandolargo_session::Change;
@@ -50,7 +50,7 @@ use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
-use crate::ui::preferences::{Preferences, Tab};
+use crate::ui::preferences::{Preferences, ServersTest, Tab};
 use crate::ui::reach::{behind, walk};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
@@ -157,16 +157,12 @@ pub enum Message {
     Approval(bool),
     Decide(PeerId, bool),
     MakeHost(PeerId),
-    Internet(bool),
-    Meeting(String),
-    TestMeeting,
-    MeetingTested(bool),
-    Stun(String),
     TurnServer(String),
     TurnUser(String),
     TurnPassword(String),
-    TestStun,
-    Tested(Outcome),
+    TestServers,
+    /// Se cada um respondeu, na ordem da lista.
+    ServersTested(Vec<bool>),
     OpenSettings,
     OpenVoice,
     CloseSettings,
@@ -297,10 +293,9 @@ pub struct App {
     dropping: bool,
     /// Novidade da chamada, como a troca de anfitrião.
     news: Option<(String, Instant)>,
-    /// Resultado do teste de conexão.
-    test: Option<String>,
-    /// O mesmo, do ponto de encontro.
-    meeting_test: Option<String>,
+    /// Pontos de encontro. Os testes usam outros.
+    servers: Vec<String>,
+    servers_test: Option<ServersTest>,
     speaking: Vec<PeerId>,
     cues: Option<Cues>,
     /// Escolhendo o que compartilhar.
@@ -430,8 +425,8 @@ impl App {
             guests_open: false,
             dropping: false,
             news: None,
-            test: None,
-            meeting_test: None,
+            servers: MEETING_POINTS.map(str::to_owned).to_vec(),
+            servers_test: None,
             speaking: Vec::new(),
             cues,
             page: None,
@@ -745,42 +740,19 @@ impl App {
             Message::Approval(on) => self.with_room(|room| room.set_approval(on)),
             Message::Decide(id, yes) => self.with_room(|room| room.decide(id, yes)),
             Message::MakeHost(id) => self.with_room(|room| room.make_host(id)),
-            Message::Internet(on) => {
-                self.settings.network.internet = on;
-                self.persist();
-            }
-            Message::Meeting(server) => {
-                (self.settings.network.meeting, self.meeting_test) = (server, None);
-            }
-            Message::TestMeeting => {
-                self.meeting_test = Some(self.t().settings.testing.to_owned());
-                let server = self.settings.network.meeting.clone();
-                return in_background(move || check_meeting(&server))
-                    .and_then(|works| Task::done(Message::MeetingTested(works)));
-            }
-            Message::MeetingTested(works) => {
-                let t = &self.t().settings;
-                self.meeting_test =
-                    Some(if works { t.meeting_ok } else { t.meeting_bad }.to_owned());
-            }
-            Message::Stun(server) => (self.settings.network.stun, self.test) = (server, None),
             Message::TurnServer(server) => self.settings.network.turn_server = server,
             Message::TurnUser(user) => self.settings.network.turn_user = user,
             Message::TurnPassword(password) => self.settings.network.turn_password = password,
-            Message::TestStun => {
-                self.test = Some(self.t().settings.testing.to_owned());
-                let server = self.settings.network.stun.trim().to_owned();
+            Message::TestServers => {
+                self.servers_test = Some(ServersTest::Running);
+                let servers = self.servers.clone();
                 // Pode levar alguns segundos: roda fora da tela.
-                return in_background(move || check_stun(&server))
-                    .and_then(|outcome| Task::done(Message::Tested(outcome)));
+                return in_background(move || {
+                    servers.iter().map(|server| check_meeting(server)).collect::<Vec<_>>()
+                })
+                .and_then(|works| Task::done(Message::ServersTested(works)));
             }
-            Message::Tested(outcome) => {
-                let t = &self.t().settings;
-                self.test = Some(match outcome {
-                    Outcome::Answered(address) => (t.test_ok)(&address.ip().to_string()),
-                    Outcome::Silent => t.test_silent.to_owned(),
-                });
-            }
+            Message::ServersTested(works) => self.servers_test = Some(ServersTest::Done(works)),
             Message::OpenSettings => self.open_settings(Tab::ALL[0]),
             Message::OpenVoice => self.open_settings(Tab::Voice),
             Message::CloseSettings => self.close_settings(),
@@ -1831,8 +1803,7 @@ impl App {
     fn close_settings(&mut self) {
         self.stop_recording();
         self.tab = None;
-        self.test = None;
-        self.meeting_test = None;
+        self.servers_test = None;
         self.persist();
     }
 
@@ -1846,19 +1817,17 @@ impl App {
         let net = &self.settings.network;
         let filled = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         Network {
-            internet: net.internet,
             identity: self.identity.clone(),
             photo: self.portraits.mine(),
             reduced: 0,
-            stun: filled(&net.stun),
+            stun: Some(STUN.to_owned()),
             turn: filled(&net.turn_server).map(|server| Turn {
                 server,
                 user: net.turn_user.trim().to_owned(),
                 password: net.turn_password.clone(),
             }),
             only_turn: false,
-            meeting: filled(&net.meeting),
-            only_meeting: false,
+            meeting: self.servers.clone(),
         }
     }
 
@@ -2486,8 +2455,6 @@ impl App {
             reduce_noise: self.settings.audio.reduce_noise,
             output_volume: self.settings.audio.output_volume,
             limit: self.settings.audio.limit(),
-            internet: self.settings.network.internet,
-            alone: self.settings.network.meeting.trim().is_empty(),
         }
     }
 
@@ -2550,8 +2517,7 @@ impl App {
                 in_call: matches!(self.stage, Stage::Call(_)),
                 previews: self.settings.interface.link_previews,
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
-                test: self.test.as_deref(),
-                meeting_test: self.meeting_test.as_deref(),
+                servers_test: self.servers_test.as_ref(),
                 show_level: self.engine().is_some(),
             }
             .view();
@@ -2712,13 +2678,22 @@ const fn cue_of(change: Change) -> Cue {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
+    use bandolargo_meeting_point::Server;
+
     use super::*;
     use crate::chat::Recipient;
 
     fn app(name: &str) -> App {
         let mut settings = Settings::default();
         settings.interface.nickname = name.to_owned();
-        App::new(settings, None, None)
+        let mut app = App::new(settings, None, None);
+        // Nada dos testes passa pelos servidores do projeto.
+        static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
+        let server = std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
+        app.servers = vec![server];
+        app
     }
 
     fn call(app: &App) -> &Call {
@@ -2776,13 +2751,9 @@ mod tests {
     /// Um programa cria, o outro entra, os dois saem, e o convidado abre a sala outra vez.
     /// O outro volta colando o mesmo convite.
     #[test]
-    #[ignore = "usa o microfone deste computador e o ponto de encontro em BANDO_MEETING"]
+    #[ignore = "usa o microfone deste computador"]
     fn guest_reopens_a_saved_room() {
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
-        let server = std::env::var("BANDO_MEETING").expect("defina BANDO_MEETING");
-        for app in [&mut ana, &mut leo] {
-            app.settings.network.meeting.clone_from(&server);
-        }
         let _ = ana.update(Message::PrepareRoom);
         let _ = ana.update(Message::GuestsReopen(true));
         let _ = ana.update(Message::Enter);
@@ -2845,13 +2816,9 @@ mod tests {
 
     /// A sala fica com quem a criou, salvo se essa pessoa quiser o contrário.
     #[test]
-    #[ignore = "usa o microfone deste computador e o ponto de encontro em BANDO_MEETING"]
+    #[ignore = "usa o microfone deste computador"]
     fn rooms_follow_what_their_creator_decided() {
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
-        let server = std::env::var("BANDO_MEETING").expect("defina BANDO_MEETING");
-        for app in [&mut ana, &mut leo] {
-            app.settings.network.meeting.clone_from(&server);
-        }
         let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
         let meet = |ana: &mut App, leo: &mut App| {
             let _ = ana.update(Message::Enter);

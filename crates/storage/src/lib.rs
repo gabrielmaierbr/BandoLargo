@@ -179,39 +179,15 @@ impl Default for Sounds {
     }
 }
 
-/// Apresenta quem tem o convite a quem criou a sala. Trocável em Preferências, e quem quiser pode
-/// publicar o seu: o código está em `meeting-point`.
-const DEFAULT_MEETING: &str = "bandolargo-servidor.gmaier.com.br";
-
-/// Servidor público que só conta qual é o nosso endereço. Trocável em Preferências.
-const DEFAULT_STUN: &str = "stun.cloudflare.com:3478";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Os servidores são os do programa. Só o retransmissor é de quem quiser ter o seu.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Network {
-    /// Permissão para abrir uma porta no roteador ao criar salas.
-    pub internet: bool,
-    /// Servidor que apresenta quem chega a quem criou a sala. Vazio não usa nenhum.
-    pub meeting: String,
     /// Vazio não usa nenhum.
-    pub stun: String,
     pub turn_server: String,
     pub turn_user: String,
     /// Em memória é a senha. No arquivo, o texto cifrado.
     pub turn_password: String,
-}
-
-impl Default for Network {
-    fn default() -> Self {
-        Self {
-            internet: false,
-            meeting: DEFAULT_MEETING.to_owned(),
-            stun: DEFAULT_STUN.to_owned(),
-            turn_server: String::new(),
-            turn_user: String::new(),
-            turn_password: String::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,7 +439,7 @@ impl Store {
             interface: self.read("interface"),
             audio: audio.checked(),
             sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
-            network: self.read_network(),
+            network: self.read("network"),
             video: self.read::<Video>("video").checked(),
             shortcuts: self.read("hotkeys"),
             rooms: self.read_rooms(),
@@ -565,15 +541,6 @@ impl Store {
         self.0.join(name).with_extension(extension)
     }
 
-    fn read_network(&self) -> Network {
-        let (version, mut network): (_, Network) = self.read_versioned("network");
-        // Antes da versão 2, vazio só queria dizer que ainda não havia um servidor.
-        if version < 2 && network.meeting.is_empty() {
-            DEFAULT_MEETING.clone_into(&mut network.meeting);
-        }
-        network
-    }
-
     fn read<T: DeserializeOwned + Default>(&self, name: &str) -> T {
         self.read_versioned(name).1
     }
@@ -649,9 +616,6 @@ mod tests {
             },
             sounds: Sounds { enabled: false, volume: 30 },
             network: Network {
-                internet: true,
-                meeting: "bando.exemplo.com.br".into(),
-                stun: String::new(),
                 turn_server: "casa.exemplo:3478".into(),
                 turn_user: "gato".into(),
                 turn_password: "ninja".into(),
@@ -748,7 +712,7 @@ mod tests {
         let store = Store::at(&data);
         store.save(&Settings::default()).unwrap();
         fs::write(store.path("audio", "toml"), "isto não é toml").unwrap();
-        fs::write(store.path("network", "toml"), "version = 99\nstun = \"x\"").unwrap();
+        fs::write(store.path("network", "toml"), "version = 99\nturn_user = \"x\"").unwrap();
         assert_eq!(store.load(), Settings::default());
         assert!(store.path("audio", "invalid.toml").exists());
         assert!(store.path("network", "invalid.toml").exists());
@@ -768,20 +732,6 @@ mod tests {
         .unwrap();
         let video = Video { fps: 30, upload: 5, ..Video::default() };
         assert_eq!(store.load().video, video);
-        fs::remove_dir_all(data).unwrap();
-    }
-
-    #[test]
-    fn meeting_point_is_filled_once_and_can_be_emptied() {
-        let data = folder("encontro");
-        let store = Store::at(&data);
-        fs::create_dir_all(&store.0).unwrap();
-        fs::write(store.path("network", "toml"), "version = 1\nmeeting = \"\"").unwrap();
-        let mut settings = store.load();
-        assert_eq!(settings.network.meeting, DEFAULT_MEETING);
-        settings.network.meeting.clear();
-        store.save(&settings).unwrap();
-        assert_eq!(store.load().network.meeting, "");
         fs::remove_dir_all(data).unwrap();
     }
 
