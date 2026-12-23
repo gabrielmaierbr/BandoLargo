@@ -3,6 +3,7 @@
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_storage::{Shortcuts, Sounds, ThemeChoice, Video};
+use bandolargo_window::Firewall;
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill};
 
@@ -390,7 +391,26 @@ impl<'a> Preferences<'a> {
             }
         });
         let servers = column![head].push(result).spacing(12);
-        let cards = [vec![card(servers).into()], vec![card(previews).into()]];
+        // Nos outros sistemas não há o que perguntar.
+        let firewall = cfg!(windows).then(|| {
+            let is_open = self.devices.firewall == Firewall::Open;
+            let status = if is_open {
+                caption(t.firewall_ok).style(theme::tinted(|c| c.success))
+            } else {
+                caption(t.firewall_no).style(theme::tinted(|c| c.warning))
+            };
+            let words = column![text(t.firewall).size(14).font(fonts::SEMIBOLD), status].spacing(4);
+            let allow = (!is_open).then(|| {
+                action(t.firewall_allow, Kind::Secondary, theme::LARGE)
+                    .on_press(Message::AllowFirewall)
+            });
+            let why =
+                (self.devices.firewall == Firewall::Blocked).then(|| caption(t.firewall_blocked));
+            let head = row![words.width(Fill)].push(allow).spacing(16).align_y(Center);
+            card(column![head].push(why).spacing(12)).width(Fill).into()
+        });
+        let left = std::iter::once(card(servers).into()).chain(firewall).collect();
+        let cards = [left, vec![card(previews).into()]];
         Self::page(title(t.connection), is_wide, cards)
     }
 

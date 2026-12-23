@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use bandolargo_network::{
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
 use bandolargo_video::{Film, PLAYS_FILMS};
-use bandolargo_window::{Awake, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
+use bandolargo_window::{Awake, Firewall, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::operation;
@@ -70,6 +71,10 @@ mod circle;
 mod places;
 
 pub use circle::to_friend;
+
+/// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
+const FIREWALL: Duration = Duration::from_secs(2);
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
@@ -185,6 +190,10 @@ pub enum Message {
     TestServers,
     /// Se cada um respondeu, na ordem da lista.
     ServersTested(Vec<bool>),
+    /// O que o firewall do Windows diz deste programa agora.
+    Firewall(Firewall),
+    /// A pessoa quer permitir.
+    AllowFirewall,
     OpenSettings,
     OpenProfile,
     OpenVoice,
@@ -326,6 +335,11 @@ pub struct App {
     /// Pontos de encontro. Os testes usam outros.
     servers: Vec<String>,
     servers_test: Option<ServersTest>,
+    firewall: Firewall,
+    /// Vale acompanhar o firewall: a pessoa vai se ligar a alguém. Desde a última consulta.
+    firewall_watch: Option<Instant>,
+    /// Aberta para o Windows perguntar, e desde quando.
+    firewall_ask: Option<(TcpListener, Instant)>,
     speaking: Vec<PeerId>,
     cues: Option<Cues>,
     /// Escolhendo o que compartilhar.
@@ -476,6 +490,9 @@ impl App {
             news: None,
             servers: MEETING_POINTS.map(str::to_owned).to_vec(),
             servers_test: None,
+            firewall: Firewall::default(),
+            firewall_watch: None,
+            firewall_ask: None,
             speaking: Vec::new(),
             cues,
             page: None,
@@ -829,6 +846,17 @@ impl App {
                 })
                 .and_then(|works| Task::done(Message::ServersTested(works)));
             }
+            Message::Firewall(state) => self.hear_firewall(state),
+            Message::AllowFirewall => {
+                if self.firewall == Firewall::Blocked {
+                    bandolargo_window::open_firewall();
+                } else {
+                    self.firewall_ask = None;
+                    self.ask_firewall();
+                }
+                self.watch_firewall();
+                return self.follow_firewall();
+            }
             Message::ServersTested(works) => self.servers_test = Some(ServersTest::Done(works)),
             // No meio da chamada, o que se procura é o microfone.
             Message::OpenSettings if matches!(self.stage, Stage::Call(_)) => {
@@ -841,6 +869,10 @@ impl App {
             Message::Tab(tab) => {
                 self.stop_recording();
                 self.tab = Some(tab);
+                if tab == Tab::Connection {
+                    self.watch_firewall();
+                    return self.follow_firewall();
+                }
                 if tab == Tab::Privacy {
                     return self.read_record();
                 }
@@ -2385,6 +2417,52 @@ impl App {
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
         }
         self.apply_audio();
+        self.watch_firewall();
+    }
+
+    /// Passa a acompanhar o firewall, a partir da próxima volta.
+    fn watch_firewall(&mut self) {
+        self.firewall_watch = Instant::now().checked_sub(FIREWALL);
+    }
+
+    fn ask_firewall(&mut self) {
+        self.firewall_ask = bandolargo_window::ask_firewall().map(|door| (door, Instant::now()));
+    }
+
+    fn hear_firewall(&mut self, state: Firewall) {
+        self.firewall = state;
+        match state {
+            // Nada mais a esperar.
+            Firewall::Open => (self.firewall_watch, self.firewall_ask) = (None, None),
+            // Olhar as preferências não é motivo para uma pergunta aparecer.
+            Firewall::Unasked
+                if self.firewall_watch.is_some()
+                    && self.firewall_ask.is_none()
+                    && !matches!(self.stage, Stage::Home) =>
+            {
+                self.ask_firewall();
+            }
+            _ => {}
+        }
+    }
+
+    /// Consulta de tempos em tempos, até a pessoa permitir ou desistir.
+    fn follow_firewall(&mut self) -> Task<Message> {
+        let is_waiting =
+            matches!(self.stage, Stage::Lobby(..)) || self.tab == Some(Tab::Connection);
+        if self.firewall_ask.as_ref().is_some_and(|(_, since)| since.elapsed() > PATIENCE) {
+            // A pergunta já apareceu, ou o Windows não a faz neste computador.
+            (self.firewall_ask, self.firewall_watch) = (None, None);
+        }
+        if !is_waiting && self.firewall_ask.is_none() {
+            return Task::none();
+        }
+        if self.firewall_watch.is_none_or(|at| at.elapsed() < FIREWALL) {
+            return Task::none();
+        }
+        self.firewall_watch = Some(Instant::now());
+        in_background(bandolargo_window::firewall)
+            .and_then(|state| Task::done(Message::Firewall(state)))
     }
 
     fn enter(&mut self) {
@@ -2473,7 +2551,7 @@ impl App {
             *percent = update::progress();
         }
         self.follow_call();
-        let friends = self.follow_friends();
+        let friends = Task::batch([self.follow_friends(), self.follow_firewall()]);
         self.follow_portraits();
         self.remember_room(false);
         self.refresh_tiles();
@@ -2781,7 +2859,7 @@ impl App {
             all.push(iced::time::every(TICK).map(|_| Message::Tick));
         } else if let Some(wait) = self.circle.pace() {
             all.push(iced::time::every(wait).map(|_| Message::Tick));
-        } else if self.wants_circle() {
+        } else if self.wants_circle() || self.firewall_watch.is_some() {
             all.push(iced::time::every(friends::SLOW).map(|_| Message::Tick));
         }
         if matches!(self.stage, Stage::Call(_)) && self.recording.is_none() && !shortcuts.is_empty()
@@ -2849,6 +2927,7 @@ impl App {
             reduce_noise: self.settings.audio.reduce_noise,
             output_volume: self.settings.audio.output_volume,
             limit: self.settings.audio.limit(),
+            firewall: self.firewall,
         }
     }
 

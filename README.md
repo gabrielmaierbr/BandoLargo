@@ -50,7 +50,9 @@ Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, 
 
 ## Como as pessoas se encontram
 
-Um [ponto de encontro](meeting-point), com outro de reserva, apresenta quem tem o convite a quem criou a sala, e os amigos uns aos outros. Ele recebe os pedidos lacrados e não vê senha, voz nem tela. Depois disso, a chamada vai direto entre os computadores. O programa não abre portas nem pede permissão ao firewall.
+Um [ponto de encontro](meeting-point), com outro de reserva, apresenta quem tem o convite a quem criou a sala, e os amigos uns aos outros. Ele recebe os pedidos lacrados e não vê senha, voz nem tela. Depois disso, a chamada vai direto entre os computadores. O programa não abre portas no roteador.
+
+No Windows, clique em **Permitir** quando o firewall perguntar, ao entrar na primeira sala. Sem isso, a chamada pode não se formar em algumas redes. A situação aparece em Preferências, Conexão.
 
 O que cada parte enxerga e salva está na [política de privacidade](PRIVACY.md). As regras de uso estão nos [termos](TERMS.md). Há uma página [para autoridades](AUTHORITIES.md).
 

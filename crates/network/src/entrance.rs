@@ -1,5 +1,5 @@
 //! Quem chega à porta da sala, pelo ponto de encontro. O programa não abre nenhuma porta própria:
-//! o Windows não pergunta nada, e ninguém de fora tem onde bater.
+//! ninguém de fora tem onde bater.
 
 use std::io;
 use std::time::Duration;

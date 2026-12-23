@@ -54,8 +54,8 @@ fn addresses() -> io::Result<Vec<IpAddr>> {
 }
 
 impl Sockets {
-    /// Um endereço que não abre é ignorado, desde que sobre algum. A porta é sempre sorteada: com
-    /// um número fixo, o firewall do Windows perguntaria à pessoa se o programa pode receber.
+    /// Um endereço que não abre é ignorado, desde que sobre algum. A porta é sempre sorteada. Quem
+    /// faz o firewall do Windows perguntar é o aplicativo, na hora certa: ver `ask_firewall`.
     pub fn open() -> io::Result<Self> {
         let mut sockets = HashMap::new();
         let mut main = None;

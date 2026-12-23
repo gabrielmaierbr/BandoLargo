@@ -13,6 +13,7 @@ use bandolargo_storage::{
     Audio, Bond, Friend, SavedRoom, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
 };
 use bandolargo_video::{Region, Source, SourceId};
+use bandolargo_window::Firewall;
 use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
 use iced_test::Simulator;
@@ -173,6 +174,7 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         reduce_noise: false,
         output_volume: 85,
         limit: Audio::USUAL_LIMIT,
+        firewall: Firewall::Open,
     }
 }
 
@@ -541,6 +543,31 @@ fn friends_are_reachable() {
             let is_it =
                 |it: &Message| matches!(it, Message::Friend(key, ChatMessage::Send) if *key == leo);
             assert!(sent.iter().any(is_it), "{sent:?}");
+        }
+    }
+}
+
+/// Bloqueado, o caminho para permitir está à mão na sala de espera e nas preferências.
+#[test]
+fn a_blocked_firewall_can_be_opened() {
+    let devices = choices();
+    let sounds = Sounds::default();
+    for language in Language::ALL {
+        let t = language.texts();
+        for size in [SMALLEST, USUAL] {
+            let blocked = Lobby { firewall: Firewall::Blocked, ..lobby(t, &devices) };
+            let sent = click(blocked.view(), size, t.settings.firewall_open);
+            assert!(matches!(sent[..], [Message::AllowFirewall]), "{sent:?}");
+            if cfg!(windows) {
+                let page = preferences(t, Tab::Connection, &sounds, &devices);
+                let tall = Size::new(size.width, 700.0);
+                let sent = click(
+                    Preferences { devices: blocked, ..page }.view(),
+                    tall,
+                    t.settings.firewall_allow,
+                );
+                assert!(matches!(sent[..], [Message::AllowFirewall]), "{sent:?}");
+            }
         }
     }
 }
@@ -1264,6 +1291,8 @@ fn every_label_fits_its_fixed_button() {
         labels.push((s.photo_remove, theme::MEDIUM, 12.0, BOLD, 0.0));
         labels.push((s.profile, 206.0, 13.0, SEMIBOLD, 25.0));
         labels.push((t.about.see_policy, theme::LARGE, 14.0, BOLD, 0.0));
+        labels.push((s.firewall_allow, theme::LARGE, 14.0, BOLD, 0.0));
+        labels.push((s.firewall_open, theme::MEDIUM, 12.0, BOLD, 0.0));
         let safe = [y.report, y.unblock, y.open_folder];
         labels.extend(safe.map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
         labels
@@ -1528,6 +1557,16 @@ fn photos() {
     photo("amigos-conversa-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
     let off = FriendsView { is_on: false, ..friends(pt, &all) };
     photo("amigos-desligada", true, USUAL, Home { friends: off, ..home(pt) }.view());
+    // O firewall ainda não perguntou, ou está bloqueando.
+    let asking = Lobby { firewall: Firewall::Unasked, ..lobby(pt, &devices) };
+    photo("firewall", true, USUAL, asking.view());
+    let blocked = Lobby { firewall: Firewall::Blocked, ..lobby(es, &devices) };
+    photo("firewall-min-es", false, SMALLEST, blocked.view());
+    let page = Preferences {
+        devices: Lobby { firewall: Firewall::Blocked, ..lobby(pt, &devices) },
+        ..preferences(pt, Tab::Connection, &sounds, &devices)
+    };
+    photo("firewall-pref", true, USUAL, page.view());
     // O menu do ícone ao lado do relógio, na janela dele.
     for (name, mute, is_dark) in [
         ("bandeja", None, true),

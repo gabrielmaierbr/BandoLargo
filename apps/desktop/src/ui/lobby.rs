@@ -2,6 +2,7 @@
 
 use bandolargo_i18n::Texts;
 use bandolargo_storage::Audio;
+use bandolargo_window::Firewall;
 use iced::widget::{checkbox, column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill, Shrink};
 
@@ -58,6 +59,7 @@ pub struct Lobby<'a> {
     pub output_volume: u16,
     /// O maior volume que os controles mostram.
     pub limit: u16,
+    pub firewall: Firewall,
 }
 
 /// Voltar, sempre no topo à esquerda.
@@ -108,6 +110,20 @@ pub fn listening<'a>(lobby: Lobby<'a>, all: bool) -> Element<'a, Message> {
     .into()
 }
 
+/// O que falta permitir no Windows, se faltar.
+fn firewall(t: &Texts, state: Firewall) -> Option<Element<'_, Message>> {
+    let t = &t.settings;
+    match state {
+        Firewall::Open => None,
+        Firewall::Unasked => Some(alert(|c| c.info, "", t.firewall_ask, None)),
+        Firewall::Blocked => {
+            let open = super::widgets::small(t.firewall_open, Kind::Secondary, theme::MEDIUM);
+            let open = open.on_press(Message::AllowFirewall);
+            Some(alert(|c| c.warning, "", t.firewall_blocked, Some(open)))
+        }
+    }
+}
+
 impl<'a> Lobby<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let t = &self.t.lobby;
@@ -130,14 +146,15 @@ impl<'a> Lobby<'a> {
             // Em janela baixa sai a foto, para o botão de entrar ficar sempre à vista.
             let tall = size.height >= HEIGHT + 48.0;
             let widest = if size.width > WIDE { WIDEST } else { 880.0 };
-            let content: Element<'_, Message> = if size.width < TWO_COLUMNS {
+            let choices: Element<'_, Message> = if size.width < TWO_COLUMNS {
                 column![audio(Shrink), self.person(tall, false)].spacing(16).into()
             } else if tall {
                 row![audio(HEIGHT.into()), self.person(true, true)].spacing(16).into()
             } else {
                 row![audio(Shrink), self.person(false, false)].spacing(16).into()
             };
-            scroll(container(container(content).max_width(widest)).padding(24).center_x(Fill))
+            let content = column![].push(firewall(self.t, self.firewall)).push(choices).spacing(16);
+            scroll(container(content.max_width(widest)).padding(24).center_x(Fill))
         });
         column![bar(top), enter(2_u64, body)].into()
     }
