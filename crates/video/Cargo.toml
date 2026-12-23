@@ -7,13 +7,13 @@ publish.workspace = true
 
 [dependencies]
 bandolargo-protocol = { path = "../protocol" }
+fast_image_resize = "6"
 # A mesma que o Iced usa: as texturas passam de um para o outro.
 wgpu = { version = "27", default-features = false, features = ["dx12", "vulkan"] }
 
 [target.'cfg(not(windows))'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "screencast"] }
 bandolargo-clock = { path = "../clock" }
-fast_image_resize = "6"
 openh264 = "0.9"
 openh264-sys2 = "0.9"
 pipewire = { version = "0.10", features = ["v0_3_34"] }

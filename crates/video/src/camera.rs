@@ -19,10 +19,11 @@ use windows::core::{GUID, HSTRING, Interface, PWSTR};
 
 use crate::capture::Device;
 use crate::codec::{CameraInfo, CameraTrouble};
-use crate::encoder::{Frame as RawFrame, Message, start_media_foundation};
+use crate::encoder::{Frame as RawFrame, Message, Picture, at, start_media_foundation};
 use crate::frame::{Frame, Screen};
 use crate::gpu::{Area, Converter, Framing, Pool, create_device, create_picture};
 use crate::pace::{Decision, Pacer};
+use crate::plain::Fitter;
 use crate::texture::TextureRing;
 use crate::{Quality, Result};
 
@@ -324,8 +325,12 @@ fn run(id: &str, quality: Quality, shared: &Shared, screen: &Screen) -> Result<(
         if let Some(mirror) = &mut mirror {
             mirror.show(&pixels, size, arrived, screen)?;
         }
-        if let Some(outlet) = lock(&shared.outlet).as_mut() {
-            outlet.push(&pixels, size, arrived)?;
+        let mut outlet = lock(&shared.outlet);
+        if let Some(Err(error)) = outlet.as_mut().map(|it| it.push(&pixels, size, arrived)) {
+            // A câmera continua, e a transmissão tenta outro caminho.
+            if let Some(outlet) = outlet.take() {
+                let _ = outlet.frames.send(Message::Failed(error));
+            }
         }
     }
     Ok(())
@@ -430,13 +435,19 @@ fn filling((width, height): (u32, u32), output: (u32, u32)) -> Area {
     Area { x, y, ..area }.within((width, height))
 }
 
+/// Como a imagem da câmera vira vídeo.
+enum Route {
+    Card(ID3D11Texture2D, Converter),
+    Plain(Box<Fitter>),
+}
+
 /// Saída para um codificador, na placa dele.
 struct Outlet {
     device: Device,
     pool: Pool,
     output: (u32, u32),
     /// Refeito se a câmera mudar de tamanho.
-    route: Option<((u32, u32), ID3D11Texture2D, Converter)>,
+    route: Option<((u32, u32), Route)>,
     /// Só quando a câmera é bem mais rápida que o pedido. A variação normal dela faria o ritmo
     /// descartar quadros bons.
     pacer: Option<Pacer>,
@@ -446,18 +457,32 @@ struct Outlet {
 impl Outlet {
     fn push(&mut self, pixels: &[u8], size: (u32, u32), arrived: Instant) -> Result<()> {
         // Sem textura livre, o codificador está atrasado: melhor perder este quadro.
-        let Some(texture) = self.pool.try_take() else { return Ok(()) };
+        let Some(mut picture) = self.pool.try_take() else { return Ok(()) };
         if self.route.as_ref().is_none_or(|(old, ..)| *old != size) {
             let framing =
                 Framing { input: size, area: filling(size, self.output), output: self.output };
             let (device, context) = &self.device;
-            let picture = create_picture(device, size)?;
-            self.route = Some((size, picture, Converter::to_nv12(device, context, framing)?));
+            let route = match &picture {
+                Picture::Memory(_) => Route::Plain(Box::new(Fitter::new(framing))),
+                Picture::Card(_) => {
+                    let converter = Converter::to_nv12(device, context, framing);
+                    let converter = converter.map_err(at("converter as cores"))?;
+                    Route::Card(create_picture(device, size)?, converter)
+                }
+            };
+            self.route = Some((size, route));
         }
-        let Some((_, picture, converter)) = &self.route else { return Ok(()) };
-        upload(&self.device.1, picture, pixels, size.0);
-        converter.convert(picture, 0, &texture)?;
-        let frame = RawFrame { texture, arrived };
+        match (&mut self.route, &mut picture) {
+            (Some((_, Route::Card(from, converter))), Picture::Card(to)) => {
+                upload(&self.device.1, from, pixels, size.0);
+                converter.convert(from, 0, to).map_err(at("converter a imagem"))?;
+            }
+            (Some((_, Route::Plain(fitter))), Picture::Memory(to)) => {
+                fitter.convert(pixels, size.0 as usize * 4, to)?;
+            }
+            _ => return Err("a imagem veio pelo caminho errado".into()),
+        }
+        let frame = RawFrame { picture, arrived };
         let _ = self.frames.send(match self.pacer.as_mut().map(|pacer| pacer.decide(arrived)) {
             None | Some(Decision::Send) => Message::Frame(frame),
             Some(Decision::HoldUntil(until)) => Message::Late(frame, until),
@@ -470,7 +495,7 @@ impl Outlet {
 pub struct Tap {
     shared: Arc<Shared>,
     pub device: ID3D11Device,
-    pub returns: Sender<ID3D11Texture2D>,
+    pub returns: Sender<Picture>,
 }
 
 impl Tap {
@@ -478,9 +503,14 @@ impl Tap {
         shared: Arc<Shared>,
         device: Device,
         (output, fps): ((u32, u32), u32),
+        is_plain: bool,
         frames: Sender<Message>,
     ) -> Result<Self> {
-        let pool = Pool::new(&device.0, output, TEXTURES)?;
+        let pool = if is_plain {
+            Pool::in_memory(TEXTURES)
+        } else {
+            Pool::new(&device.0, output, TEXTURES).map_err(at("reservar as imagens"))?
+        };
         let (encoder_device, returns) = (device.0.clone(), pool.returns());
         let is_faster = shared.fps.load(Ordering::Relaxed) > fps + 6;
         let pacer = is_faster.then(|| Pacer::new(fps));

@@ -5,21 +5,24 @@
 
 use std::mem::ManuallyDrop;
 
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface};
 
 use crate::Result;
-use crate::encoder::{Settings, media_type, output_type, rare_keyframes, start_media_foundation};
+use crate::encoder::{
+    Picture, Settings, at, media_type, output_type, rare_keyframes, start_media_foundation,
+};
 use crate::gpu::Reader;
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
 
 pub struct Software {
     transform: IMFTransform,
-    reader: Reader,
+    /// `None` quando as imagens já chegam pela memória.
+    reader: Option<Reader>,
     size: (u32, u32),
     fps: u32,
     sent: i64,
@@ -29,14 +32,19 @@ pub struct Software {
 }
 
 impl Software {
-    pub fn new(device: &ID3D11Device, settings: &Settings) -> Result<Self> {
+    /// Sem `device`, as imagens chegam prontas, pela memória.
+    pub fn new(device: Option<&ID3D11Device>, settings: &Settings) -> Result<Self> {
         start_media_foundation()?;
         let transform = find()?;
         // SAFETY: tipos na ordem exigida, saída antes da entrada. Os objetos vivem nas chamadas.
         let packet_len = unsafe {
             configure(&transform, settings);
-            transform.SetOutputType(0, &output_type(settings)?, 0)?;
-            transform.SetInputType(0, &media_type(settings, &MFVideoFormat_NV12)?, 0)?;
+            transform
+                .SetOutputType(0, &output_type(settings)?, 0)
+                .map_err(at("definir a saída do processador"))?;
+            transform
+                .SetInputType(0, &media_type(settings, &MFVideoFormat_NV12)?, 0)
+                .map_err(at("definir a entrada do processador"))?;
             configure(&transform, settings);
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
@@ -45,7 +53,10 @@ impl Software {
         let (width, height) = settings.size;
         Ok(Self {
             transform,
-            reader: Reader::new(device, settings.size)?,
+            reader: device
+                .map(|device| Reader::new(device, settings.size))
+                .transpose()
+                .map_err(at("ler a imagem da placa"))?,
             size: settings.size,
             fps: settings.fps,
             sent: 0,
@@ -56,24 +67,33 @@ impl Software {
     }
 
     /// Codifica um quadro. Vazio quando o codificador ainda não entregou nada.
-    pub fn encode(&mut self, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
+    pub fn encode(&mut self, picture: &Picture) -> Result<Vec<u8>> {
         let (size, nv12) = (self.size, &mut self.nv12);
-        self.reader.read(texture, |bgra, pitch| to_nv12(bgra, pitch, size, nv12))?;
-        let len = u32::try_from(self.nv12.len())?;
+        let nv12 = match (picture, &self.reader) {
+            (Picture::Memory(ready), _) => ready,
+            (Picture::Card(texture), Some(reader)) => {
+                reader
+                    .read(texture, |bgra, pitch| to_nv12(bgra, pitch, size, nv12))
+                    .map_err(at("ler a imagem da placa"))?;
+                &self.nv12
+            }
+            (Picture::Card(_), None) => return Err("a imagem não veio pela memória".into()),
+        };
+        let len = u32::try_from(nv12.len())?;
         let fps = i64::from(self.fps);
         // SAFETY: a cópia tem o tamanho do buffer recém-criado, entre `Lock` e `Unlock`.
         unsafe {
             let buffer = MFCreateMemoryBuffer(len)?;
             let mut target = std::ptr::null_mut();
             buffer.Lock(&raw mut target, None, None)?;
-            target.copy_from_nonoverlapping(self.nv12.as_ptr(), self.nv12.len());
+            target.copy_from_nonoverlapping(nv12.as_ptr(), nv12.len());
             buffer.Unlock()?;
             buffer.SetCurrentLength(len)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(self.sent * TICKS_PER_SECOND / fps)?;
             sample.SetSampleDuration(TICKS_PER_SECOND / fps)?;
-            self.transform.ProcessInput(0, &sample, 0)?;
+            self.transform.ProcessInput(0, &sample, 0).map_err(at("codificar no processador"))?;
         }
         self.sent += 1;
         self.take()
@@ -101,7 +121,7 @@ impl Software {
                     Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => {
                         return Ok(all);
                     }
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(at("codificar no processador")(error)),
                 }
                 let packet = sample.ConvertToContiguousBuffer()?;
                 let (mut data, mut len) = (std::ptr::null_mut(), 0);
@@ -171,7 +191,7 @@ fn configure(transform: &IMFTransform, settings: &Settings) {
 }
 
 /// De BGRA para NV12 em BT.709, com a faixa de vídeo.
-fn to_nv12(bgra: &[u8], pitch: usize, (width, height): (u32, u32), nv12: &mut Vec<u8>) {
+pub fn to_nv12(bgra: &[u8], pitch: usize, (width, height): (u32, u32), nv12: &mut Vec<u8>) {
     let (width, height) = (width as usize, height as usize);
     nv12.resize(width * height * 3 / 2, 0);
     let (luma, chroma) = nv12.split_at_mut(width * height);

@@ -24,6 +24,8 @@ mod mirror;
 mod nvenc;
 mod pace;
 #[cfg(windows)]
+mod plain;
+#[cfg(windows)]
 mod player;
 #[cfg(windows)]
 mod publisher;

@@ -7,8 +7,9 @@ use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::Media::MediaFoundation::*;
@@ -21,12 +22,37 @@ use crate::pace::Beat;
 use crate::software::Software;
 use crate::{Codec, Result};
 
+/// Quanto esperar pela primeira imagem codificada.
+const PATIENCE: Duration = Duration::from_secs(3);
+
+/// Nos testes, finge que a placa falha nesta etapa, como as antigas. `BANDO_FAULT` diz quais.
+pub fn fault(step: &str) -> windows::core::Result<()> {
+    let is_on = cfg!(debug_assertions)
+        && std::env::var("BANDO_FAULT").is_ok_and(|steps| steps.split(',').any(|it| it == step));
+    if is_on { Err(E_FAIL.into()) } else { Ok(()) }
+}
+
 /// Unidade de tempo do Media Foundation: 100 ns.
 const TICKS_PER_SECOND: i64 = 10_000_000;
 
+/// Imagem em NV12.
+pub enum Picture {
+    Card(ID3D11Texture2D),
+    Memory(Vec<u8>),
+}
+
+impl Picture {
+    fn on_card(&self) -> Result<&ID3D11Texture2D> {
+        match self {
+            Self::Card(texture) => Ok(texture),
+            Self::Memory(_) => Err("a imagem não está na placa".into()),
+        }
+    }
+}
+
 /// Quadro pronto para codificar.
 pub struct Frame {
-    pub texture: ID3D11Texture2D,
+    pub picture: Picture,
     pub arrived: Instant,
 }
 
@@ -43,9 +69,10 @@ pub enum Message {
     /// Não haverá mais quadros.
     End,
     Event(MF_EVENT_TYPE),
-    Failed(windows::core::Error),
+    Failed(Box<dyn std::error::Error + Send + Sync>),
 }
 
+#[derive(Clone, Copy)]
 pub struct Settings {
     pub codec: Codec,
     pub size: (u32, u32),
@@ -73,7 +100,7 @@ impl EventSource {
             let message = match kind {
                 Ok(kind) => Message::Event(MF_EVENT_TYPE(kind.cast_signed())),
                 Err(error) if error.code() == MF_E_SHUTDOWN => return,
-                Err(error) => Message::Failed(error),
+                Err(error) => Message::Failed(at("codificar na placa")(error)),
             };
             let is_last = matches!(message, Message::Failed(_));
             if messages.send(message).is_err() || is_last {
@@ -96,14 +123,15 @@ const NVIDIA: u32 = 0x10DE;
 
 /// Codificador que entrega cada quadro antes de aceitar o próximo.
 trait Direct {
-    fn encode(&mut self, texture: &ID3D11Texture2D) -> Result<Vec<u8>>;
+    fn encode(&mut self, picture: &Picture) -> Result<Vec<u8>>;
     fn request_keyframe(&mut self);
     fn set_bitrate(&mut self, bitrate: u32) -> Result<()>;
 }
 
 impl Direct for Nvenc {
-    fn encode(&mut self, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
-        Ok(Self::encode(self, texture)?.0)
+    fn encode(&mut self, picture: &Picture) -> Result<Vec<u8>> {
+        fault("codificar")?;
+        Ok(Self::encode(self, picture.on_card()?)?.0)
     }
 
     fn request_keyframe(&mut self) {
@@ -116,8 +144,8 @@ impl Direct for Nvenc {
 }
 
 impl Direct for Software {
-    fn encode(&mut self, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
-        Self::encode(self, texture)
+    fn encode(&mut self, picture: &Picture) -> Result<Vec<u8>> {
+        Self::encode(self, picture)
     }
 
     fn request_keyframe(&mut self) {
@@ -141,8 +169,8 @@ pub(crate) fn start_media_foundation() -> Result<()> {
 }
 
 impl Encoder {
-    /// Sem usar a placa para codificar.
-    pub fn software(device: &ID3D11Device, settings: &Settings) -> Result<Self> {
+    /// Sem usar a placa para codificar. Sem `device`, nem para ler a imagem.
+    pub fn software(device: Option<&ID3D11Device>, settings: &Settings) -> Result<Self> {
         Ok(Self::Software(Box::new(Software::new(device, settings)?)))
     }
 
@@ -167,7 +195,7 @@ impl Encoder {
         self,
         messages: &Receiver<Message>,
         events: Sender<Message>,
-        returns: &Sender<ID3D11Texture2D>,
+        returns: &Sender<Picture>,
         on_output: &mut dyn FnMut(Output) -> Result<()>,
     ) -> Result<()> {
         let inbox = Inbox { beat: Beat::default(), messages, returns, late: None, closed: false };
@@ -183,7 +211,7 @@ impl Encoder {
 struct Inbox<'a> {
     beat: Beat,
     messages: &'a Receiver<Message>,
-    returns: &'a Sender<ID3D11Texture2D>,
+    returns: &'a Sender<Picture>,
     late: Option<(Frame, Instant)>,
     /// Depois do fim, a captura ainda pode mandar quadros. Os codificadores da Intel e da
     /// NVIDIA recusam a entrada enquanto encerram.
@@ -191,8 +219,8 @@ struct Inbox<'a> {
 }
 
 impl Inbox<'_> {
-    fn give_back(&self, texture: ID3D11Texture2D) {
-        let _ = self.returns.send(texture);
+    fn give_back(&self, picture: Picture) {
+        let _ = self.returns.send(picture);
     }
 
     /// Nunca devolve [`Message::Late`].
@@ -228,11 +256,11 @@ impl Inbox<'_> {
             };
             match message {
                 Message::Frame(frame) | Message::Late(frame, _) if self.closed => {
-                    self.give_back(frame.texture);
+                    self.give_back(frame.picture);
                 }
                 Message::Late(frame, until) => {
                     if let Some((old, _)) = self.late.replace((frame, until)) {
-                        self.give_back(old.texture);
+                        self.give_back(old.picture);
                     }
                 }
                 message => {
@@ -243,7 +271,7 @@ impl Inbox<'_> {
                     if matches!(message, Message::Frame(_) | Message::End)
                         && let Some((old, _)) = self.late.take()
                     {
-                        self.give_back(old.texture);
+                        self.give_back(old.picture);
                     }
                     return Ok(message);
                 }
@@ -258,7 +286,7 @@ fn run_direct(
     mut inbox: Inbox,
     on_output: &mut dyn FnMut(Output) -> Result<()>,
 ) -> Result<()> {
-    let mut last: Option<ID3D11Texture2D> = None;
+    let mut last: Option<Picture> = None;
     loop {
         let frame = match inbox.next()? {
             Message::Frame(frame) => frame,
@@ -268,7 +296,7 @@ fn run_direct(
                 }
                 // Tela parada não gera quadro novo: repete o último.
                 match last.take() {
-                    Some(texture) => Frame { texture, arrived: Instant::now() },
+                    Some(picture) => Frame { picture, arrived: Instant::now() },
                     None => continue,
                 }
             }
@@ -277,11 +305,11 @@ fn run_direct(
                 continue;
             }
             Message::End => return Ok(()),
-            Message::Failed(error) => return Err(error.into()),
+            Message::Failed(error) => return Err(error),
             Message::Late(..) | Message::Event(_) => continue,
         };
-        let data = encoder.encode(&frame.texture)?;
-        if let Some(previous) = last.replace(frame.texture) {
+        let data = encoder.encode(&frame.picture)?;
+        if let Some(previous) = last.replace(frame.picture) {
             inbox.give_back(previous);
         }
         if !data.is_empty() {
@@ -334,12 +362,27 @@ impl Transform {
 
     fn run(
         self,
-        mut inbox: Inbox,
+        inbox: Inbox,
         events: Sender<Message>,
         on_output: &mut dyn FnMut(Output) -> Result<()>,
     ) -> Result<()> {
         let source = EventSource(self.transform.cast()?);
         let forwarder = thread::spawn(move || source.forward(&events));
+        let result = self.work(inbox, on_output);
+        // Também depois de uma falha: o próximo codificador pode precisar desta vaga na placa.
+        // SAFETY: desliga o codificador, o que também encerra a thread de eventos.
+        let closed = unsafe { self.transform.cast::<IMFShutdown>()?.Shutdown() };
+        if closed.is_ok() {
+            forwarder.join().map_err(|_| "a thread de eventos parou")?;
+        }
+        result
+    }
+
+    fn work(
+        &self,
+        mut inbox: Inbox,
+        on_output: &mut dyn FnMut(Output) -> Result<()>,
+    ) -> Result<()> {
         // SAFETY: aviso de início, depois dos tipos definidos.
         unsafe {
             self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
@@ -348,11 +391,19 @@ impl Transform {
 
         let mut waiting: VecDeque<Frame> = VecDeque::new();
         let mut encoding: VecDeque<Frame> = VecDeque::new();
-        let mut last: Option<ID3D11Texture2D> = None;
+        let mut last: Option<Picture> = None;
         let (mut requests, mut sent, mut ending) = (0, 0_i64, false);
+        // Desde quando a placa deve a primeira imagem. Algumas aceitam tudo e não entregam nada.
+        let (mut owed, mut has_worked): (Option<Instant>, bool) = (None, false);
         loop {
+            if !has_worked && owed.is_some_and(|since| since.elapsed() > PATIENCE) {
+                return Err("a placa não entregou nenhuma imagem".into());
+            }
             match inbox.next()? {
-                Message::Frame(frame) => waiting.push_back(frame),
+                Message::Frame(frame) => {
+                    owed.get_or_insert(frame.arrived);
+                    waiting.push_back(frame);
+                }
                 Message::Bitrate(bitrate) => {
                     self.set(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
                     self.set(&CODECAPI_AVEncCommonMaxBitRate, bitrate);
@@ -365,18 +416,22 @@ impl Transform {
                     if !inbox.closed
                         && waiting.is_empty()
                         && encoding.is_empty()
-                        && let Some(texture) = last.take()
+                        && let Some(picture) = last.take()
                     {
-                        waiting.push_back(Frame { texture, arrived: Instant::now() });
+                        waiting.push_back(Frame { picture, arrived: Instant::now() });
                     }
                 }
                 Message::End => ending = true,
-                Message::Failed(error) => return Err(error.into()),
+                Message::Failed(error) => return Err(error),
                 Message::Event(kind) if kind == METransformNeedInput => requests += 1,
                 Message::Event(kind) if kind == METransformHaveOutput => {
+                    if fault("calar").is_err() {
+                        continue;
+                    }
                     let Some(data) = self.take_output()? else { continue };
+                    has_worked = true;
                     let frame = encoding.pop_front().ok_or("saída sem quadro correspondente")?;
-                    if let Some(previous) = last.replace(frame.texture) {
+                    if let Some(previous) = last.replace(frame.picture) {
                         inbox.give_back(previous);
                     }
                     on_output(Output { data, arrived: frame.arrived })?;
@@ -387,7 +442,7 @@ impl Transform {
             while requests > 0
                 && let Some(frame) = waiting.pop_front()
             {
-                self.send(&frame.texture, sent)?;
+                self.send(frame.picture.on_card()?, sent)?;
                 encoding.push_back(frame);
                 sent += 1;
                 requests -= 1;
@@ -401,9 +456,6 @@ impl Transform {
                 }
             }
         }
-        // SAFETY: desliga o codificador, o que também encerra a thread de eventos.
-        unsafe { self.transform.cast::<IMFShutdown>()?.Shutdown()? };
-        forwarder.join().map_err(|_| "a thread de eventos parou")?;
         Ok(())
     }
 
@@ -425,7 +477,9 @@ impl Transform {
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(index * TICKS_PER_SECOND / fps)?;
             sample.SetSampleDuration(TICKS_PER_SECOND / fps)?;
-            self.transform.ProcessInput(0, &sample, 0)?;
+            fault("codificar")
+                .and_then(|()| self.transform.ProcessInput(0, &sample, 0))
+                .map_err(at("entregar a imagem à placa"))?;
         }
         Ok(())
     }
@@ -447,7 +501,7 @@ impl Transform {
                     self.transform.SetOutputType(0, &kind, 0)?;
                     return Ok(None);
                 }
-                return Err(error.into());
+                return Err(at("receber o vídeo da placa")(error));
             }
             let sample = sample.ok_or("o codificador não entregou a amostra")?;
             let packet = sample.ConvertToContiguousBuffer()?;
@@ -475,7 +529,7 @@ pub(crate) const fn subtype(codec: Codec) -> GUID {
 }
 
 /// Acrescenta ao erro o passo em que aconteceu.
-fn at(
+pub fn at(
     step: &'static str,
 ) -> impl Fn(windows::core::Error) -> Box<dyn std::error::Error + Send + Sync> {
     move |error| format!("{step}: {error}").into()

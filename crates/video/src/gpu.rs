@@ -33,6 +33,7 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{Error, Interface, Result};
 
+use crate::encoder::{Picture, fault};
 use crate::texture::{SharedTexture, TextureRing};
 
 /// Permite usar o mesmo dispositivo na captura e no codificador.
@@ -45,25 +46,32 @@ pub fn share_between_threads(context: &ID3D11DeviceContext) -> Result<()> {
 
 /// Texturas que voltam para cá quando o codificador termina com elas.
 pub struct Pool {
-    returned: Receiver<ID3D11Texture2D>,
-    returns: Sender<ID3D11Texture2D>,
+    returned: Receiver<Picture>,
+    returns: Sender<Picture>,
 }
 
 impl Pool {
     pub fn new(device: &ID3D11Device, size: (u32, u32), count: usize) -> Result<Self> {
         let (returns, returned) = channel();
         for _ in 0..count {
-            let _ = returns.send(create_nv12(device, size)?);
+            let _ = returns.send(Picture::Card(create_nv12(device, size)?));
         }
         Ok(Self { returned, returns })
     }
 
+    /// Imagens na memória, sem usar a placa. Cada uma ganha o tamanho no primeiro uso.
+    pub fn in_memory(count: usize) -> Self {
+        let (returns, returned) = channel();
+        (0..count).for_each(|_| drop(returns.send(Picture::Memory(Vec::new()))));
+        Self { returned, returns }
+    }
+
     /// Por onde o codificador devolve as texturas.
-    pub fn returns(&self) -> Sender<ID3D11Texture2D> {
+    pub fn returns(&self) -> Sender<Picture> {
         self.returns.clone()
     }
 
-    pub fn try_take(&self) -> Option<ID3D11Texture2D> {
+    pub fn try_take(&self) -> Option<Picture> {
         self.returned.try_recv().ok()
     }
 }
@@ -227,7 +235,7 @@ impl Link {
 }
 
 /// Textura que o processador consegue ler.
-fn create_readable(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
+pub fn create_readable(device: &ID3D11Device, size: (u32, u32)) -> Result<ID3D11Texture2D> {
     let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
     create_texture(device, size, DXGI_FORMAT_B8G8R8A8_UNORM, (D3D11_USAGE_STAGING, 0, read))
 }
@@ -307,6 +315,7 @@ pub struct Reader {
 
 impl Reader {
     pub fn new(device: &ID3D11Device, size: (u32, u32)) -> Result<Self> {
+        fault("converter")?;
         // SAFETY: consulta ao próprio dispositivo.
         let context = unsafe { device.GetImmediateContext()? };
         let read = D3D11_CPU_ACCESS_READ.0.cast_unsigned();
@@ -439,6 +448,7 @@ impl Converter {
         context: &ID3D11DeviceContext,
         framing: Framing,
     ) -> Result<Self> {
+        fault("converter")?;
         let rgb = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         let yuv = DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
         let converter = Self::new(device, context, (framing.input, rgb), (framing.output, yuv))?;

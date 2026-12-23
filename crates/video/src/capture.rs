@@ -23,12 +23,13 @@ use windows_capture::settings::{
 use windows_capture::window::Window;
 
 use crate::duplicate::Duplicate;
-use crate::encoder::{Frame, Message};
+use crate::encoder::{Frame, Message, Picture, at};
 use crate::gpu::{
     Area, Bridge, Converter, Framing, Link, Miniature, Pool, card_of, share_between_threads,
 };
 use crate::mirror::Mirror;
 use crate::pace::{Decision, Pacer, capture_interval};
+use crate::plain::Plain;
 use crate::texture::{End, Marks};
 use crate::{Region, Result, Screen, SourceId, sources as window};
 
@@ -59,6 +60,8 @@ pub struct Request {
     pub hertz: u32,
     /// Entrega os quadros em outra placa, em vez da que comanda a tela.
     pub target: Option<Device>,
+    /// Sem a placa para converter: a imagem segue pela memória.
+    pub is_plain: bool,
     /// Onde a própria pessoa vê o que está mandando.
     pub mirror: Option<Arc<Screen>>,
 }
@@ -69,7 +72,7 @@ pub struct Capture {
     engine: Engine,
     pub device: ID3D11Device,
     /// Por onde o codificador devolve as texturas.
-    pub returns: Sender<ID3D11Texture2D>,
+    pub returns: Sender<Picture>,
 }
 
 enum Engine {
@@ -100,7 +103,9 @@ impl Capture {
         {
             return Ok(capture);
         }
-        Self::by_windows(request, frames)
+        // Cada computador antigo aceita um dos dois jeitos, ou os dois.
+        Self::by_windows(request.clone(), frames.clone())
+            .or_else(|error| Self::duplicate(request, frames).map_err(|_| error))
     }
 
     fn duplicate(request: Request, frames: Sender<Message>) -> Result<Self> {
@@ -115,8 +120,7 @@ impl Capture {
             let output = copy.painter.output.clone();
             let _ = opened.send(Ok(output.clone()));
             // Sem a fonte, a transmissão acaba.
-            let _ = copy.run();
-            let _ = output.frames.send(Message::End);
+            let _ = output.frames.send(copy.run().map_or_else(Message::Failed, |()| Message::End));
         });
         let output: Arc<Output> = output.recv()??;
         let (device, returns) = (output.device.0.clone(), lock(&output.pool).returns());
@@ -363,6 +367,7 @@ enum Start {
 struct Output {
     device: Device,
     size: (u32, u32),
+    is_plain: bool,
     frames: Sender<Message>,
     pool: Mutex<Pool>,
     pacer: Mutex<Pacer>,
@@ -387,11 +392,19 @@ impl Output {
         may_be_black: bool,
     ) -> Result<Self> {
         let target = request.target.unwrap_or_else(|| device.clone());
-        let mirror = request.mirror.and_then(|screen| Mirror::new(&target, request.output, screen));
+        let is_plain = request.is_plain;
+        let mirror = request.mirror.filter(|_| !is_plain);
+        let mirror = mirror.and_then(|screen| Mirror::new(&target, request.output, screen));
+        let pool = if is_plain {
+            Pool::in_memory(TEXTURES)
+        } else {
+            Pool::new(&target.0, request.output, TEXTURES).map_err(at("reservar as imagens"))?
+        };
         Ok(Self {
             size: request.output,
+            is_plain,
             frames,
-            pool: Mutex::new(Pool::new(&target.0, request.output, TEXTURES)?),
+            pool: Mutex::new(pool),
             pacer: Mutex::new(Pacer::new(request.fps)),
             mirror: Mutex::new(mirror),
             // Até a primeira imagem provar o contrário.
@@ -406,20 +419,22 @@ impl Output {
         self.is_black.load(Ordering::Relaxed) || self.exclusive.load(Ordering::Relaxed)
     }
 
-    fn send(&self, fill: impl FnOnce(&ID3D11Texture2D) -> Result<()>) -> Result<()> {
+    fn send(&self, fill: impl FnOnce(&mut Picture) -> Result<()>) -> Result<()> {
         let arrived = Instant::now();
         // Sem textura livre, o codificador está atrasado: melhor perder este quadro.
-        let Some(texture) = lock(&self.pool).try_take() else {
+        let Some(mut picture) = lock(&self.pool).try_take() else {
             return Ok(());
         };
-        fill(&texture)?;
+        fill(&mut picture)?;
         let mut mirror = lock(&self.mirror);
-        if mirror.as_mut().is_some_and(|mirror| mirror.show(&texture).is_err()) {
+        if let (Some(shown), Picture::Card(texture)) = (mirror.as_mut(), &picture)
+            && shown.show(texture).is_err()
+        {
             // Sem a prévia, a transmissão continua.
             *mirror = None;
         }
         drop(mirror);
-        let frame = Frame { texture, arrived };
+        let frame = Frame { picture, arrived };
         let decision = lock(&self.pacer).decide(arrived);
         let _ = self.frames.send(match decision {
             Decision::Send => Message::Frame(frame),
@@ -436,6 +451,8 @@ enum Route {
     Across(Box<Bridge>),
     /// Por outro dispositivo da mesma placa.
     Beside(Box<Link>),
+    /// Pela memória, até o fim.
+    Plain(Box<Plain>),
 }
 
 /// Leva cada imagem de um dispositivo ao codificador.
@@ -506,21 +523,34 @@ impl Painter {
         if self.route.as_ref().is_none_or(|(current, _)| *current != framing) {
             let (from, to) = ((&self.device.0, &self.device.1), &self.output.device);
             let to = (&to.0, &to.1);
-            let route = match self.reach {
-                Reach::Same => Route::Same(Converter::to_nv12(from.0, from.1, framing)?),
-                Reach::Across => Route::Across(Box::new(Bridge::new(from, to, framing)?)),
-                Reach::Beside => Route::Beside(Box::new(Link::new(from, to, framing)?)),
+            let made = match self.reach {
+                _ if self.output.is_plain => {
+                    Route::Plain(Box::new(Plain::new(&self.device, framing)?))
+                }
+                Reach::Same => Route::Same(
+                    Converter::to_nv12(from.0, from.1, framing)
+                        .map_err(at("converter as cores"))?,
+                ),
+                Reach::Across => Route::Across(Box::new(
+                    Bridge::new(from, to, framing).map_err(at("passar a outra placa"))?,
+                )),
+                Reach::Beside => Route::Beside(Box::new(
+                    Link::new(from, to, framing).map_err(at("passar dentro da placa"))?,
+                )),
             };
+            let route = made;
             self.route = Some((framing, route));
         }
         let Some((_, route)) = &mut self.route else { return Ok(()) };
-        self.output.send(|texture| {
-            match route {
-                Route::Across(bridge) => bridge.carry(screen, texture)?,
-                Route::Beside(link) => link.carry(screen, texture)?,
-                Route::Same(converter) => converter.convert(screen, 0, texture)?,
+        self.output.send(|picture| {
+            match (route, picture) {
+                (Route::Across(bridge), Picture::Card(to)) => bridge.carry(screen, to),
+                (Route::Beside(link), Picture::Card(to)) => link.carry(screen, to),
+                (Route::Same(converter), Picture::Card(to)) => converter.convert(screen, 0, to),
+                (Route::Plain(plain), Picture::Memory(to)) => return plain.carry(screen, to),
+                _ => return Err("a imagem veio pelo caminho errado".into()),
             }
-            Ok(())
+            .map_err(at("converter a imagem"))
         })
     }
 }
@@ -574,7 +604,12 @@ impl GraphicsCaptureApiHandler for Handler {
         };
         let sent = self.painter.send(raw.as_raw_texture(), size, area);
         // O que falhar no lugar da janela não derruba a transmissão.
-        if matches!(self.role, Role::Instead(_)) { Ok(()) } else { sent }
+        if let (Err(error), false) = (sent, matches!(self.role, Role::Instead(_))) {
+            // O codificador ainda espera imagens: sem este aviso, esperaria para sempre.
+            let _ = self.painter.output.frames.send(Message::Failed(error));
+            return Err("a captura parou".into());
+        }
+        Ok(())
     }
 
     fn on_closed(&mut self) -> Result<()> {

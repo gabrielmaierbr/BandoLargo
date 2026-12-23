@@ -100,6 +100,51 @@ fn processor_and_named_card_work_too() {
     }
 }
 
+/// Finge as falhas das placas antigas. Um processo para cada, porque o programa se lembra do
+/// caminho que funcionou: `BANDO_FAULT=codificar`, `calar` ou `converter,codificar`.
+#[test]
+#[ignore = "precisa de placa de vídeo, área de trabalho e BANDO_FAULT"]
+fn sharing_survives_a_card_that_fails() {
+    let fault = std::env::var("BANDO_FAULT").expect("defina BANDO_FAULT");
+    Screen::set_window_adapter(preferred_adapter().unwrap());
+    let source = list().into_iter().next().unwrap();
+    let quality = Quality { height: Some(720), fps: 60 };
+    let size = quality.output(source.size);
+    // A segunda já começa pelo caminho certo.
+    for limit in [Duration::from_secs(8), Duration::from_secs(2)] {
+        let screen = Arc::new(Screen::default());
+        let viewer = Viewer::start(screen.clone(), || {});
+        let count = Arc::new(AtomicU64::new(0));
+        let counter = count.clone();
+        let wanted = Broadcast {
+            source: source.clone(),
+            region: None,
+            quality,
+            codecs: playable(),
+            bitrate: 5_000_000,
+            device: Device::Automatic,
+            mirror: None,
+        };
+        let publisher = Publisher::start(wanted, move |encoded| {
+            let is_keyframe = counter.fetch_add(1, Ordering::Relaxed) == 0;
+            let (codec, data, captured_at) = (encoded.codec, encoded.data, encoded.captured_at);
+            viewer.push(Packet { codec, data, is_keyframe, contiguous: true, captured_at });
+        });
+        let start = std::time::Instant::now();
+        while screen.latest().is_none() {
+            assert_eq!(publisher.ended(), None);
+            assert!(start.elapsed() < limit, "{fault}: {:?}", screen.failure());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        println!("{fault}: primeira imagem em {:?}", start.elapsed());
+        std::thread::sleep(Duration::from_secs(2));
+        let sent = publisher.stats();
+        println!("  {} quadros, {sent:?}", count.load(Ordering::Relaxed));
+        assert_eq!((screen.latest().unwrap().size, publisher.ended()), (size, None));
+        assert!(sent.codec.is_none_or(|codec| codec == Codec::H264));
+    }
+}
+
 /// Um vídeo faz o papel da webcam. Ver `tools/camera-test.ps1`.
 #[test]
 #[ignore = "precisa de placa de vídeo e dos vídeos de tools/camera-test.ps1"]
