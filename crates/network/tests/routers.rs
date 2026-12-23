@@ -1,0 +1,243 @@
+//! Duas pessoas atrás de roteadores de mentira, neste computador.
+
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use bandolargo_meeting_point as meeting_point;
+use bandolargo_network::{End, Event, Network, Path, Room, Sink};
+
+/// Os dois servidores que contam como somos vistos.
+const OUTSIDE: [&str; 2] = ["203.0.113.1:3478", "203.0.113.2:3478"];
+
+/// Como o roteador escolhe a porta de fora.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A mesma para todos os destinos.
+    Steady,
+    /// Uma sorteada para cada destino, entre tantas.
+    Shifty(u16),
+}
+
+struct Home {
+    kind: Kind,
+    ip: IpAddr,
+    /// Por onde os programas desta casa falam.
+    door: UdpSocket,
+    /// De quem é cada porta de fora, e com quem ela fala.
+    ports: HashMap<u16, (SocketAddr, HashSet<SocketAddr>)>,
+    /// A porta já escolhida. Quem repete a porta não olha o destino.
+    chosen: HashMap<(SocketAddr, Option<SocketAddr>), u16>,
+    seed: u64,
+}
+
+impl Home {
+    fn new(kind: Kind, number: u8, seed: u64) -> Self {
+        let door = UdpSocket::bind("127.0.0.1:0").unwrap();
+        door.set_nonblocking(true).unwrap();
+        let ip = Ipv4Addr::new(198, 51, 100, number).into();
+        Self { kind, ip, door, ports: HashMap::new(), chosen: HashMap::new(), seed }
+    }
+
+    fn random(&mut self, most: u16) -> u16 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        (self.seed >> 20) as u16 % most
+    }
+
+    /// O endereço de fora com que `from` fala com `to`.
+    fn leave(&mut self, from: SocketAddr, to: SocketAddr) -> SocketAddr {
+        let key = (from, (self.kind != Kind::Steady).then_some(to));
+        let port = self.chosen.get(&key).copied().unwrap_or_else(|| {
+            loop {
+                let most = if let Kind::Shifty(most) = self.kind { most } else { 20_000 };
+                let port = 1024 + self.random(most);
+                if !self.ports.contains_key(&port) {
+                    self.chosen.insert(key, port);
+                    self.ports.insert(port, (from, HashSet::new()));
+                    break port;
+                }
+            }
+        });
+        self.ports.get_mut(&port).unwrap().1.insert(to);
+        SocketAddr::new(self.ip, port)
+    }
+
+    /// Só entra quem esta casa já chamou, por aquela porta.
+    fn arrive(&self, port: u16, from: SocketAddr, data: &[u8]) {
+        if let Some((inside, _)) = self.ports.get(&port).filter(|(_, known)| known.contains(&from))
+        {
+            let _ = self.door.send_to(&[&head(from), data].concat(), inside);
+        }
+    }
+}
+
+fn head(address: SocketAddr) -> Vec<u8> {
+    let IpAddr::V4(ip) = address.ip() else { panic!("só IPv4") };
+    [&ip.octets()[..], &address.port().to_be_bytes()].concat()
+}
+
+/// A resposta de um servidor STUN: “eu vejo você como `seen`”.
+fn answer(question: &[u8], seen: SocketAddr) -> Vec<u8> {
+    let cookie = &question[4..8];
+    let plain = head(seen);
+    let port = [plain[4] ^ cookie[0], plain[5] ^ cookie[1]];
+    let ip: Vec<_> = plain[..4].iter().zip(cookie).map(|(a, b)| a ^ b).collect();
+    let body = [&[0, 0x20, 0, 8, 0, 1][..], &port, &ip].concat();
+    [&[1, 1, 0, 12][..], &question[4..20], &body].concat()
+}
+
+/// A internet entre as duas casas.
+struct World {
+    doors: [SocketAddr; 2],
+    running: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl World {
+    fn start(kinds: [Kind; 2], seed: u64) -> Self {
+        let mut homes = [Home::new(kinds[0], 1, seed), Home::new(kinds[1], 2, seed ^ 0xBAD0)];
+        let doors = [0, 1].map(|at: usize| homes[at].door.local_addr().unwrap());
+        let running = Arc::new(AtomicBool::new(true));
+        let is_running = running.clone();
+        let thread = thread::spawn(move || {
+            let servers = OUTSIDE.map(|server| server.parse::<SocketAddr>().unwrap());
+            let mut buffer = [0; 4096];
+            while is_running.load(Ordering::Relaxed) {
+                let mut is_idle = true;
+                for at in 0..2 {
+                    let Ok((len, inside)) = homes[at].door.recv_from(&mut buffer) else { continue };
+                    is_idle = false;
+                    let (to, data) = buffer[..len].split_at(6);
+                    let ip = Ipv4Addr::new(to[0], to[1], to[2], to[3]);
+                    let to = SocketAddr::new(ip.into(), u16::from_be_bytes([to[4], to[5]]));
+                    let from = homes[at].leave(inside, to);
+                    if servers.contains(&to) {
+                        homes[at].arrive(from.port(), to, &answer(data, from));
+                    } else if let Some(home) = homes.iter().find(|home| home.ip == to.ip()) {
+                        home.arrive(to.port(), from, data);
+                    }
+                }
+                if is_idle {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+        });
+        Self { doors, running, thread: Some(thread) }
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Relaxed);
+        let _ = self.thread.take().unwrap().join();
+    }
+}
+
+struct Counter(Arc<AtomicU32>);
+
+impl Sink for Counter {
+    fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+}
+
+/// Quanto demorou até a voz chegar, ou por que não chegou.
+fn talk(kinds: [Kind; 2], seed: u64) -> Result<Duration, End> {
+    let (world, meeting) = (World::start(kinds, seed), meeting_point::Server::start());
+    let network = |at: usize| Network {
+        meeting: vec![meeting.address.clone()],
+        stun: OUTSIDE.map(str::to_owned).to_vec(),
+        gateway: Some(world.doors[at]),
+        ..Network::default()
+    };
+    let heard = Arc::new(AtomicU32::new(0));
+    let sinks = || {
+        let heard = heard.clone();
+        Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn Sink>)
+    };
+    let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
+    let limit = Instant::now() + Duration::from_secs(50);
+    let invite = loop {
+        assert!(Instant::now() < limit, "sem convite");
+        match host.snapshot().invite {
+            Some(invite) => break invite,
+            None => thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let started = Instant::now();
+    let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
+    let mut over = None;
+    let result = loop {
+        assert!(Instant::now() < limit, "{:?}", guest.snapshot());
+        while let Some(event) = guest.poll() {
+            if let Event::Over(end) = event {
+                over = Some(end);
+            }
+        }
+        if let Some(end) = over {
+            break Err(end);
+        }
+        if heard.load(Ordering::Relaxed) >= 20 {
+            assert_eq!(host.snapshot().people[0].path, Some(Path::Internet));
+            break Ok(started.elapsed());
+        }
+        guest.media().voice(bandolargo_clock::now(), &[1; 40]);
+        thread::sleep(Duration::from_millis(20));
+    };
+    guest.leave();
+    host.close();
+    result
+}
+
+#[test]
+fn common_routers_connect_at_once() {
+    let time = talk([Kind::Steady; 2], 7).unwrap();
+    assert!(time < Duration::from_secs(3), "{time:?}");
+}
+
+/// Poucas portas para sortear: o teste não depende da sorte.
+#[test]
+fn a_shifty_router_meets_a_steady_one() {
+    let shifty = Kind::Shifty(6000);
+    let guest = thread::spawn(move || talk([Kind::Steady, shifty], 11));
+    let host = talk([shifty, Kind::Steady], 13);
+    println!("{:?} {host:?}", guest.join().unwrap().unwrap());
+    host.unwrap();
+}
+
+#[test]
+fn two_shifty_routers_say_why() {
+    assert_eq!(talk([Kind::Shifty(60_000); 2], 17), Err(End::NoDirectPath));
+}
+
+/// Com todas as portas em jogo. Conta quantas vezes dá certo, e em quanto tempo.
+#[test]
+#[ignore = "mede"]
+fn how_often_a_port_is_found() {
+    let shifty = Kind::Shifty(64_000);
+    let run = move |at: u64| {
+        let kinds =
+            if at.is_multiple_of(2) { [Kind::Steady, shifty] } else { [shifty, Kind::Steady] };
+        talk(kinds, 1000 + at * 7919)
+    };
+    let mut times = Vec::new();
+    let mut failed = 0;
+    for batch in 0..5 {
+        let runs: Vec<_> = (0..8).map(|at| thread::spawn(move || run(batch * 8 + at))).collect();
+        for result in runs {
+            match result.join().unwrap() {
+                Ok(time) => times.push(time),
+                Err(_) => failed += 1,
+            }
+        }
+    }
+    times.sort_unstable();
+    println!("deram certo {}, falharam {failed}", times.len());
+    println!("meio {:?}, a mais demorada {:?}", times[times.len() / 2], times.last().unwrap());
+}

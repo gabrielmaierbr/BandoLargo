@@ -21,7 +21,7 @@ impl Sink for Deaf {
 fn network() -> Network {
     Network {
         meeting: MEETING_POINTS.map(str::to_owned).to_vec(),
-        stun: Some(STUN.to_owned()),
+        stun: vec![STUN.to_owned()],
         identity: Identity::from_seed(&Identity::new_seed().unwrap()).map(Into::into),
         ..Network::default()
     }

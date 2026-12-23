@@ -1,6 +1,6 @@
 # Termos de uso
 
-Valem desde 23 de dezembro de 2026, para a versão 0.11.0 ou mais nova. Se mudarem, o programa mostra os novos antes de você continuar.
+Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Se mudarem, o programa mostra os novos antes de você continuar.
 
 O BandoLargo é um programa gratuito e de código aberto, sem fins comerciais, para conversar por voz, tela e câmera com quem você conhece.
 

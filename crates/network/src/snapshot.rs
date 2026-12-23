@@ -32,8 +32,6 @@ pub enum Phase {
 pub enum Path {
     Local,
     Internet,
-    /// Pelo retransmissor, porque a ligação direta não se formou.
-    Relayed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

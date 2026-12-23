@@ -820,7 +820,6 @@ impl<'a> CallView<'a> {
                 let path = match path {
                     Path::Local => t.path_local,
                     Path::Internet => t.path_internet,
-                    Path::Relayed => t.path_relayed,
                 };
                 (t.quality)(
                     path,

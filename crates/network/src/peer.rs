@@ -14,10 +14,11 @@ use str0m::media::{
     Direction, Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid,
 };
 use str0m::net::{Protocol, Receive};
-use str0m::{Event, IceConnectionState, Input, Output, Rtc};
+use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::band::{Band, START_BPS};
 use crate::feed::{Each, Feed};
+use crate::holes::Dig;
 use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
 use crate::pace::Pace;
@@ -39,35 +40,25 @@ const STATS_EVERY: Duration = Duration::from_millis(500);
 const SILENCE_LIMIT: Duration = Duration::from_secs(3);
 /// Espera pela conexão direta.
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
-/// Vídeo por uma ligação retransmitida, em bits por segundo. O retransmissor é gratuito até um
-/// limite por mês, dividido por todos.
-const RELAYED_VIDEO: u32 = 8_000_000;
+/// O mesmo, quando é preciso procurar uma porta. Ver [`crate::holes`].
+const SEARCH_LIMIT: Duration = Duration::from_secs(22);
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
-/// Os caminhos que a outra pessoa ofereceu.
-#[derive(Default)]
-struct Ways {
-    relayed: Vec<SocketAddr>,
-    /// Como a internet a vê.
-    public: Option<SocketAddr>,
-}
-
-impl Ways {
-    fn of(sdp: &str) -> Self {
-        let mut ways = Self::default();
-        for line in sdp.lines().filter_map(|line| line.trim().strip_prefix("a=candidate:")) {
+/// Como a internet vê a outra pessoa, pelos caminhos que ela ofereceu.
+fn public(sdp: &str) -> Vec<SocketAddr> {
+    let lines = sdp.lines().filter_map(|line| line.trim().strip_prefix("a=candidate:"));
+    let mut all: Vec<_> = lines
+        .filter_map(|line| {
             let words: Vec<_> = line.split_whitespace().collect();
-            let [_, _, _, _, ip, port, _, kind, ..] = words[..] else { continue };
-            let (Ok(ip), Ok(port)) = (ip.parse(), port.parse()) else { continue };
-            match kind {
-                "relay" => ways.relayed.push(SocketAddr::new(ip, port)),
-                "srflx" => ways.public = Some(SocketAddr::new(ip, port)),
-                _ => {}
-            }
-        }
-        ways
-    }
+            let [_, _, _, _, ip, port, _, "srflx", ..] = words[..] else { return None };
+            Some(SocketAddr::new(ip.parse().ok()?, port.parse().ok()?))
+        })
+        .collect();
+    // O mesmo caminho aparece uma vez para cada mídia.
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 pub struct Peer {
@@ -96,7 +87,8 @@ pub struct Peer {
     /// Quem ela provou ser.
     pub identity: Option<PublicKey>,
     pub prints: Prints,
-    ways: Ways,
+    /// A procura por uma porta, se as redes pedirem.
+    dig: Option<Dig>,
     rtc: Rtc,
     offer: Option<SdpPendingOffer>,
     /// Número da proposta que fiz.
@@ -168,7 +160,7 @@ impl Peer {
             reduced: 0,
             identity: None,
             prints: Prints::default(),
-            ways: Ways::default(),
+            dig: None,
             rtc,
             offer: None,
             attempt: 0,
@@ -219,7 +211,7 @@ impl Peer {
         let answer = peer.rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer)?)?;
         let answer = answer.to_sdp_string();
         peer.prints = Prints { mine: print_of(&answer), theirs: print_of(offer) };
-        peer.ways = Ways::of(offer);
+        peer.dig = Dig::new(&sockets.public(), &public(offer), peer.created);
         Ok((answer, peer))
     }
 
@@ -228,12 +220,13 @@ impl Peer {
         self.offer.is_some() && now.duration_since(self.created) > ANSWER_LIMIT
     }
 
-    pub fn accept(&mut self, answer: &str) -> Result<()> {
+    /// `mine` é como me veem de fora.
+    pub fn accept(&mut self, answer: &str, mine: &[SocketAddr]) -> Result<()> {
         // O anfitrião pode ter demorado a decidir. O prazo da conexão conta daqui.
         self.created = Instant::now();
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
         self.prints.theirs = print_of(answer);
-        self.ways = Ways::of(answer);
+        self.dig = Dig::new(mine, &public(answer), self.created);
         Ok(self.rtc.sdp_api().accept_answer(offer, SdpAnswer::from_sdp_string(answer)?)?)
     }
 
@@ -244,6 +237,7 @@ impl Peer {
         now: Instant,
         notices: &mut Vec<Notice>,
     ) -> Instant {
+        let search = self.search(sockets, now);
         if self.advance(sockets, now, notices).is_err() || self.is_silent(now) {
             notices.push(Notice::Gone);
         }
@@ -252,14 +246,30 @@ impl Peer {
             // O eco acabou de entrar na fila: sai já na próxima volta.
             return now;
         }
-        self.band.next_echo().map_or(self.timeout, |at| self.timeout.min(at))
+        [search, self.band.next_echo()].into_iter().flatten().fold(self.timeout, Instant::min)
+    }
+
+    /// Enquanto a conexão não se forma, tenta por outras portas. Devolve quando voltar.
+    fn search(&mut self, sockets: &mut Sockets, now: Instant) -> Option<Instant> {
+        if self.connected {
+            self.dig = None;
+        }
+        let (wake, found) = self.dig.as_mut()?.work(sockets, now);
+        for local in found {
+            if let Ok(candidate) = Candidate::host(local, "udp") {
+                self.rtc.add_local_candidate(candidate);
+                self.timeout = now;
+            }
+        }
+        Some(wake)
     }
 
     fn is_silent(&self, now: Instant) -> bool {
         if self.connected {
             now.duration_since(self.last_heard) > SILENCE_LIMIT
         } else {
-            now.duration_since(self.created) > CONNECT_LIMIT
+            let limit = if self.dig.is_some() { SEARCH_LIMIT } else { CONNECT_LIMIT };
+            now.duration_since(self.created) > limit
         }
     }
 
@@ -288,7 +298,7 @@ impl Peer {
                 }
                 Output::Event(Event::IceConnectionStateChange(
                     IceConnectionState::Disconnected,
-                )) => {
+                )) if self.dig.is_none() => {
                     return Err("conexão encerrada".into());
                 }
                 Output::Event(event) => self.react(event, notices),
@@ -415,10 +425,8 @@ impl Peer {
             return false;
         }
         self.last_heard = now;
-        // O retransmissor pode ser o dela. O endereço que vale é o que ela contou.
-        let is_relayed = self.ways.relayed.contains(&from);
-        self.path = Some(if is_relayed { Path::Relayed } else { path });
-        self.address = if is_relayed { self.ways.public } else { Some(from) };
+        self.path = Some(path);
+        self.address = Some(from);
         // Um erro aqui aparece como conexão encerrada na próxima volta.
         let _ = self.rtc.handle_input(input);
         true
@@ -534,8 +542,7 @@ impl Peer {
 
     /// Quanto do que elas pedem cabe nesta conexão.
     pub fn video_limit(&self, bitrate: u32) -> u32 {
-        let most = if self.path == Some(Path::Relayed) { RELAYED_VIDEO } else { u32::MAX };
-        self.band.limit(bitrate, Instant::now()).min(most)
+        self.band.limit(bitrate, Instant::now())
     }
 
     /// Despede-se, para a outra pessoa não esperar pelo silêncio.
@@ -558,13 +565,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_the_ways_in_the_offer() {
+    fn finds_the_public_addresses_in_the_offer() {
         let sdp = "v=0\r\na=candidate:1 1 udp 2130706175 192.168.0.7 50000 typ host\r\n\
             a=candidate:2 1 udp 1694498559 200.1.2.3 41000 typ srflx raddr 0.0.0.0 rport 0\r\n\
-            a=candidate:3 1 udp 16777215 141.101.90.9 39000 typ relay raddr 0.0.0.0 rport 0\r\n\
+            a=candidate:2 1 udp 1694498559 200.1.2.3 41000 typ srflx raddr 0.0.0.0 rport 0\r\n\
             a=candidate:x\r\n";
-        let ways = Ways::of(sdp);
-        assert_eq!(ways.relayed, ["141.101.90.9:39000".parse().unwrap()]);
-        assert_eq!(ways.public, Some("200.1.2.3:41000".parse().unwrap()));
+        assert_eq!(public(sdp), ["200.1.2.3:41000".parse().unwrap()]);
     }
 }

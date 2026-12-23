@@ -452,7 +452,7 @@ impl Visitor {
 
     /// Abre a sala neste computador.
     fn open(self, about: About, key: Key, epoch: u64) -> Result<Node> {
-        let sockets = Sockets::open()?;
+        let sockets = Sockets::open(&self.network)?;
         let Key { invite, pass } = key;
         let secret = invite.secret;
         let hosting = Hosting::open(&self.network, secret.clone());
@@ -488,7 +488,7 @@ impl Visitor {
     /// Apresenta o convite e prepara a conexão com o anfitrião.
     fn ask(&self, invite: &Invite) -> std::result::Result<Entry, Door> {
         let failed = |error: &dyn std::fmt::Display| Door::Shut(failed(error));
-        let mut sockets = Sockets::open().map_err(|error| failed(&error))?;
+        let mut sockets = Sockets::open(&self.network).map_err(|error| failed(&error))?;
         sockets.explore(&self.network);
         // O anfitrião só diz quem é na resposta. Até lá, um lugar vazio.
         let nobody = Member { id: PeerId(0), name: String::new(), addresses: Vec::new() };
@@ -521,7 +521,7 @@ impl Visitor {
                 });
             }
         };
-        peer.accept(&reply.answer).map_err(|error| failed(&error))?;
+        peer.accept(&reply.answer, &sockets.public()).map_err(|error| failed(&error))?;
         peer.member = reply.host.clone();
         peer.replace_sink((self.sinks)(reply.host.id));
         sockets.listen(&self.commands).map_err(|error| failed(&error))?;

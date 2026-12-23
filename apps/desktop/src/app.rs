@@ -13,9 +13,9 @@ use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey,
-    MEETING_POINTS, Nat, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, Snapshot,
-    Stream, TransferState, check_meeting, check_nat, clean_file_name, clean_name, code, is_open,
-    size_of,
+    MEETING_POINTS, Nat, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, STUN_TOO,
+    Snapshot, Stream, TransferState, check_meeting, check_nat, clean_file_name, clean_name, code,
+    is_open, size_of,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice};
@@ -87,7 +87,7 @@ const MOST_ROOMS: usize = 15;
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
 /// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
-const TERMS: u32 = 3;
+const TERMS: u32 = 2;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// E o das fotos de perfil, que ficam à vista o tempo todo.
@@ -2221,12 +2221,12 @@ impl App {
         let (photo, motion) = self.portraits.mine();
         Network {
             identity: self.identity.clone(),
-            only_relay: false,
+            gateway: None,
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             photo,
             motion,
             reduced: 0,
-            stun: Some(STUN.to_owned()),
+            stun: [STUN, STUN_TOO].map(str::to_owned).to_vec(),
             meeting: self.servers.clone(),
             pair: false,
             door: None,

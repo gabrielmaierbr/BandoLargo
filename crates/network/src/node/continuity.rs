@@ -18,7 +18,7 @@ use crate::snapshot::{About, End, Event};
 /// Quanto tempo o lugar de quem caiu fica guardado.
 const KEEP_PLACE: Duration = Duration::from_secs(60);
 /// Quanto um amigo tem para se ligar depois de bater.
-const FIRST_WAIT: Duration = Duration::from_secs(20);
+const FIRST_WAIT: Duration = Duration::from_secs(30);
 /// Intervalo entre as tentativas de voltar.
 const RETRY: Duration = Duration::from_secs(3);
 /// Espera pelo novo anfitrião antes de sair assim mesmo.
@@ -324,7 +324,7 @@ impl Node {
         if !useful || reply.epoch < self.epoch || (self.is_host() && reply.epoch == self.epoch) {
             return;
         }
-        if peer.accept(&reply.answer).is_err() {
+        if peer.accept(&reply.answer, &self.sockets.public()).is_err() {
             return;
         }
         let host = reply.host.id;

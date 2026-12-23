@@ -25,7 +25,6 @@ use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
 
 use crate::entrance::{DECISION, Knock};
 use crate::node::Command;
-use crate::relay::Pass;
 use crate::seal::{Mark, Seal, random_owner};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -101,24 +100,6 @@ fn call(server: &str, request: HttpRequest) -> io::Result<Handshake> {
     stream.set_write_timeout(Some(TIMEOUT))?;
     let connector = if is_here(server) { Connector::Plain } else { connector()? };
     Ok(client_tls_with_config(request, stream, None, Some(connector)))
-}
-
-/// Uma senha para o retransmissor, nos cabeçalhos de uma recusa. `None` se o servidor não tiver.
-pub fn relay(server: &str) -> Option<Pass> {
-    let request = address(server, "relay").into_client_request().ok()?;
-    let Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) =
-        call(server, request).ok()?
-    else {
-        return None;
-    };
-    let header = |name| answer.headers().get(name)?.to_str().ok().map(str::to_owned);
-    let seconds: u64 = header("X-Bando-Seconds")?.parse().ok()?;
-    Some(Pass {
-        server: header("X-Bando-Relay")?,
-        user: header("X-Bando-User")?,
-        password: header("X-Bando-Password")?,
-        until: Instant::now() + Duration::from_secs(seconds.min(48 * 3600)),
-    })
 }
 
 /// `owner` e geração, para o anfitrião.

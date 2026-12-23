@@ -10,24 +10,33 @@ use std::time::{Duration, Instant};
 use bandolargo_protocol::is_local;
 use str0m::Candidate;
 
+use crate::holes::{self, HOLES};
 use crate::node::Command;
-use crate::relay::{self, Relay};
 use crate::traversal::{GATHER_LIMIT, Traversal};
+use crate::wire::Wire;
 use crate::{Network, Result};
 
 /// Mais endereços que isto só atrasaria a conexão.
 const MAX_SOCKETS: usize = 8;
-
-/// Origem, destino e conteúdo.
-type Datagram = (SocketAddr, SocketAddr, Vec<u8>);
+/// Depois da primeira resposta, quanto esperar pela segunda. Ela só diz como é a rede.
+const SECOND_ANSWER: Duration = Duration::from_millis(700);
 
 pub struct Sockets {
-    sockets: HashMap<SocketAddr, UdpSocket>,
+    sockets: HashMap<SocketAddr, Wire>,
     /// Na rota principal.
     main: SocketAddr,
-    traversal: Option<Traversal>,
-    relay: Option<Relay>,
-    only_relay: bool,
+    /// Quem conta como nos veem de fora. O primeiro também mantém o caminho aberto.
+    outside: Vec<Traversal>,
+    /// Portas abertas à espera de que alguém acerte uma. Ver [`crate::holes`].
+    holes: Vec<Wire>,
+    /// Quando as portas acima foram usadas pela última vez.
+    dug_at: Instant,
+    /// As que alguém acertou, e que passaram a valer.
+    found: HashMap<SocketAddr, Wire>,
+    /// Quem acertou qual, ainda sem contar à conexão.
+    hits: Vec<(SocketAddr, IpAddr)>,
+    commands: Option<Sender<Command>>,
+    gateway: Option<SocketAddr>,
     /// Simula o cabo fora do lugar.
     pub unplugged: bool,
 }
@@ -62,15 +71,17 @@ fn addresses() -> io::Result<Vec<IpAddr>> {
 impl Sockets {
     /// Um endereço que não abre é ignorado, desde que sobre algum. A porta é sempre sorteada. Quem
     /// faz o firewall do Windows perguntar é o aplicativo, na hora certa: ver `ask_firewall`.
-    pub fn open() -> io::Result<Self> {
+    pub fn open(network: &Network) -> io::Result<Self> {
+        let gateway = network.gateway;
         let mut sockets = HashMap::new();
         let mut main = None;
         let mut failure = ErrorKind::AddrNotAvailable.into();
-        for ip in addresses()? {
-            match UdpSocket::bind((ip, 0)).and_then(|socket| Ok((socket.local_addr()?, socket))) {
-                Ok((address, socket)) => {
+        let ips = if gateway.is_some() { vec![Ipv4Addr::LOCALHOST.into()] } else { addresses()? };
+        for ip in ips {
+            match Wire::open(ip, gateway).and_then(|wire| Ok((wire.local_addr()?, wire))) {
+                Ok((address, wire)) => {
                     main.get_or_insert(address);
-                    sockets.insert(address, socket);
+                    sockets.insert(address, wire);
                 }
                 Err(error) => failure = error,
             }
@@ -79,9 +90,13 @@ impl Sockets {
         Ok(Self {
             sockets,
             main,
-            traversal: None,
-            relay: None,
-            only_relay: false,
+            outside: Vec::new(),
+            holes: Vec::new(),
+            dug_at: Instant::now(),
+            found: HashMap::new(),
+            hits: Vec::new(),
+            commands: None,
+            gateway,
             unplugged: false,
         })
     }
@@ -89,53 +104,46 @@ impl Sockets {
     /// Pergunta a servidores de fora como sair da rede. Pode levar alguns segundos, e roda
     /// antes de [`Sockets::listen`].
     pub fn explore(&mut self, network: &Network) {
-        self.only_relay = network.only_relay;
-        let Some(socket) = self.sockets.get(&self.main) else { return };
-        let mut traversal = Traversal::open(self.main, network.stun.as_deref());
-        let pass = relay::pass(&network.meeting);
-        let mut relay = pass.and_then(|pass| Relay::open(self.main, &pass));
-        let limit = Instant::now() + GATHER_LIMIT;
-        let mut buffer = [0; 2048];
-        if socket.set_read_timeout(Some(Duration::from_millis(50))).is_err() {
+        let Some(wire) = self.sockets.get(&self.main) else { return };
+        self.outside =
+            network.stun.iter().filter_map(|server| Traversal::open(self.main, server)).collect();
+        if wire.set_read_timeout(Some(Duration::from_millis(50))).is_err() {
             return;
         }
-        while Instant::now() < limit {
-            let now = Instant::now();
-            if let Some(traversal) = &mut traversal {
-                traversal.insist(socket);
-            }
-            if let Some(relay) = &mut relay {
-                relay.poll(socket, now, &mut Vec::new());
-            }
-            let is_seen = traversal.as_ref().is_none_or(|it| it.public.is_some());
-            if is_seen && relay.as_ref().is_none_or(|it| it.address.is_some()) {
-                break;
-            }
-            let Ok((len, from)) = socket.recv_from(&mut buffer) else { continue };
-            if let Some(traversal) = traversal.as_mut().filter(|it| it.owns(from)) {
-                traversal.receive(&buffer[..len]);
-            }
-            if let Some(relay) = relay.as_mut().filter(|it| it.owns(from)) {
-                relay.receive(&buffer[..len], Instant::now());
+        let mut limit = Instant::now() + GATHER_LIMIT;
+        let mut buffer = [0; 2048];
+        let mut is_seen = false;
+        while Instant::now() < limit && self.outside.iter().any(|it| it.public.is_none()) {
+            self.outside.iter_mut().for_each(|it| it.insist(wire));
+            if let Ok((len, from)) = wire.recv_from(&mut buffer)
+                && let Some(asked) = self.outside.iter_mut().find(|it| it.owns(from))
+            {
+                asked.receive(&buffer[..len]);
+                if !is_seen && asked.public.is_some() {
+                    is_seen = true;
+                    limit = limit.min(Instant::now() + SECOND_ANSWER);
+                }
             }
         }
-        (self.traversal, self.relay) = (traversal, relay);
+    }
+
+    /// Como nos veem de fora. Mais de um endereço quer dizer que a rede troca de porta conforme
+    /// o destino.
+    pub fn public(&self) -> Vec<SocketAddr> {
+        let mut all: Vec<_> = self.outside.iter().filter_map(|it| it.public).collect();
+        all.retain(|address| *address != self.main);
+        all.dedup();
+        all
     }
 
     /// Todos os caminhos a oferecer para a outra pessoa.
     pub fn candidates(&self) -> Result<Vec<Candidate>> {
         let mut all = Vec::new();
-        if !self.only_relay {
-            for address in self.sockets.keys() {
-                all.push(Candidate::host(*address, "udp")?);
-            }
-            let public = self.traversal.as_ref().and_then(|traversal| traversal.public);
-            if let Some(outside) = public.filter(|outside| *outside != self.main) {
-                all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
-            }
+        for address in self.sockets.keys() {
+            all.push(Candidate::host(*address, "udp")?);
         }
-        if let Some(relayed) = self.relay.as_ref().and_then(|relay| relay.address) {
-            all.push(Candidate::relayed(relayed, self.main, "udp")?);
+        for outside in self.public() {
+            all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
         }
         Ok(all)
     }
@@ -150,39 +158,28 @@ impl Sockets {
         is_local(ip) || self.sockets.keys().any(|address| neighbor(address.ip()))
     }
 
-    pub fn is_relayed(&self, address: SocketAddr) -> bool {
-        self.relay.as_ref().is_some_and(|relay| relay.address == Some(address))
-    }
-
-    pub fn send(&mut self, source: SocketAddr, destination: SocketAddr, data: &[u8]) {
+    pub fn send(&self, source: SocketAddr, destination: SocketAddr, data: &[u8]) {
         if self.unplugged {
             return;
         }
-        if self.is_relayed(source) {
-            if let Some(relay) = &mut self.relay {
-                relay.send(destination, data, Instant::now());
-            }
-        } else if let Some(socket) = self.sockets.get(&source) {
+        if let Some(wire) = self.sockets.get(&source).or_else(|| self.found.get(&source)) {
             // Um envio perdido é como um pacote perdido na rede.
-            let _ = socket.send_to(data, destination);
+            let _ = wire.send_to(data, destination);
         }
     }
 
-    /// Conversa com os servidores de fora. Devolve o que chegou pelo retransmissor, e quando voltar.
-    pub fn poll(&mut self, now: Instant) -> (Vec<Datagram>, Option<Instant>) {
-        let Some(socket) = self.sockets.get(&self.main).filter(|_| !self.unplugged) else {
-            return (Vec::new(), None);
-        };
-        if let Some(traversal) = &mut self.traversal {
-            traversal.keep(socket);
+    /// Mantém aberto o caminho para fora. Chamar algumas vezes por minuto, ou mais.
+    pub fn keep_open(&mut self) {
+        if self.dug_at.elapsed() > holes::KEEP {
+            self.holes.clear();
+            self.hits.clear();
         }
-        let Some(relay) = &mut self.relay else { return (Vec::new(), None) };
-        let mut arrived = Vec::new();
-        relay.poll(socket, now, &mut arrived);
-        let address = relay.address;
-        let arrived = arrived.into_iter();
-        let arrived = arrived.filter_map(|(from, data)| Some((from, address?, data))).collect();
-        (arrived, relay.wake())
+        if !self.unplugged
+            && let (Some(outside), Some(wire)) =
+                (self.outside.first_mut(), self.sockets.get(&self.main))
+        {
+            outside.keep(wire);
+        }
     }
 
     /// Fica com o datagrama se ele for de um servidor de fora.
@@ -190,40 +187,79 @@ impl Sockets {
         if to != self.main {
             return false;
         }
-        if let Some(relay) = self.relay.as_mut().filter(|relay| relay.owns(from)) {
-            relay.receive(data, Instant::now());
-            return true;
-        }
-        match self.traversal.as_mut().filter(|traversal| traversal.owns(from)) {
-            Some(traversal) => {
-                traversal.receive(data);
+        match self.outside.iter_mut().find(|it| it.owns(from)) {
+            Some(outside) => {
+                outside.receive(data);
                 true
             }
             None => false,
         }
     }
 
-    pub fn close(&mut self) {
-        if let (Some(relay), Some(socket)) = (&mut self.relay, self.sockets.get(&self.main)) {
-            relay.close(socket);
+    /// Manda algo a `to` de cada uma de muitas portas. O roteador abre um caminho de volta para
+    /// cada uma.
+    pub fn open_holes(&mut self, to: SocketAddr) {
+        if self.unplugged {
+            return;
         }
+        self.dug_at = Instant::now();
+        while self.holes.len() < HOLES {
+            let hole = Wire::open(self.main.ip(), self.gateway);
+            let Ok(hole) = hole.and_then(|wire| wire.set_nonblocking(true).map(|()| wire)) else {
+                break;
+            };
+            self.holes.push(hole);
+        }
+        for hole in &self.holes {
+            let _ = hole.send_to(holes::KNOCK, to);
+        }
+    }
+
+    /// As portas que `who` acertou desde a última vez. Elas passam a valer como as outras.
+    pub fn hits(&mut self, who: IpAddr) -> Vec<SocketAddr> {
+        let mut buffer = [0; 2048];
+        let mut index = 0;
+        while index < self.holes.len() {
+            let Ok((_, from)) = self.holes[index].recv_from(&mut buffer) else {
+                index += 1;
+                continue;
+            };
+            let hole = self.holes.swap_remove(index);
+            let Ok(local) = hole.local_addr() else { continue };
+            if let Some(commands) = &self.commands
+                && hole.set_nonblocking(false).is_ok()
+                && attend(local, &hole, commands).is_ok()
+            {
+                self.found.insert(local, hole);
+                self.hits.push((local, from.ip()));
+            }
+        }
+        self.hits.extract_if(.., |(_, ip)| *ip == who).map(|(local, _)| local).collect()
+    }
+
+    /// Procura, da porta de sempre, uma das que o outro lado abriu.
+    pub fn seek(&self, to: SocketAddr) {
+        self.send(self.main, to, holes::KNOCK);
     }
 
     /// Entrega o que chega a `commands`, até a sala acabar.
-    pub fn listen(&self, commands: &Sender<Command>) -> io::Result<()> {
-        for (local, socket) in &self.sockets {
-            let (local, socket, commands) = (*local, socket.try_clone()?, commands.clone());
-            socket.set_read_timeout(Some(Duration::from_millis(500)))?;
-            thread::spawn(move || receive(local, &socket, &commands));
-        }
-        Ok(())
+    pub fn listen(&mut self, commands: &Sender<Command>) -> io::Result<()> {
+        self.commands = Some(commands.clone());
+        self.sockets.iter().try_for_each(|(local, wire)| attend(*local, wire, commands))
     }
 }
 
-fn receive(local: SocketAddr, socket: &UdpSocket, commands: &Sender<Command>) {
+fn attend(local: SocketAddr, wire: &Wire, commands: &Sender<Command>) -> io::Result<()> {
+    let (wire, commands) = (wire.try_clone()?, commands.clone());
+    wire.set_read_timeout(Some(Duration::from_millis(500)))?;
+    thread::spawn(move || receive(local, &wire, &commands));
+    Ok(())
+}
+
+fn receive(local: SocketAddr, wire: &Wire, commands: &Sender<Command>) {
     let mut buffer = vec![0; 2048];
     loop {
-        let command = match socket.recv_from(&mut buffer) {
+        let command = match wire.recv_from(&mut buffer) {
             Ok((len, from)) => Command::Datagram { from, to: local, data: buffer[..len].to_vec() },
             // Pausa para notar que a sala acabou, ou aviso de que um envio não chegou.
             Err(error)

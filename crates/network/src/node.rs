@@ -171,7 +171,6 @@ impl Node {
 
     fn pack_up(mut self) -> (Visitor, About, Key) {
         self.stop_hosting();
-        self.sockets.close();
         self.board.update(|snapshot| {
             snapshot.phase = Phase::Entering;
             snapshot.is_host = false;
@@ -283,11 +282,8 @@ impl Node {
 
     /// Dá a vez a cada conexão. Devolve quando a próxima precisa de atenção.
     fn poll(&mut self, now: Instant) -> (Instant, Option<End>) {
-        let (arrived, outside) = self.sockets.poll(now);
-        for (from, to, data) in arrived {
-            self.deliver(from, to, &data);
-        }
-        let mut wake = outside.unwrap_or(now + TICK).min(now + TICK);
+        self.sockets.keep_open();
+        let mut wake = now + TICK;
         let mut notices = Vec::new();
         for peer in &mut self.peers {
             let mut said = Vec::new();
@@ -503,9 +499,10 @@ impl Node {
                 self.answer(origin, attempt, &sdp);
             }
             Control::Answer { from: origin, to, attempt, sdp } if to == self.me.id => {
+                let mine = self.sockets.public();
                 if let Some(peer) = self.peer(origin).filter(|peer| peer.attempt == attempt) {
                     // Uma resposta estragada vira nova tentativa quando o prazo acabar.
-                    let _ = peer.accept(&sdp);
+                    let _ = peer.accept(&sdp, &mine);
                 }
             }
             _ => {}
@@ -644,13 +641,7 @@ impl Node {
 
     fn deliver(&mut self, from: SocketAddr, to: SocketAddr, data: &[u8]) {
         let now = Instant::now();
-        let path = if self.sockets.is_relayed(to) {
-            Path::Relayed
-        } else if self.sockets.is_near(from.ip()) {
-            Path::Local
-        } else {
-            Path::Internet
-        };
+        let path = if self.sockets.is_near(from.ip()) { Path::Local } else { Path::Internet };
         let _ = self.peers.iter_mut().any(|peer| peer.receive((from, to), path, data, now));
     }
 
@@ -755,6 +746,5 @@ impl Node {
         for peer in &mut self.peers {
             peer.close(&mut self.sockets);
         }
-        self.sockets.close();
     }
 }

@@ -176,7 +176,6 @@ pub struct RoomTexts {
     pub remove_title: fn(&str) -> String,
     pub remove_text: &'static str,
     pub path_local: &'static str,
-    pub path_relayed: &'static str,
     pub path_internet: &'static str,
     pub quality: fn(&str, &str, &str) -> String,
     pub reach_meeting: &'static str,

@@ -10,6 +10,7 @@ mod band;
 mod entrance;
 mod feed;
 mod friends;
+mod holes;
 mod identity;
 mod meeting;
 mod node;
@@ -18,12 +19,12 @@ mod pace;
 mod peer;
 mod photo;
 mod proof;
-mod relay;
 mod room;
 mod seal;
 mod snapshot;
 mod sockets;
 mod traversal;
+mod wire;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
@@ -112,13 +113,14 @@ pub struct Network {
     pub motion: Photo,
     /// Quanto reduzi o meu áudio total, em porcentagem.
     pub reduced: u8,
-    /// `servidor:porta` que conta qual é o nosso endereço público.
-    pub stun: Option<String>,
+    /// `servidor:porta` que contam qual é o nosso endereço público. Com dois se descobre se a
+    /// rede troca de porta conforme o destino.
+    pub stun: Vec<String>,
     /// Pontos de encontro, que apresentam quem chega: o principal e os de reserva. O anfitrião
     /// atende em todos, e quem entra usa o que responder.
     pub meeting: Vec<String>,
-    /// Usa só o retransmissor, para testá-lo.
-    pub only_relay: bool,
+    /// Para testes: um roteador de mentira por onde tudo passa.
+    pub gateway: Option<std::net::SocketAddr>,
     /// Conversa só entre dois amigos: ninguém mais entra, e acaba quando um deles sai.
     pub pair: bool,
     /// A porta do amigo para quem liguei, no lugar da sala.

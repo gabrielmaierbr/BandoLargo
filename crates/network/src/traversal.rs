@@ -1,12 +1,13 @@
 //! Descobre como este computador é visto de fora, perguntando a um servidor STUN (RFC 8489).
 //!
-//! Atravessa quase todos os roteadores. Para as duas redes que ainda
-//! assim não se ligam, ver [`crate::relay`].
+//! Atravessa quase todos os roteadores. Para as redes que ainda assim não se ligam, ver
+//! [`crate::holes`].
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use crate::Result;
+use crate::wire::Wire;
 
 /// Espera pela resposta antes de entrar sem ela.
 pub const GATHER_LIMIT: Duration = Duration::from_millis(2500);
@@ -32,7 +33,7 @@ pub struct Traversal {
     pub public: Option<SocketAddr>,
 }
 
-pub fn resolve(server: &str) -> Option<SocketAddr> {
+fn resolve(server: &str) -> Option<SocketAddr> {
     server.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)
 }
 
@@ -81,29 +82,29 @@ fn address(value: &[u8], mark: Mark) -> Option<SocketAddr> {
 }
 
 impl Traversal {
-    /// `None` quando não há servidor, ou ele não existe.
-    pub fn open(local: SocketAddr, server: Option<&str>) -> Option<Self> {
-        let server = server.filter(|_| local.is_ipv4()).and_then(resolve)?;
+    /// `None` quando o servidor não existe.
+    pub fn open(local: SocketAddr, server: &str) -> Option<Self> {
+        let server = resolve(server).filter(|_| local.is_ipv4())?;
         let mut mark = Mark::default();
         aws_lc_rs::rand::fill(&mut mark).ok()?;
         Some(Self { server, mark, asked: false, asked_at: Instant::now(), public: None })
     }
 
     /// Pergunta, e repete enquanto a resposta não vem.
-    pub fn insist(&mut self, socket: &UdpSocket) {
+    pub fn insist(&mut self, socket: &Wire) {
         if self.public.is_none() && (!self.asked || self.asked_at.elapsed() > ASK_AGAIN) {
             self.asked = true;
             self.ask(socket);
         }
     }
 
-    fn ask(&mut self, socket: &UdpSocket) {
+    fn ask(&mut self, socket: &Wire) {
         self.asked_at = Instant::now();
         let _ = socket.send_to(&question(self.mark), self.server);
     }
 
     /// Espera o endereço chegar. Roda antes de a sala usar a porta.
-    pub fn gather(&mut self, socket: &UdpSocket) -> Result<()> {
+    pub fn gather(&mut self, socket: &Wire) -> Result<()> {
         let limit = Instant::now() + GATHER_LIMIT;
         let mut buffer = [0; 2048];
         socket.set_read_timeout(Some(Duration::from_millis(50)))?;
@@ -128,7 +129,7 @@ impl Traversal {
     }
 
     /// Pergunta de novo de tempos em tempos, para o roteador não fechar o caminho.
-    pub fn keep(&mut self, socket: &UdpSocket) {
+    pub fn keep(&mut self, socket: &Wire) {
         if self.asked_at.elapsed() > KEEP_ALIVE {
             self.ask(socket);
         }
@@ -142,7 +143,7 @@ pub enum Nat {
     Open,
     /// Chega quem este computador também estiver chamando. Basta para quase todos.
     Moderate,
-    /// Cada ligação sai por uma porta diferente. Com outra rede assim, só pelo retransmissor.
+    /// Cada ligação sai por uma porta diferente. Duas redes assim não se ligam.
     Strict,
     /// Nada voltou: a rede não deixa passar chamadas.
     Blocked,
@@ -166,10 +167,10 @@ fn judge(local: SocketAddr, seen: [Option<SocketAddr>; 2]) -> Nat {
 /// Pergunta a dois servidores STUN como nos veem. Demora até alguns segundos.
 pub fn check_nat() -> Nat {
     let look = || {
-        let socket = UdpSocket::bind((crate::sockets::main_ip().ok()?, 0)).ok()?;
+        let socket = Wire::open(crate::sockets::main_ip().ok()?, None).ok()?;
         let local = socket.local_addr().ok()?;
         let seen = [crate::STUN, crate::STUN_TOO].map(|server| {
-            let mut traversal = Traversal::open(local, Some(server))?;
+            let mut traversal = Traversal::open(local, server)?;
             traversal.gather(&socket).ok()?;
             traversal.public
         });
