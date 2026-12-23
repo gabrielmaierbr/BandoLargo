@@ -88,7 +88,7 @@ press 980 341; sleep 2; press 960 592; sleep 8
 for _ in $(seq 60); do [ -e "$call/Data/Update/update.json" ] && break; sleep 0.5; done
 [ -e "$call/Data/Update/update.json" ] || fail "não baixou durante a chamada"
 sleep 2; press 893 758; press 112 336; sleep 1; photo atualizar-na-chamada
-press 755 154
+press 855 156
 for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
 sleep 14; photo de-volta-na-sala

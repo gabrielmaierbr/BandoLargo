@@ -19,6 +19,8 @@ use super::widgets::{
 use crate::app::{DeviceChoice, Message};
 
 const TWO_COLUMNS: f32 = 700.0;
+/// Com a janela grande, os cartões também crescem.
+const WIDE: f32 = 1440.0;
 const WIDEST: f32 = 1200.0;
 /// Lado a lado, os dois cartões têm a mesma altura.
 const HEIGHT: f32 = 556.0;
@@ -124,6 +126,7 @@ impl<'a> Lobby<'a> {
             };
             // Em janela baixa sai a foto, para o botão de entrar ficar sempre à vista.
             let tall = size.height >= HEIGHT + 48.0;
+            let widest = if size.width > WIDE { WIDEST } else { 880.0 };
             let content: Element<'_, Message> = if size.width < TWO_COLUMNS {
                 column![audio(Shrink), self.person(tall, false)].spacing(16).into()
             } else if tall {
@@ -131,7 +134,7 @@ impl<'a> Lobby<'a> {
             } else {
                 row![audio(Shrink), self.person(false, false)].spacing(16).into()
             };
-            scroll(container(container(content).max_width(WIDEST)).padding(24).center_x(Fill))
+            scroll(container(container(content).max_width(widest)).padding(24).center_x(Fill))
         });
         column![bar(top), enter(2_u64, body)].into()
     }
