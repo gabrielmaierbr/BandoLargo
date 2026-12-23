@@ -123,14 +123,15 @@ jobs:
           retention-days: 7
       - name: Lançamento de mentira
         run: |
-          mkdir -p prova/lancamento; echo nada > prova/BandoLargo.exe; key=$RUNNER_TEMP/teste.key
+          mkdir -p prova/lancamento; echo nada | tee prova/BandoLargo.exe > prova/bandolargo-servidor.exe; key=$RUNNER_TEMP/teste.key
           cargo run -q --release --locked -p bandolargo-updater --example release -- key "$key" > prova/publica
           export BANDO_TEST_KEY=$(cat prova/publica)
           export BANDO_TEST_RELEASES=http://127.0.0.1:8799 BANDO_TEST_VERSION=0.0.1
           cargo build --release --locked -p bandolargo
           tools/appimage.sh target/release/BandoLargo prova/antigo.AppImage
           cargo run -q --release --locked -p bandolargo-updater --example release -- \
-            sign "$key" 9.9.9 prova/lancamento prova/BandoLargo.exe saida/BandoLargo.AppImage LICENSE THIRD-PARTY-LICENSES.txt
+            sign "$key" 9.9.9 prova/lancamento prova/BandoLargo.exe saida/BandoLargo.AppImage prova/bandolargo-servidor.exe \
+            LICENSE THIRD-PARTY-LICENSES.txt
           ls -la prova/lancamento; unzip -Z prova/lancamento/*linux*.zip
       - name: Prova do AppImage
         run: |
