@@ -58,6 +58,60 @@ pub struct Member {
     pub online: bool,
     #[serde(default)]
     pub face: Option<Face>,
+    /// Os cargos que tem.
+    #[serde(default)]
+    pub grades: Vec<i64>,
+}
+
+/// O que um cargo deixa fazer. A administração pode tudo isto sem ter nenhum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Power {
+    /// Apagar mensagens dos outros.
+    Messages,
+    /// Aceitar, recusar e bloquear quem não manda.
+    People,
+    /// Criar, mudar e apagar canais.
+    Channels,
+}
+
+impl Power {
+    pub const ALL: [Self; 3] = [Self::Messages, Self::People, Self::Channels];
+}
+
+/// Um cargo, criado pela administração.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grade {
+    pub id: i64,
+    pub name: String,
+    /// Lugar na lista de cores do programa.
+    pub color: u8,
+    #[serde(default)]
+    pub powers: Vec<Power>,
+}
+
+impl Grade {
+    pub const COLORS: u8 = 8;
+}
+
+/// Quem vê um canal. A administração vê todos.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    #[default]
+    Everyone,
+    /// Quem tem um destes cargos. Vazio, só a administração.
+    Only(Vec<i64>),
+}
+
+impl Access {
+    pub fn lets(&self, role: Role, grades: &[i64]) -> bool {
+        match self {
+            _ if role >= Role::Admin => true,
+            Self::Everyone => true,
+            Self::Only(some) => some.iter().any(|grade| grades.contains(grade)),
+        }
+    }
 }
 
 /// A foto de perfil, pelo resumo de cada arquivo.
@@ -84,6 +138,12 @@ pub struct VoiceChannel {
     pub secret: String,
     pub pass: String,
     pub people: Vec<PublicKey>,
+    #[serde(default)]
+    pub access: Option<Access>,
+    /// Todos os que podem entrar, para a chamada recusar os outros. Vazio em um servidor de antes
+    /// dos cargos: qualquer membro.
+    #[serde(default)]
+    pub allowed: Vec<PublicKey>,
 }
 
 impl std::fmt::Debug for VoiceChannel {
@@ -103,6 +163,9 @@ pub struct Channel {
     /// A mensagem mais nova, para saber se há algo por ler.
     #[serde(default)]
     pub last: i64,
+    /// `None` em um pedido deixa como está: um programa de antes dos cargos não sabe disto.
+    #[serde(default)]
+    pub access: Option<Access>,
 }
 
 /// Um arquivo em uma mensagem.
@@ -265,6 +328,23 @@ pub enum Ask {
     DropVoice {
         id: i64,
     },
+    ChangeVoice {
+        id: i64,
+        name: String,
+        access: Access,
+    },
+    NewGrade {
+        name: String,
+    },
+    ChangeGrade(Grade),
+    DropGrade {
+        id: i64,
+    },
+    /// Os cargos desta pessoa passam a ser estes.
+    Grant {
+        key: PublicKey,
+        grades: Vec<i64>,
+    },
     /// Estou neste canal de voz, ou em nenhum. O bilhete vale para o repasse.
     Voice {
         channel: Option<i64>,
@@ -320,6 +400,10 @@ pub enum Tell {
         all: Vec<VoiceChannel>,
         relay: bool,
     },
+    /// Só para quem entende, como os canais de voz.
+    Grades(Vec<Grade>),
+    /// Os bloqueados, a quem pode desbloquear.
+    Banned(Vec<Member>),
     Renamed {
         server: String,
     },

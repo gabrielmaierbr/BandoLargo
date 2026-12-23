@@ -6,8 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Address, Ask, Attached, Channel, Client, Event, Face, Key, LinkPreview, Phase, Post, Refusal,
-    Role, Setup, State, Trouble, download, fetch, upload, upload_bytes,
+    Access, Address, Ask, Attached, Channel, Client, Event, Face, Grade, Key, LinkPreview, Phase,
+    Post, Power, Refusal, Role, Setup, State, Trouble, download, fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -325,7 +325,8 @@ fn files_stay_whole_and_within_the_limits() {
     ana.ask(Ask::NewChannel { name: "rápido".into() });
     until(&ana, "criar", |it| it.channels.len() == 2);
     let quick = ana.with(|it| it.channels[1].id);
-    let keep = Channel { id: quick, name: "7 dias".into(), keep_days: Some(7), last: 0 };
+    let keep =
+        Channel { id: quick, name: "7 dias".into(), keep_days: Some(7), last: 0, access: None };
     ana.ask(Ask::ChangeChannel(keep));
     until(&ana, "mudar", |it| it.channels[1].keep_days == Some(7));
     ana.ask(Ask::DropChannel { id: 1 });
@@ -465,6 +466,133 @@ fn a_changed_message_is_never_shown() {
     assert_eq!(ana.with(shown), None);
     ana.ask(Ask::Search { text: "vou".into() });
     until(&ana, "buscar", |it| it.found.as_ref().is_some_and(|(_, all)| all.is_empty()));
+}
+
+/// Quem não vê um canal não recebe nada dele, por caminho nenhum. E cada cargo só faz o que deixa.
+#[test]
+fn grades_decide_who_sees_and_who_does_what() {
+    let place = Place::new("cargos");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
+        .map(|(number, name)| enter(&server, number, name, None));
+    until(&ana, "os três", |it| it.members.len() == 3 && it.voices.len() == 1);
+    let is_refused = |client: &Client, ask: Ask, why| {
+        client.ask(ask);
+        assert_eq!(trouble(client), why);
+    };
+    // Só a administração mexe nos cargos.
+    is_refused(&bia, Ask::NewGrade { name: "eu mando".into() }, Trouble::NotAllowed);
+    is_refused(&bia, Ask::Grant { key: key(2).public(), grades: vec![1] }, Trouble::NotAllowed);
+    for name in ["mesa", "moderação"] {
+        ana.ask(Ask::NewGrade { name: name.into() });
+    }
+    until(&leo, "ver os cargos", |it| it.grades.len() == 2);
+    let (table, keepers) = ana.with(|it| (it.grades[0].id, it.grades[1].id));
+    ana.ask(Ask::Grant { key: key(2).public(), grades: vec![table, 999] });
+    let grades = |it: &State, name: &str| {
+        it.members.iter().find(|it| it.name == name).map(|it| it.grades.clone())
+    };
+    until(&leo, "Bia com cargo", |it| grades(it, "Bia") == Some(vec![table]));
+
+    // Um canal de texto e um de voz só da mesa.
+    ana.ask(Ask::NewChannel { name: "mesa".into() });
+    until(&leo, "o canal", |it| it.channels.len() == 2);
+    let mut secret = ana.with(|it| it.channels[1].clone());
+    secret.access = Some(Access::Only(vec![table]));
+    ana.ask(Ask::ChangeChannel(secret.clone()));
+    let only = Access::Only(vec![table]);
+    let voice = ana.with(|it| it.voices[0].id);
+    ana.ask(Ask::ChangeVoice { id: voice, name: "mesa".into(), access: only.clone() });
+    until(&leo, "sumirem para o Leo", |it| it.channels.len() == 1 && it.voices.is_empty());
+    until(&bia, "ficarem para a Bia", |it| {
+        it.channels.len() == 2 && it.voices.first().is_some_and(|it| it.allowed.len() == 2)
+    });
+    // Um programa de antes dos cargos muda o prazo, e não abre o canal sem querer.
+    ana.ask(Ask::ChangeChannel(Channel { access: None, keep_days: Some(30), ..secret.clone() }));
+    until(&bia, "o prazo", |it| it.channels[1].keep_days == Some(30));
+    assert!(leo.with(|it| it.channels.len() == 1));
+
+    let id = secret.id;
+    let known = setup.key().unwrap().public();
+    let address = address(&server);
+    let file = place.0.join("mapa.bin");
+    std::fs::write(&file, vec![5; 40_000]).unwrap();
+    let map = upload((&address, &key(2), known), &file, "mapa.bin".into(), |_| true).unwrap();
+    bia.ask(Ask::History { channel: id, before: None });
+    until(&bia, "abrir", |it| it.pages.get(&id).is_some_and(|it| it.ready));
+    let post = write(&bia, 2, id, "a senha é abacaxi", vec![map.clone()]);
+    bia.ask(Ask::Say { ticket: 1, post });
+    until(&bia, "chegar", |it| texts(it, id).len() == 1);
+    let said = bia.with(|it| it.pages[&id].all[0].id);
+    // O Leo sabe até os números, e mesmo assim não consegue nada.
+    is_refused(&leo, Ask::History { channel: id, before: None }, Trouble::Gone);
+    let post = write(&leo, 3, id, "oi", Vec::new());
+    is_refused(&leo, Ask::Say { ticket: 1, post }, Trouble::Gone);
+    is_refused(&leo, Ask::Delete { id: said }, Trouble::Gone);
+    let ticket = Ticket::random().unwrap().to_string();
+    is_refused(&leo, Ask::Voice { channel: Some(voice), ticket }, Trouble::Gone);
+    leo.ask(Ask::Search { text: "abacaxi".into() });
+    until(&leo, "buscar", |it| it.found.as_ref().is_some_and(|(text, _)| text == "abacaxi"));
+    assert!(leo.with(|it| it.found.as_ref().unwrap().1.is_empty() && it.pages.is_empty()));
+    let get = |number| fetch((&address, &key(number), known), &map.sha256, 100_000);
+    assert!(get(3).is_err() && get(2).is_ok() && get(1).is_ok());
+    bia.ask(Ask::Search { text: "abacaxi".into() });
+    until(&bia, "achar", |it| it.found.as_ref().is_some_and(|(_, all)| all.len() == 1));
+
+    // Perdeu o cargo: sai da voz na hora, e a senha muda.
+    let ticket = Ticket::random().unwrap().to_string();
+    bia.ask(Ask::Voice { channel: Some(voice), ticket });
+    until(&ana, "Bia na voz", |it| it.voices[0].people.len() == 1);
+    let old = ana.with(|it| it.voices[0].secret.clone());
+    ana.ask(Ask::Grant { key: key(2).public(), grades: vec![keepers] });
+    until(&bia, "perder o canal", |it| it.voices.is_empty() && it.channels.len() == 1);
+    assert!(bia.with(|it| !it.pages.contains_key(&id)));
+    until(&ana, "Bia fora", |it| it.voices[0].people.is_empty() && it.voices[0].secret != old);
+
+    // Sem permissão nenhuma, o cargo é só um nome. Com ela, faz o que deixa e nada mais.
+    say(&leo, 3, 7, "bobagem");
+    ana.ask(Ask::History { channel: 1, before: None });
+    until(&ana, "ler", |it| texts(it, 1).len() == 1);
+    let silly = ana.with(|it| it.pages[&1].all[0].id);
+    is_refused(&bia, Ask::Delete { id: silly }, Trouble::NotAllowed);
+    let grade = ana.with(|it| it.grades[1].clone());
+    let powers = vec![Power::People, Power::Messages, Power::People];
+    ana.ask(Ask::ChangeGrade(Grade { powers, name: "guarda".into(), ..grade }));
+    until(&bia, "poder", |it| {
+        let me = Some(key(2).public());
+        it.can(me, Power::Messages) && it.can(me, Power::People) && !it.can(me, Power::Channels)
+    });
+    assert_eq!(bia.with(|it| it.grades[1].powers.len()), 2);
+    bia.ask(Ask::Delete { id: silly });
+    until(&ana, "apagar", |it| texts(it, 1).is_empty());
+    is_refused(&bia, Ask::NewChannel { name: "meu".into() }, Trouble::NotAllowed);
+    is_refused(&bia, Ask::Ban { key: key(1).public(), on: true }, Trouble::NotAllowed);
+    let ban = |on| Ask::Ban { key: key(3).public(), on };
+    bia.ask(ban(true));
+    until(&leo, "ser bloqueado", |it| it.phase == Phase::Refused(Refusal::Banned));
+    until(&bia, "ver o bloqueado", |it| it.banned.len() == 1 && it.members.len() == 2);
+    // Desbloquear não põe para dentro: ele entra como quem chega. E só vale para bloqueado.
+    bia.ask(ban(false));
+    until(&bia, "desbloquear", |it| it.banned.is_empty());
+    is_refused(&bia, ban(false), Trouble::Gone);
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "voltar", |it| it.phase == Phase::Open);
+    // Quem tem permissão não é bloqueado por outro igual, só pela administração.
+    ana.ask(Ask::Grant { key: key(3).public(), grades: vec![keepers] });
+    until(&leo, "ter o cargo", |it| it.can(Some(key(3).public()), Power::People));
+    is_refused(&leo, Ask::Ban { key: key(2).public(), on: true }, Trouble::NotAllowed);
+
+    // Apagado o cargo, o canal que era dele não se abre: fica para a administração.
+    ana.ask(Ask::DropGrade { id: table });
+    until(&bia, "o cargo sumir", |it| it.grades.len() == 1);
+    assert!(bia.with(|it| it.channels.len() == 1 && it.voices.is_empty()));
+    assert!(ana.with(|it| it.channels.len() == 2 && it.voices.len() == 1));
+    // Na administração, vê tudo.
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Admin });
+    until(&bia, "ver tudo", |it| it.channels.len() == 2 && it.voices.len() == 1);
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Member });
+    until(&bia, "deixar de ver", |it| it.channels.len() == 1 && it.voices.is_empty());
 }
 
 #[test]

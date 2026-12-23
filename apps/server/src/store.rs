@@ -1,9 +1,11 @@
 //! O banco de dados: gente, canais, mensagens e a lista dos arquivos.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Attached, Channel, Face, LinkPreview, Member, Post, Result, Role, Said, VoiceChannel,
+    Access, Attached, Channel, Face, Grade, LinkPreview, Member, Post, Result, Role, Said,
+    VoiceChannel,
 };
 use bandolargo_protocol::PublicKey;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -39,6 +41,16 @@ CREATE TABLE IF NOT EXISTS previews (
     message INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
     link TEXT NOT NULL, title TEXT NOT NULL, picture TEXT REFERENCES files (sha256),
     signature TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS grades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, color INTEGER NOT NULL,
+    powers TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS granted (
+    key TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE,
+    grade INTEGER NOT NULL REFERENCES grades (id) ON DELETE CASCADE,
+    PRIMARY KEY (key, grade)) STRICT;
+CREATE TABLE IF NOT EXISTS access (
+    kind INTEGER NOT NULL, channel INTEGER NOT NULL, rule TEXT NOT NULL,
+    PRIMARY KEY (kind, channel)) STRICT;
 CREATE TABLE IF NOT EXISTS voices (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, secret TEXT NOT NULL,
     pass TEXT NOT NULL) STRICT;
@@ -52,6 +64,13 @@ CREATE TRIGGER IF NOT EXISTS learn AFTER INSERT ON messages BEGIN
 CREATE TRIGGER IF NOT EXISTS unlearn AFTER DELETE ON messages BEGIN
     DELETE FROM words WHERE rowid = old.id; END;
 ";
+
+/// De que lista é um canal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text = 0,
+    Voice = 1,
+}
 
 /// Em que pé está uma pessoa com o servidor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,17 +170,101 @@ impl Store {
 
     /// Quem está dentro, ou quem espera.
     pub fn members(&self, waiting: bool) -> Answer<Vec<Member>> {
+        self.people(i64::from(!waiting))
+    }
+
+    pub fn banned(&self) -> Answer<Vec<Member>> {
+        self.people(2)
+    }
+
+    fn people(&self, state: i64) -> Answer<Vec<Member>> {
+        let mut granted: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut query = self.0.prepare_cached("SELECT key, grade FROM granted ORDER BY grade")?;
+        for row in query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))? {
+            let (key, grade) = row?;
+            granted.entry(key).or_default().push(grade);
+        }
         let query = "SELECT key, name, role, still, motion FROM members LEFT JOIN faces USING (key) \
             WHERE state = ? ORDER BY since, key";
         let mut query = self.0.prepare_cached(query)?;
-        let rows = query.query_map([i64::from(!waiting)], |row| {
-            let key: Option<PublicKey> = row.get::<_, String>(0)?.parse().ok();
+        let rows = query.query_map([state], |row| {
+            let key: String = row.get(0)?;
+            let grades = granted.get(&key).cloned().unwrap_or_default();
+            let key: Option<PublicKey> = key.parse().ok();
             let (name, role) = (row.get(1)?, role_of(row.get(2)?));
             let (still, motion): (Option<String>, _) = (row.get(3)?, row.get(4)?);
             let face = still.map(|still| Face { still, motion });
-            Ok(key.map(|key| Member { key, name, role, online: false, face }))
+            Ok(key.map(|key| Member { key, name, role, online: false, face, grades }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()
+    }
+
+    pub fn grades(&self) -> Answer<Vec<Grade>> {
+        let query = "SELECT id, name, color, powers FROM grades ORDER BY id";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let powers = serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default();
+            Ok(Grade { id: row.get(0)?, name: row.get(1)?, color: row.get(2)?, powers })
+        })?;
+        rows.collect()
+    }
+
+    pub fn add_grade(&self, name: &str, color: u8) -> Answer<()> {
+        let query = "INSERT INTO grades (name, color, powers) VALUES (?, ?, '[]')";
+        self.0.execute(query, params![name, color]).map(drop)
+    }
+
+    pub fn change_grade(&self, grade: &Grade) -> Answer<bool> {
+        let powers = serde_json::to_string(&grade.powers).unwrap_or_default();
+        let query = "UPDATE grades SET name = ?, color = ?, powers = ? WHERE id = ?";
+        Ok(self.0.execute(query, params![grade.name, grade.color, powers, grade.id])? > 0)
+    }
+
+    /// Um canal que era só deste cargo não se abre a todos: fica para a administração.
+    pub fn drop_grade(&self, id: i64) -> Answer<bool> {
+        Ok(self.0.execute("DELETE FROM grades WHERE id = ?", [id])? > 0)
+    }
+
+    pub fn grant(&mut self, key: PublicKey, grades: &[i64]) -> Answer<()> {
+        let key = key.to_string();
+        let work = self.0.transaction()?;
+        work.execute("DELETE FROM granted WHERE key = ?", [&key])?;
+        for grade in grades {
+            work.execute("INSERT OR IGNORE INTO granted VALUES (?, ?)", params![key, grade])?;
+        }
+        work.commit()
+    }
+
+    /// Uma regra que não dá para ler fecha o canal, em vez de abrir.
+    pub fn access(&self, kind: Kind, channel: i64) -> Answer<Access> {
+        let query = "SELECT rule FROM access WHERE kind = ? AND channel = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let rule = query.query_row([kind as i64, channel], |row| row.get::<_, String>(0));
+        Ok(rule.optional()?.map_or(Access::Everyone, |rule| {
+            serde_json::from_str(&rule).unwrap_or_else(|_| Access::Only(Vec::new()))
+        }))
+    }
+
+    pub fn set_access(&self, kind: Kind, channel: i64, access: &Access) -> Answer<()> {
+        let rule = serde_json::to_string(access).unwrap_or_default();
+        let query =
+            "INSERT INTO access VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET rule = excluded.rule";
+        self.0.execute(query, params![kind as i64, channel, rule]).map(drop)
+    }
+
+    /// Em que canais este arquivo aparece, em uma mensagem ou na prévia de um link.
+    pub fn cited_in(&self, sha256: &str) -> Answer<Vec<i64>> {
+        let query = "SELECT DISTINCT channel FROM messages WHERE id IN \
+            (SELECT message FROM attached WHERE sha256 = ?1 \
+            UNION SELECT message FROM previews WHERE picture = ?1)";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([sha256], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    pub fn is_face(&self, sha256: &str) -> Answer<bool> {
+        let query = "SELECT EXISTS (SELECT 1 FROM faces WHERE still = ?1 OR motion = ?1)";
+        self.0.query_row(query, [sha256], |row| row.get(0))
     }
 
     pub fn set_face(&self, key: PublicKey, face: Option<&Face>) -> Answer<()> {
@@ -180,9 +283,14 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([], |row| {
             let (id, name, secret, pass) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(VoiceChannel { id, name, secret, pass, people: Vec::new() })
+            let (people, allowed) = (Vec::new(), Vec::new());
+            Ok(VoiceChannel { id, name, secret, pass, people, allowed, access: None })
         })?;
-        rows.collect()
+        let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
+        for voice in &mut all {
+            voice.access = Some(self.access(Kind::Voice, voice.id)?);
+        }
+        Ok(all)
     }
 
     pub fn add_voice(&self, name: &str, secret: &str, pass: &str) -> Answer<()> {
@@ -192,6 +300,10 @@ impl Store {
 
     pub fn set_voice_secret(&self, id: i64, secret: &str) -> Answer<()> {
         self.0.execute("UPDATE voices SET secret = ? WHERE id = ?", params![secret, id]).map(drop)
+    }
+
+    pub fn rename_voice(&self, id: i64, name: &str) -> Answer<bool> {
+        Ok(self.0.execute("UPDATE voices SET name = ? WHERE id = ?", params![name, id])? > 0)
     }
 
     pub fn drop_voice(&self, id: i64) -> Answer<bool> {
@@ -205,9 +317,13 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(Channel { id, name, keep_days, last })
+            Ok(Channel { id, name, keep_days, last, access: None })
         })?;
-        rows.collect()
+        let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
+        for channel in &mut all {
+            channel.access = Some(self.access(Kind::Text, channel.id)?);
+        }
+        Ok(all)
     }
 
     pub fn add_channel(&self, name: &str) -> Answer<()> {
@@ -304,7 +420,7 @@ impl Store {
     }
 
     /// As mais novas com todas estas palavras, ou com o começo delas.
-    pub fn search(&self, text: &str) -> Answer<Vec<Said>> {
+    pub fn search(&self, text: &str, channels: &[i64]) -> Answer<Vec<Said>> {
         // Entre aspas, nada do que a pessoa digitar vira comando da busca.
         let words = text.split(|letter: char| !letter.is_alphanumeric());
         let words = words.filter(|word| !word.is_empty()).take(8);
@@ -313,9 +429,12 @@ impl Store {
             return Ok(Vec::new());
         }
         let query = "SELECT id, channel, author, name, at, text, signature FROM messages \
-            WHERE id IN (SELECT rowid FROM words WHERE words MATCH ?) ORDER BY id DESC LIMIT ?";
+            WHERE id IN (SELECT rowid FROM words WHERE words MATCH ?) \
+            AND channel IN (SELECT value FROM json_each(?)) ORDER BY id DESC LIMIT ?";
         let mut query = self.0.prepare_cached(query)?;
-        let rows = query.query_map(params![words.join(" "), PAGE], |row| self.read(row))?;
+        let channels = serde_json::to_string(channels).unwrap_or_default();
+        let rows =
+            query.query_map(params![words.join(" "), channels, PAGE], |row| self.read(row))?;
         rows.filter_map(Transposed::transpose_answer).collect()
     }
 

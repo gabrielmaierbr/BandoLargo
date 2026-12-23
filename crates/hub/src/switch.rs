@@ -66,6 +66,11 @@ impl<P: Copy + Eq + Hash> Switch<P> {
         self.keep(|seat| seat.ticket != ticket);
     }
 
+    /// Os desta pessoa em um canal.
+    pub fn dismiss_from(&mut self, who: PublicKey, room: i64) {
+        self.keep(|seat| seat.who != who || seat.room != room);
+    }
+
     /// Tudo desta pessoa.
     pub fn dismiss_all(&mut self, who: PublicKey) {
         self.keep(|seat| seat.who != who);

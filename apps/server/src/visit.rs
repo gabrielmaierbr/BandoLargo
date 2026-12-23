@@ -122,7 +122,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
     match hub.greet(me, &hello.name, code) {
         Ok(Standing::Banned) => return Ok(line.send(&Tell::Refused(Refusal::Banned))?),
         Ok(Standing::Waiting) => line.send(&Tell::Waiting { server: hub.name() })?,
-        Ok(Standing::In(role)) => match hub.welcome(role) {
+        Ok(Standing::In(_)) => match hub.welcome(me) {
             Ok(welcome) => line.send(&welcome)?,
             Err(why) => return Ok(line.send(&Tell::Sorry { why, ticket: None })?),
         },
@@ -234,6 +234,9 @@ fn download(line: &mut Line, hub: &Hub, sha256: &str, from: u64) -> Result<()> {
     let sorry = |line: &mut Line, why| Ok(line.send(&Tell::Sorry { why, ticket: None })?);
     if hub.role(line.other).is_none() || !is_hash(sha256) {
         return sorry(line, Trouble::NotAllowed);
+    }
+    if !hub.can_read(line.other, sha256) {
+        return sorry(line, Trouble::Gone);
     }
     let size = lock(&hub.store).has_file(sha256)?;
     let Some(size) = size.filter(|size| from < *size) else { return sorry(line, Trouble::Gone) };

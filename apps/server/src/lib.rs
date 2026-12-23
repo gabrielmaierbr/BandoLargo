@@ -4,6 +4,7 @@
 
 mod files;
 mod hub;
+mod rights;
 mod store;
 mod visit;
 

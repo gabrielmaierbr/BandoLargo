@@ -9,14 +9,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Ask, Bell, Channel, Face, Limits, LinkPreview, Post, Result, Role, Setup, Switch, Tell,
-    Trouble, clean_title,
+    Ask, Bell, Channel, Face, Grade, Limits, LinkPreview, Post, Power, Result, Role, Setup, Switch,
+    Tell, Trouble, VoiceChannel, clean_title,
 };
 use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters, random_secret};
 
 use crate::Flag;
 use crate::files::{Files, is_hash};
-use crate::store::{Standing, Store};
+use crate::rights::Rights;
+use crate::store::{Kind, Standing, Store};
 
 /// Um arquivo mandado e ainda não citado espera por este tempo.
 const PATIENCE: u64 = 3600 * 1000;
@@ -30,6 +31,7 @@ const NAME: &str = "nome";
 const CODE: &str = "codigo";
 
 const MOST_VOICES: usize = 20;
+const MOST_GRADES: usize = 30;
 /// Os canais de voz do começo já foram criados. Apagados todos, não voltam.
 const VOICES: &str = "voz";
 
@@ -172,6 +174,7 @@ impl Hub {
     pub fn sit(&self, id: u64, seat: Seat) {
         let key = seat.key;
         lock(&self.seats).insert(id, seat);
+        self.show_grades(|other| other == key);
         self.show_members();
         self.show_voices(|other| other == key);
     }
@@ -190,7 +193,10 @@ impl Hub {
     /// Manda a quem `wants`. Quem não acompanha é desligado, e volta sozinho.
     fn tell(&self, tell: &Tell, wants: impl Fn(PublicKey) -> bool) {
         lock(&self.seats).retain(|_, seat| {
-            let is_new = matches!(tell, Tell::Voices { .. } | Tell::Previewed { .. });
+            let is_new = matches!(
+                tell,
+                Tell::Voices { .. } | Tell::Previewed { .. } | Tell::Grades(_) | Tell::Banned(_)
+            );
             let is_known = seat.knows_voice || !is_new;
             if !is_known || !wants(seat.key) {
                 return true;
@@ -207,44 +213,85 @@ impl Hub {
     }
 
     fn inside(&self) -> Vec<(PublicKey, Role)> {
-        let members = lock(&self.store).members(false).unwrap_or_default();
-        members.into_iter().map(|member| (member.key, member.role)).collect()
+        self.rights().into_iter().map(|it| (it.key, it.role)).collect()
+    }
+
+    /// De todos os membros.
+    fn rights(&self) -> Vec<Rights> {
+        let store = lock(&self.store);
+        let grades = store.grades().unwrap_or_default();
+        let members = store.members(false).unwrap_or_default();
+        members.iter().map(|member| Rights::of(member, &grades)).collect()
+    }
+
+    fn rights_of(&self, key: PublicKey) -> Option<Rights> {
+        self.rights().into_iter().find(|it| it.key == key)
+    }
+
+    /// A quem vê este canal.
+    fn tell_channel(&self, tell: &Tell, channel: i64) {
+        // Na dúvida, ninguém recebe.
+        let access = lock(&self.store).access(Kind::Text, channel);
+        let Ok(access) = access else { return };
+        let all = self.rights().into_iter().filter(|it| it.sees(Some(&access)));
+        let all: Vec<_> = all.map(|it| it.key).collect();
+        self.tell(tell, |key| all.contains(&key));
     }
 
     pub fn show_members(&self) {
-        let (mut members, waiting) = {
+        let (mut members, waiting, banned) = {
             let store = lock(&self.store);
             let read = |waiting| store.members(waiting).unwrap_or_default();
-            (read(false), read(true))
+            (read(false), read(true), store.banned().unwrap_or_default())
         };
         let online: Vec<_> = lock(&self.seats).values().map(|seat| seat.key).collect();
         for member in &mut members {
             member.online = online.contains(&member.key);
         }
-        // Só quem pode aceitar fica sabendo de quem espera.
-        let role = |key| members.iter().find(|it| it.key == key).map(|it| it.role);
+        // Só quem pode aceitar fica sabendo de quem espera, e de quem está bloqueado.
+        let (greeters, others): (Vec<_>, Vec<_>) =
+            self.rights().into_iter().partition(|it| it.can(Power::People));
+        let is_in = |all: &[Rights], key| all.iter().any(|it| it.key == key);
         let full = Tell::Members { members: members.clone(), waiting };
-        self.tell(&full, |key| role(key) >= Some(Role::Admin));
-        let usual = Tell::Members { members: members.clone(), waiting: Vec::new() };
-        self.tell(&usual, |key| role(key) == Some(Role::Member));
+        self.tell(&full, |key| is_in(&greeters, key));
+        self.tell(&Tell::Banned(banned), |key| is_in(&greeters, key));
+        let usual = Tell::Members { members, waiting: Vec::new() };
+        self.tell(&usual, |key| is_in(&others, key));
+        self.tell(&Tell::Banned(Vec::new()), |key| is_in(&others, key));
     }
 
-    pub fn welcome(&self, role: Role) -> std::result::Result<Tell, Trouble> {
+    fn show_grades(&self, wants: impl Fn(PublicKey) -> bool) {
+        let grades = lock(&self.store).grades().unwrap_or_default();
+        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        self.tell(&Tell::Grades(grades), |key| wants(key) && inside.contains(&key));
+    }
+
+    /// Os canais de texto que esta pessoa vê.
+    fn channels_of(&self, rights: &Rights) -> std::result::Result<Vec<Channel>, Trouble> {
+        let mut channels = lock(&self.store).channels().map_err(broken)?;
+        channels.retain(|channel| rights.sees(channel.access.as_ref()));
+        Ok(channels)
+    }
+
+    pub fn welcome(&self, key: PublicKey) -> std::result::Result<Tell, Trouble> {
         let server = self.name();
-        let store = lock(&self.store);
-        let limits = Limits { used: store.used().map_err(broken)?, ..self.limits };
-        let channels = store.channels().map_err(broken)?;
+        let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
+        let channels = self.channels_of(&rights)?;
+        let used = lock(&self.store).used().map_err(broken)?;
+        let (role, limits) = (rights.role, Limits { used, ..self.limits });
         let version = env!("CARGO_PKG_VERSION").to_owned();
         Ok(Tell::Welcome { server, role, limits, channels, version })
     }
 
     fn show_channels(&self) -> Answer {
-        let channels = lock(&self.store).channels().map_err(broken)?;
-        self.tell_all(&Tell::Channels(channels));
+        for rights in self.rights() {
+            let tell = Tell::Channels(self.channels_of(&rights)?);
+            self.tell(&tell, |key| key == rights.key);
+        }
         Ok(())
     }
 
-    /// Os canais de voz e quem está neles, a quem está dentro e `wants`.
+    /// Os canais de voz que cada um vê e quem está neles, a quem está dentro e `wants`.
     fn show_voices(&self, wants: impl Fn(PublicKey) -> bool) {
         let mut all = lock(&self.store).voices().unwrap_or_default();
         for seat in lock(&self.seats).values() {
@@ -253,11 +300,70 @@ impl Hub {
                 voice.people.push(seat.key);
             }
         }
-        // A ordem não muda a cada aviso.
-        all.iter_mut().for_each(|voice| voice.people.sort_unstable_by_key(|key| key.0));
-        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
-        let tell = Tell::Voices { all, relay: self.switch.is_some() };
-        self.tell(&tell, |key| wants(key) && inside.contains(&key));
+        let rights = self.rights();
+        for voice in &mut all {
+            // A ordem não muda a cada aviso.
+            voice.people.sort_unstable_by_key(|key| key.0);
+            let allowed = rights.iter().filter(|it| it.sees(voice.access.as_ref()));
+            voice.allowed = allowed.map(|it| it.key).collect();
+        }
+        let relay = self.switch.is_some();
+        for Rights { key, .. } in rights.iter().filter(|it| wants(it.key)) {
+            let all = all.iter().filter(|voice| voice.allowed.contains(key)).cloned().collect();
+            self.tell(&Tell::Voices { all, relay }, |other| other == *key);
+        }
+    }
+
+    /// Quem pode entrar em cada canal de voz.
+    fn allowed(&self) -> Vec<(i64, Vec<PublicKey>)> {
+        let voices = lock(&self.store).voices().unwrap_or_default();
+        let rights = self.rights();
+        let allowed = |voice: &VoiceChannel| {
+            let all = rights.iter().filter(|it| it.sees(voice.access.as_ref()));
+            all.map(|it| it.key).collect()
+        };
+        voices.iter().map(|voice| (voice.id, allowed(voice))).collect()
+    }
+
+    /// Muda quem pode o quê, e conta a todos. Quem perdeu um canal de voz sai dele, e a senha que
+    /// conhecia deixa de valer.
+    fn regroup(&self, change: impl FnOnce(&mut Store) -> Answer) -> Answer {
+        let before = self.allowed();
+        change(&mut lock(&self.store))?;
+        let after = self.allowed();
+        for (id, old) in before {
+            let now = after.iter().find(|(known, _)| *known == id).map(|(_, now)| now);
+            let lost: Vec<_> =
+                old.into_iter().filter(|key| now.is_none_or(|now| !now.contains(key))).collect();
+            if lost.is_empty() {
+                continue;
+            }
+            if let Ok(secret) = random_secret() {
+                lock(&self.store).set_voice_secret(id, &secret).map_err(broken)?;
+            }
+            for key in lost {
+                if let Some(switch) = &self.switch {
+                    lock(switch).dismiss_from(key, id);
+                }
+                let mut seats = lock(&self.seats);
+                let theirs = seats.values_mut().filter(|seat| seat.key == key);
+                theirs.filter(|seat| seat.voice == Some(id)).for_each(|seat| seat.voice = None);
+            }
+        }
+        self.show_grades(|_| true);
+        self.show_members();
+        self.show_voices(|_| true);
+        self.show_channels()
+    }
+
+    /// Se esta pessoa pode baixar isto: uma foto de perfil, ou algo que está em um canal que ela vê.
+    pub fn can_read(&self, key: PublicKey, sha256: &str) -> bool {
+        let Some(rights) = self.rights_of(key) else { return false };
+        let store = lock(&self.store);
+        store.is_face(sha256).unwrap_or(false)
+            || store.cited_in(sha256).unwrap_or_default().into_iter().any(|channel| {
+                store.access(Kind::Text, channel).is_ok_and(|access| rights.sees(Some(&access)))
+            })
     }
 
     /// Alguém deixou de ser membro: o que ele sabia dos canais de voz não serve mais.
@@ -277,8 +383,9 @@ impl Hub {
     }
 
     fn voice(&self, (id, key): (u64, PublicKey), channel: Option<i64>, ticket: &str) -> Answer {
-        let known = lock(&self.store).voices().map_err(broken)?;
-        if channel.is_some_and(|id| known.iter().all(|voice| voice.id != id)) {
+        let allowed = self.allowed();
+        let may = |id| allowed.iter().any(|(known, who)| *known == id && who.contains(&key));
+        if channel.is_some_and(|id| !may(id)) {
             return Err(Trouble::Gone);
         }
         if let (Some(switch), Ok(ticket)) = (&self.switch, ticket.parse()) {
@@ -336,7 +443,7 @@ impl Hub {
         let is_first = store.set_preview(id, &preview).map_err(broken)?;
         drop(store);
         if is_first {
-            self.tell_all(&Tell::Previewed { id, channel, preview });
+            self.tell_channel(&Tell::Previewed { id, channel, preview }, channel);
         }
         Ok(())
     }
@@ -357,7 +464,7 @@ impl Hub {
 
     fn tell_deleted(&self, all: Vec<(i64, i64)>) {
         for (id, channel) in all {
-            self.tell_all(&Tell::Deleted { id, channel });
+            self.tell_channel(&Tell::Deleted { id, channel }, channel);
         }
         self.drop_loose();
     }
@@ -376,30 +483,44 @@ impl Hub {
         reply: &mut dyn FnMut(Tell),
     ) -> Answer {
         let seat = id;
-        let role = self.role(key).ok_or(Trouble::NotAllowed)?;
+        let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
+        let role = rights.role;
         let needs = |least: Role| if role >= least { Ok(()) } else { Err(Trouble::NotAllowed) };
+        let can = |power| if rights.can(power) { Ok(()) } else { Err(Trouble::NotAllowed) };
+        // Um canal que a pessoa não vê é, para ela, um que não existe.
+        let sees = |kind, channel| {
+            let access = lock(&self.store).access(kind, channel).map_err(broken)?;
+            if rights.sees(Some(&access)) { Ok(()) } else { Err(Trouble::Gone) }
+        };
         match ask {
-            Ask::Say { ticket, post } => self.say(key, ticket, post, reply)?,
+            Ask::Say { ticket, post } => {
+                sees(Kind::Text, post.channel)?;
+                self.say(key, ticket, post, reply)?;
+            }
             Ask::History { channel, before } => {
+                sees(Kind::Text, channel)?;
                 let page = lock(&self.store).page(channel, before);
                 let (all, more) = page.map_err(broken)?;
                 reply(Tell::Page { channel, all, more });
             }
             Ask::Search { text } => {
-                let all = lock(&self.store).search(&text).map_err(broken)?;
+                let channels: Vec<_> =
+                    self.channels_of(&rights)?.into_iter().map(|it| it.id).collect();
+                let all = lock(&self.store).search(&text, &channels).map_err(broken)?;
                 reply(Tell::Found { text, all });
             }
             Ask::Delete { id } => {
                 let whose = lock(&self.store).whose(id).map_err(broken)?;
                 let (author, channel) = whose.ok_or(Trouble::Gone)?;
+                sees(Kind::Text, channel)?;
                 if author != key {
-                    needs(Role::Admin)?;
+                    can(Power::Messages)?;
                 }
                 lock(&self.store).delete(id).map_err(broken)?;
                 self.tell_deleted(vec![(id, channel)]);
             }
             Ask::Admit { key, yes } => {
-                needs(Role::Admin)?;
+                can(Power::People)?;
                 let store = lock(&self.store);
                 if store.standing(key).map_err(broken)? != Some(Standing::Waiting) {
                     return Err(Trouble::Gone);
@@ -411,8 +532,9 @@ impl Hub {
                 }
                 drop(store);
                 if yes {
-                    let welcome = self.welcome(Role::Member)?;
+                    let welcome = self.welcome(key)?;
                     self.tell(&welcome, |other| other == key);
+                    self.show_grades(|other| other == key);
                     self.show_voices(|other| other == key);
                 } else {
                     let no = Tell::Refused(bandolargo_hub::Refusal::No);
@@ -426,28 +548,28 @@ impl Hub {
                 if other == key || self.role(other).is_none() {
                     return Err(Trouble::NotAllowed);
                 }
-                let mut store = lock(&self.store);
-                if role == Role::Owner {
-                    // Há sempre um só. Quem passa a posse continua na administração.
-                    store.give(key, other).map_err(broken)?;
-                } else {
-                    store.place(other, "", Standing::In(role), now()).map_err(broken)?;
-                }
-                drop(store);
+                self.regroup(|store| {
+                    if role == Role::Owner {
+                        // Há sempre um só. Quem passa a posse continua na administração.
+                        store.give(key, other).map_err(broken)
+                    } else {
+                        store.place(other, "", Standing::In(role), now()).map_err(broken)
+                    }
+                })?;
                 self.tell(&Tell::YourRole(role), |it| it == other);
                 if role == Role::Owner {
                     self.tell(&Tell::YourRole(Role::Admin), |it| it == key);
                 }
-                self.show_members();
             }
             Ask::Ban { key: other, on } => {
-                needs(Role::Admin)?;
-                // Ninguém tira quem manda tanto quanto ele.
-                if self.role(other).is_some_and(|theirs| theirs >= role) || other == key {
+                can(Power::People)?;
+                let theirs = self.rights_of(other);
+                if other == key || theirs.is_some_and(|theirs| !rights.is_above(&theirs)) {
                     return Err(Trouble::NotAllowed);
                 }
                 if on {
-                    let store = lock(&self.store);
+                    let mut store = lock(&self.store);
+                    store.grant(other, &[]).map_err(broken)?;
                     store.place(other, "", Standing::Banned, now()).map_err(broken)?;
                     drop(store);
                     let out = Tell::Refused(bandolargo_hub::Refusal::Banned);
@@ -455,12 +577,17 @@ impl Hub {
                     self.reseat(other);
                     self.shut_out(other);
                 } else {
-                    lock(&self.store).forget_member(other).map_err(broken)?;
+                    // Pode pedir para entrar de novo.
+                    let store = lock(&self.store);
+                    if store.standing(other).map_err(broken)? != Some(Standing::Banned) {
+                        return Err(Trouble::Gone);
+                    }
+                    store.forget_member(other).map_err(broken)?;
                 }
                 self.show_members();
             }
             Ask::NewChannel { name } => {
-                needs(Role::Admin)?;
+                can(Power::Channels)?;
                 let name = title(&name)?;
                 let store = lock(&self.store);
                 if store.channels().map_err(broken)?.len() >= MOST_CHANNELS {
@@ -471,17 +598,24 @@ impl Hub {
                 self.show_channels()?;
             }
             Ask::ChangeChannel(channel) => {
-                needs(Role::Admin)?;
+                can(Power::Channels)?;
+                sees(Kind::Text, channel.id)?;
                 let keep_days = channel.keep_days.map(|days| days.clamp(1, 3650));
                 let channel = Channel { name: title(&channel.name)?, keep_days, ..channel };
-                if !lock(&self.store).change_channel(&channel).map_err(broken)? {
+                let store = lock(&self.store);
+                if !store.change_channel(&channel).map_err(broken)? {
                     return Err(Trouble::Gone);
                 }
+                if let Some(access) = &channel.access {
+                    store.set_access(Kind::Text, channel.id, access).map_err(broken)?;
+                }
+                drop(store);
                 self.show_channels()?;
                 self.sweep();
             }
             Ask::DropChannel { id } => {
-                needs(Role::Admin)?;
+                can(Power::Channels)?;
+                sees(Kind::Text, id)?;
                 let store = lock(&self.store);
                 // Sem nenhum, não haveria onde conversar.
                 if store.channels().map_err(broken)?.len() < 2 {
@@ -513,7 +647,7 @@ impl Hub {
                 self.show_members();
             }
             Ask::NewVoice { name } => {
-                needs(Role::Admin)?;
+                can(Power::Channels)?;
                 let name = title(&name)?;
                 let store = lock(&self.store);
                 if store.voices().map_err(broken)?.len() >= MOST_VOICES {
@@ -524,8 +658,61 @@ impl Hub {
                 drop(store);
                 self.show_voices(|_| true);
             }
-            Ask::DropVoice { id } => {
+            Ask::ChangeVoice { id, name, access } => {
+                can(Power::Channels)?;
+                sees(Kind::Voice, id)?;
+                let name = title(&name)?;
+                self.regroup(|store| {
+                    if !store.rename_voice(id, &name).map_err(broken)? {
+                        return Err(Trouble::Gone);
+                    }
+                    store.set_access(Kind::Voice, id, &access).map_err(broken)
+                })?;
+            }
+            Ask::NewGrade { name } => {
                 needs(Role::Admin)?;
+                let name = title(&name)?;
+                let store = lock(&self.store);
+                let known = store.grades().map_err(broken)?.len();
+                if known >= MOST_GRADES {
+                    return Err(Trouble::Full);
+                }
+                let color = u8::try_from(known).unwrap_or(0) % Grade::COLORS;
+                store.add_grade(&name, color).map_err(broken)?;
+                drop(store);
+                self.show_grades(|_| true);
+            }
+            Ask::ChangeGrade(grade) => {
+                needs(Role::Admin)?;
+                let mut powers = Vec::new();
+                powers.extend(Power::ALL.iter().filter(|power| grade.powers.contains(power)));
+                let (name, color) = (title(&grade.name)?, grade.color % Grade::COLORS);
+                let grade = Grade { name, color, powers, ..grade };
+                self.regroup(|store| {
+                    let is_known = store.change_grade(&grade).map_err(broken)?;
+                    if is_known { Ok(()) } else { Err(Trouble::Gone) }
+                })?;
+            }
+            Ask::DropGrade { id } => {
+                needs(Role::Admin)?;
+                self.regroup(|store| {
+                    let is_known = store.drop_grade(id).map_err(broken)?;
+                    if is_known { Ok(()) } else { Err(Trouble::Gone) }
+                })?;
+            }
+            Ask::Grant { key: other, grades } => {
+                needs(Role::Admin)?;
+                self.rights_of(other).ok_or(Trouble::Gone)?;
+                self.regroup(|store| {
+                    let known = store.grades().map_err(broken)?;
+                    let known = known.into_iter().map(|grade| grade.id);
+                    let grades: Vec<_> = known.filter(|id| grades.contains(id)).collect();
+                    store.grant(other, &grades).map_err(broken)
+                })?;
+            }
+            Ask::DropVoice { id } => {
+                can(Power::Channels)?;
+                sees(Kind::Voice, id)?;
                 if !lock(&self.store).drop_voice(id).map_err(broken)? {
                     return Err(Trouble::Gone);
                 }
@@ -564,7 +751,8 @@ impl Hub {
         reply(Tell::Said { said: said.clone(), ticket: Some(ticket) });
         if is_new {
             // Quem escreveu recebe de novo, sem o bilhete: vale para os outros programas dele.
-            self.tell_all(&Tell::Said { said, ticket: None });
+            let channel = said.post.channel;
+            self.tell_channel(&Tell::Said { said, ticket: None }, channel);
         }
         Ok(())
     }

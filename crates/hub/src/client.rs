@@ -15,8 +15,8 @@ use bandolargo_protocol::PublicKey;
 
 use crate::line::Packet;
 use crate::{
-    Address, Ask, Attached, Bell, Channel, Hello, Key, Limits, Line, Member, Post, Purpose,
-    Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
+    Address, Ask, Attached, Bell, Channel, Grade, Hello, Key, Limits, Line, Member, Post, Power,
+    Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -75,6 +75,9 @@ pub struct State {
     pub channels: Vec<Channel>,
     /// Vazio também em um servidor de antes deles.
     pub voices: Vec<VoiceChannel>,
+    pub grades: Vec<Grade>,
+    /// Só a quem pode desbloquear.
+    pub banned: Vec<Member>,
     /// O servidor repassa a voz quando a ligação direta não se forma.
     pub relay: bool,
     /// O canal de voz em que estou, e o meu bilhete. Conta de novo quando a ligação volta.
@@ -85,6 +88,17 @@ pub struct State {
     pub found: Option<(String, Vec<Said>)>,
     /// O que escrevi e ainda não chegou.
     pub unsent: Vec<(u64, Post)>,
+}
+
+impl State {
+    /// Se `me` pode fazer isto: a administração, ou alguém com um cargo que deixa.
+    pub fn can(&self, me: Option<PublicKey>, power: Power) -> bool {
+        let mine = self.members.iter().find(|member| Some(member.key) == me);
+        let has = |grade: &Grade| {
+            grade.powers.contains(&power) && mine.is_some_and(|it| it.grades.contains(&grade.id))
+        };
+        self.role >= Role::Admin || self.grades.iter().any(has)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +331,8 @@ impl Worker {
                 state.channels = channels;
             }
             Tell::Voices { all, relay } => (state.voices, state.relay) = (all, relay),
+            Tell::Grades(grades) => state.grades = grades,
+            Tell::Banned(banned) => state.banned = banned,
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,
             Tell::Said { said, ticket } => {
