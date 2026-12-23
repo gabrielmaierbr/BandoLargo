@@ -46,13 +46,13 @@ fn run(folder: Option<PathBuf>) -> Result<()> {
     }
     let setup = Setup::read(&folder)?;
     // Um servidor parado agora há pouco pode ainda estar largando a porta.
-    let mut server = Server::start(&folder, &setup);
+    let mut server = Server::start(&folder, &setup, &Server::EVERYONE);
     for _ in 0..10 {
         if server.is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
-        server = Server::start(&folder, &setup);
+        server = Server::start(&folder, &setup, &Server::EVERYONE);
     }
     let server = server?;
     let place = std::path::absolute(&folder).unwrap_or(folder);

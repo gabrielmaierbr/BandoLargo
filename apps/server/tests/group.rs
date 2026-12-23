@@ -1,6 +1,7 @@
 //! Um servidor de verdade neste computador, com gente entrando pela rede.
 
-use std::path::PathBuf;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,6 +10,11 @@ use bandolargo_hub::{
     Trouble, download, upload,
 };
 use bandolargo_server::Server;
+
+/// Só para este computador: para a rede toda, o Windows perguntaria do firewall.
+fn start(folder: &Path, setup: &Setup) -> bandolargo_hub::Result<Server> {
+    Server::start(folder, setup, &[Ipv4Addr::LOCALHOST.into()])
+}
 
 struct Place(PathBuf);
 
@@ -94,7 +100,7 @@ fn setup() -> Setup {
 fn a_group_lives_in_its_server() {
     let place = Place::new("grupo");
     let setup = setup();
-    let server = Server::start(&place.0, &setup).unwrap();
+    let server = start(&place.0, &setup).unwrap();
     let code = server.code.clone().expect("sem dono, há um código");
 
     // Sem o código, até quem chega primeiro espera.
@@ -184,7 +190,7 @@ fn everything_is_there_after_a_restart() {
     let place = Place::new("volta");
     let owner = Some(key(1).public());
     let first = Setup { owner, port: 0, ..setup() };
-    let server = Server::start(&place.0, &first).unwrap();
+    let server = start(&place.0, &first).unwrap();
     assert!(server.code.is_none(), "o dono já se conhece");
     let ana = enter(&server, 1, "Ana", None);
     until(&ana, "entrar", |it| it.role == Role::Owner);
@@ -201,7 +207,7 @@ fn everything_is_there_after_a_restart() {
     // Escrita com o servidor fora do ar: chega quando ele voltar, uma vez só.
     say(&ana, 1, 99, "ainda aí?");
 
-    let server = Server::start(&place.0, &Setup { port, ..first.clone() }).unwrap();
+    let server = start(&place.0, &Setup { port, ..first.clone() }).unwrap();
     until(&ana, "voltar", |it| it.phase == Phase::Open && it.unsent.is_empty());
     until(&ana, "ler o fim", |it| texts(it, 1).last().is_some_and(|it| it == "ainda aí?"));
     // A última página, e as de antes quando pedir.
@@ -215,7 +221,7 @@ fn everything_is_there_after_a_restart() {
 
     // Outro servidor no mesmo endereço não se passa por este.
     let other = Place::new("outro");
-    let _fake = Server::start(&other.0, &Setup { port, ..setup() }).unwrap();
+    let _fake = start(&other.0, &Setup { port, ..setup() }).unwrap();
     until(&ana, "desconfiar", |it| it.phase == Phase::Changed);
 }
 
@@ -223,7 +229,7 @@ fn everything_is_there_after_a_restart() {
 fn files_stay_whole_and_within_the_limits() {
     let place = Place::new("arquivos");
     let setup = Setup { owner: Some(key(1).public()), file_mb: 3, total_gb: 1, ..setup() };
-    let server = Server::start(&place.0, &setup).unwrap();
+    let server = start(&place.0, &setup).unwrap();
     let ana = enter(&server, 1, "Ana", None);
     until(&ana, "entrar", |it| it.phase == Phase::Open);
     ana.ask(Ask::History { channel: 1, before: None });
@@ -309,7 +315,7 @@ fn files_stay_whole_and_within_the_limits() {
 fn who_leaves_can_take_the_words_along() {
     let place = Place::new("saida");
     let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
-    let server = Server::start(&place.0, &setup).unwrap();
+    let server = start(&place.0, &setup).unwrap();
     let ana = enter(&server, 1, "Ana", None);
     let leo = enter(&server, 4, "Leo", None);
     until(&ana, "entrar", |it| it.phase == Phase::Open);
