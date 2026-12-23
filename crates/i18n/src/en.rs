@@ -22,6 +22,7 @@ pub(crate) static TEXTS: Texts = Texts {
         unfavorite: "Remove from saved",
         fixed: "Saved rooms",
         reopen: "Reopen",
+        rename: "Rename",
         forget: "Forget",
         forget_text: "Forget this room? After that, you need an invite.",
         and_more: |a0, a1| format!("{a0} and {a1} more"),

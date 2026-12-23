@@ -41,6 +41,7 @@ pub struct HomeTexts {
     pub unfavorite: &'static str,
     pub fixed: &'static str,
     pub reopen: &'static str,
+    pub rename: &'static str,
     pub forget: &'static str,
     pub forget_text: &'static str,
     pub and_more: fn(&str, &str) -> String,

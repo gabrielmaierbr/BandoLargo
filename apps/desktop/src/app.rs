@@ -130,6 +130,10 @@ pub enum Message {
     Reopen(usize),
     /// Pergunta antes de esquecer uma sala, ou desiste.
     AskForget(Option<usize>),
+    /// Troca o nome de uma sala minha: começa ou desiste, escreve e salva.
+    AskRename(Option<usize>),
+    SavedName(String),
+    RenameSaved,
     Forget(usize),
     /// Põe a sala no topo, ou tira.
     Favorite(usize),
@@ -423,6 +427,8 @@ pub struct App {
     robbed: Option<Action>,
     /// Sala guardada que a pessoa talvez queira esquecer.
     forgetting: Option<usize>,
+    /// Sala com o nome sendo trocado, e o que já foi escrito.
+    renaming: Option<(usize, String)>,
     /// A sala desta chamada em `settings.rooms`, pela chave.
     saved_as: Option<String>,
     /// Quem esta pessoa é para as outras.
@@ -567,6 +573,7 @@ impl App {
             recording: None,
             robbed: None,
             forgetting: None,
+            renaming: None,
             saved_as: None,
             code: identity.as_ref().map(|identity| code(identity.key())),
             identity,
@@ -672,9 +679,35 @@ impl App {
                     self.prepare(goal);
                 }
             }
-            Message::AskForget(index) => self.forgetting = index,
-            Message::Forget(index) => {
+            Message::AskForget(index) => (self.forgetting, self.renaming) = (index, None),
+            Message::AskRename(index) => {
                 self.forgetting = None;
+                // Só quem criou a sala dá nome a ela.
+                let room = index.and_then(|index| self.settings.rooms.get(index));
+                let room = room.filter(|room| {
+                    self.is_mine(room.owner.as_ref().and_then(|owner| owner.parse().ok()))
+                });
+                self.renaming = index.zip(room.map(|room| room.name.clone()));
+            }
+            Message::SavedName(name) => {
+                if let Some((_, now)) = &mut self.renaming {
+                    *now = name;
+                }
+            }
+            Message::RenameSaved => {
+                if let Some((index, name)) = self.renaming.take()
+                    && let Some(room) = self.settings.rooms.get_mut(index)
+                {
+                    let name = clean_name(&name);
+                    // Vazio, fica o que estava.
+                    if !name.is_empty() && name != room.name {
+                        room.name = name;
+                        self.persist();
+                    }
+                }
+            }
+            Message::Forget(index) => {
+                (self.forgetting, self.renaming) = (None, None);
                 if index < self.settings.rooms.len() {
                     self.settings.rooms.remove(index);
                     self.persist();
@@ -684,7 +717,7 @@ impl App {
                 if let Some(room) = self.settings.rooms.get_mut(index) {
                     room.favorite = !room.favorite;
                     self.settings.sort_rooms();
-                    self.forgetting = None;
+                    (self.forgetting, self.renaming) = (None, None);
                     self.persist();
                 }
             }
@@ -2475,7 +2508,7 @@ impl App {
         }
         self.persist();
         self.notice = None;
-        self.forgetting = None;
+        (self.forgetting, self.renaming) = (None, None);
         self.list_devices();
         self.guests_open = match &goal {
             Goal::Reopen(_, about) => about.keeping != Keeping::Owner,
@@ -3149,6 +3182,8 @@ impl App {
                 rooms: &self.settings.rooms,
                 now: now(),
                 forgetting: self.forgetting,
+                renaming: self.renaming.as_ref().map(|(index, name)| (*index, name.as_str())),
+                me: self.identity.as_ref().map(|identity| identity.key()),
                 open: &self.open_rooms,
                 friends: self.friends_view(),
             }
@@ -3366,6 +3401,32 @@ pub mod tests {
         assert!(app.bad_invite);
         let _ = app.update(Message::PrepareJoin);
         assert!(app.bad_invite && matches!(app.stage, Stage::Home));
+    }
+
+    #[test]
+    fn a_saved_room_takes_the_name_its_owner_gives() {
+        let mut app = app("Ana");
+        let me = app.identity.as_ref().unwrap().key().to_string();
+        let room = |owner: Option<String>| SavedRoom {
+            name: "Sala de Ana".into(),
+            key: "BANDO-X senha".into(),
+            owner,
+            ..SavedRoom::default()
+        };
+        let other = PublicKey([9; 32]).to_string();
+        app.settings.rooms = vec![room(Some(me)), room(Some(other)), room(None)];
+        for index in [1, 2, 7] {
+            let _ = app.update(Message::AskRename(Some(index)));
+            assert!(app.renaming.is_none(), "{index}");
+        }
+        for (typed, kept) in [("  Toca\n do   bando ", "Toca do bando"), ("  ", "Toca do bando")] {
+            let _ = app.update(Message::AskRename(Some(0)));
+            let _ = app.update(Message::SavedName(typed.into()));
+            let _ = app.update(Message::RenameSaved);
+            assert_eq!(app.settings.rooms[0].name, kept);
+            assert!(app.renaming.is_none());
+        }
+        assert_eq!(app.settings.rooms[1].name, "Sala de Ana");
     }
 
     /// O que se escreve fica nos dois computadores, com a assinatura de quem escreveu, e uma pessoa

@@ -81,6 +81,8 @@ fn home(t: &'static Texts) -> Home<'static> {
         rooms: &[],
         now: 1_800_000_000,
         forgetting: None,
+        renaming: None,
+        me: Some(PublicKey([1; 32])),
         open: nobody(),
         friends: friends(t, Box::leak(Box::default())),
         servers: &[],
@@ -242,7 +244,8 @@ fn saved_rooms() -> Vec<SavedRoom> {
         // A mais antiga só abre com quem a criou.
         key: if hours > 24 { "BANDO -".to_owned() } else { String::new() },
         favorite: hours == 0,
-        owner: None,
+        // Só a primeira é minha.
+        owner: (hours == 0).then(|| PublicKey([1; 32]).to_string()),
         only_owner: hours > 24,
         passing: false,
     };
@@ -653,6 +656,30 @@ fn friends_are_reachable() {
                 |it: &Message| matches!(it, Message::Friend(key, ChatMessage::Send) if *key == leo);
             assert!(sent.iter().any(is_it), "{sent:?}");
         }
+    }
+}
+
+/// Só quem criou a sala troca o nome dela, e só enquanto ninguém está lá.
+#[test]
+fn only_my_rooms_can_be_renamed() {
+    let mut saved = saved_rooms();
+    saved[0].key = "aberta".into();
+    let open = HashSet::from(["aberta".to_owned()]);
+    let tall = Size::new(1280.0, 1100.0);
+    for language in Language::ALL {
+        let t = language.texts();
+        let pencils = |open| {
+            let view = Home { rooms: &saved, open, ..home(t) }.view();
+            let mut sent = keyboard::sent_by(view, tall);
+            sent.retain(|it| matches!(it, Message::AskRename(_)));
+            sent
+        };
+        assert!(matches!(pencils(nobody())[..], [Message::AskRename(Some(0))]));
+        assert!(pencils(&open).is_empty(), "com gente lá");
+        let view = |name| Home { rooms: &saved, renaming: Some((0, name)), ..home(t) }.view();
+        let sent = click(view("Toca"), tall, t.hub.save);
+        assert!(matches!(sent[..], [Message::RenameSaved]), "{sent:?}");
+        assert!(click(view("  "), tall, t.hub.save).is_empty());
     }
 }
 
@@ -1602,6 +1629,9 @@ fn photos() {
     };
     photo("inicio-sem-convite", true, USUAL, Home { invite: "", ..home(pt) }.view());
     let saved = saved_rooms();
+    let renaming = Some((0, "Toca do bando"));
+    let view = Home { invite: "", rooms: &saved, renaming, ..home(pt) };
+    photo("inicio-nome-da-sala", true, USUAL, view.view());
     let returning = Home { invite: "", rooms: &saved, forgetting: Some(2), ..home(pt) };
     photo("inicio-salas", true, USUAL, returning.view());
     let recent = Home { invite: "", rooms: &saved[1..], ..home(es) };

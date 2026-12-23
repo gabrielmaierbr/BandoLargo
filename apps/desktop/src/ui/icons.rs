@@ -55,6 +55,7 @@ icons! {
     Pause => r#"<path stroke-width="4" d="M8 5.5v13M16 5.5v13"/>"#,
     Play => r##"<path fill="#fff" d="M8 5l11 7-11 7z"/>"##,
     People => r#"<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>"#,
+    Pencil => r#"<path d="M17 3a2.83 2.83 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>"#,
     Person => r#"<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>"#,
     Plus => r#"<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>"#,
     Pulse => r#"<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>"#,

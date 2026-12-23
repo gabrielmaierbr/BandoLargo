@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use bandolargo_i18n::Texts;
+use bandolargo_network::PublicKey;
 use bandolargo_storage::{SavedRoom, SavedServer};
 use iced::widget::{column, container, responsive, row, scrollable, space, text};
 use iced::{Center, Element, Fill, FillPortion};
@@ -40,6 +41,10 @@ pub struct Home<'a> {
     pub now: u64,
     /// Sala que a pessoa talvez queira esquecer.
     pub forgetting: Option<usize>,
+    /// Sala com o nome sendo trocado, e o que já foi escrito.
+    pub renaming: Option<(usize, &'a str)>,
+    /// Quem eu sou: só dou nome às salas que criei.
+    pub me: Option<PublicKey>,
     /// Salas com gente agora, pela chave.
     pub open: &'a HashSet<String>,
     pub friends: FriendsView<'a>,
@@ -147,7 +152,25 @@ impl<'a> Home<'a> {
         card(content).width(Fill).into()
     }
 
+    /// O nome novo, no lugar da sala.
+    fn rename(self, name: &'a str) -> Element<'a, Message> {
+        let ready = (!name.trim().is_empty()).then_some(Message::RenameSaved);
+        let field = input(self.t.home.rename, name, Message::SavedName);
+        let small = |label, kind| widgets::small(label, kind, theme::SMALL);
+        row![
+            field.on_submit_maybe(ready.clone()),
+            small(self.t.actions.cancel, Kind::Secondary).on_press(Message::AskRename(None)),
+            small(self.t.hub.save, Kind::Primary).on_press_maybe(ready),
+        ]
+        .spacing(10)
+        .align_y(Center)
+        .into()
+    }
+
     fn room(self, index: usize, room: &'a SavedRoom) -> Element<'a, Message> {
+        if let Some((_, name)) = self.renaming.filter(|(renaming, _)| *renaming == index) {
+            return self.rename(name);
+        }
         let t = &self.t.home;
         let small = |label, kind| widgets::small(label, kind, theme::SMALL);
         let asking = self.forgetting == Some(index);
@@ -169,7 +192,16 @@ impl<'a> Home<'a> {
             )
         };
         let name = text(widgets::shorten(&room.name, 40)).size(14).font(fonts::BOLD);
-        let name = row![name, widgets::caption(self.ago(room))].spacing(8).align_y(Center);
+        let owner = room.owner.as_ref().and_then(|owner| owner.parse::<PublicKey>().ok());
+        // Com gente lá, o nome é o que a sala já tem.
+        let is_mine = owner.is_some() && owner == self.me && !self.open.contains(&room.key);
+        let rename = is_mine.then(|| {
+            let rename = button(iced::widget::center(mark(Icon::Pencil, 12.0)));
+            let rename = rename.kind(Kind::Quiet).padding(0).width(24).height(24);
+            super::call::hinted(rename.on_press(Message::AskRename(Some(index))), t.rename)
+        });
+        let name = row![name].push(rename).push(widgets::caption(self.ago(room)));
+        let name = name.spacing(8).align_y(Center);
         let words = column![name, detail].spacing(6).width(Fill);
         let (kind, hint) =
             if room.favorite { (Kind::Selected, t.unfavorite) } else { (Kind::Quiet, t.favorite) };

@@ -22,6 +22,7 @@ pub(crate) static TEXTS: Texts = Texts {
         unfavorite: "Tirar das salvas",
         fixed: "Salas salvas",
         reopen: "Reabrir",
+        rename: "Trocar o nome",
         forget: "Esquecer",
         forget_text: "Esquecer esta sala? Depois, só com um convite.",
         and_more: |a0, a1| format!("{a0} e mais {a1}"),
