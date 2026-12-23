@@ -12,6 +12,10 @@ pub enum FileNote {
         size: u64,
         /// Só para quem recebe, e não para a sala toda.
         private: bool,
+        /// Número da mensagem de que faz parte. Zero, vai sozinho. As versões até a 0.8.0 não
+        /// mandam, e mostram cada arquivo em separado.
+        #[serde(default)]
+        group: u32,
     },
     /// SHA-256 do arquivo inteiro.
     Digest { number: u32, digest: [u8; 32] },
@@ -60,6 +64,21 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_versions_still_understand_offers() {
+        let old = r#"{"Offer":{"number":3,"name":"a.png","size":9,"private":false}}"#;
+        let offer = |group| FileNote::Offer {
+            number: 3,
+            name: "a.png".into(),
+            size: 9,
+            private: false,
+            group,
+        };
+        assert_eq!(serde_json::from_str::<FileNote>(old).unwrap(), offer(0));
+        let new = serde_json::to_string(&offer(2)).unwrap();
+        assert_eq!(serde_json::from_str::<FileNote>(&new).unwrap(), offer(2));
+    }
 
     #[test]
     fn blocks_round_trip() {

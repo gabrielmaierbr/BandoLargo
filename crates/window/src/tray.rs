@@ -13,9 +13,9 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
-    LoadImageW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LoadImageW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, SetMenuDefaultItem,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP,
     WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_NULL, WM_USER, WNDCLASSW, WS_POPUP,
@@ -26,6 +26,8 @@ use crate::{TrayEvent, TrayWords};
 
 const CLICK: u32 = WM_APP + 1;
 const NOTICE: u32 = WM_APP + 2;
+const NEWS: u32 = WM_APP + 3;
+const MARKED: &[u8] = include_bytes!("../../../assets/brand/icone-aviso-32.png");
 /// O mesmo que escolher com o mouse, pelo teclado.
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 const OPEN: usize = 1;
@@ -35,6 +37,8 @@ const QUIT: usize = 2;
 struct Shared {
     words: TrayWords,
     notice: Option<(String, String)>,
+    /// Há algo novo para ver: o ícone ganha um ponto vermelho.
+    has_news: bool,
 }
 
 /// O que a thread do ícone precisa ao receber uma mensagem.
@@ -62,7 +66,7 @@ pub struct Tray {
 impl Tray {
     /// `None` quando o sistema não tem onde mostrar.
     pub fn open(words: TrayWords, send: impl Fn(TrayEvent) + Send + 'static) -> Option<Self> {
-        let shared = Arc::new(Mutex::new(Shared { words, notice: None }));
+        let shared = Arc::new(Mutex::new(Shared { words, ..Shared::default() }));
         let (ready, window) = channel();
         let theirs = shared.clone();
         std::thread::spawn(move || run(theirs, Box::new(send), &ready));
@@ -77,6 +81,13 @@ impl Tray {
     pub fn notify(&self, title: &str, text: &str) {
         lock(&self.shared).notice = Some((title.to_owned(), text.to_owned()));
         self.post(NOTICE);
+    }
+
+    /// Põe ou tira o ponto vermelho.
+    pub fn set_news(&self, on: bool) {
+        if std::mem::replace(&mut lock(&self.shared).has_news, on) != on {
+            self.post(NEWS);
+        }
     }
 
     fn post(&self, message: u32) {
@@ -139,13 +150,34 @@ fn add(window: HWND) -> bool {
     let mut icon = data(window);
     icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     icon.uCallbackMessage = CLICK;
-    icon.hIcon = own_icon();
+    icon.hIcon = current_icon();
     put("BandoLargo", &mut icon.szTip);
     // Um ícone que ficou de antes sai primeiro.
     tell(NIM_DELETE, &icon);
     let added = tell(NIM_ADD, &icon);
     icon.Anonymous = NOTIFYICONDATAW_0 { uVersion: NOTIFYICON_VERSION_4 };
     added && tell(NIM_SETVERSION, &icon)
+}
+
+/// O do programa ou, quando há novidade, o mesmo com o ponto vermelho.
+fn current_icon() -> HICON {
+    let has_news = |state: &Option<State>| Some(lock(&state.as_ref()?.shared).has_news);
+    if STATE.with_borrow(has_news) != Some(true) {
+        return own_icon();
+    }
+    // SAFETY: a imagem faz parte do programa, e o Windows só a lê.
+    unsafe {
+        let (width, height) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+        CreateIconFromResourceEx(MARKED, true, 0x0003_0000, width, height, LR_DEFAULTCOLOR)
+            .unwrap_or_else(|_| own_icon())
+    }
+}
+
+fn show_news(window: HWND) {
+    let mut icon = data(window);
+    icon.uFlags = NIF_ICON;
+    icon.hIcon = current_icon();
+    tell(NIM_MODIFY, &icon);
 }
 
 /// O do programa, no tamanho que a bandeja usa.
@@ -221,6 +253,7 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
             _ => {}
         },
         NOTICE => show_notice(window),
+        NEWS => show_news(window),
         WM_CLOSE => {
             tell(NIM_DELETE, &data(window));
             // SAFETY: a janela é desta thread.
@@ -232,4 +265,17 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
     LRESULT(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marked_icon_is_ready_for_the_tray() {
+        // SAFETY: a imagem faz parte do programa, e o Windows só a lê.
+        let icon =
+            unsafe { CreateIconFromResourceEx(MARKED, true, 0x0003_0000, 20, 20, LR_DEFAULTCOLOR) };
+        assert!(!icon.unwrap().is_invalid());
+    }
 }

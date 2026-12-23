@@ -19,6 +19,11 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// Quanto tempo a mensagem mostra “Copiado”.
 const COPIED: Duration = Duration::from_secs(2);
 
+/// Arquivos em uma mensagem só.
+pub const MOST_FILES: usize = 10;
+/// Por quanto tempo uma mensagem ainda recebe o que faltava dela.
+const JOINS: Duration = Duration::from_secs(60);
+
 /// Letras e tempo da mensagem no aviso.
 const PREVIEW: usize = 80;
 const SHOWN: Duration = Duration::from_secs(6);
@@ -59,9 +64,9 @@ pub struct Line {
     /// Hora e minuto.
     pub time: Option<(u16, u16)>,
     pub at: Instant,
-    /// Um arquivo, em vez de texto.
-    pub file: Option<FileCard>,
-    /// Número que a mensagem tem para quem a mandou.
+    /// O que foi junto com o texto, ou no lugar dele.
+    pub files: Vec<FileCard>,
+    /// Número que a mensagem tem para quem a mandou. Só com arquivos, o do primeiro.
     pub number: u32,
     /// O que há no link dela.
     pub preview: Option<LinkCard>,
@@ -105,11 +110,13 @@ impl FileCard {
 }
 
 /// Escolhido, mas ainda não enviado.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Attachment {
     pub path: PathBuf,
     pub name: String,
     pub size: u64,
+    /// Aparece antes de enviar. `None` para os outros arquivos.
+    pub picture: Option<Picture>,
 }
 
 #[derive(Debug, Default)]
@@ -159,6 +166,8 @@ pub enum ChatMessage {
     Attached(Vec<Attachment>),
     /// Ctrl+V: a imagem ou os arquivos copiados viram anexos.
     Paste,
+    /// A prévia do anexo deste arquivo, ou não deu.
+    Sketched(PathBuf, Option<Picture>),
     /// Tira o anexo nesta posição.
     Detach(usize),
     /// Pergunta onde salvar.
@@ -212,7 +221,27 @@ impl Chat {
     }
 
     pub fn file(&self, id: FileId) -> Option<&FileCard> {
-        self.lines.iter().filter_map(|line| line.file.as_ref()).find(|file| file.id == id)
+        self.lines.iter().flat_map(|line| &line.files).find(|file| file.id == id)
+    }
+
+    pub fn file_mut(&mut self, id: FileId) -> Option<&mut FileCard> {
+        self.lines.iter_mut().flat_map(|line| &mut line.files).find(|file| file.id == id)
+    }
+
+    /// Junta anexos, até o limite. Falso quando algum ficou de fora.
+    pub fn attach(&mut self, files: Vec<Attachment>) -> bool {
+        let room = MOST_FILES.saturating_sub(self.files.len());
+        let fits = files.len() <= room;
+        self.files.extend(files.into_iter().take(room));
+        fits
+    }
+
+    /// A mensagem desta pessoa com este número, se acabou de chegar.
+    pub fn recent(&mut self, from: PeerId, number: u32) -> Option<&mut Line> {
+        let is_it = |line: &&mut Line| {
+            line.author == Author::Peer(from) && line.number == number && line.at.elapsed() < JOINS
+        };
+        self.lines.iter_mut().rev().find(is_it)
     }
 
     pub fn add(&mut self, line: Line) {
@@ -266,7 +295,7 @@ impl Chat {
 
     /// A mensagem deste arquivo passa a mostrar “Copiado”.
     pub fn copied_file(&mut self, id: FileId) {
-        let is_it = |line: &&Line| line.file.as_ref().is_some_and(|file| file.id == id);
+        let is_it = |line: &&Line| line.files.iter().any(|file| file.id == id);
         if let Some(line) = self.lines.iter().find(is_it) {
             self.copied = Some((line.at, Instant::now()));
         }
@@ -309,8 +338,12 @@ mod tests {
         // Só com anexos também vai.
         chat.write("");
         assert!(chat.ready(&room).is_none());
-        chat.files.push(Attachment { path: "a".into(), name: "a".into(), size: 1 });
+        let file = Attachment { path: "a".into(), name: "a".into(), size: 1, picture: None };
+        assert!(chat.attach(vec![file.clone()]));
         assert_eq!(chat.ready(&room).as_deref(), Some(""));
+        // Dez de uma vez, e o resto fica de fora.
+        assert!(chat.attach(vec![file.clone(); 9]) && !chat.attach(vec![file]));
+        assert_eq!(chat.files.len(), MOST_FILES);
         // Sozinho, ninguém leria.
         room.people.clear();
         assert!(chat.ready(&room).is_none());
@@ -331,7 +364,7 @@ mod tests {
                 text,
                 time: None,
                 at: Instant::now(),
-                file: None,
+                files: Vec::new(),
                 number,
                 preview: None,
             });

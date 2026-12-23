@@ -30,7 +30,7 @@ use iced::{
 use crate::bootstrap::{float_settings, window_settings};
 use crate::call::Call;
 use crate::camera::MyCamera;
-use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Volume};
+use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, MOST_FILES, Volume};
 use crate::film::Showing;
 use crate::people::{Meeting, meet, set_volume_of, volume_of};
 use crate::pictures::{self, Album, Picture, is_picture, load, pixels};
@@ -336,6 +336,8 @@ pub struct App {
     screen_volumes: HashMap<PeerId, u16>,
     /// A nossa janela está na frente.
     focused: bool,
+    /// Chegou mensagem com outro programa na frente.
+    is_calling: bool,
     /// Escolhendo as teclas desta ação. O sinal cancela a espera.
     recording: Option<(Action, Arc<AtomicBool>)>,
     /// A ação que perdeu o atalho para outra.
@@ -452,6 +454,7 @@ impl App {
             sizes: HashMap::new(),
             screen_volumes: HashMap::new(),
             focused: true,
+            is_calling: false,
             recording: None,
             robbed: None,
             forgetting: None,
@@ -837,6 +840,9 @@ impl App {
             Message::Focused(id, on) => {
                 if self.main == Some(id) {
                     self.focused = on;
+                    if let Some(tray) = self.tray.as_ref().filter(|_| on) {
+                        tray.set_news(false);
+                    }
                 }
                 self.system_contrast = bandolargo_window::wants_contrast();
             }
@@ -1237,38 +1243,51 @@ impl App {
                     let id = to.as_ref().and_then(|to| to.id);
                     let name = to.map(|to| to.name).unwrap_or_default();
                     let mut looks = Task::none();
-                    let line = |number, text: String, file| Line {
-                        author: Author::Me(number),
-                        private: id.is_some(),
-                        name: name.clone(),
-                        text,
-                        time: bandolargo_window::local_time(),
-                        at: Instant::now(),
-                        file,
-                        number,
-                        preview: None,
-                    };
+                    // Tudo vai como uma mensagem só, com o número do texto ou do primeiro arquivo.
+                    let mut number = 0;
                     if !text.is_empty() {
-                        let number = call.room().say(id, text.clone());
+                        number = call.room().say(id, text.clone());
                         let wants = self.settings.interface.link_previews;
                         if let Some(link) = preview::first(&text).filter(|_| wants) {
                             looks = in_background(move || preview::look(link)).map(move |found| {
                                 Message::Chat(ChatMessage::Looked(number, id, found.flatten()))
                             });
                         }
-                        self.chat.add(line(number, text, None));
                     }
-                    for Attachment { path, name, size } in std::mem::take(&mut self.chat.files) {
-                        let file = call.room().offer_file(id, path.clone(), size);
-                        let picture = is_picture(&name).then_some(Picture::Waiting);
-                        if picture.is_some() {
+                    let mut files = Vec::new();
+                    for Attachment { path, name, size, picture } in
+                        std::mem::take(&mut self.chat.files)
+                    {
+                        let file = call.room().offer_file(id, path.clone(), size, number);
+                        if number == 0 {
+                            number = file.number;
+                        }
+                        // A prévia pode ainda não ter ficado pronta.
+                        if matches!(picture, Some(Picture::Waiting)) {
                             self.arrived.push((file, path.clone()));
                         }
                         let (from, mine) = (String::new(), Some(path));
-                        let card =
-                            FileCard { id: file, name, size, from, picture, mine, passing: false };
-                        self.chat.add(line(file.number, String::new(), Some(card)));
+                        files.push(FileCard {
+                            id: file,
+                            name,
+                            size,
+                            from,
+                            picture,
+                            mine,
+                            passing: false,
+                        });
                     }
+                    self.chat.add(Line {
+                        author: Author::Me(number),
+                        private: id.is_some(),
+                        name,
+                        text,
+                        time: bandolargo_window::local_time(),
+                        at: Instant::now(),
+                        files,
+                        number,
+                        preview: None,
+                    });
                     self.chat.draft.clear();
                     return Task::batch([looks, operation::focus(FIELD), self.open_pictures()]);
                 }
@@ -1338,10 +1357,27 @@ impl App {
                     self.news = Some((self.t().files.no_folders.to_owned(), Instant::now()));
                     return Task::none();
                 }
-                self.chat.files.extend(files);
+                let pictures = files.iter().filter(|file| file.picture.is_some());
+                let sketches: Vec<_> = pictures.map(|file| file.path.clone()).collect();
+                if !self.chat.attach(files) {
+                    self.news = Some((self.t().files.too_many.to_owned(), Instant::now()));
+                }
                 self.side = Some(Side::Chat);
                 self.chat.read();
-                return operation::focus(FIELD);
+                let sketch = |path: PathBuf| {
+                    let from = path.clone();
+                    in_background(move || load(&from)).map(move |picture| {
+                        let picture = picture.flatten();
+                        Message::Chat(ChatMessage::Sketched(path.clone(), picture))
+                    })
+                };
+                let sketches = Task::batch(sketches.into_iter().take(MOST_FILES).map(sketch));
+                return Task::batch([sketches, operation::focus(FIELD)]);
+            }
+            ChatMessage::Sketched(path, picture) => {
+                for file in self.chat.files.iter_mut().filter(|file| file.path == path) {
+                    file.picture.clone_from(&picture);
+                }
             }
             ChatMessage::Detach(index) => {
                 if index < self.chat.files.len() {
@@ -1391,8 +1427,7 @@ impl App {
             ChatMessage::Hold(id, on) => self.with_room(|room| room.hold_file(id, on)),
             ChatMessage::Reveal(path) => bandolargo_window::reveal(&path),
             ChatMessage::Drawn(id, picture) => {
-                let files = self.chat.lines.iter_mut().filter_map(|line| line.file.as_mut());
-                if let Some(card) = files.into_iter().find(|card| card.id == id) {
+                if let Some(card) = self.chat.file_mut(id) {
                     card.picture = picture;
                 }
             }
@@ -1461,8 +1496,7 @@ impl App {
             // Vai para uma pasta que some ao sair, sem perguntar onde salvar.
             let Some(place) = self.album.place(id, &card.name) else { return Task::none() };
             call.room().take_file(id, place, false);
-            let files = self.chat.lines.iter_mut().filter_map(|line| line.file.as_mut());
-            if let Some(card) = files.into_iter().find(|card| card.id == id) {
+            if let Some(card) = self.chat.file_mut(id) {
                 card.passing = true;
             }
         }
@@ -1559,15 +1593,7 @@ impl App {
         let Stage::Call(call) = &self.stage else { return };
         let person = call.snapshot.people.iter().find(|person| person.id == from);
         let name = person.map(|person| person.name.clone()).unwrap_or_default();
-        if self.side != Some(Side::Chat) {
-            let t = &self.t().chat;
-            let who = if private { (t.private_from)(&name) } else { name.clone() };
-            match &file {
-                Some((_, name, _)) => self.chat.announce(who, &(self.t().files.sent_you)(name)),
-                None => self.chat.announce(who, &text),
-            }
-        }
-        let (author, at) = (Author::Peer(from), Instant::now());
+        let sent = file.as_ref().map(|(_, name, _)| (self.t().files.sent_you)(name));
         let file = file.map(|(id, file, size)| {
             // Uma imagem chega sozinha e aparece na conversa. O resto espera a pessoa aceitar.
             let place = self.album.place_for(id, &file, size);
@@ -1579,22 +1605,69 @@ impl App {
             FileCard { id, name: file, size, from: name.clone(), picture, mine: None, passing }
         });
         let is_file = file.as_ref().is_some_and(|file| file.picture.is_none());
-        self.chat.add(Line {
-            author,
-            name,
-            private,
-            text,
-            time: bandolargo_window::local_time(),
-            at,
-            file,
-            number,
-            preview: None,
-        });
+        // O que faltava de uma mensagem que já apareceu não avisa de novo.
+        if let Some(line) = self.chat.recent(from, number).filter(|line| line.private == private) {
+            match file {
+                Some(file) if line.files.len() < MOST_FILES => {
+                    line.files.push(file);
+                    return;
+                }
+                None if line.text.is_empty() => {
+                    line.text = text;
+                    return;
+                }
+                Some(file) => {
+                    return self.add_line((from, number), name, text, private, Some(file));
+                }
+                None => {}
+            }
+        } else {
+            self.add_line((from, number), name.clone(), text.clone(), private, file);
+        }
+        if self.side != Some(Side::Chat) {
+            let who = if private { (self.t().chat.private_from)(&name) } else { name };
+            self.chat.announce(who, sent.as_deref().unwrap_or(&text));
+        }
+        self.is_calling |= !self.focused;
         self.play(match (is_file, private) {
             (true, _) => Cue::FileOffer,
             (false, true) => Cue::MessagePrivate,
             (false, false) => Cue::MessageGroup,
         });
+    }
+
+    fn add_line(
+        &mut self,
+        (from, number): (PeerId, u32),
+        name: String,
+        text: String,
+        private: bool,
+        file: Option<FileCard>,
+    ) {
+        self.chat.add(Line {
+            author: Author::Peer(from),
+            name,
+            private,
+            text,
+            time: bandolargo_window::local_time(),
+            at: Instant::now(),
+            files: file.into_iter().collect(),
+            number,
+            preview: None,
+        });
+    }
+
+    /// Com outro programa na frente, o botão da barra de tarefas pisca até a pessoa voltar. Com a
+    /// janela fechada não há botão, e o ícone ao lado do relógio ganha um ponto.
+    fn call_attention(&mut self) -> Task<Message> {
+        if !std::mem::take(&mut self.is_calling) {
+            return Task::none();
+        }
+        if let Some(tray) = &self.tray {
+            tray.set_news(true);
+        }
+        let blink = Some(window::UserAttention::Informational);
+        Task::done(self.main).and_then(move |id| window::request_user_attention(id, blink))
     }
 
     fn set_full_screen(&mut self, on: bool) -> Task<Message> {
@@ -2103,7 +2176,7 @@ impl App {
         self.remember_room(false);
         self.refresh_tiles();
         self.follow_awake();
-        let files = self.follow_files();
+        let files = Task::batch([self.follow_files(), self.call_attention()]);
         if std::mem::take(&mut self.outdated) {
             self.downloads = true;
             return Task::batch([files, self.look_for_update()]);
@@ -2222,9 +2295,9 @@ impl App {
                 Event::Previewed { from, number, preview } => {
                     self.chat.show_preview(Some(from), number, &preview);
                 }
-                Event::FileOffered { id, name, size, private } => {
+                Event::FileOffered { id, name, size, private, group } => {
                     if let Some(from) = id.owner {
-                        let said = (from, id.number);
+                        let said = (from, if group == 0 { id.number } else { group });
                         self.hear_message(said, String::new(), private, Some((id, name, size)));
                     }
                 }
@@ -2355,8 +2428,10 @@ impl App {
         }
         // Só enquanto alguma imagem animada pode estar à vista.
         let has_chat = self.side == Some(Side::Chat) || self.chat.enlarged.is_some();
+        let pictures =
+            self.chat.lines.iter().flat_map(|line| &line.files).map(|file| &file.picture);
         let mut pictures =
-            self.chat.lines.iter().filter_map(|line| line.file.as_ref()?.picture.as_ref());
+            pictures.chain(self.chat.files.iter().map(|file| &file.picture)).flatten();
         if has_chat && pictures.any(Picture::is_moving) {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
         }
@@ -2558,7 +2633,8 @@ impl App {
 fn attachment(path: PathBuf) -> Option<Attachment> {
     let size = size_of(&path).ok()?;
     let name = clean_file_name(&path.file_name()?.to_string_lossy());
-    Some(Attachment { path, name, size })
+    let picture = is_picture(&name).then_some(Picture::Waiting);
+    Some(Attachment { path, name, size, picture })
 }
 
 /// Janela do sistema para escolher arquivos, presa à nossa.
@@ -3027,7 +3103,7 @@ mod tests {
         chat(&mut ana, ChatMessage::Attached(vec![attachment(film.clone()).unwrap()]));
         chat(&mut ana, ChatMessage::Send);
         until([&mut ana, &mut leo], "oferta", |_, leo| !leo.chat.lines.is_empty());
-        let id = leo.chat.lines[0].file.as_ref().unwrap().id;
+        let id = leo.chat.lines[0].files[0].id;
         photo(&leo, "video-oferta", (600.0, 700.0));
         assert!(leo.chat.file(id).unwrap().here(&call(&leo).snapshot).is_none());
 
@@ -3053,7 +3129,7 @@ mod tests {
         let _ = leo.update(Message::ToggleSide(Side::Chat));
         until([&mut ana, &mut leo], "pausa", |_, leo| playing(leo).unwrap().paused);
         // Quem mandou também toca, direto do original.
-        let mine = ana.chat.lines[0].file.as_ref().unwrap().id;
+        let mine = ana.chat.lines[0].files[0].id;
         chat(&mut ana, ChatMessage::Play(mine));
         until([&mut ana, &mut leo], "o meu", |ana, _| {
             ana.showing.as_ref().is_some_and(|it| it.state().position > Duration::from_millis(300))
@@ -3423,7 +3499,7 @@ mod tests {
         let _ = ana.update(Message::Chat(ChatMessage::Attached(attached)));
         write(&mut ana, "");
         assert!(ana.chat.files.is_empty());
-        let offered = |app: &App| app.chat.lines.last()?.file.as_ref().map(|file| file.id);
+        let offered = |app: &App| app.chat.lines.last()?.files.last().map(|file| file.id);
         until([&mut ana, &mut leo], "oferta", |_, leo| offered(leo).is_some());
         assert_eq!(leo.chat.preview().unwrap().1, "enviou notas.txt");
         let (id, copy) = (offered(&leo).unwrap(), home.join("copia.txt"));
@@ -3453,6 +3529,44 @@ mod tests {
         assert!(kept.starts_with(std::env::temp_dir()), "{kept:?}");
         until([&mut ana, &mut leo], "inteira", |ana, leo| is_kept(ana) && is_kept(leo));
         assert!(matches!(load(&kept), Some(Picture::Ready(_, (640, 360)))));
+
+        // Texto e dez imagens são uma mensagem só, dos dois lados, com um aviso só.
+        leo.focused = false;
+        let _ = leo.call_attention();
+        let many: Vec<_> = (0..12_u8)
+            .map(|index| {
+                let path = home.join(format!("{index}.png"));
+                let color = image::Rgb([index * 20, 90, 120]);
+                image::RgbImage::from_pixel(320, 200, color).save(&path).unwrap();
+                attachment(path).unwrap()
+            })
+            .collect();
+        let _ = ana.update(Message::Chat(ChatMessage::Attached(many)));
+        assert_eq!((ana.chat.files.len(), ana.news.is_some()), (MOST_FILES, true));
+        let sketch = load(&ana.chat.files[3].path);
+        let path = ana.chat.files[3].path.clone();
+        let _ = ana.update(Message::Chat(ChatMessage::Sketched(path, sketch)));
+        assert!(ana.chat.files[3].picture.as_ref().unwrap().now().is_some());
+        let (before, unread) = (leo.chat.lines.len(), leo.chat.unread);
+        write(&mut ana, "os prints");
+        assert!(ana.chat.files.is_empty());
+        let mut called = false;
+        let whole = |app: &App| {
+            let line = app.chat.lines.last().unwrap();
+            line.text == "os prints" && line.files.len() == MOST_FILES
+        };
+        let limit = Instant::now() + Duration::from_secs(14);
+        while !(whole(&leo) && is_kept(&leo) && is_kept(&ana)) {
+            assert!(Instant::now() < limit, "{:?}", leo.chat.lines.last());
+            std::thread::sleep(TICK);
+            for app in [&mut ana, &mut leo] {
+                app.follow_call();
+            }
+            called |= leo.is_calling;
+            let _ = leo.call_attention();
+        }
+        assert!(called && whole(&ana));
+        assert_eq!((leo.chat.lines.len(), leo.chat.unread), (before + 1, unread + 1));
         std::fs::remove_dir_all(home).unwrap();
 
         // Encerrar para todos pede confirmação.

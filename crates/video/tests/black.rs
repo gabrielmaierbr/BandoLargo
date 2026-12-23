@@ -163,3 +163,61 @@ fn black_window_comes_from_the_monitor_unless_covered() {
     assert_eq!(publisher.ended(), None);
     println!("{} quadros, nenhum com o outro programa", count.load(Ordering::Relaxed));
 }
+
+/// A tela inteira, enquanto um jogo a toma só para si. Ocupa o monitor por alguns segundos.
+///
+/// Antes: `cargo build --release -p prototipo-chamada --example jogo_exclusivo`. Com
+/// `BANDO_MODE=1920x1080`, ele também muda a resolução.
+#[test]
+#[ignore = "toma a tela inteira por alguns segundos"]
+fn whole_screen_shows_a_game_that_took_it() {
+    Screen::set_window_adapter(preferred_adapter().unwrap());
+    let source = bandolargo_video::list().into_iter().next().unwrap();
+    println!("{source:?}");
+    let mirror = Arc::new(Screen::default());
+    let wanted = Broadcast {
+        source,
+        region: None,
+        quality: Quality { height: Some(720), fps: 60 },
+        codecs: vec![Codec::H264],
+        bitrate: 5_000_000,
+        device: Device::Automatic,
+        mirror: Some(mirror.clone()),
+    };
+    let publisher = Publisher::start(wanted, |_| {});
+    std::thread::sleep(Duration::from_millis(1500));
+    let game =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/examples/jogo_exclusivo.exe");
+    let mut game = std::process::Command::new(game);
+    game.arg("7").env("__COMPAT_LAYER", "DISABLEDXMAXIMIZEDWINDOWEDMODE");
+    if let Ok(mode) = std::env::var("BANDO_MODE") {
+        game.args(mode.split('x'));
+    }
+    let mut game = game.spawn().unwrap();
+    let start = Instant::now();
+    // As duas cores do jogo. O que se vê muda quatro vezes por segundo.
+    let kind = |color: [u8; 3]| match color {
+        [_, g, r] if r > 180 && g < 110 => Some('v'),
+        [_, g, r] if g > 160 && r < 90 => Some('g'),
+        _ => None,
+    };
+    let (mut seen, mut last, mut first) = (0, None, None);
+    while game.try_wait().unwrap().is_none() {
+        let now = middle(&mirror).and_then(kind);
+        if now.is_some() && now != last {
+            seen += 1;
+            last = now;
+            first.get_or_insert(start.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("{seen} trocas de cor vistas, a primeira em {first:?}, {:?}", publisher.stats());
+    assert_eq!(publisher.ended(), None);
+    // Sete segundos dão umas 28 trocas.
+    assert!(seen >= 14, "só {seen}");
+    // Depois do jogo, a área de trabalho volta.
+    let before = mirror.latest().unwrap().captured_at;
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(mirror.latest().unwrap().captured_at > before && publisher.ended().is_none());
+    assert!(middle(&mirror).and_then(kind).is_none(), "ficou na última imagem do jogo");
+}

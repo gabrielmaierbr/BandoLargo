@@ -187,12 +187,13 @@ impl Room {
         self.command(Command::Preview(number, to, preview));
     }
 
-    /// Oferece um arquivo a uma pessoa, ou a todos. Nada é enviado até alguém aceitar.
-    pub fn offer_file(&self, to: Option<PeerId>, path: PathBuf, size: u64) -> FileId {
+    /// Oferece um arquivo a uma pessoa, ou a todos. Nada é enviado até alguém aceitar. `group` é o
+    /// número da mensagem de que ele faz parte, já mandada, ou zero.
+    pub fn offer_file(&self, to: Option<PeerId>, path: PathBuf, size: u64, group: u32) -> FileId {
         let number = self.said.fetch_add(1, Ordering::Relaxed) + 1;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let name = clean_file_name(&name);
-        self.command(Command::OfferFile(Outgoing { number, to, path, name, size }));
+        self.command(Command::OfferFile(Outgoing { number, to, path, name, size, group }));
         FileId { owner: None, number }
     }
 

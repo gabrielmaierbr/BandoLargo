@@ -252,6 +252,8 @@ pub enum Event {
         name: String,
         size: u64,
         private: bool,
+        /// Número da mensagem de que faz parte. Zero, veio sozinho.
+        group: u32,
     },
     /// Um arquivo que aceitei está guardado.
     FileKept(FileId),

@@ -526,6 +526,7 @@ pub struct FileTexts {
     pub outside: &'static str,
     pub attach: &'static str,
     pub drop: &'static str,
+    pub too_many: &'static str,
     pub no_folders: &'static str,
     pub sent_you: fn(&str) -> String,
     pub accept: &'static str,

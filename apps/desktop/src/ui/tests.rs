@@ -305,7 +305,7 @@ fn busy_chat() -> Chat {
             text,
             time,
             at: long_ago.unwrap(),
-            file: None,
+            files: Vec::new(),
             number: 0,
             preview: None,
         });
@@ -357,7 +357,6 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 mine: owner.is_none().then(|| "C:/x".into()),
                 passing: false,
             };
-            let file = Some(card);
             let author = owner.map_or(Author::Me(number), Author::Peer);
             let (time, at) = (Some((21, 4)), std::time::Instant::now());
             let name = if owner.is_some() { from } else { String::new() };
@@ -368,7 +367,7 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 text: String::new(),
                 time,
                 at,
-                file,
+                files: vec![card],
                 number: 0,
                 preview: None,
             });
@@ -401,7 +400,7 @@ fn films_chat() -> (Chat, Vec<Transfer>) {
     transfers.swap(0, 2);
     let names = ["foto.png", "jogada incrível.mp4", "gravação.mkv", "minha partida.mp4"];
     for (line, name) in chat.lines.iter_mut().zip(names) {
-        let file = line.file.as_mut().unwrap();
+        let file = &mut line.files[0];
         name.clone_into(&mut file.name);
         file.passing = name != "jogada incrível.mp4" && file.id.owner.is_some();
         if name == "foto.png" {
@@ -418,6 +417,52 @@ fn films_chat() -> (Chat, Vec<Transfer>) {
         transfer.done = 4_000_000;
     }
     (chat, transfers)
+}
+
+/// Uma mensagem de Leo com texto e três imagens, e uma minha com quatro, que Bia ainda recebe.
+fn groups_chat() -> (Chat, Vec<Transfer>) {
+    let (mut chat, _) = files_chat();
+    let model = chat.lines[0].clone();
+    let mut transfers = Vec::new();
+    let mut message = |owner: Option<PeerId>, first: u32, count: u32, words: &str| {
+        let mut line = model.clone();
+        line.author = owner.map_or(Author::Me(first), Author::Peer);
+        words.clone_into(&mut line.text);
+        line.files = (first..first + count)
+            .map(|number| {
+                let id = FileId { owner, number };
+                let size = [(480, 270), (300, 400), (400, 300)][number as usize % 3];
+                let is_late = owner.is_some() && number == first + 2;
+                let shown = Picture::Ready(picture(size), size);
+                let picture = Some(if is_late { Picture::Waiting } else { shown });
+                for (peer, done) in owner.map_or(vec![(0, 100), (1, 60)], |it| vec![(it.0, 40)]) {
+                    let is_kept = done == 100 || (owner.is_some() && !is_late);
+                    let state = if is_kept { TransferState::Kept } else { TransferState::Running };
+                    let (peer, partial, path) = (PeerId(peer), None, None);
+                    transfers.push(Transfer { id, peer, done, state, partial, path });
+                }
+                FileCard { id, size: 100, picture, ..model.files[0].clone() }
+            })
+            .collect();
+        line
+    };
+    let lines = vec![
+        message(Some(PeerId(0)), 10, 3, "olha os prints de ontem 😂"),
+        message(None, 20, 4, ""),
+    ];
+    chat.lines = lines;
+    (chat, transfers)
+}
+
+fn sketches(count: usize) -> Vec<Attachment> {
+    let sizes = [(480, 270), (300, 900), (640, 640)];
+    let one = |size| Attachment {
+        path: "imagem.png".into(),
+        name: "imagem.png".into(),
+        size: 1_200,
+        picture: Some(Picture::Ready(picture(size), size)),
+    };
+    sizes.into_iter().cycle().take(count).map(one).collect()
 }
 
 fn pings() -> &'static Pings {
@@ -734,7 +779,7 @@ fn films_answer_to_the_mouse() {
         }
         screen.into_messages().collect::<Vec<_>>()
     };
-    let mine = films.lines[3].file.as_ref().unwrap().id;
+    let mine = films.lines[3].files[0].id;
     let sent = press(1130.0, 496.0, Button::Left);
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Play(id))] if id == mine), "{sent:?}");
     let sent = press(1230.0, 451.0, Button::Left);
@@ -745,7 +790,7 @@ fn films_answer_to_the_mouse() {
     assert!(is_menu, "{sent:?}");
     // Copiar só aparece no que já está neste computador.
     let options = |line: usize, label| {
-        let target = Target::File(films.lines[line].file.as_ref().unwrap().id);
+        let target = Target::File(films.lines[line].files[0].id);
         let menu = Some(Menu { target, at: None });
         let mut screen = simulate(CallView { menu, ..view() }.view(), USUAL);
         let _ = screen.click(label).ok()?;
@@ -1234,7 +1279,7 @@ fn photos() {
     let mut album = files_chat().0;
     album.lines.drain(..2);
     for (line, size) in album.lines.iter_mut().zip([(480, 270), (300, 900)]) {
-        let file = line.file.as_mut().unwrap();
+        let file = &mut line.files[0];
         file.picture = Some(Picture::Ready(picture(size), size));
     }
     let view = CallView { side: Some(Side::Chat), chat: &album, ..call(pt, &sharing, &[]) };
@@ -1253,19 +1298,30 @@ fn photos() {
         let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
         assert!(shot.matches_image(folder.join(name)).unwrap());
     }
-    let film = films.lines[1].file.as_ref().unwrap().id;
+    let film = films.lines[1].files[0].id;
     let view = CallView { menu: menu(Target::File(film), 1100.0, 500.0), ..view() };
     photo("videos-opcoes", true, USUAL, view.view());
-    album.enlarged = album.lines[1].file.as_ref().map(|file| file.id);
+    album.enlarged = Some(album.lines[1].files[0].id);
     let view = CallView { side: Some(Side::Chat), chat: &album, ..call(pt, &sharing, &[]) };
     photo("imagens-ampliada", true, USUAL, view.view());
     files.lines.drain(..3);
     for (name, size) in [("mapa.zip", 50_541_363), ("anotações da campanha.txt", 1_200)] {
-        files.files.push(Attachment { path: name.into(), name: name.into(), size });
+        files.files.push(Attachment { path: name.into(), name: name.into(), size, picture: None });
     }
     let view =
         CallView { dark: false, side: Some(Side::Chat), chat: &files, ..call(es, &sharing, &[]) };
     photo("arquivos-min-es", false, SMALLEST, view.view());
+    // Texto e imagens em uma mensagem só, e as que ainda não foram, à vista antes de enviar.
+    let (mut group, transfers) = groups_chat();
+    let grouped = Snapshot { transfers, ..room(4) };
+    let tall = Size::new(1280.0, 1000.0);
+    for (name, count, size) in
+        [("anexos-uma", 1, tall), ("anexos-dez", 10, tall), ("anexos-min", 10, SMALLEST)]
+    {
+        group.files = sketches(count);
+        let view = CallView { side: Some(Side::Chat), chat: &group, ..call(pt, &grouped, &[]) };
+        photo(name, true, size, view.view());
+    }
     let view = CallView { dropping: true, ..call(pt, &some, &[]) };
     photo("arquivos-soltar", true, USUAL, view.view());
     let mut unread = Chat::default();

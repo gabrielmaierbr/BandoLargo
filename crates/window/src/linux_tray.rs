@@ -7,10 +7,14 @@ use ksni::{Icon, MenuItem, ToolTip};
 use crate::{TrayEvent, TrayWords};
 
 const LOGO: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
+const MARKED: &[u8] = include_bytes!("../../../assets/brand/icone-aviso-64.png");
 
 struct Item {
     words: TrayWords,
     icon: Vec<Icon>,
+    marked: Vec<Icon>,
+    /// Há algo novo para ver: o ícone ganha um ponto vermelho.
+    has_news: bool,
     send: Box<dyn Fn(TrayEvent) + Send>,
 }
 
@@ -24,7 +28,7 @@ impl ksni::Tray for Item {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        self.icon.clone()
+        if self.has_news { self.marked.clone() } else { self.icon.clone() }
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -50,12 +54,24 @@ pub struct Tray(Handle<Item>);
 impl Tray {
     /// `None` quando o ambiente não tem onde mostrar.
     pub fn open(words: TrayWords, send: impl Fn(TrayEvent) + Send + 'static) -> Option<Self> {
-        let item = Item { words, icon: logo().into_iter().collect(), send: Box::new(send) };
+        let (icon, marked) = (logo(LOGO), logo(MARKED));
+        let item = Item {
+            words,
+            icon: icon.into_iter().collect(),
+            marked: marked.into_iter().collect(),
+            has_news: false,
+            send: Box::new(send),
+        };
         item.spawn().ok().map(Self)
     }
 
     pub fn set_words(&self, words: TrayWords) {
         self.0.update(|item| item.words = words);
+    }
+
+    /// Põe ou tira o ponto vermelho.
+    pub fn set_news(&self, on: bool) {
+        self.0.update(|item| item.has_news = on);
     }
 
     /// Cada ambiente mostra avisos do seu jeito. Aqui, o ícone já basta.
@@ -69,8 +85,8 @@ impl Drop for Tray {
 }
 
 /// O padrão pede a transparência antes das cores.
-fn logo() -> Option<Icon> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(LOGO)).read_info().ok()?;
+fn logo(png: &[u8]) -> Option<Icon> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().ok()?;
     let mut data = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut data).ok()?;
     for pixel in data.as_chunks_mut::<4>().0 {
@@ -84,7 +100,9 @@ fn logo() -> Option<Icon> {
 mod tests {
     #[test]
     fn logo_is_ready_for_the_tray() {
-        let logo = super::logo().unwrap();
-        assert_eq!(logo.data.len(), usize::try_from(logo.width * logo.height * 4).unwrap());
+        for png in [super::LOGO, super::MARKED] {
+            let logo = super::logo(png).unwrap();
+            assert_eq!(logo.data.len(), usize::try_from(logo.width * logo.height * 4).unwrap());
+        }
     }
 }

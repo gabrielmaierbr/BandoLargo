@@ -26,6 +26,9 @@ use crate::pictures::Picture;
 pub const WIDTH: f32 = 246.0;
 pub const TALLEST: f32 = 280.0;
 
+/// Entre as imagens de um grupo.
+const CELL_GAP: f32 = 4.0;
+
 /// Aceitar, ao lado de Recusar, na largura do painel.
 pub const ACCEPT: f32 = 132.0;
 
@@ -63,6 +66,97 @@ impl<'a> Files<'a> {
         } else {
             menu::spot(content, Target::File(file.id))
         }
+    }
+
+    /// Tudo o que foi em uma mensagem. Duas imagens ou mais ficam lado a lado.
+    pub fn cards(self, files: &'a [FileCard]) -> Element<'a, Message> {
+        let pictures: Vec<_> = files.iter().filter(|file| file.picture.is_some()).collect();
+        if pictures.len() < 2 {
+            return column(files.iter().map(|file| self.card(file))).spacing(10).into();
+        }
+        let others = files.iter().filter(|file| file.picture.is_none());
+        // Com um número ímpar, a primeira ocupa a linha inteira.
+        let (first, pairs) = pictures.split_at(pictures.len() % 2);
+        let mut grid = column![].spacing(CELL_GAP);
+        for file in first {
+            grid = grid.push(self.cell(file, WIDTH * 0.6));
+        }
+        for pair in pairs.chunks(2) {
+            let cells = pair.iter().map(|file| self.cell(file, (WIDTH - CELL_GAP) / 2.0));
+            grid = grid.push(row(cells).spacing(CELL_GAP));
+        }
+        column![grid]
+            .push(self.waiting_for(&pictures))
+            .extend(others.map(|file| self.card(file)))
+            .spacing(8)
+            .into()
+    }
+
+    /// Uma imagem de um grupo, cortada para caber. Clicar mostra inteira.
+    fn cell(self, file: &'a FileCard, height: f32) -> Element<'a, Message> {
+        let content: Element<'a, Message> =
+            if let Some((handle, _)) = file.picture.as_ref().and_then(Picture::now) {
+                let image = image::Image::new(handle.clone())
+                    .width(Fill)
+                    .height(height)
+                    .content_fit(ContentFit::Cover)
+                    .border_radius(theme::SMALL_RADIUS);
+                let open = send(ChatMessage::Enlarge(Some(file.id)));
+                let save = send(ChatMessage::Accept(file.id));
+                toggle(cover(image, open.clone()).corner(Icon::Download, save), open)
+            } else {
+                let transfer = file.arrival(self.snapshot);
+                let words = match transfer.map(|transfer| &transfer.state) {
+                    Some(TransferState::Failed(_)) => self.t.files.failed.to_owned(),
+                    Some(TransferState::Cancelled | TransferState::Refused) => {
+                        self.t.files.cancelled.to_owned()
+                    }
+                    Some(TransferState::Running) => {
+                        let done = transfer.map_or(0, |transfer| transfer.done);
+                        format!("{:.0}%", fraction(done, file.size) * 100.0)
+                    }
+                    _ => self.t.files.loading.to_owned(),
+                };
+                container(caption(words)).center_x(Fill).center_y(height).style(theme::inset).into()
+            };
+        if self.options(file).is_empty() {
+            content
+        } else {
+            menu::spot(content, Target::File(file.id))
+        }
+    }
+
+    /// Embaixo das minhas imagens, quanto falta para cada pessoa.
+    fn waiting_for(self, files: &[&'a FileCard]) -> Option<Element<'a, Message>> {
+        let mine: Vec<_> = files.iter().filter(|file| file.id.owner.is_none()).collect();
+        let whole: u64 = mine.iter().map(|file| file.size).sum();
+        let mut lines = column![].spacing(4);
+        let mut has_any = false;
+        for person in &self.snapshot.people {
+            let theirs = |transfer: &&Transfer| {
+                transfer.peer == person.id && mine.iter().any(|file| file.id == transfer.id)
+            };
+            let all: Vec<_> = self.snapshot.transfers.iter().filter(theirs).collect();
+            if all.iter().all(|transfer| transfer.state == TransferState::Kept) {
+                continue;
+            }
+            has_any = true;
+            let is_open = |transfer: &&Transfer| {
+                matches!(
+                    transfer.state,
+                    TransferState::Offered | TransferState::Running | TransferState::Paused { .. }
+                )
+            };
+            let status = if all.iter().any(is_open) {
+                let done = all.iter().map(|transfer| transfer.done).sum();
+                caption(format!("{:.0}%", fraction(done, whole) * 100.0))
+            } else {
+                caption(self.t.files.failed).style(theme::tinted(|c| c.danger))
+            };
+            let name = caption(widgets::shorten(&person.name, 16));
+            lines = lines.push(row![name, space::horizontal(), status]);
+        }
+        has_any.then(|| lines.into())
     }
 
     fn content(self, file: &'a FileCard) -> Element<'a, Message> {

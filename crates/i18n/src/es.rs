@@ -406,6 +406,7 @@ pub(crate) static TEXTS: Texts = Texts {
         outside: "Abrir en otro programa",
         attach: "Adjuntar archivos",
         drop: "Suelta para adjuntar al chat",
+        too_many: "Hasta 10 archivos por mensaje. El resto quedó fuera.",
         no_folders: "Las carpetas no se pueden enviar. Comprímelas antes en un solo archivo.",
         sent_you: |a0| format!("envió {a0}"),
         accept: "Aceptar y guardar",

@@ -30,6 +30,8 @@ pub struct Outgoing {
     pub path: PathBuf,
     pub name: String,
     pub size: u64,
+    /// A mensagem de que faz parte, ou zero.
+    pub group: u32,
 }
 
 struct Offer {
@@ -201,6 +203,7 @@ impl Node {
                 name: file.name.clone(),
                 size: file.size,
                 private: file.to.is_some(),
+                group: file.group,
             })
             .collect();
         for offer in offers {
@@ -318,8 +321,8 @@ impl Node {
 
     pub(super) fn they_noted(&mut self, from: PeerId, said: FileNote) {
         match said {
-            FileNote::Offer { number, name, size, private } => {
-                self.they_offer(from, number, &name, size, private);
+            FileNote::Offer { number, name, size, private, group } => {
+                self.they_offer(from, number, (&name, size), private, group);
             }
             FileNote::Digest { number, digest } => {
                 if let Some(arrival) = self.files.arrival(from, number) {
@@ -378,7 +381,14 @@ impl Node {
         }
     }
 
-    fn they_offer(&mut self, from: PeerId, number: u32, name: &str, size: u64, private: bool) {
+    fn they_offer(
+        &mut self,
+        from: PeerId,
+        number: u32,
+        (name, size): (&str, u64),
+        private: bool,
+        group: u32,
+    ) {
         let mut same = self.files.arrivals.iter().filter(|arrival| arrival.from == from);
         // Repetida depois de uma queda, ou insistente demais.
         let open = same.clone().filter(|arrival| arrival.state.is_open()).count();
@@ -399,7 +409,8 @@ impl Node {
             path: None,
         });
         let id = FileId { owner: Some(from), number };
-        self.board.tell(Event::FileOffered { id, name: clean_file_name(name), size, private });
+        let name = clean_file_name(name);
+        self.board.tell(Event::FileOffered { id, name, size, private, group });
     }
 
     fn they_take(&mut self, from: PeerId, number: u32, start: u64) {

@@ -100,7 +100,7 @@ impl Drop for Folder {
 
 fn offered(room: &Room) -> (FileId, String, u64, bool) {
     until("oferta", || match room.poll()? {
-        Event::FileOffered { id, name, size, private } => Some((id, name, size, private)),
+        Event::FileOffered { id, name, size, private, .. } => Some((id, name, size, private)),
         _ => None,
     })
 }
@@ -122,7 +122,7 @@ fn each_person_decides_and_gets_the_same_bytes() {
     let home = Folder::new("todos");
     let rooms = rooms(&["Bia", "Leo"], &Heard::default());
     let source = home.file("mapa.zip", 3_000_001);
-    let mine = rooms[1].offer_file(None, source.clone(), 3_000_001);
+    let mine = rooms[1].offer_file(None, source.clone(), 3_000_001, 0);
     let (at_ana, name, size, private) = offered(&rooms[0]);
     assert_eq!((name.as_str(), size, private), ("mapa.zip", 3_000_001, false));
     let (at_leo, ..) = offered(&rooms[2]);
@@ -143,7 +143,7 @@ fn each_person_decides_and_gets_the_same_bytes() {
 
     // Em particular, só uma pessoa fica sabendo. Vazio também é um arquivo.
     let leo = rooms[0].snapshot().people.iter().find(|p| p.name == "Leo").unwrap().id;
-    rooms[0].offer_file(Some(leo), home.file("vazio.txt", 0), 0);
+    rooms[0].offer_file(Some(leo), home.file("vazio.txt", 0), 0, 0);
     let (id, .., private) = offered(&rooms[2]);
     assert!(private);
     rooms[2].take_file(id, home.0.join("vazio2.txt"), false);
@@ -157,7 +157,7 @@ fn drop_in_the_middle_resumes_and_giving_up_leaves_nothing() {
     let rooms = rooms(&["Bia"], &Heard::default());
     let size = 60_000_000;
     let source = home.file("grande.bin", size);
-    rooms[0].offer_file(None, source.clone(), size as u64);
+    rooms[0].offer_file(None, source.clone(), size as u64, 0);
     let (id, ..) = offered(&rooms[1]);
     rooms[1].take_file(id, home.0.join("recebido.bin"), false);
     let half = until("metade", || transfer(&rooms[1], id).filter(|it| it.done > 5_000_000));
@@ -180,7 +180,7 @@ fn drop_in_the_middle_resumes_and_giving_up_leaves_nothing() {
     assert!(same(&source, &home.0.join("recebido.bin")));
 
     // Desistir no meio apaga o que já tinha chegado.
-    rooms[0].offer_file(None, source, size as u64);
+    rooms[0].offer_file(None, source, size as u64, 0);
     let (id, ..) = offered(&rooms[1]);
     rooms[1].take_file(id, home.0.join("outro.bin"), false);
     until("começo", || transfer(&rooms[1], id).filter(|it| it.done > 1_000_000));
@@ -197,7 +197,7 @@ fn changed_file_is_never_kept() {
     let rooms = rooms(&["Bia"], &Heard::default());
     let source = home.file("a.bin", 100_000);
     // Encolheu depois de oferecido.
-    rooms[0].offer_file(None, source, 200_000);
+    rooms[0].offer_file(None, source, 200_000, 0);
     let (id, ..) = offered(&rooms[1]);
     rooms[1].take_file(id, home.0.join("b.bin"), false);
     reaches(&rooms[1], id, &TransferState::Cancelled);
@@ -216,7 +216,7 @@ fn voice_keeps_flowing_under_a_large_file() {
     let rooms = rooms(&["Bia"], &heard);
     let size = 150_000_000;
     let source = home.file("jogo.iso", size);
-    rooms[0].offer_file(None, source, size as u64);
+    rooms[0].offer_file(None, source, size as u64, 0);
     let (id, ..) = offered(&rooms[1]);
     let media = rooms[0].media();
     heard.lock().unwrap().clear();
