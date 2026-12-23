@@ -3,7 +3,6 @@
 //! O som dá o ritmo: a imagem espera por ele, ou pula quadros para alcançá-lo.
 #![allow(unsafe_code)]
 
-use std::fs::File;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -71,7 +70,7 @@ impl Player {
         let state: Arc<Mutex<Playback>> = Arc::default();
         let (shown, door, status) = (screen.clone(), gate.clone(), state.clone());
         thread::spawn(move || {
-            let result = Showing::open(&film, sound, door.clone(), shown, status.clone())
+            let result = Showing::open(film, sound, door.clone(), shown, status.clone())
                 .and_then(|mut showing| showing.run(&received));
             if let Err(error) = result
                 && !door.closed.load(Ordering::Relaxed)
@@ -187,7 +186,7 @@ fn units(time: i64) -> Duration {
 
 impl Showing {
     fn open(
-        film: &Film,
+        film: Film,
         sound: Box<dyn Sound>,
         gate: Arc<Gate>,
         screen: Arc<Screen>,
@@ -199,9 +198,7 @@ impl Showing {
             thread::sleep(Duration::from_millis(10));
         }
         let (device, context) = create_device(Screen::window_adapter())?;
-        let name = film.path.file_name().unwrap_or_default();
-        let stream: IStream =
-            Arriving::new(File::open(&film.path)?, film.size, gate.clone()).into();
+        let stream: IStream = Arriving::new(film.file, film.size, gate.clone()).into();
         // SAFETY: os objetos vivem durante cada chamada e os resultados são conferidos.
         let (manager, reader) = unsafe {
             let (mut token, mut manager) = (0, None);
@@ -215,7 +212,8 @@ impl Showing {
             let bytes = MFCreateMFByteStreamOnStream(&stream)?;
             // O nome ajuda o Windows a escolher como abrir. O conteúdo é conferido por ele.
             if let Ok(about) = bytes.cast::<IMFAttributes>() {
-                about.SetString(&MF_BYTESTREAM_ORIGIN_NAME, &HSTRING::from(name))?;
+                about
+                    .SetString(&MF_BYTESTREAM_ORIGIN_NAME, &HSTRING::from(film.name.as_os_str()))?;
             }
             (manager, MFCreateSourceReaderFromByteStream(&bytes, &options)?)
         };
@@ -569,6 +567,7 @@ fn samples_of(sample: &IMFSample) -> Result<Vec<f32>> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
     use std::io::{Read, Write};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -628,11 +627,15 @@ mod tests {
         }
     }
 
-    fn sample(name: &str) -> Film {
+    fn sample(name: &str) -> (PathBuf, u64) {
         let path =
             PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/filmes/")).join(name);
         let size = std::fs::metadata(&path).expect("rode tools/film-test.ps1").len();
-        Film { path, size }
+        (path, size)
+    }
+
+    fn film((path, size): &(PathBuf, u64)) -> Film {
+        Film::open(path, *size).unwrap()
     }
 
     fn wait(player: &Player, what: &str, is_it: impl Fn(&Playback) -> bool) -> Duration {
@@ -668,7 +671,7 @@ mod tests {
                 }
                 all.spawn(move || {
                     let ear = Arc::new(Ear::default());
-                    let player = Player::open(sample(name), Box::new(Heard(ear.clone())));
+                    let player = Player::open(film(&sample(name)), Box::new(Heard(ear.clone())));
                     let opened = wait(&player, "abrir", |now| now.size.is_some());
                     wait(&player, "andar", |now| now.position > Duration::from_millis(100));
                     let (from, at) = (player.state().position, Instant::now());
@@ -702,15 +705,15 @@ mod tests {
     #[test]
     #[ignore = "precisa dos vídeos de tools/film-test.ps1"]
     fn plays_while_the_file_still_arrives() {
-        let whole = sample("h264.mp4");
-        let path = whole.path.with_file_name("chegando.mp4.0.parcial");
-        let mut from = File::open(&whole.path).unwrap();
+        let (whole, size) = sample("h264.mp4");
+        let path = whole.with_file_name("chegando.mp4.0.parcial");
+        let mut from = File::open(&whole).unwrap();
         let mut to = File::create(&path).unwrap();
-        let film = Film { path: path.clone(), size: whole.size };
+        let arriving = film(&(path.clone(), size));
         let done = Arc::new(AtomicBool::new(false));
         let ended = done.clone();
         // Chega inteiro em uns 6 segundos. O vídeo tem 8.
-        let part = whole.size.div_ceil(60) as usize;
+        let part = size.div_ceil(60) as usize;
         let writer = thread::spawn(move || {
             let mut block = vec![0; part];
             while let Ok(len @ 1..) = from.read(&mut block) {
@@ -719,7 +722,7 @@ mod tests {
             }
             ended.store(true, Ordering::Relaxed);
         });
-        let player = Player::open(film, Box::new(Heard(Arc::default())));
+        let player = Player::open(arriving, Box::new(Heard(Arc::default())));
         let first = wait(&player, "começar", |now| now.position > Duration::from_millis(500));
         assert!(!done.load(Ordering::Relaxed), "só começou depois de chegar: {first:?}");
         wait(&player, "acabar", |now| now.ended);
@@ -732,15 +735,12 @@ mod tests {
     #[test]
     #[ignore = "precisa dos vídeos de tools/film-test.ps1"]
     fn closing_never_hangs_and_junk_is_refused() {
-        let path = sample("h264.mp4").path.with_file_name("lixo.mp4");
+        let path = sample("h264.mp4").0.with_file_name("lixo.mp4");
         std::fs::write(&path, vec![7; 100_000]).unwrap();
-        let junk = Player::open(
-            Film { path: path.clone(), size: 100_000 },
-            Box::new(Heard(Arc::default())),
-        );
+        let junk = Player::open(film(&(path.clone(), 100_000)), Box::new(Heard(Arc::default())));
         wait(&junk, "problema", |now| now.trouble.is_some());
         // Falta quase tudo, e ninguém mais manda.
-        let half = Player::open(Film { path, size: 1 << 30 }, Box::new(Heard(Arc::default())));
+        let half = Player::open(film(&(path, 1 << 30)), Box::new(Heard(Arc::default())));
         let state = half.state.clone();
         thread::sleep(Duration::from_millis(300));
         drop(half);

@@ -9,11 +9,11 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Chamada de voz de até 15 pessoas, com convite para colar
 - Compartilhamento de janela, monitor ou região, até 4K e 60 quadros por segundo, com o áudio só do programa escolhido e o tamanho ajustado à conexão
 - Janela flutuante, por cima do jogo, com a tela de alguém ou quem está falando
-- Salas com nome, favoritas e um código para reconhecer cada pessoa
-- A sala continua quando quem a criou sai ou cai, e qualquer um que esteve nela a reabre com o mesmo convite
+- Salas com nome, favoritas, foto de perfil e um código para reconhecer cada pessoa
+- A sala continua quando quem a criou sai ou cai, e reabre outro dia com o mesmo convite. Quem a cria decide se os participantes também podem abri-la
 - Webcam, com prévia antes de aparecer para os outros
 - Telas e câmeras em mosaico: arraste para trocar de lugar, puxe o canto para mudar o tamanho e use o botão direito para as opções
-- Chat de grupo e privado, com imagens na conversa, que não passa por servidor nem é gravado
+- Chat de grupo e privado, com imagens e vídeos na conversa, que não passa por servidor nem é gravado
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
 - Cancelamento de eco e redução de ruído, feitos no próprio computador
 - Ganho automático no microfone e no que você ouve, e volume de até 250% para cada pessoa
@@ -34,12 +34,13 @@ Abra o `BandoLargo.exe`. Precisa de Windows 10 ou 11 de 64 bits. O Windows pode 
 
 Abra o `BandoLargo.AppImage`. Se nada acontecer, ele perdeu a permissão ao ser extraído: nas propriedades do arquivo, marque que ele pode ser executado, ou use `chmod +x BandoLargo.AppImage`.
 
-Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, Debian 12 ou equivalente), placa de vídeo com Vulkan e PipeWire. É a primeira versão para Linux, e nela:
+Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, Debian 12 ou equivalente), placa de vídeo com Vulkan e PipeWire. No Linux, por enquanto:
 
 - quem mostra a lista de janelas e monitores é o próprio sistema;
 - o vídeo é comprimido pelo processador, e não pela placa de vídeo;
 - o áudio compartilhado é o de um programa ou o do computador, sem a opção de só uma janela;
 - no Wayland, os atalhos podem não funcionar enquanto a janela da frente for de um programa próprio do Wayland;
+- os vídeos do chat abrem no programa que você usa para vídeos;
 - a janela flutuante aparece para quem assiste à sua tela.
 
 ## Como as pessoas se encontram

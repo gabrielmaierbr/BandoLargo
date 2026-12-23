@@ -1397,7 +1397,12 @@ impl App {
         let start = wanted.and_then(|(id, card)| {
             let card = card?;
             let path = if PLAYS_FILMS { card.so_far(snapshot) } else { card.here(snapshot) };
-            Some((id, Film { path: path?.to_owned(), size: card.size }))
+            let (path, is_whole) = (path?.to_owned(), card.here(snapshot).is_some());
+            match Film::open(&path, card.size) {
+                // Acabou de chegar e mudou de nome. O novo vem na próxima vez.
+                Err(_) if !is_whole => None,
+                film => Some((id, path, film)),
+            }
         });
         let is_hopeless = wanted.is_some_and(|(_, card)| card.is_none_or(is_over));
         if start.is_some() || is_hopeless {
@@ -1406,13 +1411,17 @@ impl App {
         if is_lost {
             self.stop_film();
         }
-        if let Some((id, film)) = start {
-            if PLAYS_FILMS {
+        match start {
+            Some((id, _, Ok(film))) if PLAYS_FILMS => {
                 let output = self.settings.audio.output.clone();
                 self.showing = Some(Showing::start(id, film, output, self.chat.volume.0));
-            } else {
-                bandolargo_window::open_file(&film.path);
             }
+            Some((_, path, Ok(_))) => bandolargo_window::open_file(&path),
+            Some((_, _, Err(error))) => {
+                let text = (self.t().files.unreadable)(&error.to_string());
+                self.news = Some((text, Instant::now()));
+            }
+            None => {}
         }
         Task::batch(copies)
     }
