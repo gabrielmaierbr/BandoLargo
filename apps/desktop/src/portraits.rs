@@ -18,9 +18,12 @@ const SIDE: u32 = 224;
 /// O que se aceita de outra pessoa.
 const LARGEST: u32 = 512;
 
+/// O arquivo, e a imagem que há nele.
+type Portrait = (Arc<[u8]>, Option<Handle>);
+
 /// Prontas para mostrar. Sem `PeerId`, a minha.
 #[derive(Debug, Default)]
-pub struct Portraits(HashMap<Option<PeerId>, (Arc<[u8]>, Option<Handle>)>);
+pub struct Portraits(HashMap<Option<PeerId>, Portrait>);
 
 impl Portraits {
     pub fn of(&self, id: Option<PeerId>) -> Option<&Handle> {

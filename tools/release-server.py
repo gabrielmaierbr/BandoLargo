@@ -15,7 +15,7 @@ class Releases(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = self.path.rsplit("/", 1)[-1]
         file = FOLDER / name
-        known = self.path in (f"/latest/download/{name}", f"/download/v{VERSION}/{name}")
+        known = self.path in (f"/news/{name}", f"/download/v{VERSION}/{name}")
         found = known and file.is_file()
         body = file.read_bytes() if found else b""
         self.send_response(200 if found else 404)

@@ -625,6 +625,8 @@ mod tests {
                 download_folder: Some("D:\\Coisas “X”".into()),
                 close_to_tray: false,
                 knows_tray: true,
+                keep_rooms: false,
+                guests_reopen: true,
                 resume: Some(Resume { room: 2, muted: true, deafened: false }),
             },
             audio: Audio {
@@ -673,6 +675,8 @@ mod tests {
                 key: "BANDO-SEGREDO SENHA".into(),
                 favorite: true,
                 owner: Some("aa".into()),
+                only_owner: true,
+                passing: true,
             }],
             people: vec![KnownPerson {
                 key: "aa".into(),
@@ -765,5 +769,17 @@ mod tests {
         assert!(!store.path("sons", "toml").exists());
         assert_eq!(store.load(), settings);
         fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn photo_stays_until_it_is_removed() {
+        let folder = std::env::temp_dir().join(format!("bando-foto-{}", std::process::id()));
+        let store = Store::at(&folder);
+        assert!(store.photo().is_none() && store.save_photo(None).is_ok());
+        store.save_photo(Some(b"foto")).unwrap();
+        assert_eq!(store.photo().as_deref(), Some(&b"foto"[..]));
+        store.save_photo(None).unwrap();
+        assert!(store.photo().is_none());
+        fs::remove_dir_all(folder).unwrap();
     }
 }

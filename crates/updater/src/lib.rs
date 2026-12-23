@@ -1,6 +1,7 @@
 //! Atualização pelos lançamentos do GitHub.
 //!
-//! Cada lançamento traz `update.json`, com a versão e o resumo do programa, e a assinatura dele.
+//! `update.json` traz a versão e o resumo do programa, com a assinatura ao lado. Os dois ficam em um
+//! ramo do repositório, para a página dos lançamentos ter só o que a pessoa baixa.
 //! Só o dono do projeto tem a chave que assina. Uma conta invadida ou um servidor no caminho não
 //! bastam para entregar outro programa no lugar.
 //!
@@ -28,6 +29,8 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
 const RELEASES: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases";
+/// Onde está a descrição da versão mais nova.
+const NEWS: &str = "https://raw.githubusercontent.com/gabrielmaierbr/BandoLargo/atualizacoes";
 pub use package::pack;
 
 /// Pasta dentro do pacote.
@@ -59,7 +62,7 @@ impl System {
         format!("{FOLDER}-{version}-{name}-x64.zip")
     }
 }
-/// Nomes dos arquivos em cada lançamento.
+/// Nomes dos dois arquivos que descrevem a versão mais nova.
 pub const MANIFEST: &str = "update.json";
 pub const SIGNATURE: &str = "update.json.sig";
 /// O programa que estava em uso, até o novo abrir.
@@ -205,6 +208,7 @@ fn digest(path: &Path) -> io::Result<String> {
 /// Onde procurar e guardar atualizações.
 #[derive(Debug, Clone)]
 pub struct Updater {
+    news: String,
     releases: String,
     key: Vec<u8>,
     current: String,
@@ -226,19 +230,22 @@ impl Updater {
             System::Linux => PathBuf::from(std::env::var_os("APPIMAGE")?),
         };
         // Só para testar a troca com o programa de verdade. A assinatura continua valendo.
-        let releases = option_env!("BANDO_TEST_RELEASES").unwrap_or(RELEASES);
-        Self::at(releases, unhex(KEY)?, current, (System::HERE, program))
+        let places = match option_env!("BANDO_TEST_RELEASES") {
+            Some(releases) => (format!("{releases}/news"), releases),
+            None => (NEWS.to_owned(), RELEASES),
+        };
+        Self::at(places, unhex(KEY)?, current, (System::HERE, program))
     }
 
     fn at(
-        releases: &str,
+        (news, releases): (String, &str),
         key: Vec<u8>,
         current: &str,
         (system, program): (System, PathBuf),
     ) -> Option<Self> {
         let folder = program.parent()?.join("Data").join("Update");
         let (releases, current) = (releases.to_owned(), current.to_owned());
-        Some(Self { releases, key, current, system, program, folder })
+        Some(Self { news, releases, key, current, system, program, folder })
     }
 
     fn agent() -> Agent {
@@ -263,13 +270,10 @@ impl Updater {
     /// Quando o GitHub não responde, ou o que ele entrega não confere.
     pub fn fetch(&self) -> Result<Option<String>> {
         let agent = Self::agent();
-        let small = |name: &str| -> Result<Vec<u8>> {
-            let mut answer =
-                agent.get(format!("{}/latest/download/{name}", self.releases)).call()?;
-            Ok(answer.body_mut().with_config().limit(MAX_MANIFEST).read_to_vec()?)
-        };
-        let (text, signature) = (small(MANIFEST)?, small(SIGNATURE)?);
-        let manifest = self.verify(&text, &signature)?;
+        // Até a 0.7.0, a descrição ia junto de cada lançamento. Continua valendo como reserva.
+        let (manifest, text, signature) = self
+            .newest(&agent, &self.news)
+            .or_else(|_| self.newest(&agent, &format!("{}/latest/download", self.releases)))?;
         if !manifest.is_newer_than(&self.current) {
             return Ok(None);
         }
@@ -295,6 +299,16 @@ impl Updater {
         fs::write(self.folder.join(SIGNATURE), signature)?;
         fs::write(self.folder.join(MANIFEST), text)?;
         Ok(Some(manifest.version))
+    }
+
+    /// A descrição da versão mais nova que está em `place`, conferida, com o texto e a assinatura.
+    fn newest(&self, agent: &Agent, place: &str) -> Result<(Manifest, Vec<u8>, Vec<u8>)> {
+        let small = |name: &str| -> Result<Vec<u8>> {
+            let mut answer = agent.get(format!("{place}/{name}")).call()?;
+            Ok(answer.body_mut().with_config().limit(MAX_MANIFEST).read_to_vec()?)
+        };
+        let (text, signature) = (small(MANIFEST)?, small(SIGNATURE)?);
+        Ok((self.verify(&text, &signature)?, text, signature))
     }
 
     /// Completa `partial`, em quantas conexões for preciso. Fechar o programa não perde nada.
@@ -565,6 +579,8 @@ mod tests {
         let signature = if honest { owner.sign(&text) } else { thief.sign(&text) };
         let releases = serve(
             HashMap::from([
+                (format!("/news/{MANIFEST}"), text.clone()),
+                (format!("/news/{SIGNATURE}"), signature.as_ref().to_vec()),
                 (format!("/latest/download/{MANIFEST}"), text),
                 (format!("/latest/download/{SIGNATURE}"), signature.as_ref().to_vec()),
                 (format!("/download/v{version}/{}", system.package(version)), delivered),
@@ -572,7 +588,9 @@ mod tests {
             most,
         );
         let key = owner.public_key().as_ref().to_vec();
-        let updater = Updater::at(&releases, key, "0.2.0", (system, program)).unwrap();
+        let news =
+            format!("{releases}{}", if name.starts_with("reserva") { "/nada" } else { "/news" });
+        let updater = Updater::at((news, &releases), key, "0.2.0", (system, program)).unwrap();
         Scene { updater, folder }
     }
 
@@ -646,6 +664,13 @@ mod tests {
         assert_eq!(fs::metadata(&partial).unwrap().len(), 1_000);
     }
 
+    /// Sem o ramo com a descrição, vale a que estiver no lançamento.
+    #[test]
+    fn release_page_is_the_second_place_to_look() {
+        let Scene { updater, .. } = &scene("reserva", "0.3.0", true, GOOD);
+        assert_eq!(updater.fetch().unwrap().as_deref(), Some("0.3.0"));
+    }
+
     #[test]
     fn same_or_older_version_is_ignored() {
         for version in ["0.2.0", "0.1.9"] {
@@ -716,7 +741,8 @@ mod tests {
             let program = folder.join(system.program());
             fs::write(&program, b"programa velho").unwrap();
             let key = unhex(KEY).unwrap();
-            let updater = Updater::at(RELEASES, key, "0.0.1", (system, program.clone())).unwrap();
+            let places = (NEWS.to_owned(), RELEASES);
+            let updater = Updater::at(places, key, "0.0.1", (system, program.clone())).unwrap();
             let version = updater.fetch().unwrap().expect("nenhuma versão publicada");
             updater.swap().unwrap();
             let size = fs::metadata(&program).unwrap().len();
@@ -732,9 +758,13 @@ mod tests {
     fn github_answers_through_the_encrypted_connection() {
         let program = std::env::temp_dir().join("nenhum.exe");
         let releases = "https://github.com/cli/cli/releases";
-        let updater =
-            Updater::at(releases, unhex(KEY).unwrap(), "0.2.0", (System::Windows, program))
-                .unwrap();
+        let updater = Updater::at(
+            (format!("{releases}/nada"), releases),
+            unhex(KEY).unwrap(),
+            "0.2.0",
+            (System::Windows, program),
+        )
+        .unwrap();
         // Esse projeto não tem `update.json`: o que importa é chegar lá.
         assert!(updater.fetch().unwrap_err().to_string().contains("404"));
     }

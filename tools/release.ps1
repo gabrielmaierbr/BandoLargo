@@ -1,8 +1,8 @@
-﻿# Prepara os arquivos de um lançamento, assinados, em dist\release:
+﻿# Prepara um lançamento. Em dist\release, o que a pessoa baixa:
 #   BandoLargo-<versão>-windows-x64.zip   a pasta BandoLargo, com o programa e as licenças
 #   BandoLargo-<versão>-linux-x64.zip     o mesmo, com o AppImage
-#   update.json e update.json.sig         a descrição que os programas conferem
-#   BandoLargo.exe                        só para as versões até a 0.3.0 se atualizarem
+# Em dist\atualizacoes, update.json e update.json.sig: a descrição assinada, que os programas leem
+# de um ramo do repositório. Ver tools\announce.py.
 # Uso: powershell -ExecutionPolicy Bypass -File tools\release.ps1
 #
 # A versão vem de apps\desktop\Cargo.toml. A chave fica fora do projeto: quem a tiver pode
@@ -45,5 +45,9 @@ $out = Join-Path $root 'dist\release'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
 Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program $appimage LICENSE THIRD-PARTY-LICENSES.txt
+$news = Join-Path $root 'dist\atualizacoes'
+New-Item -ItemType Directory -Force $news | Out-Null
+Move-Item (Join-Path $out 'update.json*') $news -Force
 Write-Host "`nVersão $version pronta em $out"
-Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe todos os arquivos dessa pasta."
+Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe os dois zips."
+Write-Host "Depois, avise os programas: python tools\announce.py"
