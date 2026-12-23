@@ -306,13 +306,15 @@ mod tests {
         lost: f64,
     }
 
+    /// Quando chega, ordem, para quem e o quê.
+    type Flying = (u64, u64, usize, Vec<u8>);
+
     struct Lab {
         start: Instant,
         net: Net,
         luck: Luck,
         ways: [Way; 2],
-        /// Quando chega, ordem, para quem e o quê.
-        flying: BinaryHeap<Reverse<(u64, u64, usize, Vec<u8>)>>,
+        flying: BinaryHeap<Reverse<Flying>>,
         count: u64,
         sent: f64,
         lost: f64,

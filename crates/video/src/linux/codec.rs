@@ -10,9 +10,6 @@ use openh264::encoder::{
 use super::picture::Planar;
 use crate::Result;
 
-/// Uma imagem completa a cada tantos segundos, além das pedidas.
-const REFRESH: u32 = 10;
-
 pub struct Encoder {
     raw: Raw,
     size: (u32, u32),
@@ -29,7 +26,8 @@ impl Encoder {
             // Mais rápido, menos qualidade: o jogo precisa do processador.
             .complexity(Complexity::Low)
             .sps_pps_strategy(SpsPpsStrategy::ConstantId)
-            .intra_frame_period(IntraFramePeriod::from_num_frames(fps * REFRESH))
+            // Quadros completos só quando alguém pede: eles são enormes e enchem a conexão.
+            .intra_frame_period(IntraFramePeriod::from_num_frames(0))
             .skip_frames(false)
             .scene_change_detect(false)
             .adaptive_quantization(false)

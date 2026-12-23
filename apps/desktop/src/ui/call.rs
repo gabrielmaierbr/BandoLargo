@@ -20,7 +20,7 @@ use super::float::FloatMessage;
 use super::frame;
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Menu, Target, spot, with_menu};
-use super::motion::enter;
+use super::motion::{enter, unfold};
 use super::reach::behind;
 use super::share::ShareMessage;
 use super::stage::{self, Owner, Stage, StageMessage, is_talking};
@@ -656,7 +656,7 @@ impl<'a> CallView<'a> {
     fn menu(self, size: Size) -> Element<'a, Message> {
         let end = action(self.t.room.end, Kind::Danger, theme::LARGE)
             .on_press(Message::Ask(Question::EndRoom));
-        let menu = opaque(container(end).padding(8).style(theme::panel));
+        let menu = opaque(unfold(1.0, container(end).padding(8).style(theme::panel)));
         let below = if size.height < LOW { 74.0 } else { 86.0 };
         let is_wide = size.width >= WIDE_DOCK;
         let media = if is_wide { theme::MEDIA } else { theme::MEDIA_NARROW };

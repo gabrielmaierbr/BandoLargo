@@ -168,12 +168,12 @@ impl Call {
                     self.hidden.remove(id);
                 }
                 Event::KeyframeWanted(Feed::Camera) => {
-                    if let Some(camera) = &self.camera {
+                    if let Some(camera) = &mut self.camera {
                         camera.request_keyframe();
                     }
                 }
                 Event::KeyframeWanted(Feed::Screen) => {
-                    if let Some(sharing) = &self.sharing {
+                    if let Some(sharing) = &mut self.sharing {
                         sharing.request_keyframe();
                     }
                 }

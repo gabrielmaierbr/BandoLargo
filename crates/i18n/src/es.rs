@@ -102,7 +102,7 @@ pub(crate) static TEXTS: Texts = Texts {
         connecting: "Conectando…",
         you: "Tú",
         float: "Ventana flotante, encima de cualquier programa",
-        ping_hint: "Latencia: ida y vuelta por la conexión hasta esta persona",
+        ping_hint: "Tiempo de ida y vuelta hasta esta persona, en promedio de los últimos 5 segundos. Los datos pasan por los proveedores de ambos, que pueden encontrarse lejos aunque vivan en la misma ciudad.",
         host: "Anfitrión",
         owner: "Dueño",
         room_name: "Nombre de la sala",

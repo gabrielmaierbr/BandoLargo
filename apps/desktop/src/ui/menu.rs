@@ -13,6 +13,7 @@ use bandolargo_network::PeerId;
 
 use super::button::button;
 use super::fonts;
+use super::motion::unfold;
 use super::reach::{Press, reach};
 use super::stage::Owner;
 use super::theme::{self, Kind};
@@ -86,7 +87,9 @@ pub fn view<'a>(
     let at = at.unwrap_or(middle);
     let left = at.x.min(window.width - WIDTH - MARGIN).max(MARGIN);
     let top = at.y.min(window.height - height - MARGIN).max(MARGIN);
-    let place = container(opaque(menu)).padding(Padding::ZERO.left(left).top(top));
+    // Abre do lado em que o mouse está: para cima, quando não cabe embaixo.
+    let from = if height > 0.0 { (at.y - top) / height } else { 0.0 };
+    let place = container(opaque(unfold(from, menu))).padding(Padding::ZERO.left(left).top(top));
     let close = Message::Menu(None);
     let back = mouse_area(place.width(Fill).height(Fill));
     opaque(back.on_press(close.clone()).on_right_press(close))

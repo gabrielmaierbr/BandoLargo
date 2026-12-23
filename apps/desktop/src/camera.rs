@@ -1,12 +1,13 @@
 //! A minha câmera: primeiro só a prévia, e depois no ar.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use bandolargo_network::{Codec, Each, Feed, Room, Snapshot, Stream};
 use bandolargo_storage::VideoFormat;
 use bandolargo_video::{Camera, CameraTrouble, Device, Publisher, Quality, Screen};
 
-use crate::sharing::{common, is_noticeable, share};
+use crate::sharing::{Keyframes, common, is_noticeable, share};
 
 /// Um rosto parado pede menos que um jogo, em porcentagem da taxa da tela.
 const FACE_PART: u32 = 60;
@@ -22,6 +23,7 @@ pub struct MyCamera {
     announced: Option<(Stream, u32)>,
     /// Última taxa pedida ao codificador.
     bitrate: u32,
+    keyframes: Keyframes,
 }
 
 impl MyCamera {
@@ -36,6 +38,7 @@ impl MyCamera {
             publisher: None,
             announced: None,
             bitrate: 0,
+            keyframes: Keyframes::default(),
         }
     }
 
@@ -48,8 +51,10 @@ impl MyCamera {
         self.camera.trouble()
     }
 
-    pub fn request_keyframe(&self) {
-        if let Some((publisher, _)) = &self.publisher {
+    pub fn request_keyframe(&mut self) {
+        if let Some((publisher, _)) = &self.publisher
+            && self.keyframes.allows(Instant::now())
+        {
             publisher.request_keyframe();
         }
     }

@@ -12,7 +12,7 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface};
 
 use crate::Result;
-use crate::encoder::{Settings, media_type, output_type, start_media_foundation};
+use crate::encoder::{Settings, media_type, output_type, rare_keyframes, start_media_foundation};
 use crate::gpu::Reader;
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
@@ -160,7 +160,7 @@ fn configure(transform: &IMFTransform, settings: &Settings) {
         (CODECAPI_AVLowLatencyMode, true.into()),
         (CODECAPI_AVEncCommonRateControlMode, mode.into()),
         (CODECAPI_AVEncCommonMeanBitRate, settings.bitrate.into()),
-        (CODECAPI_AVEncMPVGOPSize, (settings.fps * 10).into()),
+        (CODECAPI_AVEncMPVGOPSize, rare_keyframes(settings.fps).into()),
         // Mais rápido, menos qualidade: o jogo precisa do processador.
         (CODECAPI_AVEncCommonQualityVsSpeed, 20_u32.into()),
     ];

@@ -98,6 +98,24 @@ pub struct Sharing {
     measured: (Instant, (u32, u32)),
     /// O que está saindo, para a própria pessoa ver.
     pub mirror: Arc<Screen>,
+    keyframes: Keyframes,
+}
+
+/// Quem perdeu algo pede uma imagem completa várias vezes, até ela chegar. Ela é grande e demora a
+/// passar. Mandar outra antes disso só encheria mais a conexão.
+#[derive(Debug, Default)]
+pub struct Keyframes(Option<Instant>);
+
+impl Keyframes {
+    const EVERY: Duration = Duration::from_secs(1);
+
+    pub fn allows(&mut self, now: Instant) -> bool {
+        let is_early = self.0.is_some_and(|last| now.duration_since(last) < Self::EVERY);
+        if !is_early {
+            self.0 = Some(now);
+        }
+        !is_early
+    }
 }
 
 impl Sharing {
@@ -113,6 +131,7 @@ impl Sharing {
             fit: Fit::default(),
             measured,
             mirror: Arc::default(),
+            keyframes: Keyframes::default(),
         }
     }
 
@@ -147,8 +166,10 @@ impl Sharing {
         self.publisher.as_ref().map(|(publisher, _)| publisher.stats())
     }
 
-    pub fn request_keyframe(&self) {
-        if let Some((publisher, _)) = &self.publisher {
+    pub fn request_keyframe(&mut self) {
+        if let Some((publisher, _)) = &self.publisher
+            && self.keyframes.allows(Instant::now())
+        {
             publisher.request_keyframe();
         }
     }
@@ -313,6 +334,14 @@ pub fn share(target: u32, upload: u32, watching: usize, slowest: Option<u32>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_requests_bring_one_picture() {
+        let (mut keyframes, start) = (Keyframes::default(), Instant::now());
+        let at = |millis| start + Duration::from_millis(millis);
+        let allowed = [0, 300, 600, 900, 1200, 1500].map(|millis| keyframes.allows(at(millis)));
+        assert_eq!(allowed, [true, false, false, false, true, false]);
+    }
 
     #[test]
     fn upload_is_split_and_slowest_connection_rules() {

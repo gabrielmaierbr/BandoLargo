@@ -535,6 +535,13 @@ fn wants_low_latency_flag(encoder: &str) -> bool {
     !encoder.starts_with("AMD")
 }
 
+/// Quadros completos só quando alguém pede. Um deles pode ter cem vezes o tamanho dos outros.
+/// De tempos em tempos, sem motivo, eles enchiam a conexão, e a qualidade caía em seguida.
+pub(crate) const fn rare_keyframes(fps: u32) -> u32 {
+    // Zero e “infinito” não valem em todas as placas. Seis horas valem.
+    fps * 6 * 3600
+}
+
 /// Ajustes de chamada ao vivo. A placa pode recusar algum e continuar funcionando.
 fn configure(transform: &IMFTransform, encoder: &str, settings: &Settings) {
     let Ok(api) = transform.cast::<ICodecAPI>() else { return };
@@ -548,8 +555,7 @@ fn configure(transform: &IMFTransform, encoder: &str, settings: &Settings) {
         (CODECAPI_AVEncCommonMaxBitRate, bitrate.into()),
         // Um décimo de segundo de reserva limita o tamanho dos quadros grandes.
         (CODECAPI_AVEncCommonBufferSize, (bitrate / 10).into()),
-        // Quadro completo a cada dez segundos, além dos pedidos por quem assiste.
-        (CODECAPI_AVEncMPVGOPSize, (settings.fps * 10).into()),
+        (CODECAPI_AVEncMPVGOPSize, rare_keyframes(settings.fps).into()),
         (CODECAPI_AVEncMPVDefaultBPictureCount, 0_u32.into()),
         (CODECAPI_AVLowLatencyMode, live.into()),
     ];

@@ -102,7 +102,7 @@ pub(crate) static TEXTS: Texts = Texts {
         connecting: "Connecting…",
         you: "You",
         float: "Floating window, above any program",
-        ping_hint: "Latency: round trip over the connection to this person",
+        ping_hint: "Round trip time to this person, averaged over the last 5 seconds. The data goes through both of your providers, which may meet far away even if you live in the same city.",
         host: "Host",
         owner: "Owner",
         room_name: "Room name",
