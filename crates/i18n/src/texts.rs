@@ -258,6 +258,8 @@ pub struct EndTexts {
 #[derive(Debug)]
 pub struct SettingsTexts {
     pub photo: &'static str,
+    pub previews: &'static str,
+    pub previews_hint: &'static str,
     pub photo_choose: &'static str,
     pub photo_remove: &'static str,
     pub photo_bad: &'static str,
@@ -493,6 +495,7 @@ pub struct ChatTexts {
     pub you: &'static str,
     pub private_to: fn(&str) -> String,
     pub private_from: fn(&str) -> String,
+    pub link_hint: &'static str,
     pub not_delivered: fn(&str) -> String,
     pub recipient_left: fn(&str) -> String,
     pub alone: &'static str,

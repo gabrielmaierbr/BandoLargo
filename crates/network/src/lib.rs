@@ -43,6 +43,16 @@ pub use traversal::{Outcome, check_stun};
 pub type Photo = Option<Arc<[u8]>>;
 /// Uma foto cabe em uma mensagem, sem atrasar o resto.
 pub const MOST_PHOTO: usize = 24 * 1024;
+/// O mesmo para a imagem de um link.
+pub const MOST_PREVIEW: usize = 40 * 1024;
+
+/// O que há em um link do chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub link: String,
+    pub title: String,
+    pub picture: Photo,
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

@@ -6,8 +6,11 @@ use std::time::{Duration, Instant};
 
 use crate::film::is_film;
 use crate::pictures::Picture;
+use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
-use bandolargo_network::{FileId, MAX_TEXT_LETTERS, PeerId, Snapshot, Transfer, clean_text};
+use bandolargo_network::{
+    FileId, MAX_TEXT_LETTERS, PeerId, Preview, Snapshot, Transfer, clean_text,
+};
 
 /// Mensagens guardadas. As mais antigas saem.
 const MOST: usize = 500;
@@ -58,6 +61,10 @@ pub struct Line {
     pub at: Instant,
     /// Um arquivo, em vez de texto.
     pub file: Option<FileCard>,
+    /// Número que a mensagem tem para quem a mandou.
+    pub number: u32,
+    /// O que há no link dela.
+    pub preview: Option<LinkCard>,
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +147,11 @@ pub enum ChatMessage {
     Send,
     /// Copia a mensagem nesta posição.
     Copy(usize),
+    /// Clicou em um link desta mensagem: copia ou, com Ctrl, abre.
+    Link(usize, String),
+    OpenLink(String),
+    /// O que há no link da mensagem que mandei, e a quem ela foi.
+    Looked(u32, Option<PeerId>, Option<Preview>),
     /// Abre a escolha de arquivos.
     Attach,
     /// Escolhidos ou soltos na janela.
@@ -231,6 +243,25 @@ impl Chat {
         Some(line.text.clone())
     }
 
+    /// O link desta mensagem, que passa a mostrar “Copiado”.
+    pub fn copied_link(&mut self, index: usize) {
+        self.copied = self.lines.get(index).map(|line| (line.at, Instant::now()));
+    }
+
+    /// A prévia do link de uma mensagem. Sem `from`, minha.
+    pub fn show_preview(&mut self, from: Option<PeerId>, number: u32, preview: &Preview) {
+        let is_it = |line: &&mut Line| match (line.author, from) {
+            (Author::Me(mine), None) => mine == number,
+            (Author::Peer(id), Some(from)) => id == from && line.number == number,
+            _ => false,
+        };
+        // Uma só por mensagem.
+        let line = self.lines.iter_mut().rev().find(is_it).filter(|line| line.preview.is_none());
+        if let Some(line) = line {
+            line.preview = LinkCard::new(preview, &line.text);
+        }
+    }
+
     /// A mensagem deste arquivo passa a mostrar “Copiado”.
     pub fn copied_file(&mut self, id: FileId) {
         let is_it = |line: &&Line| line.file.as_ref().is_some_and(|file| file.id == id);
@@ -299,6 +330,8 @@ mod tests {
                 time: None,
                 at: Instant::now(),
                 file: None,
+                number,
+                preview: None,
             });
         }
         assert_eq!((chat.lines.len(), chat.lines[0].text.as_str()), (MOST, "1"));

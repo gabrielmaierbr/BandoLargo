@@ -87,6 +87,8 @@ pub struct Preferences<'a> {
     pub in_call: bool,
     /// Fechar a janela deixa o programa na bandeja. `None` quando não há bandeja.
     pub to_tray: Option<bool>,
+    /// Buscar a prévia dos links que mando.
+    pub previews: bool,
     /// Resultado do último teste.
     pub test: Option<&'a str>,
     pub meeting_test: Option<&'a str>,
@@ -305,6 +307,7 @@ impl<'a> Preferences<'a> {
         let t = &self.t.settings;
         let net = self.network;
         let internet = option(t.internet, t.internet_hint, net.internet, Message::Internet);
+        let previews = option(t.previews, t.previews_hint, self.previews, Message::Previews);
         let meeting = row![
             input("bando.exemplo.workers.dev", &net.meeting, Message::Meeting),
             action(t.meeting_test, Kind::Secondary, theme::MEDIUM)
@@ -333,7 +336,7 @@ impl<'a> Preferences<'a> {
         let stun = field(t.stun, stun).push(caption(t.stun_hint)).push(result(self.test));
         let turn = column![turn, caption(t.turn_hint)].spacing(6);
         let cards = [
-            vec![card(meeting).into(), card(internet).into()],
+            vec![card(meeting).into(), card(internet).into(), card(previews).into()],
             vec![card(stun).into(), card(turn).into()],
         ];
         Self::page(title(t.connection), is_wide, cards)

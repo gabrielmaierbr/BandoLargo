@@ -61,6 +61,19 @@ pub fn open_file(path: &Path) {
     }
 }
 
+/// Abre um link do chat no navegador da pessoa. Devolve se era mesmo um endereço da web.
+pub fn open_link(link: &str) -> bool {
+    let is_web = crate::is_web(link);
+    if is_web {
+        let link = windows::core::HSTRING::from(link);
+        // SAFETY: os textos vivem durante a chamada.
+        unsafe {
+            ShellExecuteW(None, w!("open"), &link, None, None, SW_SHOWNORMAL);
+        }
+    }
+    is_web
+}
+
 /// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.
 pub fn open_page(address: &'static str) {
     let address = windows::core::HSTRING::from(address);

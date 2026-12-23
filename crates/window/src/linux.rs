@@ -65,6 +65,15 @@ pub fn copy(path: &Path, picture: Option<&Pixels>) -> bool {
     done.is_ok()
 }
 
+/// Abre um link do chat no navegador da pessoa. Devolve se era mesmo um endereço da web.
+pub fn open_link(link: &str) -> bool {
+    let is_web = crate::is_web(link);
+    if is_web {
+        open(link.as_ref());
+    }
+    is_web
+}
+
 /// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.
 pub fn open_page(address: &'static str) {
     open(address.as_ref());

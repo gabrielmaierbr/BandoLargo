@@ -35,7 +35,7 @@ use crate::snapshot::{
     About, Arrival, Blocked, Board, End, Event, FileId, Key, Path, Person, Phase,
 };
 use crate::sockets::Sockets;
-use crate::{Network, Photo, Sinks, photo};
+use crate::{MOST_PHOTO, Network, Photo, Preview, Sinks, photo};
 
 const TICK: Duration = Duration::from_millis(500);
 const PUMP: Duration = Duration::from_millis(2);
@@ -66,6 +66,7 @@ pub enum Command {
     Watch(Feed, PeerId, bool),
     /// Mensagem escrita, com o número dela. Para uma pessoa, ou para todos.
     Say(u32, Option<PeerId>, String),
+    Preview(u32, Option<PeerId>, Preview),
     /// Oferece um arquivo.
     OfferFile(Outgoing),
     /// Aceita, gravando neste caminho, e se pode trocar o que está nele.
@@ -386,7 +387,7 @@ impl Node {
             }
             Control::Photo(text) => {
                 if let Some(peer) = self.peer(from) {
-                    peer.photo = photo::read(&text);
+                    peer.photo = photo::read(&text, MOST_PHOTO);
                 }
             }
             Control::Plays(codecs) => {
@@ -401,6 +402,9 @@ impl Node {
             Control::WatchingCamera(on) => self.they_watch(Feed::Camera, from, on),
             Control::Say { number, text, private } => self.they_said(from, number, &text, private),
             Control::Heard(number) => self.they_heard(from, number),
+            Control::Preview { number, link, title, picture } => {
+                self.they_previewed(from, number, link, &title, &picture);
+            }
             Control::File(said) => self.they_noted(from, said),
             Control::Identity { key, proof } => {
                 if let Some(peer) = self.peer(from).filter(|peer| peer.identity.is_none())
@@ -558,6 +562,7 @@ impl Node {
             Command::Share(feed, stream, bitrate) => self.share(feed, stream, bitrate),
             Command::Watch(feed, person, on) => self.watch(feed, person, on),
             Command::Say(number, to, text) => self.say(number, to, &text),
+            Command::Preview(number, to, preview) => self.show_preview(number, to, &preview),
             Command::OfferFile(file) => self.offer_file(file),
             Command::TakeFile(id, target, replaces) => self.take_file(id, target, replaces),
             Command::StopFile(id) => self.stop_file(id),

@@ -13,6 +13,7 @@ mod people;
 mod pictures;
 mod ping;
 mod portraits;
+mod preview;
 mod sharing;
 mod shortcuts;
 mod tray;

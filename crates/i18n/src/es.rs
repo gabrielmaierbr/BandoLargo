@@ -166,6 +166,8 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     settings: SettingsTexts {
         photo: "Foto de perfil",
+        previews: "Vista previa de los enlaces que envío",
+        previews_hint: "Este equipo abre la página y envía el título y la imagen. Quien la recibe no se conecta al sitio.",
         photo_choose: "Elegir foto",
         photo_remove: "Quitar foto",
         photo_bad: "No se pudo abrir esta imagen.",
@@ -376,6 +378,7 @@ pub(crate) static TEXTS: Texts = Texts {
         you: "Tú",
         private_to: |a0| format!("Privado para {a0}"),
         private_from: |a0| format!("Privado de {a0}"),
+        link_hint: "Clic copia el enlace. Ctrl + clic lo abre en el navegador.",
         not_delivered: |a0| format!("Aún no le llegó a {a0}"),
         recipient_left: |a0| format!("{a0} salió. Elige a quién enviar."),
         alone: "Aún no hay nadie en la sala para leerlo.",

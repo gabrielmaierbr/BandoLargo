@@ -1,7 +1,7 @@
 //! Imagens e vídeos do chat: aparecem na conversa e somem ao sair da sala.
 
 use std::fs;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -9,10 +9,11 @@ use std::time::{Duration, Instant, SystemTime};
 use bandolargo_network::{FileId, clean_file_name};
 use bandolargo_window::Pixels;
 use iced::widget::image::Handle;
-use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
+use image::codecs::{gif::GifDecoder, jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder};
 use image::imageops::{self, FilterType};
 use image::{
     AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
+    RgbImage, RgbaImage,
 };
 
 /// Maior que isto, é preciso aceitar, como qualquer arquivo.
@@ -257,11 +258,53 @@ pub fn pixels(path: &Path) -> Option<Pixels> {
     Some(Pixels { size: picture.dimensions(), rgba: picture.into_raw() })
 }
 
+/// Em JPEG, com até `most` bytes.
+pub fn jpeg(picture: &RgbaImage, most: usize) -> Option<Vec<u8>> {
+    // O JPEG não tem transparência. Sobre preto, um recorte ficaria com letras sumidas no escuro.
+    let mut solid = RgbImage::new(picture.width(), picture.height());
+    for (from, to) in picture.pixels().zip(solid.pixels_mut()) {
+        let [r, g, b, a] = from.0.map(u32::from);
+        let over = |part: u32| u8::try_from((part * a + 0x24 * (255 - a)) / 255).unwrap_or(255);
+        to.0 = [over(r), over(g), over(b)];
+    }
+    let solid = DynamicImage::ImageRgb8(solid);
+    [85, 70, 50, 30].into_iter().find_map(|quality| {
+        let mut file = Vec::new();
+        solid.write_with_encoder(JpegEncoder::new_with_quality(&mut file, quality)).ok()?;
+        (file.len() <= most).then_some(file)
+    })
+}
+
+/// Um JPEG pequeno, recebido de outra pessoa. Pode ser qualquer coisa.
+pub fn open_small(data: &[u8], largest: u32) -> Option<(Handle, (u32, u32))> {
+    let mut reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Jpeg);
+    let mut limits = limits();
+    limits.max_image_width = Some(largest);
+    limits.max_image_height = Some(largest);
+    reader.limits(limits);
+    let picture = reader.decode().ok()?.into_rgba8();
+    let size = picture.dimensions();
+    Some((Handle::from_rgba(size.0, size.1, picture.into_raw()), size))
+}
+
+/// Uma imagem da internet, com o lado maior em `side`, em até `most` bytes.
+pub fn reduce(data: &[u8], side: u32, most: usize) -> Option<Vec<u8>> {
+    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format().ok()?;
+    reader.limits(limits());
+    let picture = reader.decode().ok()?;
+    let picture = if picture.width().max(picture.height()) > side {
+        picture.resize(side, side, FilterType::Lanczos3)
+    } else {
+        picture
+    };
+    jpeg(&picture.into_rgba8(), most)
+}
+
 #[cfg(test)]
 mod tests {
     use bandolargo_network::PeerId;
     use image::codecs::gif::GifEncoder;
-    use image::{Delay, Frame, RgbImage, Rgba, RgbaImage};
+    use image::{Delay, Frame, Rgba};
 
     use super::*;
 

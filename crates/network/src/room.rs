@@ -22,7 +22,7 @@ use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outg
 use crate::peer::Peer;
 use crate::snapshot::{self, About, Board, End, Event, FileId, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
-use crate::{Network, Photo, Result, Sink, Sinks, entrance};
+use crate::{Network, Photo, Preview, Result, Sink, Sinks, entrance};
 
 /// Depois de tantos conflitos seguidos, a sala reabre com outro convite.
 const MAX_CONFLICTS: u8 = 2;
@@ -175,6 +175,11 @@ impl Room {
         let number = self.said.fetch_add(1, Ordering::Relaxed) + 1;
         self.command(Command::Say(number, to, text));
         number
+    }
+
+    /// Manda o que há no link da mensagem `number`, aos mesmos que a receberam.
+    pub fn preview(&self, number: u32, to: Option<PeerId>, preview: Preview) {
+        self.command(Command::Preview(number, to, preview));
     }
 
     /// Oferece um arquivo a uma pessoa, ou a todos. Nada é enviado até alguém aceitar.

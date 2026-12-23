@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use bandolargo_network::{
     About, End, Event, Identity, Invite, Keeping, Key, MOST_PHOTO, Network, PeerId, Phase, Photo,
-    Refusal, Room, Sink, Sinks,
+    Preview, Refusal, Room, Sink, Sinks,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -434,6 +434,26 @@ fn messages_reach_the_right_people_once_even_after_a_drop() {
     let leo = friends[0].id_of("Leo");
     friends[0].room.say(Some(leo), "só para você".into());
     friends[1].event(said("só para você", true));
+
+    // A prévia de um link segue a mensagem, e só vai a quem a recebeu.
+    let preview = |link: &str| Preview {
+        link: link.into(),
+        title: " Um   gol\u{7} ".into(),
+        picture: Some(vec![0xFF, 0xD8, 0xFF, 9].into()),
+    };
+    let shown = |link: &'static str| move |event: &Event| matches!(event, Event::Previewed { preview, .. } if preview.link == link && preview.title == "Um gol" && preview.picture.is_some());
+    let number = friends[0].room.say(Some(leo), "https://so.leo".into());
+    friends[0].room.preview(number, Some(leo), preview("https://so.leo"));
+    friends[1].event(shown("https://so.leo"));
+    let number = friends[0].room.say(None, "https://todos.com".into());
+    friends[0].room.preview(number, None, preview("https://todos.com"));
+    for friend in [&mut host, &mut friends[1]] {
+        friend.event(said("https://todos.com", false));
+        friend.event(shown("https://todos.com"));
+    }
+    friends[1].event(said("https://so.leo", true));
+    let leaked = host.events.iter().any(|event| matches!(event, Event::Previewed { .. }));
+    assert!(!leaked, "a prévia privada chegou a mais alguém");
 
     // Leo cai. O que for escrito enquanto isso chega quando ele voltar, uma vez só.
     until("entregues", || friends[0].room.snapshot().undelivered.is_empty().then_some(()));

@@ -24,9 +24,13 @@ Dá para usar outro ou nenhum, em Preferências, Conexão.
 
 Conta ao programa qual é o seu IP público, em chamadas pela internet. O padrão é o da Cloudflare, e dá para trocar.
 
+## Links no chat
+
+Quando você manda um link, o seu computador abre a página para montar a prévia: esse site vê o seu IP, como se você a visitasse. O título e a imagem vão prontos aos outros, e quem recebe não se conecta ao site até abrir o link. Links para aparelhos da sua rede não são abertos. Dá para desligar em Preferências, Conexão.
+
 ## Atualizações
 
-O programa procura versões novas no GitHub ao abrir e a cada seis horas. O GitHub vê o seu IP. Dá para desligar em Preferências, Sobre e atualizações.
+O programa procura versões novas no GitHub ao abrir e a cada seis horas. O GitHub vê o seu IP. Dá para desligar em Preferências, Atualizações.
 
 ## No seu computador
 

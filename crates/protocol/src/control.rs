@@ -86,6 +86,14 @@ pub enum Control {
         /// Só para quem a recebe, e não para a sala toda.
         private: bool,
     },
+    /// O que há no link da mensagem com este número, já mandada.
+    Preview {
+        number: u32,
+        link: String,
+        title: String,
+        /// JPEG pequeno, em base64. Vazio, não há.
+        picture: String,
+    },
     /// Recebi as suas mensagens até este número.
     Heard(u32),
     /// Sobre um arquivo.
@@ -178,6 +186,12 @@ mod tests {
             Control::Offer { from: PeerId(1), to: PeerId(2), attempt: 3, sdp: "v=0\r\n".into() },
             Control::Closed,
             Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true },
+            Control::Preview {
+                number: 1,
+                link: "https://a.com".into(),
+                title: "Gol".into(),
+                picture: String::new(),
+            },
             Control::Heard(1),
             Control::Room {
                 name: "Sala".into(),

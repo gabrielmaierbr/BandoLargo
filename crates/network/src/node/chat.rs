@@ -10,6 +10,7 @@ use bandolargo_protocol::{Control, PeerId, clean_text};
 
 use super::Node;
 use crate::snapshot::Event;
+use crate::{MOST_PREVIEW, Preview, photo};
 
 /// Confirmações esperadas ao mesmo tempo. Passando disto, as mais antigas são esquecidas.
 const MOST_WAITING: usize = 500;
@@ -61,6 +62,39 @@ impl Node {
         self.publish();
     }
 
+    /// Vai depois da mensagem, só a quem a recebeu. Se uma queda a levar, fica só o link.
+    pub(super) fn show_preview(&mut self, number: u32, only: Option<PeerId>, preview: &Preview) {
+        let message = Control::Preview {
+            number,
+            link: preview.link.clone(),
+            title: title(&preview.title),
+            picture: photo::write(&preview.picture, MOST_PREVIEW),
+        };
+        let to = self.members.iter().map(|member| member.id);
+        let to = to.filter(|id| *id != self.me.id && only.is_none_or(|only| only == *id));
+        for id in to.collect::<Vec<_>>() {
+            self.send(id, &message);
+        }
+    }
+
+    pub(super) fn they_previewed(
+        &mut self,
+        from: PeerId,
+        number: u32,
+        link: String,
+        about: &str,
+        picture: &str,
+    ) {
+        let (title, picture) = (title(about), photo::read(picture, MOST_PREVIEW));
+        if !title.is_empty() {
+            self.board.tell(Event::Previewed {
+                from,
+                number,
+                preview: Preview { link, title, picture },
+            });
+        }
+    }
+
     /// Ligou de novo: manda o que ficou pelo caminho.
     pub(super) fn repeat_messages(&mut self, to: PeerId) {
         let late: Vec<_> =
@@ -80,7 +114,7 @@ impl Node {
         *last = number;
         let text = clean_text(text);
         if !text.is_empty() {
-            self.board.tell(Event::Said { from, text, private });
+            self.board.tell(Event::Said { from, number, text, private });
         }
     }
 
@@ -88,6 +122,11 @@ impl Node {
     pub(super) fn they_heard(&mut self, from: PeerId, number: u32) {
         self.chat.waiting.retain(|waiting| waiting.to != from || waiting.number > number);
     }
+}
+
+/// Uma linha, sem o que não se vê, e curta.
+fn title(text: &str) -> String {
+    clean_text(text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect()
 }
 
 fn message(waiting: &Waiting) -> Control {

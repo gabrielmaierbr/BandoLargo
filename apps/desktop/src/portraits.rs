@@ -1,15 +1,12 @@
 //! Fotos de perfil: a minha, já pequena para mandar, e as de quem está na sala.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
 use bandolargo_network::{MOST_PHOTO, PeerId, Person, Photo};
 use iced::widget::image::Handle;
-use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 
 use crate::pictures;
 
@@ -40,7 +37,7 @@ impl Portraits {
             return;
         };
         if self.0.get(&id).is_none_or(|(known, _)| *known != photo) {
-            let shown = open(&photo);
+            let shown = pictures::open_small(&photo, LARGEST).map(|(handle, _)| handle);
             self.0.insert(id, (photo, shown));
         }
     }
@@ -54,18 +51,6 @@ impl Portraits {
     }
 }
 
-/// O que chega de outra pessoa pode ser qualquer coisa.
-fn open(photo: &[u8]) -> Option<Handle> {
-    let mut reader = ImageReader::with_format(Cursor::new(photo), ImageFormat::Jpeg);
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(LARGEST);
-    limits.max_image_height = Some(LARGEST);
-    reader.limits(limits);
-    let picture = reader.decode().ok()?.into_rgba8();
-    let (width, height) = picture.dimensions();
-    Some(Handle::from_rgba(width, height, picture.into_raw()))
-}
-
 /// O meio da imagem, quadrado e pequeno, em JPEG. Demora um pouco: chame fora da janela.
 pub fn make(path: &Path) -> Option<Vec<u8>> {
     let whole = pictures::pixels(path)?;
@@ -74,19 +59,7 @@ pub fn make(path: &Path) -> Option<Vec<u8>> {
     let whole = image::RgbaImage::from_raw(width, height, whole.rgba)?;
     let middle = imageops::crop_imm(&whole, (width - side) / 2, (height - side) / 2, side, side);
     let small = imageops::resize(&*middle, SIDE, SIDE, FilterType::Lanczos3);
-    // O JPEG não tem transparência. Sobre preto, o recorte ficaria com letras sumidas no escuro.
-    let mut solid = image::RgbImage::new(SIDE, SIDE);
-    for (from, to) in small.pixels().zip(solid.pixels_mut()) {
-        let [r, g, b, a] = from.0.map(u32::from);
-        let over = |part: u32| u8::try_from((part * a + 0x24 * (255 - a)) / 255).unwrap_or(255);
-        to.0 = [over(r), over(g), over(b)];
-    }
-    let picture = DynamicImage::ImageRgb8(solid);
-    [85, 70, 50, 30].into_iter().find_map(|quality| {
-        let mut file = Vec::new();
-        picture.write_with_encoder(JpegEncoder::new_with_quality(&mut file, quality)).ok()?;
-        (file.len() <= MOST_PHOTO).then_some(file)
-    })
+    pictures::jpeg(&small, MOST_PHOTO)
 }
 
 #[cfg(test)]

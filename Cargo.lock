@@ -445,11 +445,12 @@ dependencies = [
 
 [[package]]
 name = "bandolargo"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bandolargo-audio",
  "bandolargo-hotkeys",
  "bandolargo-i18n",
+ "bandolargo-links",
  "bandolargo-network",
  "bandolargo-session",
  "bandolargo-storage",
@@ -505,6 +506,16 @@ name = "bandolargo-i18n"
 version = "0.0.0"
 dependencies = [
  "sys-locale",
+]
+
+[[package]]
+name = "bandolargo-links"
+version = "0.0.0"
+dependencies = [
+ "rustls",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

@@ -36,6 +36,7 @@ use crate::people::{Meeting, meet, set_volume_of, volume_of};
 use crate::pictures::{self, Album, Picture, is_picture, load, pixels};
 use crate::ping::Pings;
 use crate::portraits::{self, Portraits};
+use crate::preview;
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
 use crate::tray;
@@ -134,6 +135,9 @@ pub enum Message {
     /// Abre ou fecha o menu ao lado de Sair.
     LeaveMenu,
     AudioMenu,
+    /// Ctrl está apertado, ou não.
+    Ctrl(bool),
+    Previews(bool),
     /// Reduz o áudio total nesta porcentagem, sem silenciar. Zero volta ao normal.
     Reduce(u8),
     /// Pergunta antes de algo sem volta.
@@ -260,6 +264,7 @@ pub struct App {
     question: Option<Question>,
     leave_menu: bool,
     audio_menu: bool,
+    ctrl: bool,
     /// Painel à vista ao lado do palco.
     side: Option<Side>,
     chat: Chat,
@@ -394,6 +399,7 @@ impl App {
             question: None,
             leave_menu: false,
             audio_menu: false,
+            ctrl: false,
             side: None,
             chat: Chat::default(),
             album: Album::default(),
@@ -671,6 +677,11 @@ impl App {
                 self.close_call(false);
             }
             Message::LeaveMenu => self.leave_menu = !self.leave_menu,
+            Message::Ctrl(on) => self.ctrl = on,
+            Message::Previews(on) => {
+                self.settings.interface.link_previews = on;
+                self.persist();
+            }
             Message::AudioMenu => self.audio_menu = !self.audio_menu,
             Message::Reduce(cut) => {
                 self.audio_menu = false;
@@ -1183,6 +1194,7 @@ impl App {
                     let to = self.chat.to.clone();
                     let id = to.as_ref().and_then(|to| to.id);
                     let name = to.map(|to| to.name).unwrap_or_default();
+                    let mut looks = Task::none();
                     let line = |number, text: String, file| Line {
                         author: Author::Me(number),
                         private: id.is_some(),
@@ -1191,9 +1203,17 @@ impl App {
                         time: bandolargo_window::local_time(),
                         at: Instant::now(),
                         file,
+                        number,
+                        preview: None,
                     };
                     if !text.is_empty() {
                         let number = call.room().say(id, text.clone());
+                        let wants = self.settings.interface.link_previews;
+                        if let Some(link) = preview::first(&text).filter(|_| wants) {
+                            looks = in_background(move || preview::look(link)).map(move |found| {
+                                Message::Chat(ChatMessage::Looked(number, id, found.flatten()))
+                            });
+                        }
                         self.chat.add(line(number, text, None));
                     }
                     for Attachment { path, name, size } in std::mem::take(&mut self.chat.files) {
@@ -1208,14 +1228,30 @@ impl App {
                         self.chat.add(line(file.number, String::new(), Some(card)));
                     }
                     self.chat.draft.clear();
+                    return Task::batch([looks, operation::focus(FIELD), self.open_pictures()]);
                 }
-                return Task::batch([operation::focus(FIELD), self.open_pictures()]);
+                return operation::focus(FIELD);
             }
             ChatMessage::Copy(index) => {
                 if let Some(text) = self.chat.copy(index) {
                     return clipboard::write(text);
                 }
             }
+            ChatMessage::Link(_, link) if self.ctrl => {
+                bandolargo_window::open_link(&link);
+            }
+            ChatMessage::Link(index, link) => {
+                self.chat.copied_link(index);
+                return clipboard::write(link);
+            }
+            ChatMessage::OpenLink(link) => {
+                bandolargo_window::open_link(&link);
+            }
+            ChatMessage::Looked(number, to, Some(found)) => {
+                self.chat.show_preview(None, number, &found);
+                self.with_room(|room| room.preview(number, to, found));
+            }
+            ChatMessage::Looked(_, _, None) => {}
             ChatMessage::Attach => {
                 let chosen = dialog(self.main, |dialog| dialog.pick_files());
                 return chosen.and_then(|files| {
@@ -1449,7 +1485,7 @@ impl App {
 
     fn hear_message(
         &mut self,
-        from: PeerId,
+        (from, number): (PeerId, u32),
         text: String,
         private: bool,
         file: Option<(FileId, String, u64)>,
@@ -1485,6 +1521,8 @@ impl App {
             time: bandolargo_window::local_time(),
             at,
             file,
+            number,
+            preview: None,
         });
         self.play(match (is_file, private) {
             (true, _) => Cue::FileOffer,
@@ -2068,10 +2106,16 @@ impl App {
                     self.close_call(false);
                     return;
                 }
-                Event::Said { from, text, private } => self.hear_message(from, text, private, None),
+                Event::Said { from, number, text, private } => {
+                    self.hear_message((from, number), text, private, None);
+                }
+                Event::Previewed { from, number, preview } => {
+                    self.chat.show_preview(Some(from), number, &preview);
+                }
                 Event::FileOffered { id, name, size, private } => {
                     if let Some(from) = id.owner {
-                        self.hear_message(from, String::new(), private, Some((id, name, size)));
+                        let said = (from, id.number);
+                        self.hear_message(said, String::new(), private, Some((id, name, size)));
                     }
                 }
                 Event::FileKept(id) => {
@@ -2152,6 +2196,9 @@ impl App {
             keys,
             window::close_requests().map(Message::CloseWindow),
             iced::event::listen_with(|event, _, id| match event {
+                iced::Event::Keyboard(keyboard::Event::ModifiersChanged(now)) => {
+                    Some(Message::Ctrl(now.command()))
+                }
                 iced::Event::Window(window::Event::Focused) => Some(Message::Focused(id, true)),
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(id, false)),
                 iced::Event::Window(window::Event::Moved(point)) => Some(Message::Moved(id, point)),
@@ -2304,6 +2351,7 @@ impl App {
                 auto_update: self.settings.interface.auto_update,
                 update: &self.update,
                 in_call: matches!(self.stage, Stage::Call(_)),
+                previews: self.settings.interface.link_previews,
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
                 test: self.test.as_deref(),
                 meeting_test: self.meeting_test.as_deref(),
@@ -2672,6 +2720,45 @@ mod tests {
         let _ = leo.update(Message::Leave);
         ana.step_out();
         assert!(ana.settings.interface.resume.is_some_and(|it| !it.muted && !it.deafened));
+    }
+
+    /// Só quem manda o link abre a página. O outro recebe a prévia pronta.
+    #[test]
+    #[ignore = "usa o microfone deste computador e liga para o YouTube"]
+    fn link_arrives_with_its_preview() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let _ = leo.update(Message::Pasted(Some(invite)));
+        let _ = leo.update(Message::PrepareJoin);
+        let _ = leo.update(Message::Enter);
+        let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| met(ana) && met(leo));
+        // Reduzir o áudio total aparece para os outros, e volta ao normal.
+        let _ = ana.update(Message::Reduce(50));
+        let reduced = |leo: &App| call(leo).snapshot.people[0].reduced;
+        until([&mut ana, &mut leo], "redução", |_, leo| reduced(leo) == 50);
+        let _ = ana.update(Message::Reduce(50));
+        until([&mut ana, &mut leo], "normal", |_, leo| reduced(leo) == 0);
+
+        let link = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+        let _ = ana.update(Message::Chat(ChatMessage::Draft(format!("olha: {link}."))));
+        let _ = ana.update(Message::Chat(ChatMessage::Send));
+        // Fora da janela não há quem rode a tarefa: a busca é feita aqui, como ela faria.
+        let found = preview::look(preview::first(&ana.chat.lines[0].text).unwrap());
+        let Author::Me(number) = ana.chat.lines[0].author else { panic!() };
+        let _ = ana.update(Message::Chat(ChatMessage::Looked(number, None, found)));
+        until([&mut ana, &mut leo], "prévia", |_, leo| {
+            leo.chat.lines.first().is_some_and(|line| line.preview.is_some())
+        });
+        for app in [&ana, &leo] {
+            let card = app.chat.lines[0].preview.as_ref().unwrap();
+            assert_eq!((card.link.as_str(), card.site.as_str()), (link, "youtube.com"));
+            assert_eq!(card.title, "Me at the zoo");
+            assert!(card.picture.as_ref().is_some_and(|(_, size)| size.0 >= 300));
+        }
     }
 
     /// Vídeo e imagem no chat, do clique até sair da sala. Os vídeos são de `tools/film-test.ps1`,

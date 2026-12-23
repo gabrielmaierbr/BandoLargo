@@ -1,13 +1,18 @@
 //! Painel do chat, ao lado do palco.
 
 use bandolargo_i18n::Texts;
+use bandolargo_links::find;
 use bandolargo_network::Snapshot;
-use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
-use iced::{Center, Element, Fill, Padding, mouse};
+use iced::widget::{
+    column, container, image, mouse_area, rich_text, row, scrollable, space, span, text,
+};
+use iced::{Center, ContentFit, Element, Fill, Padding, mouse};
 
 use super::button::{button, mark};
 use super::call::hinted;
+use super::cover::cover;
 use super::files::Files;
+use super::hint::{self, hint};
 use super::icons::Icon;
 use super::theme::{self, Kind};
 use super::widgets::{caption, input, quiet, select, title};
@@ -15,6 +20,7 @@ use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
 use crate::film::Showing;
+use crate::preview::LinkCard;
 
 /// Para o cursor já estar no campo quando o painel abre.
 pub const FIELD: &str = "mensagem";
@@ -83,7 +89,7 @@ impl<'a> ChatView<'a> {
         });
         let words: Element<'_, Message> = match &line.file {
             Some(file) => self.files().card(file),
-            None => text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into(),
+            None => self.words(index, line),
         };
         let gap = if line.file.is_some() { 8 } else { 3 };
         let bubble = container(column![head, words].push(late).spacing(gap))
@@ -99,6 +105,51 @@ impl<'a> ChatView<'a> {
             .on_press(send(ChatMessage::Copy(index)))
             .interaction(mouse::Interaction::Pointer)
             .into()
+    }
+
+    /// O texto, com os links sublinhados, e a prévia do primeiro.
+    fn words(self, index: usize, line: &'a Line) -> Element<'a, Message> {
+        let links = find(&line.text);
+        if links.is_empty() {
+            return text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into();
+        }
+        let mut spans = Vec::new();
+        let mut from = 0;
+        for range in links {
+            spans.push(span(&line.text[from..range.start]));
+            let link = &line.text[range.clone()];
+            spans.push(span(link).underline(true).link(link.to_owned()));
+            from = range.end;
+        }
+        spans.push(span(&line.text[from..]));
+        let press = move |link| send(ChatMessage::Link(index, link));
+        let words = rich_text(spans).size(13).wrapping(text::Wrapping::WordOrGlyph);
+        let words = hint(words.on_link_click(press), self.t.chat.link_hint, hint::Side::Above);
+        let preview = line.preview.as_ref().map(|card| self.preview(index, card));
+        column![words].push(preview).spacing(8).into()
+    }
+
+    fn preview(self, index: usize, card: &'a LinkCard) -> Element<'a, Message> {
+        let press = send(ChatMessage::Link(index, card.link.clone()));
+        let picture = card.picture.as_ref().map(|(handle, (width, height))| {
+            #[allow(clippy::cast_precision_loss)]
+            let tall = files::WIDTH * *height as f32 / (*width).max(1) as f32;
+            image::Image::new(handle.clone())
+                .width(Fill)
+                .height(tall.clamp(60.0, files::TALLEST))
+                .content_fit(ContentFit::Cover)
+                .border_radius(iced::border::top(theme::SMALL_RADIUS))
+        });
+        let title = text(widgets::shorten(&card.title, 90)).size(13).font(fonts::SEMIBOLD);
+        let words = column![caption(&card.site), title].spacing(2);
+        let card_view = container(column![].push(picture).push(container(words).padding([8, 10])))
+            .width(Fill)
+            .padding(theme::EDGE)
+            .style(theme::inset);
+        let open = send(ChatMessage::OpenLink(card.link.clone()));
+        let view = cover(card_view, press).corner(Icon::Outside, open);
+        // Embaixo, para não cobrir a mensagem.
+        hint(view, self.t.chat.link_hint, hint::Side::Below)
     }
 
     /// O que vai junto quando a pessoa enviar.

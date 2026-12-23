@@ -283,7 +283,17 @@ fn busy_chat() -> Chat {
     let mut say = |author, name: &str, private, text: &str| {
         let (name, text) = (name.to_owned(), text.to_owned());
         let time = Some((21, 4));
-        chat.add(Line { author, name, private, text, time, at: long_ago.unwrap(), file: None });
+        chat.add(Line {
+            author,
+            name,
+            private,
+            text,
+            time,
+            at: long_ago.unwrap(),
+            file: None,
+            number: 0,
+            preview: None,
+        });
     };
     say(Author::Peer(PeerId(0)), "Leo", false, "Olha o FPS liso, zero travamento! 🐱🔥");
     say(Author::Peer(PeerId(2)), "Ana Clara", true, "Já volto pro microfone.");
@@ -294,6 +304,24 @@ fn busy_chat() -> Chat {
         "https://exemplo.com.br/um-endereco-comprido/que-nao-cabe-em-uma-linha",
     );
     say(Author::Me(2), "Leo", true, "Bora depois?");
+    chat
+}
+
+/// Uma mensagem com um link que tem prévia, e outra com um que não tem.
+fn linked_chat() -> Chat {
+    let mut chat = busy_chat();
+    chat.lines.drain(..2);
+    chat.lines.truncate(1);
+    let mut line = chat.lines[0].clone();
+    line.text = "olha esse gol: https://youtu.be/abc123 kkkk".into();
+    (line.author, line.name) = (Author::Peer(PeerId(0)), "Leo".into());
+    line.preview = Some(crate::preview::LinkCard {
+        link: "https://youtu.be/abc123".into(),
+        title: "O gol mais bonito do ano, narrado por quem estava no estádio".into(),
+        site: "youtu.be".into(),
+        picture: Some((picture((520, 292)), (520, 292))),
+    });
+    chat.lines.insert(0, line);
     chat
 }
 
@@ -318,7 +346,17 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
             let author = owner.map_or(Author::Me(number), Author::Peer);
             let (time, at) = (Some((21, 4)), std::time::Instant::now());
             let name = if owner.is_some() { from } else { String::new() };
-            chat.add(Line { author, name, private: false, text: String::new(), time, at, file });
+            chat.add(Line {
+                author,
+                name,
+                private: false,
+                text: String::new(),
+                time,
+                at,
+                file,
+                number: 0,
+                preview: None,
+            });
             transfers.extend(states.iter().map(|(peer, done, state)| Transfer {
                 id,
                 peer: PeerId(*peer),
@@ -439,6 +477,7 @@ fn preferences<'a>(
         update: &Status::Latest,
         in_call: false,
         to_tray: Some(true),
+        previews: true,
         test: None,
         meeting_test: None,
         show_level: true,
@@ -592,6 +631,41 @@ fn stage_is_arranged_with_the_mouse() {
         matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
         "{sent:?}"
     );
+}
+
+/// Um link copia só ele, e a prévia também. O botão no canto dela abre no navegador.
+#[test]
+fn links_answer_to_the_mouse() {
+    use iced::mouse::{Button, Event::ButtonPressed, Event::ButtonReleased, Event::CursorMoved};
+    let t = Language::PortugueseBrazil.texts();
+    let (chat, snapshot) = (linked_chat(), room(4));
+    // O texto procurado diz onde clicar; o clique é de verdade, apertando e soltando.
+    let press = |label: Option<&str>, away: (f32, f32)| {
+        let view = CallView { side: Some(Side::Chat), chat: &chat, ..call(t, &snapshot, &[]) };
+        let mut screen = simulate(view.view(), USUAL);
+        let bounds = label.map(|label| screen.find(label).unwrap().visible_bounds().unwrap());
+        let from = bounds.map_or(iced::Point::ORIGIN, |bounds| bounds.position());
+        let position = iced::Point::new(from.x + away.0, from.y + away.1);
+        screen.point_at(position);
+        let steps =
+            [CursorMoved { position }, ButtonPressed(Button::Left), ButtonReleased(Button::Left)];
+        for event in steps {
+            let _ = screen.simulate([iced::Event::Mouse(event)]);
+        }
+        screen.into_messages().collect::<Vec<_>>()
+    };
+    let gol = "https://youtu.be/abc123";
+    let is_link = |sent: &[Message]| matches!(sent, [Message::Chat(ChatMessage::Link(0, link))] if link == gol);
+    // No título e na imagem logo acima dele.
+    let sent = press(Some("youtu.be"), (10.0, 5.0));
+    assert!(is_link(&sent), "{sent:?}");
+    let sent = press(Some("youtu.be"), (100.0, -60.0));
+    assert!(is_link(&sent), "{sent:?}");
+    // No próprio link, dentro do texto. Ao lado dele, copia a mensagem inteira.
+    let sent = press(None, (1130.0, 143.0));
+    assert!(is_link(&sent), "{sent:?}");
+    let sent = press(None, (1030.0, 143.0));
+    assert!(matches!(sent[..], [Message::Chat(ChatMessage::Copy(0))]), "{sent:?}");
 }
 
 /// Por cima de um vídeo do chat: o meio toca, o canto salva e o botão direito abre as opções.
@@ -1070,6 +1144,20 @@ fn photos() {
     let late = Snapshot { undelivered: vec![(1, PeerId(1))], ..room(4) };
     let talking = CallView { side: Some(Side::Chat), chat: &chat, ..call(pt, &late, &speaking) };
     photo("chat", true, USUAL, talking.view());
+    let linked = linked_chat();
+    let view = || CallView { side: Some(Side::Chat), chat: &linked, ..call(pt, &late, &speaking) };
+    let mut screen = simulate(view().view(), USUAL);
+    let at = iced::Point::new(1130.0, 330.0);
+    screen.point_at(at);
+    let moved = iced::mouse::Event::CursorMoved { position: at };
+    let _ = screen.simulate([iced::Event::Mouse(moved)]);
+    let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+    assert!(shot.matches_image(folder.join("chat-link")).unwrap());
+    let mut linked = linked_chat();
+    linked.lines[0].preview.as_mut().unwrap().picture = None;
+    let view =
+        CallView { dark: false, side: Some(Side::Chat), chat: &linked, ..call(es, &late, &[]) };
+    photo("chat-link-min-es", false, SMALLEST, view.view());
     let (mut files, transfers) = files_chat();
     let sharing = Snapshot { transfers, ..room(4) };
     let view = CallView { side: Some(Side::Chat), chat: &files, ..call(pt, &sharing, &[]) };

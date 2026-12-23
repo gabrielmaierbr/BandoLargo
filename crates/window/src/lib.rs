@@ -11,7 +11,7 @@ pub use clipboard::copy;
 mod desktop;
 #[cfg(windows)]
 pub use desktop::{
-    downloads, hide_from_capture, local_time, open_file, open_page, primary, reveal,
+    downloads, hide_from_capture, local_time, open_file, open_link, open_page, primary, reveal,
     wants_animations, wants_contrast,
 };
 
@@ -19,8 +19,8 @@ pub use desktop::{
 mod linux;
 #[cfg(not(windows))]
 pub use linux::{
-    copy, downloads, hide_from_capture, local_time, open_file, open_page, reveal, wants_animations,
-    wants_contrast,
+    copy, downloads, hide_from_capture, local_time, open_file, open_link, open_page, reveal,
+    wants_animations, wants_contrast,
 };
 mod instance;
 pub use instance::Instance;
@@ -38,6 +38,14 @@ pub use tray::Tray;
 pub struct Pixels {
     pub size: (u32, u32),
     pub rgba: Vec<u8>,
+}
+
+/// Só endereços da web, sem nada que o sistema possa entender como outra coisa.
+fn is_web(link: &str) -> bool {
+    let lower = link.to_ascii_lowercase();
+    let is_known = lower.starts_with("https://") || lower.starts_with("http://");
+    let is_odd = |letter: char| letter.is_whitespace() || letter.is_control() || letter == '"';
+    is_known && !link.contains(is_odd)
 }
 
 /// O que a pessoa escolheu no ícone ao lado do relógio.
@@ -139,6 +147,14 @@ mod tests {
             x: 0.0,
             y: 0.0,
             size: Size { width: width / scale, height: height / scale - TASKBAR },
+        }
+    }
+
+    #[test]
+    fn only_web_links_open() {
+        assert!(is_web("https://a.com/ação?x=1&y=2") && is_web("HTTP://a.com"));
+        for link in ["file:///C:/x.exe", "C:\\x.exe", "ms-settings:", "https://a.com \" /c", ""] {
+            assert!(!is_web(link), "{link}");
         }
     }
 

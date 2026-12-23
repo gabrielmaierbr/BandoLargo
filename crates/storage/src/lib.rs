@@ -44,6 +44,8 @@ pub struct Interface {
     /// A sala que eu crio fica guardada, e os outros também podem abri-la.
     pub keep_rooms: bool,
     pub guests_reopen: bool,
+    /// Buscar o título e a imagem dos links que mando no chat.
+    pub link_previews: bool,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
@@ -71,6 +73,7 @@ impl Default for Interface {
             knows_tray: false,
             keep_rooms: true,
             guests_reopen: false,
+            link_previews: true,
             resume: None,
         }
     }
@@ -627,6 +630,7 @@ mod tests {
                 knows_tray: true,
                 keep_rooms: false,
                 guests_reopen: true,
+                link_previews: false,
                 resume: Some(Resume { room: 2, muted: true, deafened: false }),
             },
             audio: Audio {

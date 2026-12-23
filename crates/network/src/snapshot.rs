@@ -11,8 +11,8 @@ use std::time::Duration;
 use bandolargo_domain::Role;
 use bandolargo_protocol::{Codec, Invite, Keeping, PeerId, PublicKey, Refusal, Stream, clean_name};
 
-use crate::Photo;
 use crate::feed::{Each, Feed};
+use crate::{Photo, Preview};
 use bandolargo_transfer::FileTrouble;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -236,8 +236,15 @@ pub enum Event {
     /// Mensagem escrita. `private` foi só para mim.
     Said {
         from: PeerId,
+        number: u32,
         text: String,
         private: bool,
+    },
+    /// O que há no link de uma mensagem que já chegou.
+    Previewed {
+        from: PeerId,
+        number: u32,
+        preview: Preview,
     },
     /// Alguém ofereceu um arquivo. O nome já é seguro para gravar.
     FileOffered {

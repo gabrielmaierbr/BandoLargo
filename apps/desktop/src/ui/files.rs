@@ -23,8 +23,8 @@ use crate::film::{Showing, clock};
 use crate::pictures::Picture;
 
 /// Espaço do cartão, e o máximo que uma imagem ocupa da conversa.
-const WIDTH: f32 = 246.0;
-const TALLEST: f32 = 280.0;
+pub const WIDTH: f32 = 246.0;
+pub const TALLEST: f32 = 280.0;
 
 /// Aceitar, ao lado de Recusar, na largura do painel.
 pub const ACCEPT: f32 = 132.0;

@@ -13,10 +13,11 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - A sala continua quando quem a criou sai ou cai, e reabre outro dia com o mesmo convite. Quem a cria decide se os participantes também podem abri-la
 - Webcam, com prévia antes de aparecer para os outros
 - Telas e câmeras em mosaico: arraste para trocar de lugar, puxe o canto para mudar o tamanho e use o botão direito para as opções
-- Chat de grupo e privado, com imagens e vídeos na conversa, que não passa por servidor nem é gravado
+- Chat de grupo e privado, com imagens, vídeos e prévia dos links na conversa, que não passa por servidor nem é gravado
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
 - Cancelamento de eco e redução de ruído, feitos no próprio computador
 - Ganho automático no microfone e no que você ouve, e volume de até 250% para cada pessoa
+- Áudio total reduzido em 25, 50 ou 75%, com um aviso que os outros veem
 - Apertar para falar e atalhos que funcionam com o jogo na frente
 - Uso completo pelo teclado
 - Português, inglês e espanhol, em tema escuro, claro e de alto contraste
