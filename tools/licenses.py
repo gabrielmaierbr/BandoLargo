@@ -54,11 +54,17 @@ def shipped_for(platform):
 
 def main():
     texts, lines, strange = {}, [], []
+    # As cópias em vendor não aparecem como de fora: cada uma precisa entrar aqui.
     extra = [
         ("Figtree (fonte)", "OFL-1.1", [ROOT / "assets/fonts/figtree/OFL.txt"]),
         ("NVENC API (NVIDIA) e nvenc-sys", "MIT", [ROOT / "crates/nvenc-sys/LICENSE"]),
         ("iced_winit 0.14.1, com limite de quadros", "MIT", [ROOT / "vendor/iced_winit/LICENSE"]),
+        ("windows-capture 2.0.1, com duas imagens guardadas", "MIT",
+         [ROOT / "vendor/windows-capture/LICENCE"]),
     ]
+    for copy in (path for path in (ROOT / "vendor").iterdir() if path.is_dir()):
+        if not any(copy in file.parents for _, _, files in extra for file in files):
+            sys.exit(f"Falta a licença de vendor/{copy.name} em tools/licenses.py")
     entries = []
     for package in shipped():
         folder = pathlib.Path(package["manifest_path"]).parent
