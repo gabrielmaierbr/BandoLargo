@@ -6,7 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bandolargo_network::{
-    End, Event, Identity, Invite, Key, Network, PeerId, Phase, Refusal, Room, Sink, Sinks,
+    About, End, Event, Identity, Invite, Keeping, Key, MOST_PHOTO, Network, PeerId, Phase, Photo,
+    Refusal, Room, Sink, Sinks,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -506,4 +507,82 @@ fn owner_is_recognized_and_takes_the_room_back() {
     until("volta", || (ana.is_host() && !leo.is_host()).then_some(()));
     until("dono", || (bia.room.snapshot().owner == Some(ana_key)).then_some(()));
     assert_eq!(bia.room.snapshot().room, "Toca do bando");
+}
+
+/// Quem cria decide se os outros também podem abrir a sala outro dia.
+#[test]
+fn only_the_creator_reopens_when_so_decided() {
+    if !network().only_meeting {
+        return;
+    }
+    let seed = Identity::new_seed().unwrap();
+    let mine = Identity::from_seed(&seed).map(Arc::new);
+    let owner = mine.as_ref().map(|identity| identity.key());
+    let about = |name: &str| About { name: name.into(), owner, keeping: Keeping::Owner };
+    let with_key = || Network { identity: mine.clone(), ..network() };
+    let ana = Friend::new(|sinks| {
+        Room::host("Ana", about("Sala"), (false, false), with_key(), sinks).unwrap()
+    });
+    let bia = Friend::join("Bia", &ana.invite());
+    bia.meets(1);
+    until("regra", || (bia.room.snapshot().keeping == Keeping::Owner).then_some(()));
+    let key = ana.key();
+    // No meio da chamada nada muda: a sala segue com quem ficou.
+    ana.room.leave();
+    until("Bia assume", || bia.is_host().then_some(()));
+    assert_eq!(bia.room.snapshot().keeping, Keeping::Owner);
+    bia.room.close();
+
+    let visit = |name: &'static str| {
+        Friend::new(|sinks| {
+            Room::reopen(key.clone(), about("Sala"), name, (false, false), network(), sinks)
+        })
+    };
+    let mut early = visit("Bia");
+    early.event(|event| *event == Event::Over(End::Asleep));
+    // Quem chega um pouco antes dela espera, e entra.
+    let bia = visit("Bia");
+    thread::sleep(Duration::from_secs(1));
+    let ana = Friend::new(|sinks| {
+        Room::reopen(key.clone(), about("Sala"), "Ana", (false, false), with_key(), sinks)
+    });
+    for friend in [&ana, &bia] {
+        friend.meets(1);
+    }
+    assert!(ana.is_host() && ana.key() == key);
+}
+
+#[test]
+fn photos_reach_everyone_and_change_during_the_call() {
+    let photo = |mark: u8| -> Photo {
+        let mut photo = vec![mark; MOST_PHOTO];
+        photo[..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+        Some(photo.into())
+    };
+    let with = |photo: Photo| Network { photo, ..network() };
+    let ana = Friend::new(|sinks| {
+        Room::host("Ana", "Sala", (false, false), with(photo(1)), sinks).unwrap()
+    });
+    let invite = ana.invite();
+    let join = |name: &'static str, network: Network| {
+        Friend::new(|sinks| Room::join(invite.clone(), name, (false, false), network, sinks))
+    };
+    let (bia, leo) = (join("Bia", with(photo(2))), join("Leo", network()));
+    for friend in [&ana, &bia, &leo] {
+        friend.meets(2);
+    }
+    let sees = |friend: &Friend, name: &str, wanted: &Photo| {
+        until("foto", || {
+            let people = friend.room.snapshot().people;
+            people.iter().any(|it| it.name == name && it.photo == *wanted).then_some(())
+        });
+    };
+    sees(&leo, "Ana", &photo(1));
+    sees(&leo, "Bia", &photo(2));
+    sees(&ana, "Leo", &None);
+    leo.room.set_photo(photo(3));
+    bia.room.set_photo(None);
+    sees(&ana, "Leo", &photo(3));
+    sees(&bia, "Leo", &photo(3));
+    sees(&ana, "Bia", &None);
 }

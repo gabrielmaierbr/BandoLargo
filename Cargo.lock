@@ -516,6 +516,7 @@ dependencies = [
  "bandolargo-domain",
  "bandolargo-protocol",
  "bandolargo-transfer",
+ "base64 0.22.1",
  "if-addrs",
  "igd-next",
  "rtc-crypto",

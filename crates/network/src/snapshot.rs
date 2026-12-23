@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bandolargo_domain::Role;
-use bandolargo_protocol::{Codec, Invite, PeerId, PublicKey, Refusal, Stream, clean_name};
+use bandolargo_protocol::{Codec, Invite, Keeping, PeerId, PublicKey, Refusal, Stream, clean_name};
 
+use crate::Photo;
 use crate::feed::{Each, Feed};
 use bandolargo_transfer::FileTrouble;
 
@@ -61,6 +62,8 @@ pub struct Person {
     pub plays: Vec<Codec>,
     /// A chave que ela provou ter. `None` até provar, ou em versões que não têm.
     pub identity: Option<PublicKey>,
+    /// O arquivo como veio. Quem mostra confere.
+    pub photo: Photo,
 }
 
 impl Person {
@@ -149,11 +152,12 @@ pub struct About {
     pub name: String,
     /// Quem a criou. Pode pedir para ser o anfitrião quando quiser.
     pub owner: Option<PublicKey>,
+    pub keeping: Keeping,
 }
 
 impl From<&str> for About {
     fn from(name: &str) -> Self {
-        Self { name: clean_name(name), owner: None }
+        Self { name: clean_name(name), ..Self::default() }
     }
 }
 
@@ -192,6 +196,7 @@ pub struct Snapshot {
     pub room: String,
     /// Quem criou a sala, se ela tiver dono conhecido.
     pub owner: Option<PublicKey>,
+    pub keeping: Keeping,
     pub is_host: bool,
     pub invite: Option<Invite>,
     /// Para voltar outro dia. Só em salas com ponto de encontro.
@@ -264,6 +269,8 @@ pub enum End {
     Unreachable,
     /// O anfitrião respondeu, mas a conexão direta não se formou.
     NoDirectPath,
+    /// A sala está fechada, e só quem a criou pode abri-la.
+    Asleep,
     Failed(String),
 }
 

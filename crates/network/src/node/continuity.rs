@@ -351,7 +351,7 @@ impl Node {
             self.members.push(reply.host);
         }
         self.pass = reply.pass;
-        self.about = About { name: reply.room, owner: reply.owner };
+        self.about = About { name: reply.room, owner: reply.owner, keeping: reply.keeping };
         self.epoch = reply.epoch;
         if self.host != host {
             self.settle(host);

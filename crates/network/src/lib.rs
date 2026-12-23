@@ -16,6 +16,7 @@ mod node;
 mod offset;
 mod pace;
 mod peer;
+mod photo;
 mod room;
 mod seal;
 mod snapshot;
@@ -24,7 +25,8 @@ mod traversal;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
-    Codec, Invite, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, clean_name, clean_text,
+    Codec, Invite, Keeping, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, clean_name,
+    clean_text,
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
@@ -36,6 +38,11 @@ pub use snapshot::{
     Transfer, TransferState,
 };
 pub use traversal::{Outcome, check_stun};
+
+/// JPEG quadrado e pequeno, ou nada.
+pub type Photo = Option<Arc<[u8]>>;
+/// Uma foto cabe em uma mensagem, sem atrasar o resto.
+pub const MOST_PHOTO: usize = 24 * 1024;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -82,6 +89,8 @@ pub struct Network {
     pub internet: bool,
     /// Quem eu sou, para os outros me reconhecerem da próxima vez. Sem ela, entro sem provar nada.
     pub identity: Option<Arc<Identity>>,
+    /// A minha foto, já pequena. Veja [`MOST_PHOTO`].
+    pub photo: Photo,
     /// `servidor:porta` que conta qual é o nosso endereço público. Só é usado em chamadas que
     /// passam pela internet.
     pub stun: Option<String>,

@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_protocol::{
-    Codec, Invite, Member, PeerId, Refusal, Reply, Request, Stream, clean_name, random_secret,
+    Codec, Invite, Keeping, Member, PeerId, Refusal, Reply, Request, Stream, clean_name,
+    random_secret,
 };
 
 use bandolargo_transfer::clean_file_name;
@@ -21,10 +22,14 @@ use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outg
 use crate::peer::Peer;
 use crate::snapshot::{self, About, Board, End, Event, FileId, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
-use crate::{Network, Result, Sink, Sinks, entrance};
+use crate::{Network, Photo, Result, Sink, Sinks, entrance};
 
 /// Depois de tantos conflitos seguidos, a sala reabre com outro convite.
 const MAX_CONFLICTS: u8 = 2;
+
+/// Quanto insistir em uma sala que só quem a criou pode abrir, e o tempo entre as tentativas.
+const PATIENCE: Duration = Duration::from_secs(8);
+const BETWEEN_KNOCKS: Duration = Duration::from_secs(2);
 
 /// Sala em que esta pessoa está. Descartar sai dela.
 pub struct Room {
@@ -68,7 +73,7 @@ impl Room {
     /// Quando o sistema não libera uma porta de rede.
     pub fn host(
         name: &str,
-        room: &str,
+        room: impl Into<About>,
         muted: (bool, bool),
         network: Network,
         sinks: Sinks,
@@ -110,7 +115,7 @@ impl Room {
     }
 
     /// Volta a uma sala em que esta pessoa já esteve. Entra se houver alguém nela. Se não, a
-    /// abre de novo, com o mesmo convite.
+    /// abre de novo, com o mesmo convite, a não ser que isso caiba só a quem a criou.
     pub fn reopen(
         key: Key,
         about: About,
@@ -123,8 +128,14 @@ impl Room {
         let (board, view) = snapshot::board();
         board.update(|snapshot| snapshot.invite = Some(key.invite.clone()));
         let sender = commands.clone();
+        let me = network.identity.as_ref().map(|identity| identity.key());
+        let is_mine = about.owner.is_some() && about.owner == me;
+        let may_open = is_mine || about.keeping != Keeping::Owner;
         let visitor = Visitor::new(name, muted, network, sinks, board.clone(), commands.clone());
-        let thread = thread::spawn(move || match visitor.find(about, key) {
+        let found = move || {
+            if may_open { visitor.find(about, key) } else { visitor.wait_for(&key.invite) }
+        };
+        let thread = thread::spawn(move || match found() {
             Ok(node) => stay(node, &sender, &received),
             Err(end) => board.finish(end),
         });
@@ -214,6 +225,11 @@ impl Room {
 
     pub fn remove(&self, person: PeerId) {
         self.command(Command::Remove(person));
+    }
+
+    /// Troca a minha foto para todos. `None` a tira.
+    pub fn set_photo(&self, photo: Photo) {
+        self.command(Command::Photo(photo));
     }
 
     /// Troca o nome da sala para todos. Só o anfitrião.
@@ -372,6 +388,20 @@ impl Visitor {
         self.open(about, key, epoch).map_err(failed)
     }
 
+    /// Entra se a sala estiver aberta. Insiste um pouco: quem a criou pode estar voltando agora,
+    /// por exemplo de uma atualização.
+    fn wait_for(self, invite: &Invite) -> std::result::Result<Node, End> {
+        let started = Instant::now();
+        while started.elapsed() < PATIENCE {
+            match self.ask(invite) {
+                Ok(entry) => return Ok(self.enter(entry, invite)),
+                Err(Door::Empty | Door::Silent) => thread::sleep(BETWEEN_KNOCKS),
+                Err(Door::Shut(end)) => return Err(end),
+            }
+        }
+        Err(End::Asleep)
+    }
+
     /// Abre a sala neste computador.
     fn open(self, about: About, key: Key, epoch: u64) -> Result<Node> {
         let sockets = Sockets::open()?;
@@ -462,7 +492,7 @@ impl Visitor {
             epoch: reply.epoch,
             members: vec![reply.host, me.clone()],
             me,
-            about: About { name: reply.room, owner: reply.owner },
+            about: About { name: reply.room, owner: reply.owner, keeping: reply.keeping },
             pass: reply.pass,
             secret: invite.secret.clone(),
             server: server.or_else(|| clean_server(self.network.meeting.as_deref()?)),

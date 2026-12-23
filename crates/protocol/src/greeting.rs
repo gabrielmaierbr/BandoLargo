@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::control::{Member, PeerId};
+use crate::control::{Keeping, Member, PeerId};
 use crate::who::PublicKey;
 
 /// Muda quando dois programas deixam de se entender.
@@ -47,6 +47,8 @@ pub struct Reply {
     /// Quem criou a sala. As versões antigas não mandam.
     #[serde(default)]
     pub owner: Option<PublicKey>,
+    #[serde(default)]
+    pub keeping: Keeping,
     pub host: Member,
     /// Quem o convidado passa a ser na sala.
     pub you: PeerId,
@@ -172,6 +174,7 @@ mod tests {
         let reply = Reply {
             room: "Sala".into(),
             owner: None,
+            keeping: Keeping::Nobody,
             host,
             you: PeerId(9),
             epoch: 2,

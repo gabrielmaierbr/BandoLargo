@@ -315,6 +315,7 @@ impl Node {
         let _ = knock.answer(Ok(Reply {
             room: self.about.name.clone(),
             owner: self.about.owner,
+            keeping: self.about.keeping,
             host: self.me.clone(),
             you: id,
             epoch: self.epoch,
@@ -345,8 +346,8 @@ impl Node {
     }
 
     fn share_about(&mut self) {
-        let About { name, owner } = self.about.clone();
-        self.broadcast(&Control::Room { name, owner });
+        let About { name, owner, keeping } = self.about.clone();
+        self.broadcast(&Control::Room { name, owner, keeping });
     }
 
     fn rename(&mut self, name: &str) {

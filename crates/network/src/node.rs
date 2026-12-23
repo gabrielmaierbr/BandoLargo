@@ -35,7 +35,7 @@ use crate::snapshot::{
     About, Arrival, Blocked, Board, End, Event, FileId, Key, Path, Person, Phase,
 };
 use crate::sockets::Sockets;
-use crate::{Network, Sinks};
+use crate::{Network, Photo, Sinks, photo};
 
 const TICK: Duration = Duration::from_millis(500);
 const PUMP: Duration = Duration::from_millis(2);
@@ -59,6 +59,7 @@ pub enum Command {
     Picture(Feed, u64, Codec, Arc<[u8]>),
     AskKeyframe(Feed, PeerId),
     Plays(Vec<Codec>),
+    Photo(Photo),
     /// O que compartilho e a taxa desejada.
     Share(Feed, Option<Stream>, u32),
     Watch(Feed, PeerId, bool),
@@ -317,6 +318,9 @@ impl Node {
     fn connected(&mut self, id: PeerId) {
         let (mic, all) = self.muted;
         self.send(id, &Control::Muted { mic, all });
+        if self.network.photo.is_some() {
+            self.send(id, &photo::message(&self.network.photo));
+        }
         self.prove_myself(id);
         self.introduce_video(id);
         self.repeat_messages(id);
@@ -371,6 +375,11 @@ impl Node {
                     (peer.mic_muted, peer.deafened) = (mic, all);
                 }
             }
+            Control::Photo(text) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.photo = photo::read(&text);
+                }
+            }
             Control::Plays(codecs) => {
                 if let Some(peer) = self.peer(from) {
                     peer.plays = codecs;
@@ -417,7 +426,9 @@ impl Node {
         match message {
             Control::Members(members) => self.update_members(members),
             Control::Pass(pass) => self.pass = pass,
-            Control::Room { name, owner } => self.about = About { owner, ..name.as_str().into() },
+            Control::Room { name, owner, keeping } => {
+                self.about = About { owner, keeping, ..name.as_str().into() };
+            }
             Control::Invite(invite) => {
                 if let Ok(invite) = invite.parse::<Invite>() {
                     if invite.server.is_some() {
@@ -523,6 +534,10 @@ impl Node {
                     peer.ask_keyframe(feed);
                 }
             }
+            Command::Photo(photo) => {
+                self.broadcast(&photo::message(&photo));
+                self.network.photo = photo;
+            }
             Command::Plays(codecs) => {
                 self.broadcast(&Control::Plays(codecs.clone()));
                 self.video.plays = codecs;
@@ -594,6 +609,7 @@ impl Node {
                 watches_me: peer.map_or_else(Each::default, |peer| peer.watches_me),
                 plays: peer.map_or_else(Vec::new, |peer| peer.plays.clone()),
                 identity: peer.and_then(|peer| peer.identity),
+                photo: peer.and_then(|peer| peer.photo.clone()),
             }
         };
         let others = self.members.iter().filter(|member| member.id != self.me.id);
@@ -608,6 +624,7 @@ impl Node {
             };
             snapshot.room.clone_from(&self.about.name);
             snapshot.owner = self.about.owner;
+            snapshot.keeping = self.about.keeping;
             snapshot.is_host = self.is_host();
             snapshot.people = people;
             snapshot.video_limit = video_limit;

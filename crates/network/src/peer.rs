@@ -22,7 +22,7 @@ use crate::offset::{self, Offset};
 use crate::pace::Pace;
 use crate::snapshot::Path;
 use crate::sockets::Sockets;
-use crate::{Picture, Result, Sink};
+use crate::{Photo, Picture, Result, Sink};
 
 /// Nomes dos canais de dados.
 const CONTROL: &str = "controle";
@@ -55,6 +55,7 @@ pub struct Peer {
     /// Ela quer receber o que eu envio.
     pub watches_me: Each<bool>,
     pub plays: Vec<Codec>,
+    pub photo: Photo,
     /// Quem ela provou ser.
     pub identity: Option<PublicKey>,
     pub prints: Prints,
@@ -121,6 +122,7 @@ impl Peer {
             stream: Each::default(),
             watches_me: Each::default(),
             plays: Vec::new(),
+            photo: None,
             identity: None,
             prints: Prints::default(),
             rtc,

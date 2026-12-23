@@ -38,6 +38,17 @@ pub enum Codec {
     Av1,
 }
 
+/// Quem pode guardar a sala e abri-la outro dia. Escolha de quem a criou.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Keeping {
+    /// Como nas versões até a 0.6.0.
+    #[default]
+    Everyone,
+    /// Os outros só entram com ela aberta.
+    Owner,
+    Nobody,
+}
+
 /// Tela que alguém está compartilhando.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stream {
@@ -105,11 +116,15 @@ pub enum Control {
     Pass(String),
     /// Convite atual, para qualquer um poder chamar mais gente. Só vale vindo do anfitrião.
     Invite(String),
-    /// Nome e dono da sala. Só vale vindo do anfitrião.
+    /// O que a sala tem de seu. Só vale vindo do anfitrião. As versões antigas não mandam `keeping`.
     Room {
         name: String,
         owner: Option<PublicKey>,
+        #[serde(default)]
+        keeping: Keeping,
     },
+    /// Foto de quem envia, em base64. Vazia, não há.
+    Photo(String),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
     Identity {
         key: PublicKey,
@@ -162,7 +177,12 @@ mod tests {
             Control::Closed,
             Control::Say { number: 1, text: "oi 🐱\n\"".into(), private: true },
             Control::Heard(1),
-            Control::Room { name: "Sala".into(), owner: Some(PublicKey([9; 32])) },
+            Control::Room {
+                name: "Sala".into(),
+                owner: Some(PublicKey([9; 32])),
+                keeping: Keeping::Owner,
+            },
+            Control::Photo("QUJD".into()),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::File(FileNote::Digest { number: 1, digest: [255; 32] }),
@@ -174,6 +194,10 @@ mod tests {
         ] {
             assert_eq!(Control::decode(&message.encode()), Some(message));
         }
+        // De uma versão que não conhece a regra, a sala continua sendo de todos.
+        let old = Control::decode(br#"{"Room":{"name":"Sala","owner":null}}"#);
+        let keeping = Keeping::Everyone;
+        assert_eq!(old, Some(Control::Room { name: "Sala".into(), owner: None, keeping }));
         let huge = format!("{{\"Ping\":1{}}}", " ".repeat(MAX_MESSAGE));
         for garbage in ["", "{}", "{\"Ping\":-1}", "{\"Apagar\":1}", "\u{0}\u{1}", &huge] {
             assert_eq!(Control::decode(garbage.as_bytes()), None);
