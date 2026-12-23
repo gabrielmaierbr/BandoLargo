@@ -181,6 +181,10 @@ impl<'a> Files<'a> {
         let body = match (file.id.owner, transfers.first()) {
             (Some(_), Some(transfer)) => received(t, file, transfer, snapshot),
             (None, Some(_)) => sent(t, file, &transfers, snapshot),
+            // De uma ligação que já acabou.
+            (Some(_), None) if file.is_past() => {
+                caption(if file.mine.is_some() { t.files.kept } else { t.files.cancelled }).into()
+            }
             // Acabou de ser oferecido.
             (_, None) => caption(t.files.waiting).into(),
         };
@@ -227,12 +231,15 @@ impl<'a> Files<'a> {
     /// Está aqui, está vindo ou dá para pedir.
     fn can_play(self, file: &FileCard) -> bool {
         file.mine.is_some()
-            || file.arrival(self.snapshot).is_none_or(|transfer| {
-                !matches!(
-                    transfer.state,
-                    TransferState::Refused | TransferState::Cancelled | TransferState::Failed(_)
-                )
-            })
+            || !file.is_past()
+                && file.arrival(self.snapshot).is_none_or(|transfer| {
+                    !matches!(
+                        transfer.state,
+                        TransferState::Refused
+                            | TransferState::Cancelled
+                            | TransferState::Failed(_)
+                    )
+                })
     }
 
     /// A própria imagem. Clicar amplia.

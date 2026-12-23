@@ -9,15 +9,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bandolargo_domain::has_majority;
-use bandolargo_protocol::{Control, Member, PeerId, Reply, Request};
+use bandolargo_protocol::{Control, Member, PeerId, Reply, Request, Response};
 
 use super::{Command, Hosting, Node};
-use crate::meeting;
 use crate::peer::Peer;
 use crate::snapshot::{About, End, Event};
 
 /// Quanto tempo o lugar de quem caiu fica guardado.
 const KEEP_PLACE: Duration = Duration::from_secs(60);
+/// Quanto um amigo tem para se ligar depois de bater.
+const FIRST_WAIT: Duration = Duration::from_secs(20);
 /// Intervalo entre as tentativas de voltar.
 const RETRY: Duration = Duration::from_secs(3);
 /// Espera pelo novo anfitrião antes de sair assim mesmo.
@@ -87,6 +88,13 @@ impl Node {
                 .collect();
             for id in &gone {
                 self.remove_member(*id);
+            }
+            if self.network.pair {
+                // Não há quem mais esperar.
+                let is_alone = self.members.len() == 1;
+                let is_late = now.duration_since(self.born) > FIRST_WAIT;
+                let end = if gone.is_empty() { End::NoDirectPath } else { End::Lost };
+                return (is_alone && (is_late || !gone.is_empty())).then_some(end);
             }
             if !gone.is_empty() {
                 self.announce();
@@ -265,6 +273,9 @@ impl Node {
         if self.continuity.leaving.is_some() {
             return true;
         }
+        if self.network.pair {
+            return false;
+        }
         let heir = self.members.iter().map(|m| m.id).find(|id| self.is_connected(*id));
         let Some(heir) = heir.filter(|_| self.is_host()) else { return false };
         self.hand_over(heir);
@@ -292,12 +303,15 @@ impl Node {
             addresses: Vec::new(),
             offer,
             key: self.network.identity.as_ref().map(|identity| identity.key()),
+            approach: None,
         };
-        let (commands, servers) = (self.commands.clone(), self.network.meeting.clone());
+        let (commands, network) = (self.commands.clone(), self.network.clone());
         thread::spawn(move || {
             // Quem atender pode ser de outra sala. Só serve quem reconhecer a senha.
-            let answer = meeting::knock(&servers, &request.secret, &request, || {});
-            let reply = answer.ok().and_then(std::result::Result::ok);
+            let reply = match network.knock(&request.secret, &request, || {}) {
+                Ok(Response::Accepted(reply)) => Some(*reply),
+                _ => None,
+            };
             let _ = commands.send(Command::Returned(Box::new(Returned(reply))));
         });
     }

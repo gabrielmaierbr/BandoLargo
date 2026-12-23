@@ -49,6 +49,8 @@ pub struct Interface {
     pub guests_reopen: bool,
     /// Buscar o título e a imagem dos links que mando no chat.
     pub link_previews: bool,
+    /// Mostrar aos amigos quando estou online, e receber pedidos e mensagens deles.
+    pub friends: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
     pub terms: u32,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
@@ -79,6 +81,7 @@ impl Default for Interface {
             keep_rooms: true,
             guests_reopen: false,
             link_previews: true,
+            friends: true,
             terms: 0,
             resume: None,
         }
@@ -183,17 +186,6 @@ impl Default for Sounds {
     fn default() -> Self {
         Self { enabled: true, volume: 75 }
     }
-}
-
-/// Os servidores são os do programa. Só o retransmissor é de quem quiser ter o seu.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Network {
-    /// Vazio não usa nenhum.
-    pub turn_server: String,
-    pub turn_user: String,
-    /// Em memória é a senha. No arquivo, o texto cifrado.
-    pub turn_password: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,6 +350,45 @@ struct PeopleFile {
     people: Vec<KnownPerson>,
 }
 
+/// Em que pé está uma amizade.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bond {
+    #[default]
+    Friends,
+    /// Pedi, e a pessoa ainda não aceitou.
+    Asked,
+    /// Ela pediu, e ainda não respondi.
+    Wants,
+    /// Não quis. Fica anotado para o pedido não voltar a cada vez.
+    Refused,
+}
+
+/// Alguém da lista de amigos, em `friends.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Friend {
+    /// O ID, que sai da chave.
+    pub code: String,
+    /// Chaves públicas, em hexadecimal. Vazias até a pessoa aceitar o pedido.
+    pub key: String,
+    pub mailbox: String,
+    /// O último apelido. Vazio enquanto só se conhece o ID.
+    pub name: String,
+    pub bond: Bond,
+}
+
+impl Friend {
+    /// Contando os pedidos. Cada um custa uma consulta ao servidor ao abrir o programa.
+    pub const MOST: usize = 100;
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FriendsFile {
+    friends: Vec<Friend>,
+}
+
 /// `identity.toml`. Uma pasta levada a outro computador não abre lá: ele ganha outra, e a
 /// primeira continua aqui para quando voltar.
 #[derive(Default, Serialize, Deserialize)]
@@ -389,12 +420,13 @@ pub struct Settings {
     pub interface: Interface,
     pub audio: Audio,
     pub sounds: Sounds,
-    pub network: Network,
     pub video: Video,
     pub shortcuts: Shortcuts,
     pub rooms: Vec<SavedRoom>,
     /// As últimas primeiro.
     pub people: Vec<KnownPerson>,
+    /// Na ordem em que chegaram à lista.
+    pub friends: Vec<Friend>,
 }
 
 impl Settings {
@@ -417,6 +449,8 @@ struct AudioFile {
 
 /// Onde os avisos sonoros ficavam antes de irem para `audio.toml`.
 const OLD_SOUNDS: &str = "sons";
+/// O que havia para configurar da rede até a 0.9.0.
+const OLD_NETWORK: &str = "network";
 
 /// Arquivo com a versão na frente.
 #[derive(Serialize, Deserialize)]
@@ -453,14 +487,12 @@ impl Store {
             interface: self.read("interface"),
             audio: audio.checked(),
             sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
-            network: self.read("network"),
             video: self.read::<Video>("video").checked(),
             shortcuts: self.read("hotkeys"),
             rooms: self.read_rooms(),
             people: self.read::<PeopleFile>("people").people,
+            friends: self.read::<FriendsFile>("friends").friends,
         };
-        let password = &mut settings.network.turn_password;
-        *password = secret::unprotect(password);
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
     }
@@ -474,17 +506,13 @@ impl Store {
         let _ = fs::remove_file(self.path(OLD_SOUNDS, "toml"));
         self.write("video", &settings.video)?;
         self.write("hotkeys", &settings.shortcuts)?;
-        // Cada cifra sai diferente. Regravar só quando a senha mudou evita escrever à toa.
-        let saved: Network = self.read("network");
-        let password = &settings.network.turn_password;
-        let turn_password = if secret::unprotect(&saved.turn_password) == *password {
-            saved.turn_password
-        } else {
-            secret::protect(password)
-        };
-        self.write("network", &Network { turn_password, ..settings.network.clone() })?;
+        // Tinha a senha de um retransmissor, que o programa não usa mais.
+        let _ = fs::remove_file(self.path(OLD_NETWORK, "toml"));
         if !settings.people.is_empty() || self.path("people", "toml").exists() {
             self.write("people", &PeopleFile { people: settings.people.clone() })?;
+        }
+        if !settings.friends.is_empty() || self.path("friends", "toml").exists() {
+            self.write("friends", &FriendsFile { friends: settings.friends.clone() })?;
         }
         self.write_rooms(&settings.rooms)
     }
@@ -512,9 +540,19 @@ impl Store {
         fs::read(self.path("photo", "jpg")).ok()
     }
 
-    pub fn save_photo(&self, photo: Option<&[u8]>) -> io::Result<()> {
-        let path = self.path("photo", "jpg");
-        match photo {
+    /// A versão animada da foto, se houver.
+    pub fn motion(&self) -> Option<Vec<u8>> {
+        fs::read(self.path("photo", "anim")).ok()
+    }
+
+    pub fn save_photo(&self, photo: Option<&[u8]>, motion: Option<&[u8]>) -> io::Result<()> {
+        self.save_picture("jpg", photo)?;
+        self.save_picture("anim", motion)
+    }
+
+    fn save_picture(&self, kind: &str, picture: Option<&[u8]>) -> io::Result<()> {
+        let path = self.path("photo", kind);
+        match picture {
             Some(photo) => {
                 fs::create_dir_all(&self.0)?;
                 fs::write(path, photo)
@@ -613,6 +651,7 @@ mod tests {
                 keep_rooms: false,
                 guests_reopen: true,
                 link_previews: false,
+                friends: false,
                 terms: 1,
                 resume: Some(Resume { room: 2, muted: true, deafened: false }),
             },
@@ -630,11 +669,6 @@ mod tests {
                 people: BTreeMap::from([("Zé “Aspas”".into(), 240)]),
             },
             sounds: Sounds { enabled: false, volume: 30 },
-            network: Network {
-                turn_server: "casa.exemplo:3478".into(),
-                turn_user: "gato".into(),
-                turn_password: "ninja".into(),
-            },
             video: Video {
                 height: 0,
                 fps: 15,
@@ -669,10 +703,18 @@ mod tests {
                 volume: 140,
                 blocked: true,
             }],
+            friends: vec![Friend {
+                code: "AAAA-BBBB-CCCC".into(),
+                key: "aa".into(),
+                mailbox: "bb".into(),
+                name: "Bia".into(),
+                bond: Bond::Wants,
+            }],
         };
+        fs::create_dir_all(&store.0).unwrap();
+        fs::write(store.path(OLD_NETWORK, "toml"), "turn_password = \"x\"").unwrap();
         store.save(&settings).unwrap();
-        let file = fs::read_to_string(store.path("network", "toml")).unwrap();
-        assert!(!file.contains("ninja"), "{file}");
+        assert!(!store.path(OLD_NETWORK, "toml").exists());
         let rooms = || fs::read_to_string(store.path("rooms", "toml")).unwrap();
         let first = rooms();
         assert!(first.contains("Bia") && !first.contains("SEGREDO"), "{first}");
@@ -728,10 +770,10 @@ mod tests {
         let store = Store::at(&data);
         store.save(&Settings::default()).unwrap();
         fs::write(store.path("audio", "toml"), "isto não é toml").unwrap();
-        fs::write(store.path("network", "toml"), "version = 99\nturn_user = \"x\"").unwrap();
+        fs::write(store.path("hotkeys", "toml"), "version = 99\ntalk = \"x\"").unwrap();
         assert_eq!(store.load(), Settings::default());
         assert!(store.path("audio", "invalid.toml").exists());
-        assert!(store.path("network", "invalid.toml").exists());
+        assert!(store.path("hotkeys", "invalid.toml").exists());
         // Sem a permissão, ninguém passa do limite.
         let mut loud = Audio { input_volume: 250, boost: true, ..Audio::default() };
         loud.set_volume_of("Bia", 230);
@@ -771,10 +813,13 @@ mod tests {
     fn photo_stays_until_it_is_removed() {
         let folder = std::env::temp_dir().join(format!("bando-foto-{}", std::process::id()));
         let store = Store::at(&folder);
-        assert!(store.photo().is_none() && store.save_photo(None).is_ok());
-        store.save_photo(Some(b"foto")).unwrap();
+        assert!(store.photo().is_none() && store.save_photo(None, None).is_ok());
+        store.save_photo(Some(b"foto"), Some(b"quadros")).unwrap();
+        assert_eq!(store.motion().as_deref(), Some(&b"quadros"[..]));
         assert_eq!(store.photo().as_deref(), Some(&b"foto"[..]));
-        store.save_photo(None).unwrap();
+        store.save_photo(Some(b"foto"), None).unwrap();
+        assert!(store.motion().is_none());
+        store.save_photo(None, None).unwrap();
         assert!(store.photo().is_none());
         fs::remove_dir_all(folder).unwrap();
     }

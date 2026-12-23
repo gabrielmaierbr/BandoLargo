@@ -8,6 +8,7 @@ mod camera;
 mod chat;
 mod film;
 mod fit;
+mod friends;
 mod graphics;
 mod journal;
 mod people;

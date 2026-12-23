@@ -2,16 +2,17 @@
 
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
-use bandolargo_storage::{Network, Shortcuts, Sounds, ThemeChoice, Video};
+use bandolargo_storage::{Shortcuts, Sounds, ThemeChoice, Video};
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
-use iced::{Center, Element, Fill, FillPortion};
+use iced::{Center, Element, Fill};
 
 use super::fonts;
 use super::frame::bar;
+use super::friends::FriendsMessage;
 use super::icons::Icon;
 use super::lobby::{self, Lobby};
 use super::motion::enter;
-use super::safety::Safety;
+use super::safety::{POLICY, Safety};
 use super::share::{self, ShareMessage};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
@@ -44,6 +45,7 @@ pub enum ServersTest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Profile,
     Voice,
     Keys,
     Stream,
@@ -56,8 +58,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    /// Do que mais se muda durante uma chamada ao que quase nunca se muda. Abre na primeira.
-    pub const ALL: [Self; 9] = [
+    /// Quem eu sou, e depois do que mais se muda durante uma chamada ao que quase nunca se muda.
+    pub const ALL: [Self; 10] = [
+        Self::Profile,
         Self::Voice,
         Self::Keys,
         Self::Stream,
@@ -89,7 +92,6 @@ pub struct Preferences<'a> {
     pub robbed: Option<Action>,
     pub not_saved: bool,
     pub devices: Lobby<'a>,
-    pub network: &'a Network,
     pub video: &'a Video,
     /// Nomes das placas de vídeo.
     pub cards: &'a [String],
@@ -101,6 +103,9 @@ pub struct Preferences<'a> {
     pub to_tray: Option<bool>,
     /// Buscar a prévia dos links que mando.
     pub previews: bool,
+    /// O meu ID, e se acabou de ser copiado.
+    pub code: Option<&'a str>,
+    pub code_copied: bool,
     /// Resultado do último teste.
     pub servers_test: Option<&'a ServersTest>,
     pub safety: Safety<'a>,
@@ -114,27 +119,33 @@ impl<'a> Preferences<'a> {
         let top = row![lobby::back(t.back).on_press(Message::CloseSettings), title(t.title)]
             .spacing(12)
             .align_y(Center);
-        let tabs = Tab::ALL.into_iter().map(|tab| {
-            let (icon, label) = match tab {
-                Tab::Voice => (Icon::Mic, t.voice),
-                Tab::Keys => (Icon::Keyboard, self.t.keys.tab),
-                Tab::Stream => (Icon::Screen, self.t.share.settings),
-                Tab::Sounds => (Icon::Sound, t.sounds),
-                Tab::Look => (Icon::Gear, t.look),
-                Tab::Connection => (Icon::Pulse, t.connection),
-                Tab::Privacy => (Icon::Shield, self.t.safety.tab),
-                Tab::Updates => (Icon::Refresh, self.t.update.tab),
-                Tab::About => (Icon::Heart, self.t.about.tab),
-            };
-            super::widgets::tab(icon, label, tab == self.tab).on_press(Message::Tab(tab)).into()
+        let side = responsive(move |size| {
+            // Em uma janela baixa, todas continuam à vista.
+            let (height, gap) = if size.height < 440.0 { (34.0, 2) } else { (theme::CONTROL, 4) };
+            let tabs = Tab::ALL.into_iter().map(|tab| {
+                let (icon, label) = match tab {
+                    Tab::Profile => (Icon::Person, t.profile),
+                    Tab::Voice => (Icon::Mic, t.voice),
+                    Tab::Keys => (Icon::Keyboard, self.t.keys.tab),
+                    Tab::Stream => (Icon::Screen, self.t.share.settings),
+                    Tab::Sounds => (Icon::Sound, t.sounds),
+                    Tab::Look => (Icon::Gear, t.look),
+                    Tab::Connection => (Icon::Pulse, t.connection),
+                    Tab::Privacy => (Icon::Shield, self.t.safety.tab),
+                    Tab::Updates => (Icon::Refresh, self.t.update.tab),
+                    Tab::About => (Icon::Heart, self.t.about.tab),
+                };
+                super::widgets::tab(icon, label, tab == self.tab, height)
+                    .on_press(Message::Tab(tab))
+                    .into()
+            });
+            container(column(tabs).spacing(gap)).padding(12).into()
         });
-        let side = container(column(tabs).spacing(4))
-            .padding(12)
-            .height(Fill)
-            .style(theme::plain(|c| c.subtle));
+        let side = container(side).width(230).height(Fill).style(theme::plain(|c| c.subtle));
         let body = responsive(move |size| {
             let is_wide = size.width > TWO_COLUMNS;
             let page = match self.tab {
+                Tab::Profile => self.profile(is_wide),
                 Tab::Voice => self.voice(is_wide),
                 Tab::Sounds => self.sounds(size.width),
                 Tab::Keys => self.keys(is_wide),
@@ -164,6 +175,38 @@ impl<'a> Preferences<'a> {
         cards: [Vec<Element<'a, Message>>; 2],
     ) -> Element<'a, Message> {
         column![heading.into(), columns(is_wide, cards)].spacing(16).into()
+    }
+
+    /// Como os outros me veem, e como me acham.
+    fn profile(self, is_wide: bool) -> Element<'a, Message> {
+        let t = &self.t.settings;
+        let face = avatar(self.nickname, 0, 96.0, Voice::Quiet, self.portraits.of(None));
+        let send = Message::Photo;
+        let choose = small(t.photo_choose, Kind::Secondary, theme::LARGE);
+        let remove = self.portraits.mine().0.map(|_| {
+            let remove = small(t.photo_remove, Kind::Quiet, theme::MEDIUM);
+            remove.on_press(send(PhotoMessage::Remove))
+        });
+        let buttons = row![choose.on_press(send(PhotoMessage::Choose))].push(remove).spacing(8);
+        let trouble =
+            self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
+        let words = column![text(t.photo).size(14).font(super::fonts::SEMIBOLD), buttons];
+        let photo = row![face, words.push(trouble).spacing(8)].spacing(16).align_y(Center);
+        let name = input(self.t.home.nickname_hint, self.nickname, Message::Nickname)
+            .on_submit(Message::Persist);
+        let later = self.in_call.then(|| caption(t.name_later));
+        let name = column![field(t.name, name)].push(later).spacing(6);
+        let who = card(column![photo, name].spacing(20)).width(Fill);
+        let f = &self.t.friends;
+        let id = self.code.map(|code| {
+            let label = if self.code_copied { f.copied } else { f.copy };
+            let copy = action(label, Kind::Secondary, theme::MEDIUM)
+                .on_press(Message::Friends(FriendsMessage::CopyId));
+            let code = text(code).size(18).font(super::fonts::BOLD);
+            let words = column![caption(f.your_id), code, caption(f.id_hint)].spacing(4);
+            card(row![words.width(Fill), copy].spacing(16).align_y(Center)).width(Fill).into()
+        });
+        Self::page(title(t.profile), is_wide, [vec![who.into()], id.into_iter().collect()])
     }
 
     fn voice(self, is_wide: bool) -> Element<'a, Message> {
@@ -321,12 +364,9 @@ impl<'a> Preferences<'a> {
 
     fn connection(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.settings;
-        let net = self.network;
         let previews = option(t.previews, t.previews_hint, self.previews, Message::Previews);
         let head = row![
-            column![text(t.servers).size(14).font(fonts::SEMIBOLD), caption(t.servers_text)]
-                .spacing(4)
-                .width(Fill),
+            text(t.servers).size(14).font(fonts::SEMIBOLD).width(Fill),
             action(t.meeting_test, Kind::Secondary, theme::LARGE).on_press_maybe(
                 (!matches!(self.servers_test, Some(ServersTest::Running)))
                     .then_some(Message::TestServers)
@@ -350,19 +390,7 @@ impl<'a> Preferences<'a> {
             }
         });
         let servers = column![head].push(result).spacing(12);
-        let turn = row![
-            field(t.turn, input("turn.exemplo.org:3478", &net.turn_server, Message::TurnServer))
-                .width(FillPortion(2)),
-            field(t.turn_user, input("", &net.turn_user, Message::TurnUser)).width(Fill),
-            field(
-                t.turn_password,
-                input("", &net.turn_password, Message::TurnPassword).secure(true)
-            )
-            .width(Fill),
-        ]
-        .spacing(8);
-        let turn = column![turn, caption(t.turn_hint)].spacing(6);
-        let cards = [vec![card(servers).into(), card(previews).into()], vec![card(turn).into()]];
+        let cards = [vec![card(servers).into()], vec![card(previews).into()]];
         Self::page(title(t.connection), is_wide, cards)
     }
 
@@ -422,7 +450,8 @@ impl<'a> Preferences<'a> {
         button: &'a str,
         page: &'static str,
     ) -> Element<'a, Message> {
-        let words = column![text(name).size(14).font(super::fonts::BOLD), caption(detail)];
+        let detail = (!detail.is_empty()).then(|| caption(detail));
+        let words = column![text(name).size(14).font(super::fonts::BOLD)].push(detail);
         let open = action(button, Kind::Secondary, theme::LARGE).on_press(Message::OpenPage(page));
         card(row![words.spacing(2).width(Fill), open].spacing(16).align_y(Center)).into()
     }
@@ -437,14 +466,16 @@ impl<'a> Preferences<'a> {
         let who = column![who.spacing(16).align_y(Center), text(t.what).size(14)].spacing(16);
         let left = vec![
             card(who).width(Fill).into(),
-            Self::link(t.source, t.source_hint, t.see_source, SOURCE),
-            Self::link(t.trouble, t.trouble_hint, t.tell, TROUBLE),
+            Self::link(t.source, "", t.see_source, SOURCE),
+            Self::link(t.trouble, "", t.tell, TROUBLE),
         ];
         let block = |name, detail| {
             let words = column![text(name).size(14).font(super::fonts::BOLD), caption(detail)];
             card(words.spacing(4)).width(Fill).into()
         };
-        let right = vec![block(t.privacy, t.privacy_text), block(t.license, t.license_text)];
+        // O texto fica em um lugar só, sempre em dia: a política, no repositório.
+        let right =
+            vec![Self::link(t.privacy, "", t.see_policy, POLICY), block(t.license, t.license_text)];
         Self::page(title(t.tab), is_wide, [left, right])
     }
 
@@ -461,28 +492,12 @@ impl<'a> Preferences<'a> {
             &self.theme,
             Message::Theme,
         );
-        let face = avatar(self.nickname, 0, 64.0, Voice::Quiet, self.portraits.of(None));
-        let send = Message::Photo;
-        let choose = small(t.photo_choose, Kind::Secondary, theme::MEDIUM);
-        let remove = self.portraits.mine().map(|_| {
-            let remove = small(t.photo_remove, Kind::Quiet, theme::MEDIUM);
-            remove.on_press(send(PhotoMessage::Remove))
-        });
-        let buttons = row![choose.on_press(send(PhotoMessage::Choose))].push(remove).spacing(8);
-        let trouble =
-            self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
-        let words = column![text(t.photo).size(14).font(super::fonts::SEMIBOLD), buttons];
-        let photo = row![face, words.push(trouble).spacing(8)].spacing(16).align_y(Center);
         let looks = column![field(t.language, languages), field(t.theme, themes)].spacing(16);
         let tray = &self.t.tray;
         let to_tray = self
             .to_tray
             .map(|on| card(option(tray.option, tray.option_hint, on, Message::CloseToTray)));
         let right = to_tray.into_iter().map(Into::into).collect();
-        Self::page(
-            title(t.look),
-            is_wide,
-            [vec![card(photo).width(Fill).into(), card(looks).into()], right],
-        )
+        Self::page(title(t.look), is_wide, [vec![card(looks).into()], right])
     }
 }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::film::is_film;
+use crate::friends::PAST;
 use crate::pictures::Picture;
 use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
@@ -70,6 +71,8 @@ pub struct Line {
     pub number: u32,
     /// O que há no link dela.
     pub preview: Option<LinkCard>,
+    /// Não chegou a esta pessoa antes de a ligação cair. Vai de novo quando ela voltar.
+    pub waits_for: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +93,11 @@ pub struct FileCard {
 impl FileCard {
     pub fn is_film(&self) -> bool {
         is_film(&self.name)
+    }
+
+    /// Veio em uma ligação que já acabou. O que não chegou não chega mais.
+    pub fn is_past(&self) -> bool {
+        self.id.owner == Some(PAST)
     }
 
     /// O arquivo inteiro, se já está neste computador.
@@ -306,7 +314,10 @@ impl Chat {
     }
 
     /// Nomes de quem ainda não recebeu, quando já deveria.
-    pub fn missing<'a>(&self, line: &Line, snapshot: &'a Snapshot) -> Vec<&'a str> {
+    pub fn missing<'a>(&self, line: &'a Line, snapshot: &'a Snapshot) -> Vec<&'a str> {
+        if let Some(name) = &line.waits_for {
+            return vec![name];
+        }
         let Author::Me(number) = line.author else { return Vec::new() };
         if line.at.elapsed() < PATIENCE {
             return Vec::new();
@@ -367,6 +378,7 @@ mod tests {
                 files: Vec::new(),
                 number,
                 preview: None,
+                waits_for: None,
             });
         }
         assert_eq!((chat.lines.len(), chat.lines[0].text.as_str()), (MOST, "1"));

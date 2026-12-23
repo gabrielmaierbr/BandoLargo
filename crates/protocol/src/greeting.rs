@@ -31,6 +31,22 @@ pub struct Request {
     /// versões até a 0.8.0.
     #[serde(default)]
     pub key: Option<PublicKey>,
+    /// Só na porta de uma pessoa, e não na de uma sala.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach: Option<Approach>,
+}
+
+/// O que se deixa na porta de alguém, que se acha pelo ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approach {
+    pub key: PublicKey,
+    /// Chave X25519 para lacrar o que é só para esta pessoa.
+    pub mailbox: PublicKey,
+    /// De `key`, em hexadecimal: esta caixa é dela, e isto foi feito para este ID.
+    pub signature: String,
+    /// Outro [`Request`], lacrado, em hexadecimal. Sem `offer`, só conta que a pessoa está aqui.
+    /// Vazio é um pedido de amizade.
+    pub call: String,
 }
 
 /// Por que o anfitrião não deixou entrar.
@@ -69,6 +85,8 @@ pub enum Response {
     Wait,
     Refused(Refusal),
     Accepted(Box<Reply>),
+    /// Na porta de uma pessoa: o recado chegou.
+    Noted,
 }
 
 /// Letras de uma mensagem escrita.
@@ -169,6 +187,12 @@ mod tests {
             addresses: vec!["10.0.0.1:5".parse().unwrap()],
             offer: "o".into(),
             key: Some(PublicKey([7; 32])),
+            approach: Some(Approach {
+                key: PublicKey([7; 32]),
+                mailbox: PublicKey([8; 32]),
+                signature: "ab".into(),
+                call: String::new(),
+            }),
         };
         let mut data = Vec::new();
         request.write(&mut data).unwrap();
@@ -186,9 +210,12 @@ mod tests {
             pass: "P".into(),
             answer: "r".into(),
         };
-        for response in
-            [Response::Wait, Response::Refused(Refusal::Full), Response::Accepted(Box::new(reply))]
-        {
+        for response in [
+            Response::Wait,
+            Response::Noted,
+            Response::Refused(Refusal::Full),
+            Response::Accepted(Box::new(reply)),
+        ] {
             let mut data = Vec::new();
             response.write(&mut data).unwrap();
             assert_eq!(Response::read(&mut data.as_slice()).unwrap(), response);

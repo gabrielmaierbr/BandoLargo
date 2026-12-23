@@ -58,15 +58,16 @@ pub fn with_icon<'a, Message: 'a>(
 }
 
 /// Item de uma lista lateral, alinhado à esquerda.
-pub fn tab<'a, Message: 'a>(icon: Icon, label: &'a str, selected: bool) -> Button<'a, Message> {
+pub fn tab<'a, Message: 'a>(
+    icon: Icon,
+    label: &'a str,
+    selected: bool,
+    height: f32,
+) -> Button<'a, Message> {
     let kind = if selected { Kind::Selected } else { Kind::Quiet };
     let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(Wrapping::None);
     let content = row![mark(icon, 17.0), level(label)].spacing(10).align_y(Center);
-    button(container(content).center_y(Fill))
-        .kind(kind)
-        .padding([0, 12])
-        .width(206)
-        .height(theme::CONTROL)
+    button(container(content).center_y(Fill)).kind(kind).padding([0, 12]).width(206).height(height)
 }
 
 pub fn title(label: &str) -> Text<'_, Theme> {

@@ -151,6 +151,11 @@ pub struct Journal {
 }
 
 impl Journal {
+    /// O registro de outra conversa, no mesmo lugar.
+    pub fn another(&self) -> Self {
+        Self { record: self.record.clone(), ..Self::default() }
+    }
+
     pub fn open() -> Self {
         let record = Record::beside_program().ok();
         if let Some(record) = &record {
@@ -164,6 +169,13 @@ impl Journal {
         (self.call, self.noted) = (now(), HashMap::new());
         if let Some(record) = &self.record {
             record.forget_old(self.call / 1000);
+        }
+    }
+
+    /// O mesmo, uma vez só: a conversa com um amigo não tem hora marcada para começar.
+    pub fn start(&mut self) {
+        if self.call == 0 {
+            self.begin();
         }
     }
 
@@ -190,6 +202,13 @@ impl Journal {
     /// Quem é, mesmo que já não esteja na lista.
     pub fn who(&self, id: PeerId) -> Option<&Who> {
         self.noted.get(&id)
+    }
+
+    /// Acabou para todos.
+    pub fn leave(&mut self, room: &str) {
+        for (_, who) in std::mem::take(&mut self.noted) {
+            self.note(room, What::Left(who));
+        }
     }
 
     pub fn left(&mut self, room: &str, id: PeerId) {

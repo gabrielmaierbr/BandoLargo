@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{Refusal, Reply, Request, Response};
+use bandolargo_protocol::{Refusal, Request, Response};
 use rustls::ClientConfig;
 use rustls_platform_verifier::BuilderVerifierExt;
 use tungstenite::client::IntoClientRequest;
@@ -355,7 +355,7 @@ fn reach(servers: &[String], room: &str) -> io::Result<(String, Socket)> {
     Err(failure)
 }
 
-/// Apresenta o pedido pelos pontos de encontro. `waiting` avisa que o anfitrião está decidindo.
+/// Apresenta o pedido pelos pontos de encontro. Nunca devolve [`Response::Wait`]: `waiting` avisa que o anfitrião está decidindo.
 ///
 /// Um que acha que a sala está aberta pode estar atrasado. Sem resposta ali, vale perguntar aos
 /// outros antes de desistir.
@@ -364,7 +364,7 @@ pub fn knock(
     secret: &str,
     request: &Request,
     waiting: impl Fn(),
-) -> io::Result<Result<Reply, Refusal>> {
+) -> io::Result<Response> {
     let mut servers = servers.to_vec();
     let mut failure = None;
     loop {
@@ -390,7 +390,7 @@ fn knock_once(
     request: &Request,
     waiting: &impl Fn(),
     used: &mut Option<String>,
-) -> io::Result<Result<Reply, Refusal>> {
+) -> io::Result<Response> {
     let seal = Seal::new(secret).ok_or(ErrorKind::InvalidInput)?;
     let room = seal.room().ok_or(ErrorKind::InvalidInput)?;
     let mut content = Vec::new();
@@ -423,8 +423,7 @@ fn knock_once(
                 limit = Instant::now() + DECISION + TIMEOUT;
                 continue;
             }
-            Response::Refused(refusal) => Err(refusal),
-            Response::Accepted(reply) => Ok(*reply),
+            answer => answer,
         };
         let _ = socket.close(None);
         let _ = socket.flush();

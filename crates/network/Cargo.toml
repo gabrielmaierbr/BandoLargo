@@ -13,12 +13,8 @@ bandolargo-domain = { path = "../domain" }
 bandolargo-protocol = { path = "../protocol" }
 bandolargo-transfer = { path = "../transfer" }
 if-addrs = "0.15"
-rtc-crypto = { version = "0.21.5", default-features = false, features = ["crypto-aws-lc-rs"] }
-rtc-shared = { version = "0.21.5", default-features = false }
-rtc-turn = { version = "0.21.5", default-features = false, features = ["crypto-aws-lc-rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
-sansio = "1.0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
@@ -27,7 +23,6 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 [dev-dependencies]
 bandolargo-meeting-point = { path = "../meeting-point" }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-rtc-stun = { version = "0.21.5", default-features = false, features = ["crypto-aws-lc-rs"] }
 
 [lints]
 workspace = true

@@ -57,7 +57,8 @@ pub enum Command {
     Picture(Feed, u64, Codec, Arc<[u8]>),
     AskKeyframe(Feed, PeerId),
     Plays(Vec<Codec>),
-    Photo(Photo),
+    /// A minha foto, e a versão animada dela.
+    Photo(Photo, Photo),
     /// Quem não entra nas salas que eu abrir.
     Block(Vec<PublicKey>),
     Reduce(u8),
@@ -139,6 +140,7 @@ pub struct Node {
     pub files: Files,
     /// Ver [`Visitor::conflicts`].
     pub conflicts: u8,
+    pub born: Instant,
 }
 
 /// Por que esta pessoa deixou de estar na sala.
@@ -167,7 +169,6 @@ impl Node {
 
     fn pack_up(mut self) -> (Visitor, About, Key) {
         self.stop_hosting();
-        self.sockets.close();
         self.board.update(|snapshot| {
             snapshot.phase = Phase::Entering;
             snapshot.is_host = false;
@@ -205,6 +206,7 @@ impl Node {
                 }
             }
             self.send_blocks(now);
+            self.peers.iter_mut().for_each(Peer::send_motion);
             let (wake, end) = self.poll(now);
             if let Some(end) = end {
                 return Stop::Over(end);
@@ -278,11 +280,8 @@ impl Node {
 
     /// Dá a vez a cada conexão. Devolve quando a próxima precisa de atenção.
     fn poll(&mut self, now: Instant) -> (Instant, Option<End>) {
-        let (arrived, outside) = self.sockets.poll(now);
-        for (from, to, data) in arrived {
-            self.deliver(from, to, &data);
-        }
-        let mut wake = outside.unwrap_or(now + TICK).min(now + TICK);
+        self.sockets.keep_open();
+        let mut wake = now + TICK;
         let mut notices = Vec::new();
         for peer in &mut self.peers {
             let mut said = Vec::new();
@@ -326,6 +325,10 @@ impl Node {
         }
         if self.network.photo.is_some() {
             self.send(id, &photo::message(&self.network.photo));
+        }
+        let parts = photo::parts(&self.network.motion);
+        if let Some(peer) = self.peer(id) {
+            peer.leaving = parts.into();
         }
         self.prove_myself(id);
         self.introduce_video(id);
@@ -375,6 +378,19 @@ impl Node {
 
     fn listen(&mut self, from: PeerId, message: Control) -> Option<End> {
         let trusted = from == self.host && !self.is_host();
+        if self.network.pair {
+            match message {
+                Control::Bye => return Some(End::Closed),
+                // A dois, ninguém troca de papel nem traz mais gente.
+                Control::Claim
+                | Control::HostLost { .. }
+                | Control::NewHost { .. }
+                | Control::Handover { .. }
+                | Control::Offer { .. }
+                | Control::Answer { .. } => return None,
+                _ => {}
+            }
+        }
         match message {
             Control::Muted { mic, all } => {
                 if let Some(peer) = self.peer(from) {
@@ -388,7 +404,15 @@ impl Node {
             }
             Control::Photo(text) => {
                 if let Some(peer) = self.peer(from) {
-                    peer.photo = photo::read(&text, MOST_PHOTO);
+                    // A animada, se houver, vem depois.
+                    (peer.photo, peer.motion) = (photo::read(&text, MOST_PHOTO), None);
+                }
+            }
+            Control::Motion { part, of, data } => {
+                if let Some(peer) = self.peer(from)
+                    && let Some(motion) = peer.arriving.take(part, of, &data)
+                {
+                    peer.motion = Some(motion);
                 }
             }
             Control::Plays(codecs) => {
@@ -554,9 +578,13 @@ impl Node {
                 self.network.reduced = cut;
                 self.broadcast(&Control::Reduced(cut));
             }
-            Command::Photo(photo) => {
+            Command::Photo(photo, motion) => {
                 self.broadcast(&photo::message(&photo));
-                self.network.photo = photo;
+                let parts = photo::parts(&motion);
+                for peer in &mut self.peers {
+                    peer.leaving = parts.clone().into();
+                }
+                (self.network.photo, self.network.motion) = (photo, motion);
             }
             Command::Block(blocked) => {
                 self.network.blocked = blocked;
@@ -595,13 +623,7 @@ impl Node {
 
     fn deliver(&mut self, from: SocketAddr, to: SocketAddr, data: &[u8]) {
         let now = Instant::now();
-        let path = if self.sockets.is_relayed(to) {
-            Path::Relayed
-        } else if self.sockets.is_near(from.ip()) {
-            Path::Local
-        } else {
-            Path::Internet
-        };
+        let path = if self.sockets.is_near(from.ip()) { Path::Local } else { Path::Internet };
         let _ = self.peers.iter_mut().any(|peer| peer.receive((from, to), path, data, now));
     }
 
@@ -645,6 +667,7 @@ impl Node {
                 identity: peer.and_then(|peer| peer.identity),
                 address: peer.and_then(|peer| peer.address),
                 photo: peer.and_then(|peer| peer.photo.clone()),
+                motion: peer.and_then(|peer| peer.motion.clone()),
             }
         };
         let others = self.members.iter().filter(|member| member.id != self.me.id);
@@ -705,8 +728,5 @@ impl Node {
         for peer in &mut self.peers {
             peer.close(&mut self.sockets);
         }
-        self.sockets.close();
-        // Por último, porque o roteador pode demorar a fechar a porta.
-        self.hosting = None;
     }
 }

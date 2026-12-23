@@ -30,8 +30,9 @@ fn date(day: u64) -> String {
 }
 
 impl Record {
-    /// Por quantos dias cada conversa fica.
-    pub const DAYS: u64 = 30;
+    /// Por quantos dias cada conversa fica: seis meses, o prazo que o Marco Civil da Internet usa
+    /// para registros de acesso.
+    pub const DAYS: u64 = 183;
 
     /// `Data/Record`, ao lado das preferências.
     pub fn beside_program() -> io::Result<Self> {
@@ -79,10 +80,6 @@ impl Record {
             }
         }
     }
-
-    pub fn erase(&self) -> io::Result<()> {
-        self.files().into_iter().try_for_each(fs::remove_file)
-    }
 }
 
 #[cfg(test)]
@@ -102,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn lines_are_hidden_kept_for_a_month_and_erased() {
+    fn lines_are_hidden_and_kept_for_six_months() {
         let data = std::env::temp_dir().join(format!("bando-registro-{}", std::process::id()));
         let record = Record::at(&data);
         assert!(record.read().is_empty());
@@ -119,8 +116,6 @@ mod tests {
         assert_eq!(record.read().len(), 3);
         record.forget_old(start + (Record::DAYS + 1) * DAY);
         assert_eq!(record.read(), ["terceira"]);
-        record.erase().unwrap();
-        assert!(record.read().is_empty());
         fs::remove_dir_all(data).unwrap();
     }
 }

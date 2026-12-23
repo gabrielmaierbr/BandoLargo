@@ -1,0 +1,258 @@
+//! Amigos que se acham pelo ID, com um ponto de encontro neste computador.
+
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use bandolargo_meeting_point::Server;
+use bandolargo_network::{
+    Book, Contact, End, Event, FriendEvent, Friends, Identity, Network, PublicKey, Room, code,
+};
+
+struct Friend {
+    identity: Arc<Identity>,
+    name: &'static str,
+    servers: Vec<String>,
+    desk: Option<Friends>,
+    book: Book,
+    wants: Vec<Contact>,
+    delivered: Vec<String>,
+    room: Option<(PublicKey, u64, Room)>,
+    links: usize,
+    said: Vec<String>,
+    ends: Vec<End>,
+}
+
+impl Friend {
+    fn new(name: &'static str, servers: &[&Server]) -> Self {
+        let identity = Identity::from_seed(&Identity::new_seed().unwrap()).unwrap();
+        let mut friend = Self {
+            identity: Arc::new(identity),
+            name,
+            servers: servers.iter().map(|server| server.address.clone()).collect(),
+            desk: None,
+            book: Book::default(),
+            wants: Vec::new(),
+            delivered: Vec::new(),
+            room: None,
+            links: 0,
+            said: Vec::new(),
+            ends: Vec::new(),
+        };
+        friend.open();
+        friend
+    }
+
+    fn open(&mut self) {
+        let network = Network {
+            identity: Some(self.identity.clone()),
+            meeting: self.servers.clone(),
+            ..Network::default()
+        };
+        self.desk = Friends::open(self.name, network, self.book.clone());
+    }
+
+    /// Fecha o programa. `crash` sem se despedir.
+    fn quit(&mut self, crash: bool) {
+        self.desk = None;
+        if let Some((.., room)) = self.room.take() {
+            if crash { room.crash() } else { room.leave() }
+        }
+    }
+
+    fn code(&self) -> String {
+        code(self.identity.key())
+    }
+
+    fn ask(&mut self, other: &Self) {
+        self.book.asked.push(other.code());
+        self.desk.as_ref().unwrap().set_book(self.book.clone());
+    }
+
+    fn befriend(&mut self, contact: &Contact) {
+        self.book.asked.retain(|asked| *asked != code(contact.key));
+        self.book.friends.push((contact.key, contact.mailbox));
+        self.desk.as_ref().unwrap().set_book(self.book.clone());
+    }
+
+    fn follow(&mut self) {
+        while let Some(event) = self.desk.as_ref().and_then(Friends::poll) {
+            match event {
+                FriendEvent::Wants(contact) => self.wants.push(contact),
+                FriendEvent::Accepted(contact) => self.befriend(&contact),
+                FriendEvent::Delivered(code) => self.delivered.push(code),
+                FriendEvent::Linked { key, link, room } => {
+                    self.links += 1;
+                    self.room = Some((key, link, room));
+                }
+            }
+        }
+        while let Some((key, link, room)) = &self.room {
+            match room.poll() {
+                Some(Event::Said { text, proof, .. }) => {
+                    assert!(proof.unwrap().is_valid());
+                    self.said.push(text);
+                }
+                Some(Event::Over(end)) => {
+                    let farewell = end == End::Closed;
+                    self.desk.as_ref().unwrap().ended(*key, *link, true, farewell);
+                    self.ends.push(end);
+                    self.room = None;
+                }
+                Some(_) => {}
+                None => return,
+            }
+        }
+    }
+
+    /// Ligado a `other`, que provou quem é.
+    fn sees(&self, other: &Self) -> bool {
+        self.room.as_ref().is_some_and(|(.., room)| {
+            let people = room.snapshot().people;
+            people.iter().any(|it| it.connected && it.identity == Some(other.identity.key()))
+        })
+    }
+
+    fn say(&self, text: &str) {
+        self.room.as_ref().unwrap().2.say(None, text.into());
+    }
+}
+
+fn until(all: &mut [&mut Friend], what: &str, done: impl Fn(&[&mut Friend]) -> bool) {
+    let limit = Instant::now() + Duration::from_secs(25);
+    loop {
+        all.iter_mut().for_each(|friend| friend.follow());
+        if done(all) {
+            return;
+        }
+        let state: Vec<_> = all.iter().map(|it| (it.name, it.links, &it.ends)).collect();
+        assert!(Instant::now() < limit, "não aconteceu: {what} {state:?}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn together(all: &[&mut Friend]) -> bool {
+    all[0].sees(all[1]) && all[1].sees(all[0])
+}
+
+/// Amigos, os dois com o programa aberto.
+fn pair(servers: &[&Server]) -> (Friend, Friend) {
+    let (mut ana, mut leo) = (Friend::new("Ana", servers), Friend::new("Leo", servers));
+    ana.ask(&leo);
+    until(&mut [&mut ana, &mut leo], "pedido", |it| !it[1].wants.is_empty());
+    let contact = leo.wants.remove(0);
+    assert_eq!((contact.key, contact.name.as_str()), (ana.identity.key(), "Ana"));
+    until(&mut [&mut ana, &mut leo], "entregue", |it| it[0].delivered == [it[1].code()]);
+    leo.befriend(&contact);
+    until(&mut [&mut ana, &mut leo], "ligados", together);
+    assert_eq!(ana.book.friends[0].0, leo.identity.key());
+    (ana, leo)
+}
+
+#[test]
+fn friends_meet_by_code_and_talk() {
+    let server = Server::start();
+    let (mut ana, mut leo) = pair(&[&server]);
+    ana.say("oi, Leo");
+    leo.say("oi, Ana");
+    until(&mut [&mut ana, &mut leo], "conversa", |it| {
+        it[0].said == ["oi, Ana"] && it[1].said == ["oi, Leo"]
+    });
+    // Leo sai e volta: Ana percebe na hora, e os dois se ligam de novo sozinhos.
+    leo.quit(false);
+    until(&mut [&mut ana], "despedida", |it| it[0].ends == [End::Closed]);
+    leo.open();
+    until(&mut [&mut ana, &mut leo], "de volta", together);
+    // O programa de um some sem avisar, e abre outra vez na mesma hora. Vale para os dois lados: só
+    // um deles começa a ligação.
+    leo.quit(true);
+    leo.open();
+    until(&mut [&mut ana, &mut leo], "depois da queda de Leo", together);
+    ana.quit(true);
+    ana.open();
+    until(&mut [&mut ana, &mut leo], "depois da queda", together);
+    ana.say("voltei");
+    until(&mut [&mut ana, &mut leo], "conversa nova", |it| {
+        it[1].said.last().is_some_and(|it| it == "voltei")
+    });
+}
+
+#[test]
+fn a_short_cut_does_not_end_the_talk() {
+    let server = Server::start();
+    let (mut ana, mut leo) = pair(&[&server]);
+    let links = (ana.links, leo.links);
+    let gone = |it: &[&mut Friend]| !it[0].sees(it[1]) && !it[1].sees(it[0]);
+    leo.room.as_ref().unwrap().2.unplug(true);
+    until(&mut [&mut ana, &mut leo], "sem rede", gone);
+    ana.say("chegou?");
+    leo.room.as_ref().unwrap().2.unplug(false);
+    until(&mut [&mut ana, &mut leo], "rede de volta", together);
+    until(&mut [&mut ana, &mut leo], "guardada", |it| it[1].said == ["chegou?"]);
+    assert_eq!((ana.links, leo.links), links, "trocou de conversa");
+}
+
+#[test]
+fn whoever_opens_later_finds_the_other() {
+    let (first, second) = (Server::start(), Server::start());
+    let (mut ana, mut leo) = pair(&[&first, &second]);
+    // Os dois fecham. Quem abre primeiro espera, seja quem for.
+    for ana_first in [true, false] {
+        ana.quit(false);
+        leo.quit(false);
+        let (early, late) = if ana_first { (&mut ana, &mut leo) } else { (&mut leo, &mut ana) };
+        early.open();
+        thread::sleep(Duration::from_millis(700));
+        early.follow();
+        late.open();
+        until(&mut [early, late], "acharam-se", together);
+    }
+    // Os dois ao mesmo tempo também, sem ficar trocando de conversa.
+    ana.quit(false);
+    leo.quit(false);
+    (ana.links, leo.links) = (0, 0);
+    ana.open();
+    leo.open();
+    until(&mut [&mut ana, &mut leo], "juntos", together);
+    for _ in 0..100 {
+        ana.follow();
+        leo.follow();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(together(&[&mut ana, &mut leo]) && ana.links <= 2 && leo.links <= 2);
+}
+
+#[test]
+fn strangers_and_blocked_people_get_nothing() {
+    let server = Server::start();
+    let (mut ana, mut leo) = pair(&[&server]);
+    let mut eve = Friend::new("Ana", &[&server]);
+    // Eva se diz amiga de Leo sem ele saber. Ninguém atende.
+    let leo_mailbox = ana.book.friends[0].1;
+    eve.befriend(&Contact { key: leo.identity.key(), mailbox: leo_mailbox, name: "Leo".into() });
+    // Bloqueada, nem o pedido dela aparece.
+    leo.book.blocked.push(eve.identity.key());
+    leo.desk.as_ref().unwrap().set_book(leo.book.clone());
+    let mut fan = Friend::new("Fã", &[&server]);
+    fan.ask(&leo);
+    until(&mut [&mut leo, &mut fan], "pedido de fã", |it| it[0].wants.len() == 1);
+    eve.book.friends.clear();
+    eve.ask(&leo);
+    until(&mut [&mut eve, &mut leo], "a resposta é a mesma", |it| it[0].delivered.len() == 1);
+    leo.follow();
+    assert!(leo.wants.len() == 1 && leo.wants[0].name == "Fã");
+    assert!(!eve.sees(&leo) && ana.sees(&leo) && leo.sees(&ana));
+    // Leo tira Ana da lista: a conversa acaba, e ela não consegue outra.
+    leo.book.friends.clear();
+    leo.desk.as_ref().unwrap().set_book(leo.book.clone());
+    leo.room = None;
+    until(&mut [&mut ana, &mut leo], "acabou", |it| it[0].ends == [End::Closed]);
+    ana.quit(false);
+    ana.open();
+    for _ in 0..150 {
+        ana.follow();
+        leo.follow();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ana.room.is_none() && leo.room.is_none());
+}

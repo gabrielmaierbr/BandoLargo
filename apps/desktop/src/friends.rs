@@ -1,0 +1,200 @@
+//! Os amigos em funcionamento: quem está online, e a conversa com cada um.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use bandolargo_network::{FileId, Friends, PeerId, Person, Photo, PublicKey, Room, Snapshot};
+
+use crate::chat::{Author, Chat};
+use crate::film::Showing;
+use crate::journal::Journal;
+use crate::pictures::{Album, Picture};
+
+/// De quanto em quanto tempo olhar se alguém chegou ou escreveu, fora de uma chamada.
+pub const SLOW: Duration = Duration::from_millis(500);
+/// Com uma conversa aberta.
+const QUICK: Duration = Duration::from_millis(100);
+/// Quanto tempo o botão mostra “Copiado”.
+const COPIED: Duration = Duration::from_secs(2);
+
+/// Dono dos arquivos de uma ligação que já acabou. Nenhuma pessoa tem este número.
+pub const PAST: PeerId = PeerId(0);
+
+/// Uma conversa: o que foi escrito, e o que veio junto.
+#[derive(Default)]
+pub struct Talk {
+    /// O vídeo que está tocando. Vem primeiro para soltar o arquivo antes de a pasta ser apagada.
+    pub showing: Option<Showing>,
+    pub chat: Chat,
+    /// Imagens que chegaram.
+    pub album: Album,
+    /// Chegou, e falta abrir.
+    pub arrived: Vec<(FileId, PathBuf)>,
+    /// Para onde copiar o que ainda está chegando.
+    pub saves: Vec<(FileId, PathBuf)>,
+    pub journal: Journal,
+    /// Arquivos de ligações anteriores.
+    past: u32,
+}
+
+impl Talk {
+    /// Uma conversa vazia, que anota no mesmo registro.
+    pub fn new(journal: Journal) -> Self {
+        Self { journal, ..Self::default() }
+    }
+
+    /// Alguma imagem animada está na conversa.
+    pub fn is_moving(&self) -> bool {
+        let sent = self.chat.lines.iter().flat_map(|line| &line.files).map(|file| &file.picture);
+        let mut all = sent.chain(self.chat.files.iter().map(|file| &file.picture)).flatten();
+        all.any(Picture::is_moving)
+    }
+
+    /// Há algo a acompanhar além do texto.
+    pub fn is_busy(&self) -> bool {
+        self.showing.is_some()
+            || self.chat.wanted.is_some()
+            || !(self.arrived.is_empty() && self.saves.is_empty())
+    }
+
+    /// A ligação acabou, e a próxima vai contar tudo do começo. O que já foi escrito continua à
+    /// vista, e o que não chegou a `name` espera por ela.
+    fn settle(&mut self, snapshot: &Snapshot, name: &str) {
+        self.showing = None;
+        self.arrived.clear();
+        self.saves.clear();
+        (self.chat.wanted, self.chat.enlarged) = (None, None);
+        for line in &mut self.chat.lines {
+            if let Author::Me(number) = line.author {
+                let is_late = snapshot.undelivered.iter().any(|(late, _)| *late == number);
+                if is_late && !line.text.is_empty() {
+                    line.waits_for = Some(name.to_owned());
+                }
+                line.author = Author::Me(0);
+            }
+            for file in &mut line.files {
+                if file.is_past() {
+                    continue;
+                }
+                file.mine = file.here(snapshot).map(Into::into);
+                self.past += 1;
+                file.id = FileId { owner: Some(PAST), number: self.past };
+                if matches!(file.picture, Some(Picture::Waiting)) {
+                    file.picture = None;
+                }
+            }
+        }
+    }
+}
+
+/// O que se sabe de um amigo agora.
+#[derive(Default)]
+pub struct Live {
+    pub talk: Talk,
+    pub link: Option<(u64, Room)>,
+    /// Só com ele, e só depois de provar quem é.
+    pub snapshot: Snapshot,
+    /// Quem ele é nesta ligação.
+    pub peer: Option<PeerId>,
+}
+
+impl Live {
+    pub fn is_online(&self) -> bool {
+        self.snapshot.people.iter().any(|person| person.connected)
+    }
+
+    /// Troca a ligação, ou fica sem nenhuma.
+    pub fn relink(&mut self, link: Option<(u64, Room)>, name: &str) {
+        self.talk.settle(&self.snapshot, name);
+        (self.link, self.snapshot, self.peer) = (link, Snapshot::default(), None);
+    }
+}
+
+/// Por que não deu para adicionar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    BadId,
+    OwnId,
+    Already,
+    Full,
+}
+
+/// O que precisa de confirmação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doubt {
+    Remove,
+    Block,
+}
+
+#[derive(Default)]
+pub struct Circle {
+    /// `None` com a lista desligada.
+    pub desk: Option<Friends>,
+    pub lives: HashMap<PublicKey, Live>,
+    /// A conversa aberta.
+    pub open: Option<PublicKey>,
+    /// O ID que a pessoa está escrevendo.
+    pub draft: String,
+    pub trouble: Option<Trouble>,
+    pub copied: Option<Instant>,
+    /// Pedidos que já chegaram a quem eu pedi.
+    pub delivered: HashSet<String>,
+    /// Pelo ID.
+    pub asking: Option<(String, Doubt)>,
+    /// O nome com que me apresento.
+    pub name: String,
+}
+
+impl Circle {
+    pub fn is_copied(&self) -> bool {
+        self.copied.is_some_and(|at| at.elapsed() < COPIED)
+    }
+
+    pub fn talk(&self, key: PublicKey) -> Option<&Talk> {
+        self.lives.get(&key).map(|live| &live.talk)
+    }
+
+    pub fn line(&self, key: PublicKey) -> Option<(Option<&Room>, &Snapshot)> {
+        let live = self.lives.get(&key)?;
+        Some((live.link.as_ref().map(|(_, room)| room), &live.snapshot))
+    }
+
+    /// De quanto em quanto tempo olhar. `None` quando não há o que esperar.
+    pub fn pace(&self) -> Option<Duration> {
+        self.desk.as_ref()?;
+        let is_busy = self.lives.values().any(|live| live.talk.is_busy());
+        Some(if self.open.is_some() || is_busy { QUICK } else { SLOW })
+    }
+
+    pub fn is_showing(&self) -> bool {
+        self.lives.values().any(|live| live.talk.showing.is_some())
+    }
+
+    pub fn people(&self) -> impl Iterator<Item = &Person> {
+        self.lives.values().flat_map(|live| &live.snapshot.people)
+    }
+
+    /// Mensagens por ler, de todos.
+    pub fn unread(&self) -> usize {
+        self.lives.values().map(|live| live.talk.chat.unread).sum()
+    }
+
+    pub fn set_me(&mut self, name: &str, (photo, motion): (Photo, Photo)) {
+        name.clone_into(&mut self.name);
+        for (_, room) in self.lives.values().filter_map(|live| live.link.as_ref()) {
+            room.set_photo(photo.clone(), motion.clone());
+        }
+        if let Some(desk) = &self.desk {
+            desk.set_me(name, photo, motion);
+        }
+    }
+
+    /// Fica offline. Cada thread termina quando a despedida chegar, em um instante.
+    pub fn close(&mut self) -> Vec<JoinHandle<()>> {
+        self.desk = None;
+        let links = self.lives.drain().filter_map(|(_, live)| live.link);
+        links.map(|(_, room)| std::thread::spawn(move || room.leave())).collect()
+    }
+}

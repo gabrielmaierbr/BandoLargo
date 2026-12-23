@@ -4,14 +4,24 @@
 //! lados daquela conexão. Quem estivesse no meio teria outras impressões, e a assinatura não
 //! serviria. Ela também não serve para nenhuma outra conexão.
 
+use aws_lc_rs::agreement::{self, X25519};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
-use bandolargo_protocol::{PublicKey, group_letters};
+use bandolargo_protocol::{Approach, PublicKey, group_letters};
+
+use crate::friends::{hex, unhex};
 
 const PURPOSE: &[u8] = b"BandoLargo identidade 1\0";
+const FRIENDSHIP: &[u8] = b"BandoLargo amigo 1\0";
 
-/// A chave deste computador.
-pub struct Identity(Ed25519KeyPair);
+/// A chave deste computador, e o que sai do mesmo segredo.
+pub struct Identity {
+    signer: Ed25519KeyPair,
+    /// Abre o que os amigos lacram para mim.
+    mailbox: agreement::PrivateKey,
+    /// Prova, para os pontos de encontro, que a minha porta é minha.
+    door: String,
+}
 
 impl std::fmt::Debug for Identity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -49,22 +59,56 @@ impl Identity {
     }
 
     pub fn from_seed(seed: &[u8]) -> Option<Self> {
-        Ed25519KeyPair::from_seed_unchecked(seed).ok().map(Self)
+        let derived = |purpose: &[u8]| digest(&SHA256, &[purpose, b"\0", seed].concat());
+        Some(Self {
+            signer: Ed25519KeyPair::from_seed_unchecked(seed).ok()?,
+            mailbox: agreement::PrivateKey::from_private_key(
+                &X25519,
+                derived(b"BandoLargo caixa 1").as_ref(),
+            )
+            .ok()?,
+            door: hex(derived(b"BandoLargo porta 1").as_ref()),
+        })
     }
 
     pub fn key(&self) -> PublicKey {
         let mut key = [0; 32];
-        key.copy_from_slice(self.0.public_key().as_ref());
+        key.copy_from_slice(self.signer.public_key().as_ref());
         PublicKey(key)
     }
 
     pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
-        self.0.sign(message).as_ref().to_vec()
+        self.signer.sign(message).as_ref().to_vec()
     }
 
     pub(crate) fn prove(&self, prints: &Prints) -> Option<Vec<u8>> {
         let statement = statement(prints.mine.as_ref()?, prints.theirs.as_ref()?);
-        Some(self.0.sign(&statement).as_ref().to_vec())
+        Some(self.sign(&statement))
+    }
+
+    pub(crate) fn door_pass(&self) -> String {
+        self.door.clone()
+    }
+
+    /// Apresenta-se a quem tem este ID.
+    pub(crate) fn approach(&self, to: &str) -> Approach {
+        let mut mailbox = [0; 32];
+        if let Ok(public) = self.mailbox.compute_public_key() {
+            mailbox.copy_from_slice(public.as_ref());
+        }
+        let mailbox = PublicKey(mailbox);
+        let signature = hex(&self.sign(&friendship(mailbox, to)));
+        Approach { key: self.key(), mailbox, signature, call: String::new() }
+    }
+
+    /// Segredo que só eu e essa pessoa sabemos calcular.
+    pub(crate) fn pair(&self, key: PublicKey, mailbox: PublicKey) -> Option<String> {
+        let theirs = agreement::UnparsedPublicKey::new(&X25519, mailbox.0);
+        let (low, high) = (self.key().min(key), self.key().max(key));
+        agreement::agree(&self.mailbox, theirs, (), |shared| {
+            Ok(hex(digest(&SHA256, &[FRIENDSHIP, shared, &low.0, &high.0].concat()).as_ref()))
+        })
+        .ok()
     }
 }
 
@@ -72,6 +116,17 @@ impl Identity {
 pub fn is_proven(key: PublicKey, proof: &[u8], prints: &Prints) -> bool {
     let (Some(mine), Some(theirs)) = (&prints.mine, &prints.theirs) else { return false };
     UnparsedPublicKey::new(&ED25519, key.0).verify(&statement(theirs, mine), proof).is_ok()
+}
+
+fn friendship(mailbox: PublicKey, to: &str) -> Vec<u8> {
+    [FRIENDSHIP, &mailbox.0, to.as_bytes()].concat()
+}
+
+/// A caixa é mesmo de quem tem esta chave, e a apresentação foi feita para este ID.
+pub fn is_mailbox_of(approach: &Approach, to: &str) -> bool {
+    let Some(signature) = unhex(&approach.signature) else { return false };
+    let signer = UnparsedPublicKey::new(&ED25519, approach.key.0);
+    signer.verify(&friendship(approach.mailbox, to), &signature).is_ok()
 }
 
 /// Código curto para duas pessoas compararem em voz alta: 60 bits do resumo da chave.

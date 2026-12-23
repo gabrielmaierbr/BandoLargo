@@ -374,6 +374,26 @@ pub fn badge(pick: Pick) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// Nome de alguém, destacado do texto em volta.
+pub fn chip(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style {
+        text_color: Some(c.text),
+        border: border::rounded(SMALL_RADIUS).color(c.edge).width(1),
+        ..container::background(c.elevated)
+    }
+}
+
+/// Se um amigo está online. O contorno separa a marca da foto embaixo dela.
+pub fn dot(is_on: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let color = if is_on { c.success } else { c.muted };
+        let border = border::rounded(4).color(c.subtle).width(2);
+        container::Style { border, ..container::background(color) }
+    }
+}
+
 /// Como está a voz de alguém, na cor do contorno.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Voice {

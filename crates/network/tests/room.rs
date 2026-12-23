@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_meeting_point::Server;
 use bandolargo_network::{
-    About, End, Event, Identity, Invite, Keeping, Key, MOST_PHOTO, Network, PeerId, Phase, Photo,
-    Preview, Reach, Refusal, Room, Sink, Sinks,
+    About, End, Event, Identity, Invite, Keeping, Key, MOST_MOTION, MOST_PHOTO, Network, PeerId,
+    Phase, Photo, Preview, Reach, Refusal, Room, Sink, Sinks,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -734,9 +734,21 @@ fn photos_reach_everyone_and_change_during_the_call() {
             people.iter().any(|it| it.name == "Bia" && it.reduced == 50).then_some(())
         });
     }
-    leo.room.set_photo(photo(3));
-    bia.room.set_photo(None);
+    let motion: Photo = Some(vec![9; MOST_MOTION].into());
+    leo.room.set_photo(photo(3), motion.clone());
+    bia.room.set_photo(None, None);
     sees(&ana, "Leo", &photo(3));
     sees(&bia, "Leo", &photo(3));
     sees(&ana, "Bia", &None);
+    // A animada chega depois, também a quem entra mais tarde, e some com a troca da foto.
+    let moves = |friend: &Friend, wanted: &Photo| {
+        until("foto animada", || {
+            let people = friend.room.snapshot().people;
+            people.iter().any(|it| it.name == "Leo" && it.motion == *wanted).then_some(())
+        });
+    };
+    moves(&ana, &motion);
+    moves(&join("Zé", network()), &motion);
+    leo.room.set_photo(photo(4), None);
+    moves(&ana, &None);
 }

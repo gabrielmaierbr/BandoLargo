@@ -27,6 +27,16 @@ impl Knock {
         self.line.write(&Response::Wait)
     }
 
+    /// O mesmo pedido, já aberto.
+    pub fn with(self, request: Request) -> Self {
+        Self { request, ..self }
+    }
+
+    /// O recado chegou.
+    pub fn note(self) -> io::Result<()> {
+        self.line.write(&Response::Noted)
+    }
+
     pub fn answer(self, answer: Result<Reply, Refusal>) -> io::Result<()> {
         self.line.write(&match answer {
             Ok(reply) => Response::Accepted(Box::new(reply)),

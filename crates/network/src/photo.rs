@@ -5,13 +5,52 @@ use base64::engine::general_purpose::STANDARD;
 
 use bandolargo_protocol::Control;
 
-use crate::{MOST_PHOTO, Photo};
+use crate::{MOST_MOTION, MOST_PHOTO, Photo};
+
+/// O que cabe em cada parte de uma foto animada.
+const PART: usize = 32 * 1024;
 
 /// Começo de todo JPEG.
 const JPEG: [u8; 3] = [0xFF, 0xD8, 0xFF];
 
 pub fn message(photo: &Photo) -> Control {
     Control::Photo(write(photo, MOST_PHOTO))
+}
+
+/// Uma foto animada em partes, na ordem.
+pub fn parts(motion: &Photo) -> Vec<Control> {
+    let Some(motion) = motion.as_ref().filter(|motion| motion.len() <= MOST_MOTION) else {
+        return Vec::new();
+    };
+    let parts = motion.chunks(PART);
+    let Ok(of) = u8::try_from(parts.len()) else { return Vec::new() };
+    let part = |(part, data)| Control::Motion { part, of, data: STANDARD.encode(data) };
+    (0..of).zip(parts).map(part).collect()
+}
+
+/// O que já chegou de uma foto animada.
+#[derive(Default)]
+pub struct Arriving {
+    data: Vec<u8>,
+    next: u8,
+}
+
+impl Arriving {
+    /// Junta uma parte. Devolve a foto quando ela está inteira. Fora de ordem ou grande demais,
+    /// recomeça.
+    pub fn take(&mut self, part: u8, of: u8, data: &str) -> Photo {
+        let data = STANDARD.decode(data).unwrap_or_default();
+        if part == 0 {
+            *self = Self::default();
+        }
+        if part != self.next || data.is_empty() || self.data.len() + data.len() > MOST_MOTION {
+            *self = Self::default();
+            return None;
+        }
+        self.data.extend(data);
+        self.next += 1;
+        (self.next == of).then(|| std::mem::take(self).data.into())
+    }
 }
 
 /// Vazio quando não há, ou passa do tamanho.
@@ -32,6 +71,31 @@ pub fn read(text: &str, most: usize) -> Photo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_pictures_travel_in_parts() {
+        let motion: Photo = Some((0..=250).cycle().take(MOST_MOTION).collect::<Vec<u8>>().into());
+        let parts = parts(&motion);
+        assert_eq!(parts.len(), 8);
+        let take = |order: &[usize]| {
+            let mut arriving = Arriving::default();
+            let mut last = None;
+            for index in order {
+                assert!(parts[*index].encode().len() < 64 * 1024);
+                let Control::Motion { part, of, data } = &parts[*index] else { panic!() };
+                last = arriving.take(*part, *of, data);
+            }
+            last
+        };
+        assert_eq!(take(&[0, 1, 2, 3, 4, 5, 6, 7]), motion);
+        // Interrompida no meio e mandada de novo.
+        assert_eq!(take(&[0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 7]), motion);
+        assert_eq!(take(&[0, 1, 3, 2, 4, 5, 6, 7]), None);
+        assert!(super::parts(&Some(vec![0; MOST_MOTION + 1].into())).is_empty());
+        let mut arriving = Arriving::default();
+        assert_eq!(arriving.take(0, 0, "AAAA"), None);
+        assert_eq!(arriving.take(0, 1, "não"), None);
+    }
 
     #[test]
     fn only_small_pictures_pass() {

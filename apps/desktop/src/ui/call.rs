@@ -18,6 +18,7 @@ use super::chat::ChatView;
 use super::files::Files;
 use super::float::FloatMessage;
 use super::frame;
+use super::friends::{self, FriendsView};
 use super::hint::{self, hint};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Menu, Target, spot, with_menu};
@@ -58,6 +59,7 @@ const PEOPLE: f32 = 130.0;
 pub enum Side {
     People,
     Chat,
+    Friends,
 }
 
 #[derive(Clone, Copy)]
@@ -92,6 +94,7 @@ pub struct CallView<'a> {
     /// Escolhendo quanto reduzir o áudio total.
     pub audio_menu: bool,
     pub side: Option<Side>,
+    pub friends: FriendsView<'a>,
     pub chat: &'a Chat,
     /// O vídeo do chat que está tocando.
     pub showing: Option<&'a Showing>,
@@ -254,6 +257,8 @@ impl<'a> CallView<'a> {
                 let person = self.who(id)?;
                 (person.name.clone(), self.safety_options(person).into())
             }
+            // Quem mostra é a lista deles.
+            Target::Friend(_) => return None,
         })
     }
 
@@ -444,11 +449,14 @@ impl<'a> CallView<'a> {
             .width(theme::CONTROL_SMALL)
             .height(theme::CONTROL_SMALL)
             .on_press(Message::Float(FloatMessage::Toggle));
+        let (is_friends, open) =
+            (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));
         let bar = row![
             icons::symbol(self.dark, 32.0),
             column![text(&self.snapshot.room).size(14).font(fonts::BOLD), caption(status)],
             space::horizontal(),
             hint(float, t.float, hint::Side::Below),
+            friends::toggle(self.t, self.friends.circle, is_friends, open),
             side(Icon::Chat, chat, Side::Chat),
             side(Icon::People, t.people_button.to_owned(), Side::People),
             copy.on_press(Message::CopyInvite),
@@ -798,9 +806,10 @@ impl<'a> CallView<'a> {
     fn panel(self, side: Side) -> Element<'a, Message> {
         let content = match side {
             Side::People => self.list(),
+            Side::Friends => return self.friends.view(),
             Side::Chat => {
                 let Self { t, chat, snapshot, showing, .. } = self;
-                ChatView { t, chat, snapshot, showing }.view()
+                ChatView { t, chat, snapshot, showing, friend: None }.view()
             }
         };
         container(content).width(PANEL).height(Fill).style(theme::plain(|c| c.subtle)).into()
@@ -857,7 +866,6 @@ impl<'a> CallView<'a> {
                 let path = match path {
                     Path::Local => t.path_local,
                     Path::Internet => t.path_internet,
-                    Path::Relayed => t.path_relayed,
                 };
                 (t.quality)(
                     path,

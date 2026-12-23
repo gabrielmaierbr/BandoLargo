@@ -5,17 +5,20 @@ use bandolargo_network::PublicKey;
 use iced::widget::{column, container, mouse_area, opaque, responsive, row, scrollable, text};
 use iced::{Center, Element, Fill, Padding};
 
+use super::friends::FriendsMessage;
 use super::icons::{self, Icon};
 use super::reach::toggle;
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, card, field, footer, quiet, select, shorten, small, title};
+use super::widgets::{
+    action, caption, card, field, footer, option, quiet, select, shorten, small, title,
+};
 use super::{fonts, preferences};
 use crate::app::Message;
 use crate::journal::{CallLog, Who};
 
 /// Onde estão os textos completos.
 const TERMS: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/TERMS.md";
-const POLICY: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/PRIVACY.md";
+pub const POLICY: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/PRIVACY.md";
 /// Conversas à mostra na página. O registro guarda todas.
 const MOST: usize = 60;
 
@@ -23,9 +26,6 @@ const MOST: usize = 60;
 pub enum SafetyMessage {
     /// O registro foi lido.
     Read(Vec<CallLog>),
-    /// Pergunta antes de apagar, ou desiste.
-    AskErase(bool),
-    Erase,
     OpenFolder,
     /// Prepara uma denúncia desta chamada, contra esta pessoa se já se sabe quem.
     Report(u64, Option<Who>),
@@ -78,20 +78,29 @@ impl std::fmt::Display for Choice {
 pub struct Safety<'a> {
     /// `None` enquanto o registro está sendo lido.
     pub calls: Option<&'a [CallLog]>,
-    pub erasing: bool,
     /// Chave e último nome.
     pub blocked: &'a [(PublicKey, String)],
+    /// A lista de amigos está ligada.
+    pub friends: bool,
 }
 
 impl<'a> Safety<'a> {
     pub fn cards(self, t: &'a Texts) -> [Vec<Element<'a, Message>>; 2] {
-        [vec![self.record(t)], vec![self.blocked(t), documents(t), your_data(t)]]
+        let enable = |on| Message::Friends(FriendsMessage::Enable(on));
+        let friends = option(t.friends.option, t.friends.option_hint, self.friends, enable);
+        let left = vec![self.record(t), card(friends).width(Fill).into()];
+        [left, vec![self.blocked(t), documents(t), your_data(t)]]
     }
 
     fn record(self, t: &'a Texts) -> Element<'a, Message> {
         let s = &t.safety;
-        let head = heading(s.record, s.record_text);
-        let has_any = self.calls.is_some_and(|calls| !calls.is_empty());
+        let points = [s.record_text, s.record_time, s.record_keeps, s.record_skips, s.record_proof];
+        let points = points.map(|words| {
+            let dot = icons::icon(Icon::Check, 13.0, |c| c.accent);
+            row![dot, caption(words).width(Fill)].spacing(8).align_y(Center).into()
+        });
+        let head = column![text(s.record).size(14).font(fonts::BOLD), column(points).spacing(5)];
+        let head = head.spacing(10);
         let content = match self.calls {
             None => column![quiet(s.record_reading)],
             Some([]) => column![quiet(s.record_none)],
@@ -100,23 +109,7 @@ impl<'a> Safety<'a> {
                 column(rows).spacing(10)
             }
         };
-        let erase = if self.erasing {
-            let buttons = footer(
-                small(t.actions.cancel, Kind::Secondary, theme::MEDIUM)
-                    .on_press(send(SafetyMessage::AskErase(false))),
-                small(s.record_erase, Kind::Danger, theme::MEDIUM)
-                    .on_press(send(SafetyMessage::Erase)),
-            );
-            column![caption(s.record_erase_text).style(theme::tinted(|c| c.warning)), buttons]
-                .spacing(8)
-        } else {
-            let ask = has_any.then(|| {
-                small(s.record_erase, Kind::Secondary, theme::MEDIUM)
-                    .on_press(send(SafetyMessage::AskErase(true)))
-            });
-            column![].push(ask)
-        };
-        card(column![head, content, erase].spacing(16)).width(Fill).into()
+        card(column![head, content].spacing(16)).width(Fill).into()
     }
 
     fn blocked(self, t: &'a Texts) -> Element<'a, Message> {
@@ -184,10 +177,14 @@ fn your_data(t: &Texts) -> Element<'_, Message> {
 
 /// O que os botões, o espaço em volta e as margens ocupam de uma janela por cima de tudo.
 const REST: f32 = 130.0;
+/// Com uma segunda fila de botões.
+const REST_TWICE: f32 = REST + theme::CONTROL_SMALL + 12.0;
+
+const WIDTH: f32 = 560.0;
 
 /// Janela por cima de tudo. Onde não cabe, o texto rola e os botões continuam à vista.
 fn dialog<'a>(
-    width: f32,
+    rest: f32,
     content: impl Fn() -> Element<'a, Message> + 'a,
     buttons: impl Fn() -> Element<'a, Message> + 'a,
 ) -> Element<'a, Message> {
@@ -195,8 +192,8 @@ fn dialog<'a>(
         // O espaço à direita é da barra de rolagem.
         let content = container(content()).padding(Padding::ZERO.right(14));
         let body = scrollable(content).style(theme::scroll);
-        let body = container(body).max_height((space.height - REST).max(80.0));
-        let dialog = opaque(card(column![body, buttons()].spacing(16)).max_width(width));
+        let body = container(body).max_height((space.height - rest).max(80.0));
+        let dialog = opaque(card(column![body, buttons()].spacing(16)).max_width(WIDTH));
         container(dialog).center(Fill).into()
     });
     container(view).padding(8).style(theme::veil).into()
@@ -236,7 +233,7 @@ pub fn report<'a>(t: &'a Texts, draft: &'a Draft) -> Element<'a, Message> {
             action(s.report_save, Kind::Primary, theme::LARGE).on_press(send(SafetyMessage::Save)),
         )
     };
-    let view = dialog(560.0, content, buttons);
+    let view = dialog(REST, content, buttons);
     opaque(mouse_area(view).on_press(send(SafetyMessage::Cancel)))
 }
 
@@ -248,27 +245,22 @@ pub fn terms(t: &Texts, dark: bool) -> Element<'_, Message> {
             let dot = icons::icon(Icon::Check, 16.0, |c| c.accent);
             row![dot, text(words).size(14).width(Fill)].spacing(10).into()
         });
+        let head =
+            row![icons::symbol(dark, 48.0), title(s.terms_title)].spacing(14).align_y(Center);
+        column![head, quiet(s.terms_intro), column(points).spacing(10),].spacing(16).into()
+    };
+    let buttons = move || {
         let link = |label, page| {
             small(label, Kind::Secondary, theme::LARGE).on_press(Message::OpenPage(page))
         };
-        let head =
-            row![icons::symbol(dark, 48.0), title(s.terms_title)].spacing(14).align_y(Center);
-        column![
-            head,
-            quiet(s.terms_intro),
-            column(points).spacing(10),
-            row![link(s.terms, TERMS), link(s.policy, POLICY)].spacing(8),
-        ]
-        .spacing(16)
-        .into()
-    };
-    let buttons = move || {
-        footer(
+        let choices = footer(
             action(s.leave, Kind::Secondary, theme::MEDIUM)
                 .on_press(send(SafetyMessage::RefuseTerms)),
             action(s.accept, Kind::Primary, theme::LARGE)
                 .on_press(send(SafetyMessage::AcceptTerms)),
-        )
+        );
+        let documents = footer(link(s.terms, TERMS), link(s.policy, POLICY));
+        column![documents, choices].spacing(12).into()
     };
-    opaque(dialog(560.0, content, buttons))
+    opaque(dialog(REST_TWICE, content, buttons))
 }

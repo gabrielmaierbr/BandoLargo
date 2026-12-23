@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use bandolargo_network::{FileId, clean_file_name};
@@ -50,7 +51,7 @@ impl Picture {
         match self {
             Self::Waiting => None,
             Self::Ready(handle, size) => Some((handle, *size)),
-            Self::Moving(film) => Some((film.at(film.since.elapsed()), film.size)),
+            Self::Moving(film) => Some((film.now(), film.size)),
         }
     }
 
@@ -69,6 +70,15 @@ pub struct Film {
 }
 
 impl Film {
+    pub fn new(frames: Vec<(Handle, Duration)>, size: (u32, u32)) -> Option<Self> {
+        (!frames.is_empty()).then(|| Self { frames, size, since: Instant::now() })
+    }
+
+    /// O quadro de agora.
+    pub fn now(&self) -> &Handle {
+        self.at(self.since.elapsed())
+    }
+
     fn at(&self, time: Duration) -> &Handle {
         let end = self.frames.last().map_or(Duration::ZERO, |(_, end)| *end);
         let time = time.as_nanos() % end.as_nanos().max(1);
@@ -120,7 +130,10 @@ impl Album {
     pub fn place(&mut self, id: FileId, name: &str) -> Option<PathBuf> {
         if self.folder.is_none() {
             clean_up(&Self::root());
-            let folder = Self::root().join(format!("{}-{}", std::process::id(), id.number));
+            // Cada conversa tem a sua, e a apaga quando acaba.
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let next = NEXT.fetch_add(1, Ordering::Relaxed);
+            let folder = Self::root().join(format!("{}-{next}", std::process::id()));
             fs::create_dir_all(&folder).ok()?;
             self.folder = Some(folder);
         }
@@ -141,7 +154,12 @@ impl Drop for Album {
 
 fn clean_up(root: &Path) {
     let Ok(folders) = fs::read_dir(root) else { return };
+    let mine = format!("{}-", std::process::id());
     for folder in folders.flatten() {
+        // Com o programa aberto há dias, uma conversa antiga ainda pode estar à vista.
+        if folder.file_name().to_string_lossy().starts_with(&mine) {
+            continue;
+        }
         let changed = folder.metadata().and_then(|it| it.modified()).ok();
         let age = changed.and_then(|at| SystemTime::now().duration_since(at).ok());
         if age.is_some_and(|age| age > FORGOTTEN) {
@@ -230,6 +248,17 @@ fn moving(path: &Path, format: ImageFormat) -> Option<Picture> {
         }
     }
     last
+}
+
+/// Cada quadro de uma imagem animada, e quanto ele dura. Vazio se ela for parada.
+pub fn each_frame(path: &Path) -> impl Iterator<Item = (RgbaImage, Duration)> {
+    let format = || ImageReader::open(path).ok()?.with_guessed_format().ok()?.format();
+    let frames = format().and_then(|format| frames(path, format));
+    frames.into_iter().flatten().map_while(Result::ok).map(|frame| {
+        let pace = Duration::from(frame.delay());
+        let pace = if pace <= Duration::from_millis(10) { USUAL_PACE } else { pace };
+        (frame.into_buffer(), pace)
+    })
 }
 
 /// Abre e reduz. Pode levar um instante: chame fora da thread da janela.

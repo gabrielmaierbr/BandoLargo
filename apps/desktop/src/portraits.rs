@@ -1,61 +1,131 @@
 //! Fotos de perfil: a minha, já pequena para mandar, e as de quem está na sala.
+//!
+//! Uma foto animada vai em duas versões: a parada, que todas as versões do programa mostram, e
+//! os quadros, cada um em JPEG, em um formato só nosso.
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use bandolargo_network::{MOST_PHOTO, PeerId, Person, Photo};
+use bandolargo_network::{MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo};
 use iced::Rectangle;
 use iced::widget::image::Handle;
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 
-use crate::pictures;
+use crate::pictures::{self, Film};
 
 /// Lado, em pontos. Basta para o maior cartão em uma tela com escala.
 const SIDE: u32 = 224;
 /// O que se aceita de outra pessoa.
 const LARGEST: u32 = 512;
 
-/// O arquivo, e a imagem que há nele.
-type Portrait = (Arc<[u8]>, Option<Handle>);
+/// Lados de uma foto animada, do preferido ao último recurso.
+const MOTION_SIDES: [u32; 3] = [160, 128, 96];
+/// Quadros que vão. De uma animação mais longa, alguns são pulados.
+const MOST_FRAMES: usize = 48;
+/// Quadros que chegam a ser lidos do arquivo escolhido.
+const MOST_READ: usize = 400;
+/// Começo dos quadros, para não confundir com outra coisa.
+const MARK: &[u8; 8] = b"BANDOGIF";
+
+/// O arquivo, e a imagem que há nele. O mesmo com os quadros, se ela for animada.
+#[derive(Debug)]
+struct Portrait {
+    photo: Arc<[u8]>,
+    shown: Option<Handle>,
+    motion: Photo,
+    film: Option<Film>,
+}
 
 /// Prontas para mostrar. Sem `PeerId`, a minha.
 #[derive(Debug, Default)]
-pub struct Portraits(HashMap<Option<PeerId>, Portrait>);
+pub struct Portraits {
+    all: HashMap<Option<PeerId>, Portrait>,
+    /// Com outro programa na frente, as animadas param, para não gastar a placa de vídeo.
+    pub is_still: bool,
+}
 
 impl Portraits {
     pub fn of(&self, id: Option<PeerId>) -> Option<&Handle> {
-        self.0.get(&id)?.1.as_ref()
+        let portrait = self.all.get(&id)?;
+        let film = portrait.film.as_ref().filter(|_| !self.is_still);
+        film.map(Film::now).or(portrait.shown.as_ref())
     }
 
-    pub fn mine(&self) -> Photo {
-        self.0.get(&None).map(|(photo, _)| photo.clone())
+    /// Alguma se move agora.
+    pub fn is_moving(&self) -> bool {
+        !self.is_still && self.all.values().any(|portrait| portrait.film.is_some())
     }
 
-    pub fn set(&mut self, id: Option<PeerId>, photo: Photo) {
+    /// A minha, e a versão animada dela.
+    pub fn mine(&self) -> (Photo, Photo) {
+        let mine = self.all.get(&None);
+        mine.map_or((None, None), |mine| (Some(mine.photo.clone()), mine.motion.clone()))
+    }
+
+    pub fn set(&mut self, id: Option<PeerId>, photo: Photo, motion: Photo) {
         let Some(photo) = photo else {
-            self.0.remove(&id);
+            self.all.remove(&id);
             return;
         };
-        if self.0.get(&id).is_none_or(|(known, _)| *known != photo) {
+        if self.all.get(&id).is_none_or(|known| known.photo != photo) {
             let shown = pictures::open_small(&photo, LARGEST).map(|(handle, _)| handle);
-            self.0.insert(id, (photo, shown));
+            self.all.insert(id, Portrait { photo, shown, motion: None, film: None });
+        }
+        if let Some(known) = self.all.get_mut(&id).filter(|known| known.motion != motion) {
+            known.film = motion.as_deref().and_then(read_frames);
+            known.motion = motion;
         }
     }
 
     /// As de quem está na sala agora. A minha fica.
     pub fn follow(&mut self, people: &[Person]) {
-        self.0.retain(|id, _| id.is_none_or(|id| people.iter().any(|person| person.id == id)));
+        self.all.retain(|id, _| id.is_none_or(|id| people.iter().any(|person| person.id == id)));
         for person in people {
-            self.set(Some(person.id), person.photo.clone());
+            self.set(Some(person.id), person.photo.clone(), person.motion.clone());
         }
     }
 }
 
+/// Os quadros em um arquivo só: quantos são e, de cada um, a duração, o tamanho e o JPEG.
+fn write_frames(frames: &[(Vec<u8>, Duration)]) -> Option<Vec<u8>> {
+    let mut file = MARK.to_vec();
+    file.push(u8::try_from(frames.len()).ok()?);
+    for (picture, pace) in frames {
+        let pace = u16::try_from(pace.as_millis()).unwrap_or(u16::MAX);
+        file.extend(pace.to_be_bytes());
+        file.extend(u16::try_from(picture.len()).ok()?.to_be_bytes());
+        file.extend(picture);
+    }
+    (file.len() <= MOST_MOTION).then_some(file)
+}
+
+/// O contrário. Vem de outra pessoa, e pode ser qualquer coisa.
+fn read_frames(file: &[u8]) -> Option<Film> {
+    let (count, mut rest) = file.strip_prefix(MARK)?.split_first()?;
+    if usize::from(*count) > MOST_FRAMES || *count < 2 {
+        return None;
+    }
+    let (mut frames, mut end, mut size) = (Vec::new(), Duration::ZERO, (0, 0));
+    for _ in 0..*count {
+        let (head, content) = rest.split_first_chunk::<4>()?;
+        let pace = u64::from(u16::from_be_bytes([head[0], head[1]]));
+        let len = usize::from(u16::from_be_bytes([head[2], head[3]]));
+        let (picture, left) = content.split_at_checked(len)?;
+        let (handle, dimensions) = pictures::open_small(picture, MOTION_SIDES[0])?;
+        end += Duration::from_millis(pace.max(20));
+        frames.push((handle, end));
+        (rest, size) = (left, dimensions);
+    }
+    Film::new(frames, size)
+}
+
 /// Imagem escolhida, à espera do recorte.
 pub struct Draft {
+    path: PathBuf,
     whole: RgbaImage,
     pub handle: Handle,
     pub size: (u32, u32),
@@ -80,7 +150,7 @@ pub fn open(path: &Path) -> Option<Draft> {
     let shown = at_most(whole.clone(), SHOWN);
     let handle = Handle::from_rgba(shown.width(), shown.height(), shown.into_raw());
     let size = whole.dimensions();
-    Some(Draft { whole, handle, size })
+    Some(Draft { path: path.to_owned(), whole, handle, size })
 }
 
 fn at_most(picture: RgbaImage, most: u32) -> RgbaImage {
@@ -145,20 +215,56 @@ impl Cut {
     }
 }
 
-/// O recorte, pequeno, em JPEG. Demora um pouco: chame fora da janela.
+/// O recorte, pequeno, em JPEG, e os quadros dele, se a imagem for animada. Demora um pouco: chame
+/// fora da janela.
+pub fn make(draft: &Draft, cut: Cut) -> Option<Made> {
+    let photo = pictures::jpeg(&square(&draft.whole, cut, SIDE), MOST_PHOTO)?;
+    Some(Made { photo, motion: animate(draft, cut) })
+}
+
+/// Pronta para guardar e mandar.
+#[derive(Debug, Clone)]
+pub struct Made {
+    pub photo: Vec<u8>,
+    pub motion: Option<Vec<u8>>,
+}
+
+/// `None` se a imagem for parada.
+fn animate(draft: &Draft, cut: Cut) -> Option<Vec<u8>> {
+    let frames = pictures::each_frame(&draft.path).take(MOST_READ);
+    let frames: Vec<_> =
+        frames.map(|(frame, pace)| (square(&frame, cut, MOTION_SIDES[0]), pace)).collect();
+    if frames.len() < 2 {
+        return None;
+    }
+    // Pulando alguns, os que ficam duram mais, e o ritmo é o mesmo.
+    let step = frames.len().div_ceil(MOST_FRAMES);
+    let kept: Vec<_> = frames
+        .chunks(step)
+        .map(|some| (&some[0].0, some.iter().map(|(_, pace)| *pace).sum::<Duration>()))
+        .collect();
+    let most = (MOST_MOTION - MARK.len() - 1) / kept.len() - 4;
+    MOTION_SIDES.into_iter().find_map(|side| {
+        let small = |(frame, pace): &(&RgbaImage, Duration)| {
+            let frame = at_most((*frame).clone(), side);
+            Some((pictures::jpeg(&frame, most)?, *pace))
+        };
+        write_frames(&kept.iter().map(small).collect::<Option<Vec<_>>>()?)
+    })
+}
+
+/// O quadrado escolhido, com `shown` pontos de lado.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn make(draft: &Draft, cut: Cut) -> Option<Vec<u8>> {
-    let (width, height) = draft.size;
-    let cut = cut.inside(draft.size);
-    let side = (cut.side(draft.size).round() as u32).clamp(1, width.min(height));
+fn square(whole: &RgbaImage, cut: Cut, shown: u32) -> RgbaImage {
+    let (width, height) = whole.dimensions();
+    let cut = cut.inside((width, height));
+    let side = (cut.side((width, height)).round() as u32).clamp(1, width.min(height));
     let start = |center: f32, whole: u32| {
         let start = center.mul_add(whole as f32, -(side as f32 / 2.0));
         (start.round().max(0.0) as u32).min(whole - side)
     };
-    let part =
-        imageops::crop_imm(&draft.whole, start(cut.x, width), start(cut.y, height), side, side);
-    let small = imageops::resize(&*part, SIDE, SIDE, FilterType::Lanczos3);
-    pictures::jpeg(&small, MOST_PHOTO)
+    let part = imageops::crop_imm(whole, start(cut.x, width), start(cut.y, height), side, side);
+    imageops::resize(&*part, shown, shown, FilterType::Lanczos3)
 }
 
 #[cfg(test)]
@@ -174,9 +280,9 @@ mod tests {
             Rgba([if x < 200 { 250 } else { 10 }, if y < 100 { 250 } else { 10 }, 60, 255])
         });
         let handle = Handle::from_rgba(1, 1, vec![0; 4]);
-        let draft = Draft { whole, handle, size: (400, 200) };
+        let draft = Draft { path: PathBuf::new(), whole, handle, size: (400, 200) };
         let color = |cut: Cut| {
-            let photo = make(&draft, cut).unwrap();
+            let photo = make(&draft, cut).unwrap().photo;
             let [r, g, ..] = image::load_from_memory(&photo).unwrap().to_rgb8()[(112, 112)].0;
             (r > 128, g > 128)
         };
@@ -195,6 +301,44 @@ mod tests {
     }
 
     #[test]
+    fn a_gif_keeps_moving_and_always_fits() {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame};
+
+        let path = std::env::temp_dir().join(format!("bando-perfil-{}.gif", std::process::id()));
+        // Cem quadros de chiado, o pior caso, de 40 ms.
+        let mut seed = 7_u32;
+        let frames = (0..100).map(|_| {
+            let picture = RgbaImage::from_fn(200, 150, |_, _| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let [a, b, c, _] = seed.to_le_bytes();
+                Rgba([a, b, c, 255])
+            });
+            Frame::from_parts(picture, 0, 0, Delay::from_numer_denom_ms(40, 1))
+        });
+        GifEncoder::new(std::fs::File::create(&path).unwrap()).encode_frames(frames).unwrap();
+        let made = make(&open(&path).unwrap(), Cut::default()).unwrap();
+        let motion = made.motion.unwrap();
+        assert!(motion.len() <= MOST_MOTION && made.photo.len() <= MOST_PHOTO);
+        assert_eq!(usize::from(motion[MARK.len()]), 100_usize.div_ceil(3));
+        let mut portraits = Portraits::default();
+        portraits.set(None, Some(made.photo.clone().into()), Some(motion.clone().into()));
+        assert!(portraits.is_moving() && portraits.mine().1.is_some());
+        let still = |portraits: &Portraits| portraits.all[&None].shown.as_ref().unwrap().id();
+        assert_ne!(portraits.of(None).unwrap().id(), still(&portraits));
+        // Com outro programa na frente, fica parada.
+        portraits.is_still = true;
+        assert!(!portraits.is_moving() && portraits.of(None).unwrap().id() == still(&portraits));
+        // Cortada, ou com quadros demais, não derruba nada: fica a parada.
+        let mut many = motion.clone();
+        many[MARK.len()] = 255;
+        for wrong in [&motion[..motion.len() - 1], &motion[..20], &many, b"nada"] {
+            assert!(read_frames(wrong).is_none());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn photos_are_cut_square_and_always_fit() {
         let path = std::env::temp_dir().join(format!("bando-foto-{}.png", std::process::id()));
         // Chiado, o pior caso para comprimir, com as pontas de outra cor.
@@ -207,18 +351,19 @@ mod tests {
         .save(&path)
         .unwrap();
         let draft = open(&path).unwrap();
-        let photo = make(&draft, Cut::default()).unwrap();
+        let Made { photo, motion } = make(&draft, Cut::default()).unwrap();
+        assert!(motion.is_none());
         assert!(photo.len() <= MOST_PHOTO, "{}", photo.len());
         let mut portraits = Portraits::default();
-        portraits.set(None, Some(photo.into()));
+        portraits.set(None, Some(photo.into()), None);
         assert!(portraits.of(None).is_some());
         // Nem toda imagem é uma imagem.
-        portraits.set(Some(PeerId(1)), Some(vec![0xFF, 0xD8, 0xFF, 0].into()));
+        portraits.set(Some(PeerId(1)), Some(vec![0xFF, 0xD8, 0xFF, 0].into()), None);
         assert!(portraits.of(Some(PeerId(1))).is_none());
         portraits.follow(&[]);
-        assert!(portraits.mine().is_some() && portraits.0.len() == 1);
-        portraits.set(None, None);
-        assert!(portraits.mine().is_none());
+        assert!(portraits.mine().0.is_some() && portraits.all.len() == 1);
+        portraits.set(None, None, None);
+        assert!(portraits.mine().0.is_none());
         std::fs::write(&path, b"nada").unwrap();
         assert!(open(&path).is_none());
         std::fs::remove_file(path).unwrap();

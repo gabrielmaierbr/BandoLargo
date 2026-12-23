@@ -10,6 +10,7 @@ pub mod files;
 pub mod float;
 pub mod fonts;
 pub mod frame;
+pub mod friends;
 pub mod hint;
 pub mod home;
 pub mod icons;

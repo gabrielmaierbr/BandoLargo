@@ -9,7 +9,7 @@ use iced::{
     Element, Event, Fill, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
 };
 
-use bandolargo_network::{FileId, PeerId};
+use bandolargo_network::{FileId, PeerId, PublicKey};
 
 use super::button::button;
 use super::fonts;
@@ -37,6 +37,8 @@ pub enum Target {
     File(FileId),
     /// Mensagem desta pessoa no chat.
     Said(PeerId),
+    /// Alguém da lista de amigos.
+    Friend(PublicKey),
 }
 
 impl Target {

@@ -34,6 +34,8 @@ pub struct ChatView<'a> {
     pub chat: &'a Chat,
     pub snapshot: &'a Snapshot,
     pub showing: Option<&'a Showing>,
+    /// Entre dois amigos, o nome do outro: não há a quem mais escrever.
+    pub friend: Option<&'a str>,
 }
 
 fn send(message: ChatMessage) -> Message {
@@ -47,19 +49,22 @@ impl<'a> ChatView<'a> {
             let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
             // Em uma janela baixa, os anexos cedem lugar ao campo de escrever.
             let room = (size.height - REST).clamp(MANY, LARGEST);
-            column![container(head).padding(16), self.lines(), edge, self.compose(room)].into()
+            let head = self.friend.is_none().then(|| container(head).padding(16));
+            column![].push(head).push(self.lines()).push(edge).push(self.compose(room)).into()
         })
         .into()
     }
 
     const fn files(self) -> Files<'a> {
-        let Self { t, chat, snapshot, showing } = self;
+        let Self { t, chat, snapshot, showing, .. } = self;
         Files { t, chat, snapshot, showing }
     }
 
     fn lines(self) -> Element<'a, Message> {
         if self.chat.lines.is_empty() {
-            let words = quiet(self.t.chat.empty).center();
+            let is_ours = self.friend.is_some();
+            let words = if is_ours { self.t.friends.talk_empty } else { self.t.chat.empty };
+            let words = quiet(words).center();
             return container(words).padding(24).center(Fill).into();
         }
         let lines = self.chat.lines.iter().enumerate();
@@ -76,14 +81,15 @@ impl<'a> ChatView<'a> {
     fn line(self, index: usize, line: &'a Line) -> Element<'a, Message> {
         let t = &self.t.chat;
         let name = widgets::shorten(&line.name, 16);
-        let who = match (line.author, line.private) {
+        let is_private = line.private && self.friend.is_none();
+        let who = match (line.author, is_private) {
             (Author::Me(_), false) => t.you.to_owned(),
             (Author::Me(_), true) => (t.private_to)(&name),
             (Author::Peer(_), false) => name,
             (Author::Peer(_), true) => (t.private_from)(&name),
         };
         let who = text(who).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None);
-        let who = if line.private { who.style(theme::tinted(|c| c.info)) } else { who };
+        let who = if is_private { who.style(theme::tinted(|c| c.info)) } else { who };
         let when = if self.chat.is_copied(line) {
             self.t.room.copied.to_owned()
         } else {
@@ -109,12 +115,13 @@ impl<'a> ChatView<'a> {
             }
         });
         let gap = if has_files { 8 } else { 3 };
-        let bubble = container(column![head].push(words).push(files).push(late).spacing(gap))
-            .padding([8, 10])
-            .width(Fill)
-            .style(move |theme| {
-                if line.private { theme::alert(|c| c.info)(theme) } else { theme::panel(theme) }
-            });
+        let bubble =
+            container(column![head].push(words).push(files).push(late).spacing(gap))
+                .padding([8, 10])
+                .width(Fill)
+                .style(move |theme| {
+                    if is_private { theme::alert(|c| c.info)(theme) } else { theme::panel(theme) }
+                });
         if has_files {
             return bubble.into();
         }
@@ -233,6 +240,10 @@ impl<'a> ChatView<'a> {
             .on_press(send(ChatMessage::Attach));
         let clip = hinted(clip, self.t.files.attach);
         let warning = match self.chat.lost_recipient(self.snapshot) {
+            _ if self.friend.is_some() => {
+                let is_alone = self.snapshot.people.is_empty();
+                self.friend.filter(|_| is_alone).map(self.t.friends.talk_offline)
+            }
             Some(name) => Some((t.recipient_left)(name)),
             None if self.snapshot.people.is_empty() => Some(t.alone.to_owned()),
             None => None,
@@ -240,13 +251,8 @@ impl<'a> ChatView<'a> {
         let warning = warning.map(|words| caption(words).style(theme::tinted(|c| c.warning)));
         column![]
             .push((!self.chat.files.is_empty()).then(|| self.attachments(room)))
-            .push(
-                column![
-                    row![caption(t.to), to].spacing(8).align_y(Center),
-                    row![clip, field, go].spacing(8).align_y(Center),
-                ]
-                .spacing(8),
-            )
+            .push(self.friend.is_none().then(|| row![caption(t.to), to].spacing(8).align_y(Center)))
+            .push(row![clip, field, go].spacing(8).align_y(Center))
             .push(warning)
             .spacing(8)
             .padding(12)

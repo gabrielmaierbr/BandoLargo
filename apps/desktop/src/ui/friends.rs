@@ -1,0 +1,309 @@
+//! Lista de amigos, à direita, e a conversa com cada um no mesmo lugar.
+
+use bandolargo_i18n::Texts;
+use bandolargo_network::PublicKey;
+use bandolargo_storage::{Bond, Friend};
+use iced::widget::{column, container, row, space, stack, text};
+use iced::{Center, Element, Fill, Padding};
+
+use super::button::{button, mark};
+use super::call::hinted;
+use super::chat::ChatView;
+use super::fonts;
+use super::icons::Icon;
+use super::menu::{Target, spot, with_menu};
+use super::theme::{self, Kind, Voice};
+use super::widgets::{
+    action, avatar, caption, footer, input, quiet, scroll, shorten, small, title,
+};
+use crate::app::{Message, to_friend};
+use crate::friends::{Circle, Doubt, Live, Trouble};
+use crate::portraits::Portraits;
+
+/// O mesmo dos painéis da chamada.
+pub const PANEL: f32 = 300.0;
+const FACE: f32 = 36.0;
+/// Aceitar e Recusar, lado a lado.
+pub const ANSWER: f32 = 126.0;
+
+#[derive(Debug, Clone)]
+pub enum FriendsMessage {
+    /// O ID que a pessoa está escrevendo.
+    Draft(String),
+    Add,
+    CopyId,
+    /// Aceita ou recusa o pedido de quem tem este ID.
+    Answer(String, bool),
+    /// Abre a conversa.
+    Open(PublicKey),
+    Close,
+    /// Pergunta antes de algo sem volta, ou desiste.
+    Ask(Option<(String, Doubt)>),
+    Remove(String),
+    Block(String),
+    Report(PublicKey),
+    /// Liga ou desliga a lista.
+    Enable(bool),
+}
+
+fn send(message: FriendsMessage) -> Message {
+    Message::Friends(message)
+}
+
+#[derive(Clone, Copy)]
+pub struct FriendsView<'a> {
+    pub t: &'a Texts,
+    pub is_on: bool,
+    /// O meu ID.
+    pub code: Option<&'a str>,
+    pub portraits: &'a Portraits,
+    pub friends: &'a [Friend],
+    pub circle: &'a Circle,
+}
+
+impl<'a> FriendsView<'a> {
+    pub fn view(self) -> Element<'a, Message> {
+        let open = self.circle.open.and_then(|key| Some((key, self.circle.lives.get(&key)?)));
+        let content = match open {
+            _ if !self.is_on => self.off(),
+            Some((key, live)) => self.talk(key, live),
+            None => self.list(),
+        };
+        container(content).width(PANEL).height(Fill).style(theme::plain(|c| c.subtle)).into()
+    }
+
+    fn off(self) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        let on = action(t.switch_on, Kind::Secondary, theme::MEDIUM)
+            .on_press(send(FriendsMessage::Enable(true)));
+        column![title(t.title), quiet(t.off), on].spacing(16).padding(16).into()
+    }
+
+    fn live(self, friend: &Friend) -> Option<(PublicKey, &'a Live)> {
+        let key = friend.key.parse().ok()?;
+        Some((key, self.circle.lives.get(&key)?))
+    }
+
+    fn face(
+        self,
+        name: &str,
+        index: usize,
+        live: Option<&Live>,
+        is_online: bool,
+    ) -> Element<'a, Message> {
+        let photo = live.and_then(|live| self.portraits.of(Some(live.peer?)));
+        let face = avatar(name, index, FACE, Voice::Quiet, photo);
+        let dot = container(space()).width(12).height(12).style(theme::dot(is_online));
+        let dot = container(dot).align_right(Fill).align_bottom(Fill);
+        container(stack![face, dot]).width(FACE).height(FACE).into()
+    }
+
+    /// Quem eu sou, como adicionar alguém, e todos.
+    fn list(self) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        let circle = self.circle;
+        let id = self.code.map(|code| {
+            let label = if circle.is_copied() { t.copied } else { t.copy };
+            let copy = small(label, Kind::Secondary, theme::SMALL);
+            let copy = hinted(copy.on_press(send(FriendsMessage::CopyId)), t.id_hint);
+            let words =
+                column![caption(t.your_id), text(code).size(14).font(fonts::BOLD)].spacing(2);
+            row![words.width(Fill), copy].spacing(8).align_y(Center)
+        });
+        let ready = (!circle.draft.trim().is_empty()).then(|| send(FriendsMessage::Add));
+        let field = input(t.add_hint, &circle.draft, |text| send(FriendsMessage::Draft(text)));
+        let add = row![
+            field.on_submit_maybe(ready.clone()),
+            action(t.add, Kind::Secondary, theme::SMALL).on_press_maybe(ready),
+        ];
+        let trouble = circle.trouble.map(|trouble| {
+            caption(match trouble {
+                Trouble::BadId => t.bad_id,
+                Trouble::OwnId => t.own_id,
+                Trouble::Already => t.already,
+                Trouble::Full => t.full,
+            })
+            .style(theme::tinted(|c| c.warning))
+        });
+        let top = column![title(t.title)]
+            .push(id)
+            .push(column![add.spacing(8)].push(trouble).spacing(6))
+            .spacing(14)
+            .padding(16);
+        let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
+
+        let all = || self.friends.iter().enumerate();
+        let with = |bond| all().filter(move |(_, friend)| friend.bond == bond);
+        let wants: Vec<_> =
+            with(Bond::Wants).map(|(index, friend)| self.wants(index, friend)).collect();
+        let asked: Vec<_> = with(Bond::Asked).map(|(_, friend)| self.asked(friend)).collect();
+        let is_online =
+            |friend: &Friend| self.live(friend).is_some_and(|(_, live)| live.is_online());
+        let named = |online: bool| {
+            let mut some: Vec<_> =
+                with(Bond::Friends).filter(|(_, friend)| is_online(friend) == online).collect();
+            some.sort_by_key(|(_, friend)| friend.name.to_lowercase());
+            some.into_iter().map(|(index, friend)| self.friend(index, friend)).collect::<Vec<_>>()
+        };
+        let requests: Vec<_> = wants.into_iter().chain(asked).collect();
+        let groups = [(t.requests, requests), (t.online, named(true)), (t.offline, named(false))];
+        let is_empty = groups.iter().all(|(_, rows)| rows.is_empty());
+        let groups = groups.into_iter().filter(|(_, rows)| !rows.is_empty());
+        let list = groups.fold(column![].spacing(16), |list, (name, rows)| {
+            let count = caption(rows.len().to_string());
+            let name = text(name).size(12).font(fonts::BOLD).style(theme::tinted(|c| c.secondary));
+            let head = row![name, count].spacing(6);
+            let head = container(head).padding(Padding::ZERO.left(8));
+            list.push(column![head, column(rows).spacing(2)].spacing(6))
+        });
+        let list = list.push(is_empty.then(|| container(quiet(t.none)).padding([0, 8])));
+        column![top, edge, scroll(container(list).padding([12, 8]))].into()
+    }
+
+    /// Alguém quer entrar na lista.
+    fn wants(self, index: usize, friend: &'a Friend) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        let answer = |yes| send(FriendsMessage::Answer(friend.code.clone(), yes));
+        let words = column![self.name(&friend.name), caption(t.wants), caption(&friend.code)];
+        let who = row![
+            avatar(&friend.name, index + 1, FACE, Voice::Quiet, None),
+            words.spacing(2).width(Fill)
+        ];
+        let buttons = footer(
+            small(t.refuse, Kind::Secondary, ANSWER).on_press(answer(false)),
+            small(t.accept, Kind::Primary, ANSWER).on_press(answer(true)),
+        );
+        let content = column![who.spacing(10).align_y(Center), buttons].spacing(10);
+        container(content).padding(8).width(Fill).style(theme::panel).into()
+    }
+
+    /// Pedi, e falta a pessoa aceitar.
+    fn asked(self, friend: &'a Friend) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        let has_arrived = self.circle.delivered.contains(&friend.code);
+        let status = if has_arrived { t.waiting_answer } else { t.waiting_open };
+        let give_up = button(iced::widget::center(mark(Icon::Close, 11.0)))
+            .kind(Kind::Quiet)
+            .padding(0)
+            .width(theme::CONTROL_SMALL)
+            .height(theme::CONTROL_SMALL)
+            .on_press(send(FriendsMessage::Remove(friend.code.clone())));
+        let words = column![self.name(&friend.code), caption(status)].spacing(2);
+        row![words.width(Fill), hinted(give_up, self.t.actions.cancel)]
+            .spacing(8)
+            .padding(8)
+            .align_y(Center)
+            .into()
+    }
+
+    fn name(self, name: &str) -> Element<'a, Message> {
+        let name = text(shorten(name, 22)).size(14).font(fonts::BOLD);
+        name.wrapping(text::Wrapping::None).into()
+    }
+
+    fn friend(self, index: usize, friend: &'a Friend) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        if let Some((_, doubt)) =
+            self.circle.asking.as_ref().filter(|(code, _)| *code == friend.code)
+        {
+            return self.doubt(friend, *doubt);
+        }
+        let live = self.live(friend);
+        let is_online = live.is_some_and(|(_, live)| live.is_online());
+        let status = caption(if is_online { t.online } else { t.offline });
+        let status = if is_online { status.style(theme::tinted(|c| c.success)) } else { status };
+        let unread = live.map_or(0, |(_, live)| live.talk.chat.unread);
+        let unread = (unread > 0).then(|| {
+            let count = if unread > 9 { "9+".to_owned() } else { unread.to_string() };
+            container(text(count).size(12).font(fonts::BOLD))
+                .padding([3, 8])
+                .style(theme::badge(|c| c.accent))
+        });
+        let words = column![self.name(&friend.name), status].spacing(1).width(Fill);
+        let face = self.face(&friend.name, index + 1, live.map(|(_, live)| live), is_online);
+        let content = row![face, words].push(unread).spacing(10).align_y(Center);
+        let open = live.map(|(key, _)| send(FriendsMessage::Open(key)));
+        let entry = button(container(content).center_y(Fill))
+            .kind(Kind::Quiet)
+            .padding([0, 8])
+            .width(Fill)
+            .height(52)
+            .on_press_maybe(open);
+        match live {
+            Some((key, _)) => spot(entry, Target::Friend(key)),
+            None => entry.into(),
+        }
+    }
+
+    /// Remover ou bloquear, no lugar de quem é.
+    fn doubt(self, friend: &'a Friend, doubt: Doubt) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        let (name, code) = (shorten(&friend.name, 22), friend.code.clone());
+        let (words, yes, message) = match doubt {
+            Doubt::Remove => ((t.remove_text)(&name), t.yes_remove, FriendsMessage::Remove(code)),
+            Doubt::Block => {
+                ((t.block_text)(&name), self.t.safety.block, FriendsMessage::Block(code))
+            }
+        };
+        let buttons = footer(
+            small(self.t.actions.cancel, Kind::Secondary, ANSWER)
+                .on_press(send(FriendsMessage::Ask(None))),
+            small(yes, Kind::Danger, ANSWER).on_press(send(message)),
+        );
+        let content = column![text(words).size(14), buttons].spacing(10);
+        container(content).padding(8).width(Fill).style(theme::panel).into()
+    }
+
+    fn talk(self, key: PublicKey, live: &'a Live) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        let hex = key.to_string();
+        let index = self.friends.iter().position(|friend| friend.key == hex).unwrap_or(0);
+        let name = self.friends.get(index).map_or("", |friend| friend.name.as_str());
+        let is_online = live.is_online();
+        let status = caption(if is_online { t.online } else { t.offline });
+        let status = if is_online { status.style(theme::tinted(|c| c.success)) } else { status };
+        let back = button(iced::widget::center(mark(Icon::Back, 15.0)))
+            .kind(Kind::Quiet)
+            .padding(0)
+            .width(theme::CONTROL_SMALL)
+            .height(theme::CONTROL_SMALL)
+            .on_press(send(FriendsMessage::Close));
+        let who = row![
+            self.face(name, index + 1, Some(live), is_online),
+            column![self.name(name), status].spacing(1).width(Fill),
+        ];
+        let who = with_menu(who.spacing(10).align_y(Center), Target::Friend(key));
+        let head = row![back, who].spacing(6).padding([10, 10]).align_y(Center);
+        let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
+        let chat = ChatView {
+            t: self.t,
+            chat: &live.talk.chat,
+            snapshot: &live.snapshot,
+            showing: live.talk.showing.as_ref(),
+            friend: Some(name),
+        };
+        let chat = chat.view().map(move |message| to_friend(key, message));
+        column![head, edge, space().height(12), chat].into()
+    }
+}
+
+/// O botão que abre a lista durante uma chamada. Fica rosa quando há algo por ler.
+pub fn toggle<'a>(
+    t: &'a Texts,
+    circle: &Circle,
+    is_open: bool,
+    open: Message,
+) -> Element<'a, Message> {
+    let kind = match (is_open, circle.unread()) {
+        (true, _) => Kind::Selected,
+        (false, 0) => Kind::Secondary,
+        (false, _) => Kind::Primary,
+    };
+    let button = button(iced::widget::center(mark(Icon::Friend, 15.0)))
+        .kind(kind)
+        .padding(0)
+        .width(theme::CONTROL_SMALL)
+        .height(theme::CONTROL_SMALL)
+        .on_press(open);
+    super::hint::hint(button, t.friends.title, super::hint::Side::Below)
+}

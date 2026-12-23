@@ -32,8 +32,6 @@ pub enum Phase {
 pub enum Path {
     Local,
     Internet,
-    /// Pelo retransmissor.
-    Relayed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,10 +62,12 @@ pub struct Person {
     pub plays: Vec<Codec>,
     /// A chave que ela provou ter. `None` até provar, ou em versões que não têm.
     pub identity: Option<PublicKey>,
-    /// De onde ela fala. `None` por um retransmissor, ou antes de ligar.
+    /// De onde ela fala. `None` antes de ligar.
     pub address: Option<SocketAddr>,
     /// O arquivo como veio. Quem mostra confere.
     pub photo: Photo,
+    /// A versão animada, se houver e já tiver chegado.
+    pub motion: Photo,
 }
 
 impl Person {

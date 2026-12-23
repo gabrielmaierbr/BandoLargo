@@ -3,19 +3,17 @@
 use bandolargo_i18n::Texts;
 use bandolargo_storage::SavedRoom;
 use iced::widget::{column, container, responsive, row, space, text};
-use iced::{Bottom, Center, Element, Fill, FillPortion};
+use iced::{Center, Element, Fill, FillPortion};
 
 use super::button::{Button, button, mark};
-use super::cover::cover;
 use super::frame::bar;
-use super::hint::{self, hint};
+use super::friends::FriendsView;
 use super::icons::{self, Icon};
 use super::motion::enter;
-use super::reach::toggle;
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, alert, avatar, card, field, footer, input, scroll, title, with_icon};
+use super::widgets::{action, alert, avatar, card, footer, input, scroll, title, with_icon};
 use super::{fonts, widgets};
-use crate::app::{Message, PhotoMessage};
+use crate::app::Message;
 use crate::portraits::Portraits;
 use crate::update::Status;
 
@@ -27,7 +25,7 @@ const WIDEST: f32 = 1680.0;
 /// Altura delas lado a lado, com espaço para o aviso de convite incompleto.
 const CHOICE: f32 = 164.0;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Home<'a> {
     pub t: &'a Texts,
     pub dark: bool,
@@ -44,6 +42,9 @@ pub struct Home<'a> {
     pub now: u64,
     /// Sala que a pessoa talvez queira esquecer.
     pub forgetting: Option<usize>,
+    /// Algo que acabou de acontecer.
+    pub news: Option<&'a str>,
+    pub friends: FriendsView<'a>,
 }
 
 impl<'a> Home<'a> {
@@ -69,6 +70,7 @@ impl<'a> Home<'a> {
                         .on_press(Message::DismissNotice);
                     alert(|c| c.warning, "", notice, Some(ok))
                 }))
+                .push(self.news.map(|news| alert(|c| c.info, "", news, None)))
                 .push(match self.update {
                     Status::Found(version) => {
                         let get = action(self.t.update.get, Kind::Secondary, theme::LARGE)
@@ -90,7 +92,7 @@ impl<'a> Home<'a> {
                 .max_width(if is_wide { WIDEST } else { 920.0 });
             scroll(container(content).padding(24).center_x(Fill))
         });
-        column![bar(top), enter(1_u64, body)].into()
+        column![bar(top), row![enter(1_u64, body), self.friends.view()]].into()
     }
 
     /// Entrar ou criar e, ao lado ou embaixo, as salas de antes.
@@ -121,13 +123,19 @@ impl<'a> Home<'a> {
         row![icons::icon(icon, 20.0, |c| c.text), title(label)].spacing(8).align_y(Center).into()
     }
 
-    /// O apelido vale para as duas escolhas, por isso fica em cima delas, no mesmo cartão.
+    /// Quem a pessoa é vale para as duas escolhas, por isso fica em cima delas, no mesmo cartão.
     fn start(self, side_by_side: bool) -> Element<'a, Message> {
         let t = &self.t.home;
-        let nickname = input(t.nickname_hint, self.nickname, Message::Nickname)
-            .on_submit_maybe(self.main_action());
-        let who =
-            row![self.photo(), field(t.nickname, nickname).width(Fill)].spacing(16).align_y(Bottom);
+        let face = avatar(self.nickname, 0, 56.0, Voice::Quiet, self.portraits.of(None));
+        let name = if self.has_name() { self.nickname } else { self.t.settings.no_name };
+        let name = title(name).wrapping(text::Wrapping::WordOrGlyph);
+        let words = column![name];
+        let words = words.push((!self.has_name()).then(|| widgets::caption(t.nickname_hint)));
+        // Sem nome não dá para entrar: configurar vira o próximo passo.
+        let kind = if self.has_name() { Kind::Secondary } else { Kind::Primary };
+        let configure = action(self.t.settings.configure, kind, theme::LARGE);
+        let configure = configure.on_press(Message::OpenProfile);
+        let who = row![face, words.spacing(4).width(Fill), configure].spacing(16).align_y(Center);
         let choices: Element<'_, Message> = if side_by_side {
             let line = container(space()).width(1).height(Fill).style(theme::plain(|c| c.edge));
             row![self.join(true), line, self.create(true)].spacing(24).height(CHOICE).into()
@@ -137,31 +145,16 @@ impl<'a> Home<'a> {
         card(column![who, divider(), choices].spacing(20)).width(Fill).into()
     }
 
-    /// Clicar escolhe outra.
-    fn photo(self) -> Element<'a, Message> {
-        let face = avatar(self.nickname, 0, 56.0, Voice::Quiet, self.portraits.of(None));
-        let choose = Message::Photo(PhotoMessage::Choose);
-        let face = cover(face, choose.clone()).middle(Icon::Camera, false);
-        hint(toggle(face, choose), self.t.settings.photo_choose, hint::Side::Above)
-    }
-
     /// Salas em que a pessoa já esteve, para voltar sem convite: as que ela fixou e as últimas.
     fn saved(self) -> Element<'a, Message> {
         let t = &self.t.home;
-        let fixed = self.rooms.iter().filter(|room| room.favorite).count();
-        let words = if fixed == 0 { t.fixed_none } else { t.fixed_text };
-        let recent = (fixed < self.rooms.len())
-            .then(|| self.group((Icon::Clock, t.recent), t.recent_text, false));
-        column![self.group((Icon::Star, t.fixed), words, true)].push(recent).spacing(16).into()
+        let has_recent = self.rooms.iter().any(|room| !room.favorite);
+        let recent = has_recent.then(|| self.group((Icon::Clock, t.recent), false));
+        column![self.group((Icon::Star, t.fixed), true)].push(recent).spacing(16).into()
     }
 
-    fn group(
-        self,
-        (icon, label): (Icon, &'a str),
-        words: &'a str,
-        favorite: bool,
-    ) -> Element<'a, Message> {
-        let head = column![Self::heading(icon, label), widgets::quiet(words)].spacing(4);
+    fn group(self, (icon, label): (Icon, &'a str), favorite: bool) -> Element<'a, Message> {
+        let head = Self::heading(icon, label);
         // O lugar na lista inteira é o que as mensagens usam.
         let rooms = self.rooms.iter().enumerate().filter(|(_, room)| room.favorite == favorite);
         let content = rooms.fold(column![head].spacing(12), |list, (index, room)| {
@@ -174,11 +167,8 @@ impl<'a> Home<'a> {
         let t = &self.t.home;
         let small = |label, kind| widgets::small(label, kind, theme::SMALL);
         let asking = self.forgetting == Some(index);
-        let detail = if asking {
-            t.forget_text.to_owned()
-        } else {
-            format!("{} · {}", self.people(room), self.ago(room))
-        };
+        let detail =
+            if asking { widgets::caption(t.forget_text).into() } else { self.people(room) };
         let (other, main) = if asking {
             (
                 small(self.t.actions.cancel, Kind::Secondary).on_press(Message::AskForget(None)),
@@ -193,7 +183,8 @@ impl<'a> Home<'a> {
             )
         };
         let name = text(widgets::shorten(&room.name, 40)).size(14).font(fonts::BOLD);
-        let words = column![name, widgets::caption(detail)].spacing(2).width(Fill);
+        let name = row![name, widgets::caption(self.ago(room))].spacing(8).align_y(Center);
+        let words = column![name, detail].spacing(6).width(Fill);
         let (kind, hint) =
             if room.favorite { (Kind::Selected, t.unfavorite) } else { (Kind::Quiet, t.favorite) };
         let star = button(iced::widget::center(mark(Icon::Star, 15.0)))
@@ -206,16 +197,20 @@ impl<'a> Home<'a> {
         row![star, words, other, main].spacing(10).align_y(Center).into()
     }
 
-    /// Os últimos que estiveram nela.
-    fn people(self, room: &SavedRoom) -> String {
-        const SHOWN: usize = 3;
-        let t = &self.t.home;
-        let names: Vec<_> = room.people.iter().map(|name| widgets::shorten(name, 16)).collect();
-        match names.len() {
-            0 => t.nobody.to_owned(),
-            1..=SHOWN => names.join(", "),
-            count => (t.and_more)(&names[..SHOWN].join(", "), &(count - SHOWN).to_string()),
+    /// Os últimos que estiveram nela, cada nome em uma etiqueta.
+    fn people(self, room: &SavedRoom) -> Element<'a, Message> {
+        const SHOWN: usize = 4;
+        if room.people.is_empty() {
+            return widgets::caption(self.t.home.nobody).into();
         }
+        let chip = |name: String| {
+            let name = text(name).size(12).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+            container(name).padding([3, 8]).style(theme::chip).into()
+        };
+        let names = room.people.iter().take(SHOWN).map(|name| chip(widgets::shorten(name, 16)));
+        let more = room.people.len().saturating_sub(SHOWN);
+        let more = (more > 0).then(|| chip(format!("+{more}")));
+        row(names.chain(more)).spacing(6).wrap().vertical_spacing(6).into()
     }
 
     fn ago(self, room: &SavedRoom) -> String {
@@ -235,12 +230,6 @@ impl<'a> Home<'a> {
 
     fn has_invite(self) -> bool {
         !self.invite.trim().is_empty()
-    }
-
-    /// Com um convite no campo, entrar é o que a pessoa quer. Sem ele, criar.
-    fn main_action(self) -> Option<Message> {
-        let action = if self.has_invite() { Message::PrepareJoin } else { Message::PrepareRoom };
-        self.has_name().then_some(action)
     }
 
     /// Título, conteúdo e o botão embaixo à direita, na mesma altura nas duas escolhas.

@@ -9,8 +9,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_protocol::{
-    Codec, Invite, Keeping, Member, PeerId, PublicKey, Refusal, Reply, Request, Stream, clean_name,
-    random_secret,
+    Codec, Invite, Keeping, Member, PeerId, PublicKey, Refusal, Reply, Request, Response, Stream,
+    clean_name, random_secret,
 };
 
 use bandolargo_transfer::clean_file_name;
@@ -77,14 +77,24 @@ impl Room {
         network: Network,
         sinks: Sinks,
     ) -> Result<Self> {
+        Self::host_with(random_secret()?, name, room.into(), muted, network, sinks)
+    }
+
+    fn host_with(
+        secret: String,
+        name: &str,
+        about: About,
+        muted: (bool, bool),
+        network: Network,
+        sinks: Sinks,
+    ) -> Result<Self> {
         let (commands, received) = channel();
         let (board, view) = snapshot::board();
         let sender = commands.clone();
         let owner = network.identity.as_ref().map(|identity| identity.key());
-        let about = About { owner, ..room.into() };
+        let about = About { owner, ..about };
         let visitor = Visitor::new(name, muted, network, sinks, board, commands.clone());
         let server = visitor.network.meeting.first().cloned();
-        let secret = random_secret()?;
         let invite = Invite { addresses: Vec::new(), secret, server };
         let key = Key { invite, pass: random_secret()? };
         let node = visitor.open(about, key, 0)?;
@@ -111,6 +121,22 @@ impl Room {
             Err(door) => board.finish(door.into()),
         });
         Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) }
+    }
+
+    /// Liga para um amigo, pela porta em `network.door`.
+    pub(crate) fn call_friend(secret: String, name: &str, network: Network) -> Self {
+        let invite = Invite { addresses: Vec::new(), secret, server: None };
+        Self::join(invite, name, (true, true), network, deaf())
+    }
+
+    /// Espera um amigo que está ligando. O pedido dele chega como um [`Command::Knock`].
+    pub(crate) fn receive_friend(secret: String, name: &str, network: Network) -> Result<Self> {
+        let network = Network { meeting: Vec::new(), ..network };
+        Self::host_with(secret, name, About::from(""), (true, true), network, deaf())
+    }
+
+    pub(crate) fn sender(&self) -> Sender<Command> {
+        self.commands.clone()
     }
 
     /// Volta a uma sala em que esta pessoa já esteve. Entra se houver alguém nela. Se não, a
@@ -247,9 +273,9 @@ impl Room {
         self.command(Command::Block(blocked));
     }
 
-    /// Troca a minha foto para todos. `None` a tira.
-    pub fn set_photo(&self, photo: Photo) {
-        self.command(Command::Photo(photo));
+    /// Troca a minha foto para todos, com a versão animada, se houver. `None` a tira.
+    pub fn set_photo(&self, photo: Photo, motion: Photo) {
+        self.command(Command::Photo(photo, motion));
     }
 
     /// Troca o nome da sala para todos. Só o anfitrião.
@@ -370,7 +396,7 @@ fn failed(error: impl std::fmt::Display) -> End {
 }
 
 /// Maior que a geração de qualquer sala aberta antes de agora.
-fn newest_epoch() -> u64 {
+pub fn newest_epoch() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs())
 }
 
@@ -449,6 +475,7 @@ impl Visitor {
             chat: Chat::default(),
             files: Files::default(),
             conflicts: self.conflicts,
+            born: Instant::now(),
         })
     }
 
@@ -468,13 +495,16 @@ impl Visitor {
             addresses: Vec::new(),
             offer,
             key: self.network.identity.as_ref().map(|identity| identity.key()),
+            approach: None,
         };
         let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);
         // Sempre os nossos servidores: um convite não escolhe com quem este programa fala.
-        let answer = meeting::knock(&self.network.meeting, &invite.secret, &request, waiting);
+        let answer = self.network.knock(&invite.secret, &request, waiting);
         let reply = match answer {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(refusal)) => return Err(Door::Shut(End::Refused(refusal))),
+            Ok(Response::Accepted(reply)) => *reply,
+            Ok(Response::Refused(refusal)) => return Err(Door::Shut(End::Refused(refusal))),
+            // Nenhuma sala responde assim.
+            Ok(Response::Wait | Response::Noted) => return Err(Door::Shut(End::Unreachable)),
             Err(error) => {
                 return Err(match error.kind() {
                     ErrorKind::NotFound => Door::Empty,
@@ -518,8 +548,29 @@ impl Visitor {
             chat: Chat::default(),
             files: Files::default(),
             conflicts: 0,
+            born: Instant::now(),
         }
     }
+}
+
+impl Network {
+    /// Bate na porta da sala ou, em uma conversa a dois, na do amigo.
+    pub(crate) fn knock(
+        &self,
+        secret: &str,
+        request: &Request,
+        waiting: impl Fn(),
+    ) -> std::io::Result<Response> {
+        match &self.door {
+            Some(door) => door.knock(&self.meeting, request),
+            None => meeting::knock(&self.meeting, secret, request, waiting),
+        }
+    }
+}
+
+/// Entre amigos só passam texto e arquivos.
+fn deaf() -> Sinks {
+    Box::new(|_| Box::new(LateSink))
 }
 
 /// Lugar da saída de voz enquanto não se sabe de quem ela é.

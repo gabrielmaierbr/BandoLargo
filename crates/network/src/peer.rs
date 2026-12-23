@@ -1,5 +1,6 @@
 //! Conexão direta e cifrada com uma pessoa.
 
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,7 @@ use crate::feed::{Each, Feed};
 use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
 use crate::pace::Pace;
+use crate::photo::Arriving;
 use crate::snapshot::Path;
 use crate::sockets::Sockets;
 use crate::{Photo, Picture, Result, Sink};
@@ -58,6 +60,10 @@ pub struct Peer {
     pub watches_me: Each<bool>,
     pub plays: Vec<Codec>,
     pub photo: Photo,
+    pub motion: Photo,
+    pub arriving: Arriving,
+    /// Partes da minha foto animada que faltam mandar.
+    pub leaving: VecDeque<Control>,
     pub reduced: u8,
     /// Quem ela provou ser.
     pub identity: Option<PublicKey>,
@@ -127,6 +133,9 @@ impl Peer {
             watches_me: Each::default(),
             plays: Vec::new(),
             photo: None,
+            motion: None,
+            arriving: Arriving::default(),
+            leaving: VecDeque::new(),
             reduced: 0,
             identity: None,
             prints: Prints::default(),
@@ -375,7 +384,7 @@ impl Peer {
         }
         self.last_heard = now;
         self.path = Some(path);
-        self.address = (path != Path::Relayed).then_some(from);
+        self.address = Some(from);
         // Um erro aqui aparece como conexão encerrada na próxima volta.
         let _ = self.rtc.handle_input(input);
         true
@@ -384,6 +393,21 @@ impl Peer {
     pub fn send(&mut self, message: &Control) {
         if let Some(mut channel) = self.channel.and_then(|id| self.rtc.channel(id)) {
             let _ = channel.write(true, &message.encode());
+        }
+    }
+
+    /// Manda a foto animada aos poucos: os avisos e as mensagens passam na frente.
+    pub fn send_motion(&mut self) {
+        const MOST_QUEUED: usize = 32 * 1024;
+        if self.leaving.is_empty() {
+            return;
+        }
+        if let Some(mut channel) = self.channel.and_then(|id| self.rtc.channel(id))
+            && channel.buffered_amount() < MOST_QUEUED
+            && let Some(part) = self.leaving.front()
+            && channel.write(true, &part.encode()).unwrap_or(false)
+        {
+            self.leaving.pop_front();
         }
     }
 

@@ -1,16 +1,16 @@
 //! Telas desenhadas sem janela: cliques, textos cabendo e fotos para conferir.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     Arrival, Each, Feed, FileId, Invite, Keeping, Path, PeerId, Person, Phase, PublicKey, Reach,
-    Snapshot, Stream, Transfer, TransferState,
+    Snapshot, Stream, Transfer, TransferState, code,
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{
-    Audio, Network, SavedRoom, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
+    Audio, Bond, Friend, SavedRoom, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
 };
 use bandolargo_video::{Region, Source, SourceId};
 use iced::widget::image::Handle;
@@ -21,6 +21,7 @@ use super::call::{CallView, Side};
 use super::camera::{CameraMessage, CameraPage};
 use super::float::Float;
 use super::frame::FrameMessage;
+use super::friends::{FriendsMessage, FriendsView};
 use super::home::Home;
 use super::lobby::Lobby;
 use super::menu::{Menu, Target};
@@ -32,6 +33,7 @@ use super::theme::Tone;
 use super::{fonts, theme};
 use crate::app::{DeviceChoice, Message, Question};
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
+use crate::friends::{Circle, Doubt, Live, Trouble};
 use crate::pictures::Picture;
 use crate::ping::Pings;
 use crate::portraits::Portraits;
@@ -76,7 +78,48 @@ fn home(t: &'static Texts) -> Home<'static> {
         rooms: &[],
         now: 1_800_000_000,
         forgetting: None,
+        news: None,
+        friends: friends(t, Box::leak(Box::default())),
     }
+}
+
+/// A lista ao lado. Quem estiver em `circle` está online.
+fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
+    static ALL: LazyLock<Vec<Friend>> = LazyLock::new(|| {
+        let friend = |index: u8, name: &str, bond| Friend {
+            code: code(PublicKey([index; 32])),
+            key: PublicKey([index; 32]).to_string(),
+            name: name.into(),
+            bond,
+            ..Friend::default()
+        };
+        vec![
+            friend(1, "Leo", Bond::Friends),
+            friend(2, "Bia Fernandes", Bond::Friends),
+            friend(3, "Garçom Anônimo", Bond::Friends),
+            friend(4, "Um nome comprido demais", Bond::Friends),
+            friend(5, "Duda", Bond::Wants),
+            friend(6, "", Bond::Asked),
+            friend(7, "Recusado", Bond::Refused),
+        ]
+    });
+    let code = Some("9BE7-N63F-9MHS");
+    FriendsView { t, is_on: true, code, portraits: portraits(), friends: &ALL, circle }
+}
+
+/// Leo online, com quem se conversa, e uma mensagem de Bia por ler.
+fn circle() -> Circle {
+    let mut circle = Circle::default();
+    for index in 1..=4 {
+        let mut live = Live::default();
+        if index < 3 {
+            live.peer = Some(PeerId(u32::from(index)));
+            live.snapshot.people = vec![person(PeerId(u32::from(index)), "Leo")];
+        }
+        circle.lives.insert(PublicKey([index; 32]), live);
+    }
+    circle.lives.get_mut(&PublicKey([2; 32])).unwrap().talk.chat.unread = 3;
+    circle
 }
 
 fn saved_rooms() -> Vec<SavedRoom> {
@@ -155,6 +198,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         plays: Vec::new(),
         identity: None,
         photo: None,
+        motion: None,
     }
 }
 
@@ -230,6 +274,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         leave_menu: false,
         audio_menu: false,
         side: None,
+        friends: friends(t, Box::leak(Box::default())),
         chat: silent_chat(),
         showing: None,
         portraits: portraits(),
@@ -265,7 +310,7 @@ fn portraits() -> &'static Portraits {
             });
             let mut file = std::io::Cursor::new(Vec::new());
             photo.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
-            all.set(id, Some(file.into_inner().into()));
+            all.set(id, Some(file.into_inner().into()), None);
         }
         all
     })
@@ -308,6 +353,7 @@ fn busy_chat() -> Chat {
             files: Vec::new(),
             number: 0,
             preview: None,
+            waits_for: None,
         });
     };
     say(Author::Peer(PeerId(0)), "Leo", false, "Olha o FPS liso, zero travamento! 🐱🔥");
@@ -370,6 +416,7 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 files: vec![card],
                 number: 0,
                 preview: None,
+                waits_for: None,
             });
             transfers.extend(states.iter().map(|(peer, done, state)| Transfer {
                 id,
@@ -436,6 +483,66 @@ fn threat() -> (crate::journal::CallLog, crate::journal::Who) {
     let entries = entries.into_iter().map(entry).collect();
     let call = 1_790_000_000_000;
     (CallLog { call, room: "Sala de Gabriel".into(), entries }, leo)
+}
+
+fn with_friends<'a>(t: &'static Texts, circle: &'a Circle) -> Element<'a, Message> {
+    Home { friends: friends(t, circle), ..home(t) }.view()
+}
+
+/// A lista de amigos inteira se usa na menor janela, nos três idiomas.
+#[test]
+fn friends_are_reachable() {
+    use FriendsMessage as Said;
+    let (leo, bia) = (PublicKey([1; 32]), PublicKey([2; 32]));
+    for language in Language::ALL {
+        let t = language.texts();
+        let f = &t.friends;
+        for size in [SMALLEST, USUAL] {
+            let tall = Size::new(size.width, 900.0);
+            let mut all = circle();
+            let sent = click(with_friends(t, &all), size, f.copy);
+            assert!(matches!(sent[..], [Message::Friends(Said::CopyId)]), "{sent:?}");
+            let sent = click(home(t).view(), size, t.settings.configure);
+            assert!(matches!(sent[..], [Message::OpenProfile]), "{sent:?}");
+            // Sem um ID escrito, não há o que adicionar.
+            assert!(click(with_friends(t, &all), size, f.add).is_empty());
+            all.draft = "9be7".into();
+            let sent = click(with_friends(t, &all), size, f.add);
+            assert!(matches!(sent[..], [Message::Friends(Said::Add)]), "{sent:?}");
+            for (label, yes) in [(f.accept, true), (f.refuse, false)] {
+                let sent = click(with_friends(t, &all), tall, label);
+                let is_it = |it: &Message| matches!(it, Message::Friends(Said::Answer(_, on)) if *on == yes);
+                assert!(sent.iter().any(is_it), "{sent:?}");
+            }
+            for (name, key) in [("Leo", leo), ("Bia Fernandes", bia)] {
+                let sent = click(with_friends(t, &all), tall, name);
+                let is_it =
+                    |it: &Message| matches!(it, Message::Friends(Said::Open(open)) if *open == key);
+                assert!(sent.iter().any(is_it), "{sent:?}");
+            }
+            for (doubt, label) in [(Doubt::Remove, f.yes_remove), (Doubt::Block, t.safety.block)] {
+                all.asking = Some((code(leo), doubt));
+                let sent = click(with_friends(t, &all), tall, label);
+                assert!(
+                    matches!(&sent[..], [Message::Friends(Said::Remove(it) | Said::Block(it))] if *it == code(leo)),
+                    "{sent:?}"
+                );
+            }
+            all.asking = None;
+            // A conversa: escrever vai para ela, e não para a sala.
+            all.open = Some(leo);
+            let chat = &mut all.lives.get_mut(&leo).unwrap().talk.chat;
+            chat.choose(Recipient { id: Some(PeerId(1)), name: "Leo".into() });
+            chat.write("bora?");
+            let mut screen = simulate(with_friends(t, &all), size);
+            screen.click(iced_test::selector::id(super::chat::FIELD)).unwrap();
+            let _ = screen.tap_key(iced::keyboard::key::Named::Enter);
+            let sent: Vec<_> = screen.into_messages().collect();
+            let is_it =
+                |it: &Message| matches!(it, Message::Friend(key, ChatMessage::Send) if *key == leo);
+            assert!(sent.iter().any(is_it), "{sent:?}");
+        }
+    }
 }
 
 /// Os termos e a denúncia se resolvem na menor janela, nos três idiomas.
@@ -551,7 +658,6 @@ fn video() -> &'static Video {
 fn preferences<'a>(
     t: &'static Texts,
     tab: Tab,
-    network: &'a Network,
     sounds: &'a Sounds,
     devices: &'a [DeviceChoice],
 ) -> Preferences<'a> {
@@ -570,7 +676,6 @@ fn preferences<'a>(
         robbed: None,
         not_saved: false,
         devices: lobby(t, devices),
-        network,
         video: video(),
         cards: &[],
         auto_update: true,
@@ -578,8 +683,10 @@ fn preferences<'a>(
         in_call: false,
         to_tray: Some(true),
         previews: true,
+        code: Some("9BE7-N63F-9MHS"),
+        code_copied: false,
         servers_test: None,
-        safety: Safety { calls: Some(&[]), erasing: false, blocked: &[] },
+        safety: Safety { calls: Some(&[]), blocked: &[], friends: true },
         show_level: true,
     }
 }
@@ -1070,8 +1177,7 @@ fn main_buttons_are_reachable(language: Language) {
         assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
         for tab in Tab::ALL {
             let sounds = Sounds::default();
-            let net = Network::default();
-            let view = preferences(t, tab, &net, &sounds, &devices).view();
+            let view = preferences(t, tab, &sounds, &devices).view();
             assert!(matches!(click(view, size, t.settings.back)[..], [Message::CloseSettings]));
         }
     }
@@ -1146,7 +1252,18 @@ fn every_label_fits_its_fixed_button() {
         labels
             .extend([y.accept, y.report_save, y.block].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.push((y.leave, theme::MEDIUM, 14.0, BOLD, 0.0));
-        let safe = [y.record_erase, y.report, y.unblock, y.open_folder];
+        let f = &t.friends;
+        labels.push((f.add, theme::SMALL, 14.0, BOLD, 0.0));
+        labels.push((f.switch_on, theme::MEDIUM, 14.0, BOLD, 0.0));
+        labels.extend([f.copy, f.copied].map(|l| (l, theme::SMALL, 12.0, BOLD, 0.0)));
+        let answers = [f.accept, f.refuse, f.yes_remove, y.block, a.cancel];
+        labels.extend(answers.map(|l| (l, super::friends::ANSWER, 12.0, BOLD, 0.0)));
+        labels.push((s.configure, theme::LARGE, 14.0, BOLD, 0.0));
+        labels.push((s.photo_choose, theme::LARGE, 12.0, BOLD, 0.0));
+        labels.push((s.photo_remove, theme::MEDIUM, 12.0, BOLD, 0.0));
+        labels.push((s.profile, 206.0, 13.0, SEMIBOLD, 25.0));
+        labels.push((t.about.see_policy, theme::LARGE, 14.0, BOLD, 0.0));
+        let safe = [y.report, y.unblock, y.open_folder];
         labels.extend(safe.map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
         labels
             .extend([t.update.check, t.update.install].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
@@ -1215,7 +1332,6 @@ fn photos() {
     let sounds = Sounds::default();
     let (alone, some, full) = (room(0), room(4), room(14));
     let speaking = [PeerId(0)];
-    let net = Network::default();
     let (pt, en, es) =
         (Language::PortugueseBrazil.texts(), Language::English.texts(), Language::Spanish.texts());
     let photo = |name: &str, dark: bool, size: Size, element: Element<'_, Message>| {
@@ -1233,7 +1349,7 @@ fn photos() {
     let back = Lobby { creating: false, back_to: Some("Sala de Bia"), ..lobby(es, &devices) };
     photo("lobby-volta", false, USUAL, back.view());
     for tab in Tab::ALL {
-        let page = preferences(pt, tab, &net, &sounds, &devices);
+        let page = preferences(pt, tab, &sounds, &devices);
         photo(&format!("larga-{tab:?}").to_lowercase(), true, WIDE, page.view());
     }
     let returning = Home { invite: "", rooms: &saved, ..home(pt) };
@@ -1245,14 +1361,22 @@ fn photos() {
     photo("inicio", true, USUAL, Home { welcome: true, ..home(pt) }.view());
     let ready = Status::Ready("0.3.0".into());
     photo("inicio-versao", true, USUAL, Home { update: &ready, ..home(pt) }.view());
-    let about = preferences(pt, Tab::Updates, &net, &sounds, &devices);
+    photo("pref-perfil", true, USUAL, preferences(pt, Tab::Profile, &sounds, &devices).view());
+    let mine = Preferences {
+        in_call: true,
+        bad_photo: true,
+        ..preferences(es, Tab::Profile, &sounds, &devices)
+    };
+    photo("pref-perfil-min-es", false, SMALLEST, mine.view());
+    photo("inicio-sem-nome", true, USUAL, Home { nickname: "", welcome: true, ..home(pt) }.view());
+    let about = preferences(pt, Tab::Updates, &sounds, &devices);
     let about = Preferences { update: &ready, in_call: true, ..about };
     photo("pref-sobre", true, USUAL, about.view());
     for (name, status) in [
         ("versao-achada", Status::Found("0.9.0".into())),
         ("versao-vindo", Status::Downloading("0.9.0".into(), 42)),
     ] {
-        let page = preferences(pt, Tab::Updates, &net, &sounds, &devices);
+        let page = preferences(pt, Tab::Updates, &sounds, &devices);
         photo(name, true, USUAL, Preferences { update: &status, ..page }.view());
     }
     let draft = draft();
@@ -1357,16 +1481,62 @@ fn photos() {
     let view =
         CallView { dark: false, side: Some(Side::Chat), chat: &files, ..call(es, &sharing, &[]) };
     photo("arquivos-min-es", false, SMALLEST, view.view());
+    // Amigos: a lista, a conversa e a chamada com ela ao lado.
+    fn amid<'a>(rooms: &'a [SavedRoom], all: &'a Circle) -> Home<'a> {
+        let t = Language::PortugueseBrazil.texts();
+        Home { invite: "", rooms, friends: friends(t, all), ..home(t) }
+    }
+    fn amid_es(all: &Circle) -> Home<'_> {
+        let t = Language::Spanish.texts();
+        Home { friends: friends(t, all), ..home(t) }
+    }
+    let mut all = circle();
+    photo("amigos", true, USUAL, amid(&saved, &all).view());
+    photo("larga-amigos", true, WIDE, amid(&saved, &all).view());
+    all.trouble = Some(Trouble::BadId);
+    photo("amigos-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
+    all.trouble = None;
+    let leo = PublicKey([1; 32]);
+    all.asking = Some((code(leo), Doubt::Block));
+    photo("amigos-bloquear", true, USUAL, amid(&saved, &all).view());
+    all.asking = None;
+    all.open = Some(leo);
+    let talk = &mut all.lives.get_mut(&leo).unwrap().talk;
+    talk.chat.choose(Recipient { id: Some(PeerId(1)), name: "Leo".into() });
+    let said = |author, name: &str, text: &str| Line {
+        author,
+        name: name.into(),
+        private: true,
+        text: text.into(),
+        time: Some((21, 7)),
+        at: std::time::Instant::now(),
+        files: Vec::new(),
+        number: 0,
+        preview: None,
+        waits_for: None,
+    };
+    talk.chat.add(said(Author::Peer(PeerId(1)), "Leo", "Bora jogar hoje?"));
+    talk.chat.add(said(Author::Me(1), "Leo", "Bora! Abro a sala às nove."));
+    let late = said(Author::Me(0), "Leo", "Você está aí?");
+    talk.chat.add(Line { waits_for: Some("Leo".into()), ..late });
+    photo("amigos-conversa", true, USUAL, amid(&saved, &all).view());
+    let side = Some(Side::Friends);
+    let beside = CallView { side, friends: friends(pt, &all), ..call(pt, &some, &speaking) };
+    photo("chamada-amigos", true, USUAL, beside.view());
+    all.open = Some(PublicKey([3; 32]));
+    photo("amigos-conversa-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
+    let off = FriendsView { is_on: false, ..friends(pt, &all) };
+    photo("amigos-desligada", true, USUAL, Home { friends: off, ..home(pt) }.view());
     // Privacidade, denúncia e termos.
     let (log, about) = threat();
     let logs = [log.clone(), crate::journal::CallLog { room: "Toca".into(), ..log.clone() }];
     let blocked = [(PublicKey([9; 32]), "Eva".to_owned())];
-    let filled = Safety { calls: Some(&logs), erasing: true, blocked: &blocked };
+    let filled = Safety { calls: Some(&logs), blocked: &blocked, friends: true };
     let page =
-        |t, safety| Preferences { safety, ..preferences(t, Tab::Privacy, &net, &sounds, &devices) };
+        |t, safety| Preferences { safety, ..preferences(t, Tab::Privacy, &sounds, &devices) };
     photo("privacidade", true, Size::new(1280.0, 1000.0), page(pt, filled).view());
     photo("privacidade-larga", true, WIDE, page(pt, filled).view());
-    let nothing = Safety { calls: Some(&[]), erasing: false, blocked: &[] };
+    let nothing = Safety { calls: Some(&[]), blocked: &[], friends: true };
     photo("privacidade-min-es", false, SMALLEST, page(es, nothing).view());
     let draft = safety::Draft { log, about, blocks: true };
     photo("denuncia", true, USUAL, safety::report(pt, &draft));
@@ -1425,35 +1595,34 @@ fn photos() {
     photo("encerrar", false, USUAL, asking.view());
     let entering = Snapshot { phase: Phase::Entering, ..room(0) };
     photo("entrando", true, USUAL, call(pt, &entering, &[]).view());
-    photo("pref-voz", true, USUAL, preferences(pt, Tab::Voice, &net, &sounds, &devices).view());
-    let keys = preferences(pt, Tab::Keys, &net, &sounds, &devices);
+    photo("pref-voz", true, USUAL, preferences(pt, Tab::Voice, &sounds, &devices).view());
+    let keys = preferences(pt, Tab::Keys, &sounds, &devices);
     photo("pref-atalhos", true, USUAL, keys.view());
     let keys = Preferences {
         shortcuts: Box::leak(Box::new(Shortcuts { push_to_talk: true, ..Shortcuts::default() })),
         recording: Some(Action::Talk),
         robbed: Some(Action::ToggleMic),
-        ..preferences(es, Tab::Keys, &net, &sounds, &devices)
+        ..preferences(es, Tab::Keys, &sounds, &devices)
     };
     photo("pref-atalhos-min-es", false, SMALLEST, keys.view());
     let mut push = MuteState::default();
     push.set_push_to_talk(true);
     push.hold_to_talk(true);
     photo("barra-falando", true, USUAL, CallView { mute: push, ..call(pt, &some, &[]) }.view());
-    photo("pref-sons", false, USUAL, preferences(es, Tab::Sounds, &net, &sounds, &devices).view());
-    let look =
-        Preferences { not_saved: true, ..preferences(en, Tab::Look, &net, &sounds, &devices) };
+    photo("pref-sons", false, USUAL, preferences(es, Tab::Sounds, &sounds, &devices).view());
+    let look = Preferences { not_saved: true, ..preferences(en, Tab::Look, &sounds, &devices) };
     photo("pref-visual", true, SMALLEST, look.view());
     let answer = ServersTest::Done(vec![true, false]);
     let tested = Preferences {
         servers_test: Some(&answer),
-        ..preferences(pt, Tab::Connection, &net, &sounds, &devices)
+        ..preferences(pt, Tab::Connection, &sounds, &devices)
     };
     photo("pref-conexao", true, USUAL, tested.view());
     photo(
         "pref-conexao-min",
         false,
         SMALLEST,
-        preferences(es, Tab::Connection, &net, &sounds, &devices).view(),
+        preferences(es, Tab::Connection, &sounds, &devices).view(),
     );
 
     let page = share_page(Kinds::Windows, Some(SourceId::Window(3)));
@@ -1535,12 +1704,7 @@ fn photos() {
     photo("palco-minha", false, USUAL, mine.view());
     let full = CallView { full_screen: Some(true), ..staged(leo, &shown) };
     photo("palco-cheia", true, USUAL, full.view());
-    photo(
-        "pref-transmissao",
-        true,
-        USUAL,
-        preferences(pt, Tab::Stream, &net, &sounds, &devices).view(),
-    );
+    photo("pref-transmissao", true, USUAL, preferences(pt, Tab::Stream, &sounds, &devices).view());
 
     let mut busy = room(4);
     busy.arrivals = vec![Arrival { id: PeerId(9), name: "Duda".into() }];

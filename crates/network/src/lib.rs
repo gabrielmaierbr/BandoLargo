@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod band;
 mod entrance;
 mod feed;
+mod friends;
 mod identity;
 mod meeting;
 mod node;
@@ -30,6 +31,7 @@ pub use bandolargo_protocol::{
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
+pub use friends::{Book, Contact, Door, FriendEvent, Friends, read_code};
 pub use identity::{Identity, code};
 pub use meeting::check as check_meeting;
 pub use proof::{Content, Proof, Statement};
@@ -45,6 +47,8 @@ pub use traversal::{Outcome, check_stun};
 pub type Photo = Option<Arc<[u8]>>;
 /// Uma foto cabe em uma mensagem, sem atrasar o resto.
 pub const MOST_PHOTO: usize = 24 * 1024;
+/// A versão animada, com todos os quadros. Vai em partes, sem pressa.
+pub const MOST_MOTION: usize = 256 * 1024;
 /// O mesmo para a imagem de um link.
 pub const MOST_PREVIEW: usize = 40 * 1024;
 
@@ -92,15 +96,6 @@ pub struct Picture {
 /// Cria a saída de cada pessoa que chega.
 pub type Sinks = Box<dyn Fn(PeerId) -> Box<dyn Sink> + Send>;
 
-/// Retransmissor do próprio usuário, para redes que não deixam ligar direto.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Turn {
-    /// `servidor:porta`
-    pub server: String,
-    pub user: String,
-    pub password: String,
-}
-
 /// Como esta pessoa se liga aos outros.
 #[derive(Debug, Clone, Default)]
 pub struct Network {
@@ -110,14 +105,17 @@ pub struct Network {
     pub blocked: Vec<PublicKey>,
     /// A minha foto, já pequena. Veja [`MOST_PHOTO`].
     pub photo: Photo,
+    /// A versão animada dela, se houver. Quem a monta e abre é o aplicativo.
+    pub motion: Photo,
     /// Quanto reduzi o meu áudio total, em porcentagem.
     pub reduced: u8,
     /// `servidor:porta` que conta qual é o nosso endereço público.
     pub stun: Option<String>,
-    pub turn: Option<Turn>,
     /// Pontos de encontro, que apresentam quem chega: o principal e os de reserva. O anfitrião
     /// atende em todos, e quem entra usa o que responder.
     pub meeting: Vec<String>,
-    /// Usa só o retransmissor, para testá-lo.
-    pub only_turn: bool,
+    /// Conversa só entre dois amigos: ninguém mais entra, e acaba quando um deles sai.
+    pub pair: bool,
+    /// A porta do amigo para quem liguei, no lugar da sala.
+    pub door: Option<Arc<Door>>,
 }

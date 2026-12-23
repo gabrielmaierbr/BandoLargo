@@ -148,6 +148,13 @@ pub enum Control {
     },
     /// Foto de quem envia, em base64. Vazia, não há.
     Photo(String),
+    /// Uma parte da versão animada da foto, em base64, depois da parada. As versões até a 0.9.0 a
+    /// ignoram, e ficam com a parada.
+    Motion {
+        part: u8,
+        of: u8,
+        data: String,
+    },
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
@@ -223,6 +230,7 @@ mod tests {
                 keeping: Keeping::Owner,
             },
             Control::Photo("QUJD".into()),
+            Control::Motion { part: 0, of: 2, data: "QUJD".into() },
             Control::Reduced(50),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,

@@ -143,7 +143,9 @@ fn every_screen_works_without_a_mouse() {
             walk(Home { rooms: &saved, ..home(t) }.view()),
             Message::PrepareRoom,
             Message::PrepareJoin,
-            Message::OpenSettings
+            Message::OpenSettings,
+            Message::OpenProfile,
+            Message::Friends(FriendsMessage::CopyId)
         );
         reaches!(
             walk(lobby(t, &devices).view()),
@@ -176,10 +178,10 @@ fn every_screen_works_without_a_mouse() {
             Message::Share(ShareMessage::Pick(_)),
             Message::Share(ShareMessage::Sound(_))
         );
-        let (net, sounds) = (Network::default(), Sounds::default());
+        let sounds = Sounds::default();
         for tab in Tab::ALL {
             reaches!(
-                walk(preferences(t, tab, &net, &sounds, &devices).view()),
+                walk(preferences(t, tab, &sounds, &devices).view()),
                 Message::CloseSettings,
                 Message::Tab(Tab::About)
             );
@@ -212,6 +214,7 @@ fn opening_a_menu_keeps_the_stage() {
             (false, None, None),
             (false, Some(Side::People), None),
             (true, Some(Side::Chat), None),
+            (false, Some(Side::Friends), None),
             (false, None, news),
             (false, None, None),
         ] {
@@ -225,10 +228,10 @@ fn opening_a_menu_keeps_the_stage() {
 #[test]
 fn arrows_adjust_and_choose() {
     let t = Language::Spanish.texts();
-    let (devices, net) = (choices(), Network::default());
+    let devices = choices();
     let sounds = Sounds { volume: 50, ..Sounds::default() };
     let arrows = |tab| {
-        let view = preferences(t, tab, &net, &sounds, &devices).view();
+        let view = preferences(t, tab, &sounds, &devices).view();
         let mut keyboard = Keyboard::new(view, USUAL);
         let mut sent = Vec::new();
         for _ in 0..keyboard.stops() {
@@ -255,7 +258,7 @@ fn a_click_hides_the_ring_and_holding_does_not_repeat() {
     let mut keyboard = Keyboard::new(home(Language::English.texts()).view(), USUAL);
     // Voltar do início vai ao fim, e o seguinte recomeça.
     keyboard.run(walk(true));
-    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::PrepareRoom]));
+    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::Friends(_)]));
     keyboard.tab();
     assert!(matches!(keyboard.press(Named::Enter)[..], [Message::OpenSettings]));
     let mut held = press_key(Key::Named(Named::Enter), None);
@@ -282,15 +285,15 @@ fn a_click_hides_the_ring_and_holding_does_not_repeat() {
 #[ignore = "grava imagens para conferir a olho"]
 fn keyboard_photos() {
     let t = Language::PortugueseBrazil.texts();
-    let (net, sounds, devices, some) = (Network::default(), Sounds::default(), choices(), room(4));
+    let (sounds, devices, some) = (Sounds::default(), choices(), room(4));
     let saved = saved_rooms();
     let first = Home { rooms: &saved, ..home(t) }.view();
     Keyboard::new(first, USUAL).photo("teclado-inicio", Tone::Contrast, 5);
     let sharing = call(t, &some, &[PeerId(0)]);
     Keyboard::new(sharing.view(), USUAL).photo("teclado-chamada", Tone::Contrast, 9);
-    let look = preferences(t, Tab::Look, &net, &sounds, &devices);
+    let look = preferences(t, Tab::Look, &sounds, &devices);
     Keyboard::new(look.view(), SMALLEST).photo("teclado-aparencia", Tone::Contrast, 11);
-    let voice = preferences(t, Tab::Voice, &net, &sounds, &devices);
+    let voice = preferences(t, Tab::Voice, &sounds, &devices);
     Keyboard::new(voice.view(), SMALLEST).photo("teclado-voz", Tone::Dark, 11);
     let page = share_page(Kinds::Windows, Some(SourceId::Window(4)));
     Keyboard::new(share(t, &page).view(), USUAL).photo("teclado-tela", Tone::Light, 6);
