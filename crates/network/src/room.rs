@@ -169,6 +169,11 @@ impl Room {
         self.command(Command::Watch(feed, person, on));
     }
 
+    /// A imagem que pedi não veio: repete o pedido.
+    pub fn watch_again(&self, feed: Feed, person: PeerId) {
+        self.command(Command::WatchAgain(feed, person));
+    }
+
     /// Manda uma mensagem escrita a uma pessoa, ou a todos. Devolve o número dela, para saber
     /// em [`Snapshot::undelivered`] a quem falta chegar.
     pub fn say(&self, to: Option<PeerId>, text: String) -> u32 {

@@ -14,7 +14,7 @@ use super::codec::Encoder;
 use super::picks;
 use super::picture::{Planar, Raw, Ring, Scaler};
 use crate::codec::reduced;
-use crate::pace::{Decision, Pacer};
+use crate::pace::{Beat, Decision, Pacer};
 use crate::{Broadcast, Codec, Device, Encoded, Frame, Region, Result, Screen, Stats};
 
 /// Uma sendo codificada, na fila, segurada, guardada e uma de folga.
@@ -32,6 +32,8 @@ enum Message {
     Late(Picture, Instant),
     Bitrate(u32),
     Keyframe,
+    /// Nada mudou há um tempo: manda a última de novo.
+    Repeat,
     End,
 }
 
@@ -254,10 +256,23 @@ fn next(
     received: &Receiver<Message>,
     held: &mut Option<(Picture, Instant)>,
     returns: &Sender<Planar>,
+    beat: &mut Beat,
 ) -> Option<Message> {
     loop {
         let message = match held {
-            None => received.recv().ok()?,
+            None => match beat.at() {
+                None => received.recv().ok()?,
+                Some(at) => {
+                    match received.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(message) => message,
+                        Err(RecvTimeoutError::Disconnected) => return None,
+                        Err(RecvTimeoutError::Timeout) => {
+                            beat.beaten(Instant::now());
+                            return Some(Message::Repeat);
+                        }
+                    }
+                }
+            },
             Some((_, until)) => {
                 match received.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(message) => message,
@@ -290,25 +305,30 @@ fn encode(
         return Err("nenhum formato de vídeo em comum".into());
     }
     let mut encoder = Encoder::new(format.output, format.fps, format.bitrate)?;
-    let (mut held, mut last) = (None, None::<Planar>);
+    let (mut held, mut last, mut beat) = (None, None::<Planar>, Beat::default());
     let mut meter = (Instant::now(), 0_u32, Duration::ZERO);
     loop {
-        let picture = match next(received, &mut held, returns) {
+        let picture = match next(received, &mut held, returns, &mut beat) {
             None | Some(Message::End) => return Ok(()),
             Some(Message::Late(..)) => continue,
             Some(Message::Bitrate(bitrate)) => {
                 encoder.set_bitrate(bitrate);
                 continue;
             }
-            Some(Message::Keyframe) => {
-                encoder.request_keyframe();
+            Some(message @ (Message::Keyframe | Message::Repeat)) => {
+                if matches!(message, Message::Keyframe) {
+                    encoder.request_keyframe();
+                }
                 // Tela parada não gera imagem nova: repete a última.
                 match last.take() {
                     Some(planar) => Picture { planar, arrived: Instant::now() },
                     None => continue,
                 }
             }
-            Some(Message::Picture(picture)) => picture,
+            Some(Message::Picture(picture)) => {
+                beat.moved(Instant::now());
+                picture
+            }
         };
         let data = encoder.encode(&picture.planar)?;
         if let Some(previous) = last.replace(picture.planar) {

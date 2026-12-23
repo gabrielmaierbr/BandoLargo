@@ -17,6 +17,7 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface, PWSTR};
 
 use crate::nvenc::Nvenc;
+use crate::pace::Beat;
 use crate::software::Software;
 use crate::{Codec, Result};
 
@@ -37,6 +38,8 @@ pub enum Message {
     Bitrate(u32),
     /// O próximo quadro deve ser completo.
     Keyframe,
+    /// Nada mudou há um tempo: manda a última de novo.
+    Repeat,
     /// Não haverá mais quadros.
     End,
     Event(MF_EVENT_TYPE),
@@ -167,7 +170,7 @@ impl Encoder {
         returns: &Sender<ID3D11Texture2D>,
         on_output: &mut dyn FnMut(Output) -> Result<()>,
     ) -> Result<()> {
-        let inbox = Inbox { messages, returns, late: None, closed: false };
+        let inbox = Inbox { beat: Beat::default(), messages, returns, late: None, closed: false };
         match self {
             Self::Nvidia(encoder) => run_direct(*encoder, inbox, on_output),
             Self::Software(encoder) => run_direct(*encoder, inbox, on_output),
@@ -178,6 +181,7 @@ impl Encoder {
 
 /// Mensagens já filtradas: resolve os quadros atrasados e ignora os que chegam depois do fim.
 struct Inbox<'a> {
+    beat: Beat,
     messages: &'a Receiver<Message>,
     returns: &'a Sender<ID3D11Texture2D>,
     late: Option<(Frame, Instant)>,
@@ -200,13 +204,27 @@ impl Inbox<'_> {
                     match self.messages.recv_timeout(wait) {
                         Ok(message) => message,
                         Err(RecvTimeoutError::Timeout) => match self.late.take() {
+                            // Segue pelo mesmo caminho das outras.
                             Some((frame, _)) => Message::Frame(frame),
                             None => continue,
                         },
                         Err(error) => return Err(error.into()),
                     }
                 }
-                None => self.messages.recv()?,
+                None => match self.beat.at().filter(|_| !self.closed) {
+                    None => self.messages.recv()?,
+                    Some(at) => {
+                        let wait = at.saturating_duration_since(Instant::now());
+                        match self.messages.recv_timeout(wait) {
+                            Ok(message) => message,
+                            Err(RecvTimeoutError::Timeout) => {
+                                self.beat.beaten(Instant::now());
+                                return Ok(Message::Repeat);
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                },
             };
             match message {
                 Message::Frame(frame) | Message::Late(frame, _) if self.closed => {
@@ -219,6 +237,9 @@ impl Inbox<'_> {
                 }
                 message => {
                     self.closed |= matches!(message, Message::End);
+                    if matches!(message, Message::Frame(_)) {
+                        self.beat.moved(Instant::now());
+                    }
                     if matches!(message, Message::Frame(_) | Message::End)
                         && let Some((old, _)) = self.late.take()
                     {
@@ -241,8 +262,10 @@ fn run_direct(
     loop {
         let frame = match inbox.next()? {
             Message::Frame(frame) => frame,
-            Message::Keyframe => {
-                encoder.request_keyframe();
+            message @ (Message::Keyframe | Message::Repeat) => {
+                if matches!(message, Message::Keyframe) {
+                    encoder.request_keyframe();
+                }
                 // Tela parada não gera quadro novo: repete o último.
                 match last.take() {
                     Some(texture) => Frame { texture, arrived: Instant::now() },
@@ -334,8 +357,10 @@ impl Transform {
                     self.set(&CODECAPI_AVEncCommonMeanBitRate, bitrate);
                     self.set(&CODECAPI_AVEncCommonMaxBitRate, bitrate);
                 }
-                Message::Keyframe => {
-                    self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1);
+                message @ (Message::Keyframe | Message::Repeat) => {
+                    if matches!(message, Message::Keyframe) {
+                        self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1);
+                    }
                     // Tela parada não gera quadro novo: repete o último.
                     if !inbox.closed
                         && waiting.is_empty()

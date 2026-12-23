@@ -64,6 +64,7 @@ pub enum Command {
     /// O que compartilho e a taxa desejada.
     Share(Feed, Option<Stream>, u32),
     Watch(Feed, PeerId, bool),
+    WatchAgain(Feed, PeerId),
     /// Mensagem escrita, com o número dela. Para uma pessoa, ou para todos.
     Say(u32, Option<PeerId>, String),
     Preview(u32, Option<PeerId>, Preview),
@@ -561,6 +562,7 @@ impl Node {
             }
             Command::Share(feed, stream, bitrate) => self.share(feed, stream, bitrate),
             Command::Watch(feed, person, on) => self.watch(feed, person, on),
+            Command::WatchAgain(feed, person) => self.watch_again(feed, person),
             Command::Say(number, to, text) => self.say(number, to, &text),
             Command::Preview(number, to, preview) => self.show_preview(number, to, &preview),
             Command::OfferFile(file) => self.offer_file(file),

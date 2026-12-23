@@ -2,11 +2,15 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use bandolargo_audio::Volume;
 use bandolargo_network::{Feed, MediaSender, PeerId, Picture};
 use bandolargo_video::{Packet, Screen, Viewer};
 use tokio::sync::Notify;
+
+/// Sem a primeira imagem por este tempo, pede outra vez.
+const ASK_AGAIN: Duration = Duration::from_millis(1500);
 
 /// Acorda a janela quando chega uma imagem. Várias juntas acordam uma vez só.
 static ARRIVED: Notify = Notify::const_new();
@@ -22,6 +26,8 @@ struct Watched {
     /// Só existe enquanto a tela está sendo assistida.
     viewer: Option<Viewer>,
     active: bool,
+    /// Desde quando espera a primeira imagem, ou o último pedido dela.
+    since: Option<Instant>,
 }
 
 /// Clonar compartilha as mesmas telas.
@@ -50,7 +56,24 @@ impl Screens {
             watched.active = active;
             watched.viewer = None;
             watched.screen = Arc::default();
+            watched.since = active.then(Instant::now);
         }
+    }
+
+    /// As que ainda não mostraram nada depois de um tempo. O pedido pode ter se perdido.
+    pub fn overdue(&self) -> Vec<(Feed, PeerId)> {
+        let mut all = self.lock();
+        let late = all.iter_mut().filter_map(|(id, watched)| {
+            let since = watched.since.filter(|_| watched.active)?;
+            if watched.screen.latest().is_some() {
+                watched.since = None;
+            } else if since.elapsed() > ASK_AGAIN {
+                watched.since = Some(Instant::now());
+                return Some(*id);
+            }
+            None
+        });
+        late.collect()
     }
 
     pub fn screen(&self, feed: Feed, person: PeerId) -> Option<Arc<Screen>> {

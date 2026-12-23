@@ -55,9 +55,59 @@ impl Pacer {
     }
 }
 
+/// Sinal de vida de uma tela parada: a última imagem de novo, que quase não ocupa a conexão.
+///
+/// Sem ele, se o fim da última imagem se perder no caminho, quem assiste nem fica sabendo que faltou
+/// algo, e não pede de novo.
+#[derive(Debug, Default)]
+pub struct Beat {
+    next: Option<Instant>,
+    count: usize,
+}
+
+impl Beat {
+    /// Logo depois da última imagem, e então uma vez por segundo.
+    const PAUSES: [Duration; 4] = [
+        Duration::from_millis(100),
+        Duration::from_millis(250),
+        Duration::from_millis(500),
+        Duration::from_secs(1),
+    ];
+
+    /// Uma imagem nova saiu.
+    pub fn moved(&mut self, now: Instant) {
+        (self.next, self.count) = (Some(now + Self::PAUSES[0]), 0);
+    }
+
+    /// A repetição saiu.
+    pub fn beaten(&mut self, now: Instant) {
+        self.count = (self.count + 1).min(Self::PAUSES.len() - 1);
+        self.next = Some(now + Self::PAUSES[self.count]);
+    }
+
+    /// Quando repetir. `None` antes da primeira imagem.
+    pub const fn at(&self) -> Option<Instant> {
+        self.next
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn still_screens_keep_giving_signs_of_life() {
+        let (mut beat, start) = (Beat::default(), Instant::now());
+        assert_eq!(beat.at(), None);
+        beat.moved(start);
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let at = beat.at().unwrap();
+            times.push(at.duration_since(start).as_millis());
+            beat.beaten(at);
+        }
+        assert_eq!(times, [100, 350, 850, 1850, 2850]);
+    }
 
     /// Quadros por segundo que o Windows entrega com o intervalo pedido: a primeira
     /// atualização do monitor depois dele.

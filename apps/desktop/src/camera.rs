@@ -52,8 +52,13 @@ impl MyCamera {
     }
 
     pub fn request_keyframe(&mut self) {
+        self.keyframes.ask();
+        self.send_keyframe();
+    }
+
+    fn send_keyframe(&mut self) {
         if let Some((publisher, _)) = &self.publisher
-            && self.keyframes.allows(Instant::now())
+            && self.keyframes.is_due(Instant::now())
         {
             publisher.request_keyframe();
         }
@@ -79,6 +84,7 @@ impl MyCamera {
         if let Some(end) = self.publisher.as_ref().and_then(|(publisher, _)| publisher.ended()) {
             return Some(end.map_or(CameraTrouble::Gone, CameraTrouble::Failed));
         }
+        self.send_keyframe();
         let size = self.camera.output().filter(|_| self.on_air)?;
         let watching: Vec<_> = snapshot.people.iter().filter(|it| it.watches_me.camera).collect();
         let codecs = common(VideoFormat::Automatic, &watching);

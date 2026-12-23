@@ -2722,6 +2722,87 @@ mod tests {
         assert!(ana.settings.interface.resume.is_some_and(|it| !it.muted && !it.deafened));
     }
 
+    /// Sair e voltar traz de novo todas as telas, mesmo a que está parada. Precisa do jogo simulado
+    /// e de uma janela chamada “Janela parada de teste”.
+    #[test]
+    #[ignore = "usa a tela, a placa de vídeo e o microfone deste computador"]
+    fn every_screen_comes_back_after_leaving() {
+        crate::graphics::prefer_direct3d12();
+        let mut apps = [app("Ana"), app("Leo"), app("Bia")];
+        let step = |apps: &mut [App; 3]| {
+            std::thread::sleep(TICK);
+            for app in apps {
+                let _ = app.update(Message::Tick);
+            }
+        };
+        let wait = |apps: &mut [App; 3], what: &str, done: &dyn Fn(&[App; 3]) -> bool| {
+            let start = Instant::now();
+            while !done(apps) {
+                assert!(start.elapsed() < Duration::from_secs(12), "não aconteceu: {what}");
+                step(apps);
+            }
+            start.elapsed()
+        };
+        let _ = apps[0].update(Message::PrepareRoom);
+        let _ = apps[0].update(Message::Enter);
+        wait(&mut apps, "convite", &|apps| call(&apps[0]).snapshot.invite.is_some());
+        let invite = call(&apps[0]).snapshot.invite.clone().unwrap().to_string();
+        let enter = |app: &mut App, invite: &str| {
+            let _ = app.update(Message::Pasted(Some(invite.to_owned())));
+            let _ = app.update(Message::PrepareJoin);
+            let _ = app.update(Message::Enter);
+            let _ = app.update(Message::ToggleDeafen);
+        };
+        enter(&mut apps[1], &invite);
+        enter(&mut apps[2], &invite);
+        let met = |app: &App| {
+            let people = &call(app).snapshot.people;
+            people.len() == 2 && people.iter().all(|person| person.connected)
+        };
+        wait(&mut apps, "todos", &|apps| apps.iter().all(met));
+        let found = share::find();
+        for (app, name) in [(0, "simulado"), (1, "parada")] {
+            let source = found.sources.iter().find(|it| it.source.name.contains(name));
+            let source = source.unwrap_or_else(|| panic!("falta a janela {name}")).source.clone();
+            for message in [
+                ShareMessage::Open,
+                ShareMessage::Found(found.clone()),
+                ShareMessage::Pick(source.id),
+                ShareMessage::Height(720),
+                ShareMessage::Start,
+            ] {
+                let _ = apps[app].update(Message::Share(message));
+            }
+        }
+        let shown = |app: &App| {
+            let screens = app.tiles.iter().filter(|tile| matches!(tile.owner, Owner::Peer(_)));
+            screens
+                .filter(|tile| tile.screen.as_ref().is_some_and(|it| it.latest().is_some()))
+                .count()
+        };
+        // Desenhar uma vez diz em qual placa está a janela.
+        wait(&mut apps, "anúncios", &|apps| apps[2].tiles.len() == 2);
+        let mut screen = iced_test::Simulator::new(apps[2].view());
+        let _ = screen.snapshot(&apps[2].theme(window::Id::unique())).unwrap();
+        drop(screen);
+        wait(&mut apps, "as duas telas", &|apps| shown(&apps[2]) == 2);
+        let mut slowest = Duration::ZERO;
+        for turn in 0..10_u64 {
+            let _ = apps[2].update(Message::Leave);
+            // Voltas rápidas e demoradas, com e sem alguém mais assistindo.
+            let pause = Instant::now();
+            while pause.elapsed() < Duration::from_millis(100 + 500 * (turn % 4)) {
+                step(&mut apps);
+            }
+            enter(&mut apps[2], &invite);
+            wait(&mut apps, "volta", &|apps| met(&apps[2]));
+            let took = wait(&mut apps, "telas de volta", &|apps| shown(&apps[2]) == 2);
+            println!("volta {turn}: {took:?}");
+            slowest = slowest.max(took);
+        }
+        println!("a mais demorada: {slowest:?}");
+    }
+
     /// Só quem manda o link abre a página. O outro recebe a prévia pronta.
     #[test]
     #[ignore = "usa o microfone deste computador e liga para o YouTube"]

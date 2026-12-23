@@ -155,6 +155,9 @@ impl Call {
     /// Atualiza o retrato e devolve o que aconteceu desde a última vez.
     pub fn refresh(&mut self) -> Vec<Event> {
         self.snapshot = self.room.snapshot();
+        for (feed, person) in self.screens.overdue() {
+            self.room.watch_again(feed, person);
+        }
         let events: Vec<_> = std::iter::from_fn(|| self.room.poll()).collect();
         for event in &events {
             match event {

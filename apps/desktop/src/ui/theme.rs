@@ -289,14 +289,6 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
     let tint = |base: Color, amount| mix(base, c.accent, amount);
     let when = |on: bool, yes: Color, no: Color| if on { yes } else { no };
     let (fill, edge, ink, icon) = match kind {
-        Kind::Primary => {
-            let fill = when(pressed, c.accent_pressed, when(hovered, c.accent_hover, c.accent));
-            (fill, fill, c.on_accent, c.on_accent)
-        }
-        Kind::Danger => {
-            let fill = when(hovered, c.danger_hover, c.danger);
-            (fill, fill, c.on_danger, c.on_danger)
-        }
         Kind::Secondary => {
             let lit = when(pressed, tint(c.pressed, 0.16), tint(c.hover, 0.10));
             let edge = when(hovered, c.accent.scale_alpha(0.45), c.strong_edge);
@@ -312,7 +304,8 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             let ink = when(hovered, c.text, c.secondary);
             (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink)
         }
-        Kind::Muted => {
+        // Cor cheia só em peças pequenas. Nos botões, o mesmo tom suave com contorno.
+        Kind::Danger | Kind::Muted => {
             let fill = c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 });
             (fill, c.danger, c.danger_hover, c.danger_hover)
         }
@@ -321,7 +314,7 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             (fill, c.warning, c.warning, c.warning)
         }
         Kind::Locked => (c.inset, c.edge, c.muted, c.muted),
-        Kind::Selected => {
+        Kind::Primary | Kind::Selected => {
             let fill = c.accent.scale_alpha(if hovered { 0.22 } else { 0.14 });
             let edge = c.accent.scale_alpha(if hovered { 0.75 } else { 0.45 });
             (fill, edge, c.accent, c.accent)

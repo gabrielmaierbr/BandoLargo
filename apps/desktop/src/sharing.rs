@@ -65,6 +65,9 @@ const fn capacity(upload: u32, bitrate: u32) -> u32 {
     upload / (bitrate + SOUND_SHARE)
 }
 
+/// Quanto a captura continua depois que a última pessoa para de assistir.
+const LINGER: Duration = Duration::from_secs(15);
+
 /// O que deu errado.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
@@ -99,22 +102,34 @@ pub struct Sharing {
     /// O que está saindo, para a própria pessoa ver.
     pub mirror: Arc<Screen>,
     keyframes: Keyframes,
+    /// Desde quando ninguém assiste.
+    alone: Option<Instant>,
 }
 
 /// Quem perdeu algo pede uma imagem completa várias vezes, até ela chegar. Ela é grande e demora a
-/// passar. Mandar outra antes disso só encheria mais a conexão.
+/// passar: mandar outra antes disso só encheria mais a conexão. O pedido que chega cedo espera a
+/// vez, porque pode ser de outra pessoa, que acabou de entrar.
 #[derive(Debug, Default)]
-pub struct Keyframes(Option<Instant>);
+pub struct Keyframes {
+    last: Option<Instant>,
+    is_wanted: bool,
+}
 
 impl Keyframes {
     const EVERY: Duration = Duration::from_secs(1);
 
-    pub fn allows(&mut self, now: Instant) -> bool {
-        let is_early = self.0.is_some_and(|last| now.duration_since(last) < Self::EVERY);
-        if !is_early {
-            self.0 = Some(now);
+    pub const fn ask(&mut self) {
+        self.is_wanted = true;
+    }
+
+    /// Se há um pedido, e já passou tempo bastante desde a última.
+    pub fn is_due(&mut self, now: Instant) -> bool {
+        let is_early = self.last.is_some_and(|last| now.duration_since(last) < Self::EVERY);
+        if is_early || !self.is_wanted {
+            return false;
         }
-        !is_early
+        (self.last, self.is_wanted) = (Some(now), false);
+        true
     }
 }
 
@@ -132,6 +147,8 @@ impl Sharing {
             measured,
             mirror: Arc::default(),
             keyframes: Keyframes::default(),
+            // Antes da primeira pessoa, não há o que manter.
+            alone: Instant::now().checked_sub(LINGER),
         }
     }
 
@@ -167,8 +184,13 @@ impl Sharing {
     }
 
     pub fn request_keyframe(&mut self) {
+        self.keyframes.ask();
+        self.send_keyframe();
+    }
+
+    fn send_keyframe(&mut self) {
         if let Some((publisher, _)) = &self.publisher
-            && self.keyframes.allows(Instant::now())
+            && self.keyframes.is_due(Instant::now())
         {
             publisher.request_keyframe();
         }
@@ -181,11 +203,17 @@ impl Sharing {
             return Some(end.map_or(Trouble::Gone, Trouble::Failed));
         }
         self.follow_size();
+        self.send_keyframe();
         let codecs = common(self.choice.format, &watching);
         let used = self.stats().and_then(|stats| stats.codec).unwrap_or(codecs[0]);
         let target = self.choice.quality.bitrate(self.choice.size(), used);
         self.announce(room, target);
-        if watching.is_empty() {
+        if !watching.is_empty() {
+            self.alone = None;
+        } else if self.alone.get_or_insert_with(Instant::now).elapsed() < LINGER {
+            // Quem caiu ou trocou de versão volta logo, e encontra a imagem pronta.
+            return None;
+        } else {
             // Ninguém assistindo: nada é captado, codificado nem enviado.
             self.publisher = None;
             if !matches!(self.playing, Playing::Broken) {
@@ -336,11 +364,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_requests_bring_one_picture() {
+    fn repeated_requests_bring_one_picture_and_none_is_forgotten() {
         let (mut keyframes, start) = (Keyframes::default(), Instant::now());
-        let at = |millis| start + Duration::from_millis(millis);
-        let allowed = [0, 300, 600, 900, 1200, 1500].map(|millis| keyframes.allows(at(millis)));
-        assert_eq!(allowed, [true, false, false, false, true, false]);
+        let mut at = |asks: bool, millis| {
+            if asks {
+                keyframes.ask();
+            }
+            keyframes.is_due(start + Duration::from_millis(millis))
+        };
+        assert!(!at(false, 0) && at(true, 0));
+        // Chegou cedo: espera a vez, sem precisar de outro pedido.
+        assert!(!at(true, 300) && !at(true, 600) && !at(false, 900));
+        assert!(at(false, 1000) && !at(false, 2500) && at(true, 2600));
     }
 
     #[test]

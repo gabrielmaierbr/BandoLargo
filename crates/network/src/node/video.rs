@@ -76,6 +76,13 @@ impl Node {
         }
     }
 
+    /// Quem envia responde a cada pedido com uma imagem completa, em qualquer versão.
+    pub(super) fn watch_again(&mut self, feed: Feed, person: PeerId) {
+        if self.video.watching[feed].contains(&person) {
+            self.send(person, &wish(feed, true));
+        }
+    }
+
     pub(super) fn they_share(&mut self, feed: Feed, from: PeerId, stream: Option<Stream>) {
         let Some(peer) = self.peer(from) else { return };
         let was = std::mem::replace(&mut peer.stream[feed], stream).is_some();
