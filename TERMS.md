@@ -13,7 +13,7 @@ O BandoLargo é um programa gratuito e de código aberto, sem fins comerciais, p
 
 ## O que fica registrado
 
-Cada participante de uma sala, e cada amigo com quem você conversa, tem salvas no próprio computador, por 6 meses, as mensagens do chat, quem as escreveu, a hora, os nomes dos arquivos enviados e o endereço de internet (IP) de cada um. Cada mensagem leva a assinatura do computador de quem a escreveu. Esse registro pode ser entregue às autoridades por qualquer participante. Voz, telas, câmeras, imagens e o conteúdo dos arquivos não são gravados pelo programa.
+Cada participante de uma sala, e cada amigo com quem você conversa, tem salvas no próprio computador, por 6 meses, as mensagens do chat, quem as escreveu, a hora, os nomes dos arquivos enviados e, quando a ligação é direta, o endereço de internet (IP) de cada um. Cada mensagem leva a assinatura do computador de quem a escreveu. Esse registro pode ser entregue às autoridades por qualquer participante. Voz, telas, câmeras, imagens e o conteúdo dos arquivos não são gravados pelo programa.
 
 O autor do projeto não recebe nem consegue ler nada disso. Veja a [política de privacidade](PRIVACY.md).
 

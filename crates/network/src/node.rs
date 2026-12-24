@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
+use bandolargo_protocol::number_of;
 use bandolargo_protocol::{
     Codec, Control, Invite, Member, PeerId, PublicKey, Stream, clean_name, number_of,
 };
@@ -835,7 +836,8 @@ impl Node {
                     peer.identity.is_none()
                         && peer.since.is_some_and(|since| since.elapsed() > PROOF_LIMIT)
                 }),
-                address: peer.and_then(|peer| peer.address),
+                // Pelo repasse não se conhece o endereço de ninguém, e o número não é um.
+                address: peer.and_then(|peer| peer.address).filter(|it| number_of(*it).is_none()),
                 photo: peer.and_then(|peer| peer.photo.clone()),
                 motion: peer.and_then(|peer| peer.motion.clone()),
                 banner: peer.map_or_else(Look::default, |peer| peer.banner.clone()),
