@@ -107,8 +107,8 @@ fn choose<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message> 
         tiles.wrap().vertical_spacing(12).align_x(iced::alignment::Horizontal::Center),
     ];
     let content = content.push(trouble).push(manage).spacing(24).align_x(Center);
-    let content = container(content).padding(Padding::from([56, 24])).center_x(Fill);
-    scroll(content.max_width(1000))
+    let content = container(content.max_width(960)).padding(Padding::from([56, 24]));
+    scroll(content.center_x(Fill))
 }
 
 fn field<'a>(gate: &'a Gate, hint: &'a str, hides: bool) -> iced::widget::TextInput<'a, Message> {

@@ -99,6 +99,9 @@ fn filter() -> Vec<libc::sock_filter> {
     all
 }
 
+/// Quando o programa acaba, a entrada dela se fecha, e ela termina sozinha. `PR_SET_PDEATHSIG` não
+/// serve: ele olha a linha de execução que a criou, que acaba logo.
+///
 /// Tira as permissões deste processo, para sempre. Falso se o sistema não deixou: nada de fora deve
 /// ser aberto aqui.
 pub fn confine() -> bool {
@@ -121,7 +124,6 @@ pub fn confine() -> bool {
         }
         has_limits
             && libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
-            && libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) == 0
             && libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
             && libc::prctl(
                 libc::PR_SET_SECCOMP,
