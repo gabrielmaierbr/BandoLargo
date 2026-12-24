@@ -568,7 +568,8 @@ impl App {
             trace_to(&path, &format!("BandoLargo {} aberto em {when}", update::version()));
         }
         let back = app.resume();
-        (app, Task::batch(start).chain(back))
+        let past = app.recall();
+        (app, Task::batch([Task::batch(start).chain(back), past]))
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
@@ -1724,6 +1725,7 @@ impl App {
                         name,
                         text,
                         time: bandolargo_window::local_time(),
+                        since: None,
                         at: Instant::now(),
                         files,
                         number,
@@ -2294,6 +2296,7 @@ impl App {
             private,
             text,
             time: bandolargo_window::local_time(),
+            since: None,
             at: Instant::now(),
             files: file.into_iter().collect(),
             number,
@@ -4025,6 +4028,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
         ana.store = Some(Store::at(&home));
+        ana.talk.journal.record = Some(bandolargo_storage::Record::at(&home));
         for app in [&mut ana, &mut leo] {
             let _ = app.update(Message::Friends(Said::Enable(true)));
         }
@@ -4087,6 +4091,30 @@ pub mod tests {
             talk.is_some_and(|lines| lines.iter().any(|line| line.text == "até amanhã"))
                 && friend(ana).waiting.is_empty()
         });
+
+        // Ana abre o programa outro dia: a conversa volta, mesmo sem Leo.
+        let record = ana.talk.journal.record.clone().unwrap();
+        until([&mut ana, &mut leo], "registro", |_, _| {
+            crate::past::recall(&record, a, u64::MAX).get(&l).is_some_and(|it| it.lines.len() == 3)
+        });
+        leo.circle.close().into_iter().for_each(|thread| thread.join().unwrap());
+        ana.circle.close().into_iter().for_each(|thread| thread.join().unwrap());
+        ana.sync_friends();
+        assert!(lines(&ana, l).is_empty());
+        let past = crate::past::recall(&record, a, u64::MAX);
+        let _ = ana.update(Message::Friends(Said::Recalled(l, past.clone())));
+        assert!(lines(&ana, l).is_empty(), "de outra conta");
+        let _ = ana.update(Message::Friends(Said::Recalled(a, past)));
+        let texts: Vec<_> = lines(&ana, l).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(texts, ["oi, posso te adicionar?", "sou do servidor", "até amanhã"]);
+        // Apagada, some da tela, e o que esperava por ele não vai mais.
+        ana.settings.friends[0].waiting.push("esquece".into());
+        let code = friend(&ana).code;
+        let _ = ana.update(Message::Friends(Said::Erase(code)));
+        assert!(lines(&ana, l).is_empty() && friend(&ana).waiting.is_empty());
+        assert!(ana.circle.past.is_empty());
+        crate::past::erase(&record, a, l).unwrap();
+        assert!(record.read().is_empty());
         drop((ana, leo));
         std::fs::remove_dir_all(home).unwrap();
     }

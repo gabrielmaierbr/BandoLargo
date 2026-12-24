@@ -11,6 +11,7 @@ mod fit;
 mod friends;
 mod graphics;
 mod journal;
+mod past;
 mod people;
 mod pictures;
 mod ping;

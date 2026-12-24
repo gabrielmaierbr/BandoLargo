@@ -10,6 +10,7 @@ use bandolargo_network::{FileId, Friends, Look, PeerId, Person, PublicKey, Room,
 use crate::chat::{Author, Chat};
 use crate::film::Showing;
 use crate::journal::Journal;
+use crate::past::Past;
 use crate::pictures::{Album, Picture};
 use crate::portraits::Portraits;
 
@@ -135,6 +136,8 @@ pub enum Trouble {
 pub enum Doubt {
     Remove,
     Block,
+    /// A conversa.
+    Erase,
 }
 
 #[derive(Default)]
@@ -144,6 +147,10 @@ pub struct Circle {
     pub lives: HashMap<PublicKey, Live>,
     /// A conversa aberta.
     pub open: Option<PublicKey>,
+    /// O que se conversou antes de o programa abrir.
+    pub past: HashMap<PublicKey, Past>,
+    /// As conversas apagadas desde então.
+    pub erased: HashSet<PublicKey>,
     /// Alguém fora da lista com quem abri uma conversa. Só entra nela quando eu escrever.
     pub stranger: Option<(PublicKey, String)>,
     /// O ID que a pessoa está escrevendo.

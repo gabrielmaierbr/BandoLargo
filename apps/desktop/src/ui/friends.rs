@@ -1,5 +1,7 @@
 //! Lista de amigos, à direita, e a conversa com cada um no mesmo lugar.
 
+use std::collections::HashMap;
+
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{Bond, Friend};
@@ -18,6 +20,7 @@ use super::widgets::{
 };
 use crate::app::{Message, ProfileMessage, to_friend};
 use crate::friends::{Circle, Doubt, Live, Trouble};
+use crate::past::Past;
 use crate::portraits::Portraits;
 
 /// O mesmo dos painéis da chamada.
@@ -44,6 +47,11 @@ pub enum FriendsMessage {
     Remove(String),
     Block(String),
     Report(PublicKey),
+    /// Apaga a conversa deste computador.
+    Erase(String),
+    Erased(bool),
+    /// As conversas de antes, da conta com esta chave.
+    Recalled(PublicKey, HashMap<PublicKey, Past>),
     /// Chama para a sala em que estou.
     Invite(PublicKey),
     /// Liga ou desliga a lista.
@@ -291,6 +299,7 @@ impl<'a> FriendsView<'a> {
         let (name, code) = (shorten(&friend.name, 22), friend.code.clone());
         let (words, yes, message) = match doubt {
             Doubt::Remove => ((t.remove_text)(&name), t.yes_remove, FriendsMessage::Remove(code)),
+            Doubt::Erase => ((t.erase_text)(&name), t.yes_erase, FriendsMessage::Erase(code)),
             Doubt::Block => {
                 ((t.block_text)(&name), self.t.safety.block, FriendsMessage::Block(code))
             }

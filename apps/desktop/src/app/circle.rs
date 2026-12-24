@@ -12,9 +12,11 @@ use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
 use super::alerts::Called;
-use super::{App, HubMessage, Message, ProfileMessage, Stage, TERMS, line};
+use super::{App, HubMessage, Message, ProfileMessage, Stage, TERMS, in_background, line};
 use crate::chat::{Author, ChatMessage, Line, Recipient};
 use crate::friends::{Doubt, Live, Other, Talk, Trouble};
+use crate::journal::now;
+use crate::past::{erase, recall};
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
 use crate::ui::dialog;
@@ -61,6 +63,7 @@ fn waiting_line(text: String, name: String, time: Option<(u16, u16)>) -> Line {
         private: true,
         text,
         time,
+        since: None,
         at: Instant::now(),
         files: Vec::new(),
         number: 0,
@@ -194,6 +197,9 @@ impl App {
             }
             let mut talk = Talk::new(self.talk.journal.another());
             let friend = self.settings.friends.iter().find(|friend| key_of(friend) == Some(key));
+            if let Some(past) = self.circle.past.get(&key) {
+                talk.chat.precede(&past.lines);
+            }
             // O que ficou esperando da última vez que o programa esteve aberto.
             for text in friend.into_iter().flat_map(|friend| &friend.waiting) {
                 let name = friend.map(|friend| friend.name.clone()).unwrap_or_default();
@@ -205,6 +211,39 @@ impl App {
         if let Some(desk) = &self.circle.desk {
             desk.set_book(book);
         }
+    }
+
+    /// Lê do registro as conversas de antes de agora.
+    pub(super) fn recall(&mut self) -> Task<Message> {
+        self.circle.past.clear();
+        let me = self.identity.as_ref().map(|identity| identity.key());
+        let (Some(record), Some(me)) = (self.talk.journal.record.clone(), me) else {
+            return Task::none();
+        };
+        let before = now();
+        in_background(move || recall(&record, me, before))
+            .and_then(move |past| Task::done(Message::Friends(FriendsMessage::Recalled(me, past))))
+    }
+
+    /// Apaga daqui a conversa com um amigo: da tela, do que espera por ele e do registro.
+    fn erase_talk(&mut self, key: PublicKey) -> Task<Message> {
+        self.circle.past.remove(&key);
+        self.circle.erased.insert(key);
+        if let Some(friend) = self.settings.friends.iter_mut().find(|it| key_of(it) == Some(key)) {
+            friend.waiting.clear();
+        }
+        let journal = self.talk.journal.another();
+        if let Some(live) = self.circle.lives.get_mut(&key) {
+            let old = std::mem::replace(&mut live.talk, Talk::new(journal));
+            (live.talk.chat.to, live.talk.chat.draft) = (old.chat.to, old.chat.draft);
+        }
+        self.persist();
+        let me = self.identity.as_ref().map(|identity| identity.key());
+        let (Some(record), Some(me)) = (self.talk.journal.record.clone(), me) else {
+            return Task::none();
+        };
+        in_background(move || erase(&record, me, key).is_ok())
+            .map(|done| Message::Friends(FriendsMessage::Erased(done == Some(true))))
     }
 
     /// Fica online, se for para ficar, e acompanha cada conversa.
@@ -575,9 +614,36 @@ impl App {
                     self.set_blocked(key, &name, true);
                 }
             }
+            FriendsMessage::Erase(code) => {
+                self.circle.asking = None;
+                let friend = self.settings.friends.iter().find(|friend| friend.code == code);
+                if let Some(key) = friend.and_then(key_of) {
+                    return self.erase_talk(key);
+                }
+            }
+            FriendsMessage::Erased(done) => {
+                let t = &self.t().friends;
+                let words = if done { t.erased } else { t.erase_failed };
+                self.news = Some((words.to_owned(), Instant::now()));
+            }
+            FriendsMessage::Recalled(me, mut past) => {
+                // A conta pode ter mudado enquanto isso.
+                if self.identity.as_ref().is_some_and(|identity| identity.key() == me) {
+                    past.retain(|key, _| !self.circle.erased.contains(key));
+                    for (key, live) in &mut self.circle.lives {
+                        if let Some(past) = past.get(key) {
+                            live.talk.chat.precede(&past.lines);
+                        }
+                    }
+                    self.circle.past = past;
+                }
+            }
             FriendsMessage::Invite(key) => self.call_friend(key),
             FriendsMessage::Report(key) => {
                 let call = self.circle.talk(key).map_or(0, |talk| talk.journal.call);
+                // Sem nada escrito hoje, vale a última conversa.
+                let last = || self.circle.past.get(&key).map_or(0, |past| past.call);
+                let call = if call == 0 { last() } else { call };
                 return self.safety(SafetyMessage::Report(call, None));
             }
             FriendsMessage::Enable(on) => {
@@ -637,11 +703,17 @@ impl App {
                 let friend = self.settings.friends.iter().find(|it| key_of(it) == Some(key))?;
                 let send = Message::Friends;
                 let ask = |doubt| send(FriendsMessage::Ask(Some((friend.code.clone(), doubt))));
-                let items = vec![
+                let has_lines =
+                    self.circle.talk(key).is_some_and(|talk| !talk.chat.lines.is_empty());
+                let mut items = Vec::new();
+                if has_lines {
+                    items.push(Item::Danger(t.friends.erase, ask(Doubt::Erase)));
+                }
+                items.extend([
                     Item::Danger(t.safety.report, send(FriendsMessage::Report(key))),
                     Item::Danger(t.safety.block, ask(Doubt::Block)),
                     Item::Danger(t.friends.remove, ask(Doubt::Remove)),
-                ];
+                ]);
                 Some((shorten(&friend.name, 24), items))
             }
             Target::Room(index) => self.home().room_options(index),

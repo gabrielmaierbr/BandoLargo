@@ -184,6 +184,10 @@ impl<'a> Files<'a> {
         if file.is_film() && self.can_play(file) {
             return self.film(file);
         }
+        // Do registro, que não diz o que foi feito dele.
+        if file.is_old() {
+            return head.spacing(8).align_y(Center).into();
+        }
         let transfers: Vec<_> = snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
         // Em um servidor não há a quem recusar: ele fica lá até alguém querer.
         let is_offered = transfers.first().is_some_and(|it| it.state == TransferState::Offered);

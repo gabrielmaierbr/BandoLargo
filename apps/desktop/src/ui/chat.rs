@@ -42,6 +42,21 @@ pub struct ChatView<'a> {
     pub width: f32,
 }
 
+/// A hora, e o dia quando não foi hoje.
+fn when(line: &Line) -> String {
+    let Some(it) = line.since.and_then(bandolargo_window::local_moment) else {
+        return line
+            .time
+            .map_or_else(String::new, |(hour, minute)| format!("{hour:02}:{minute:02}"));
+    };
+    let today = bandolargo_window::local_moment(crate::journal::now() / 1000);
+    let time = format!("{:02}:{:02}", it.hour, it.minute);
+    if today.is_some_and(|now| (now.year, now.month, now.day) == (it.year, it.month, it.day)) {
+        return time;
+    }
+    format!("{:02}/{:02} {time}", it.day, it.month)
+}
+
 fn send(message: ChatMessage) -> Message {
     Message::Chat(message)
 }
@@ -94,11 +109,8 @@ impl<'a> ChatView<'a> {
         };
         let who = text(who).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None);
         let who = if is_private { who.style(theme::tinted(|c| c.info)) } else { who };
-        let when = if self.chat.is_copied(line) {
-            self.t.room.copied.to_owned()
-        } else {
-            line.time.map(|(hour, minute)| format!("{hour:02}:{minute:02}")).unwrap_or_default()
-        };
+        let when =
+            if self.chat.is_copied(line) { self.t.room.copied.to_owned() } else { when(line) };
         let head = row![who, space::horizontal(), caption(when)].align_y(Center);
         let missing = self.chat.missing(line, self.snapshot);
         let late = (!missing.is_empty()).then(|| {

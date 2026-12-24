@@ -621,6 +621,7 @@ fn busy_chat() -> Chat {
             private,
             text,
             time,
+            since: None,
             at: long_ago.unwrap(),
             files: Vec::new(),
             number: 0,
@@ -684,6 +685,7 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 private: false,
                 text: String::new(),
                 time,
+                since: None,
                 at,
                 files: vec![card],
                 number: 0,
@@ -792,11 +794,15 @@ fn friends_are_reachable() {
                 let is_it = |it: &Message| matches!(it, Message::Profile(ProfileMessage::Open(open)) if *open == key);
                 assert!(sent.iter().any(is_it), "{sent:?}");
             }
-            for (doubt, label) in [(Doubt::Remove, f.yes_remove), (Doubt::Block, t.safety.block)] {
+            for (doubt, label) in [
+                (Doubt::Remove, f.yes_remove),
+                (Doubt::Block, t.safety.block),
+                (Doubt::Erase, f.yes_erase),
+            ] {
                 all.asking = Some((code(leo), doubt));
                 let sent = click(with_friends(t, &all), tall, label);
                 assert!(
-                    matches!(&sent[..], [Message::Friends(Said::Remove(it) | Said::Block(it))] if *it == code(leo)),
+                    matches!(&sent[..], [Message::Friends(Said::Remove(it) | Said::Block(it) | Said::Erase(it))] if *it == code(leo)),
                     "{sent:?}"
                 );
             }
@@ -2326,6 +2332,9 @@ fn photos() {
     let leo = PublicKey([1; 32]);
     all.asking = Some((code(leo), Doubt::Block));
     photo("amigos-bloquear", true, USUAL, amid(&saved, &all).view());
+    all.asking = Some((code(leo), Doubt::Erase));
+    photo("amigos-apagar", true, USUAL, amid(&saved, &all).view());
+    photo("amigos-apagar-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
     all.asking = None;
     all.open = Some(leo);
     let talk = &mut all.lives.get_mut(&leo).unwrap().talk;
@@ -2336,6 +2345,7 @@ fn photos() {
         private: true,
         text: text.into(),
         time: Some((21, 7)),
+        since: None,
         at: std::time::Instant::now(),
         files: Vec::new(),
         number: 0,
@@ -2344,6 +2354,21 @@ fn photos() {
     };
     talk.chat.add(said(Author::Peer(PeerId(1)), "Leo", "Bora jogar hoje?"));
     talk.chat.add(said(Author::Me(1), "Leo", "Bora! Abro a sala às nove."));
+    let old = Line {
+        since: Some(1_790_000_000),
+        time: None,
+        files: vec![FileCard {
+            id: FileId { owner: Some(crate::past::OLD), number: 1 },
+            name: "mapa.png".into(),
+            size: 2_400_000,
+            from: "Leo".into(),
+            picture: None,
+            mine: None,
+            passing: false,
+        }],
+        ..said(Author::Peer(PeerId(1)), "Leo", "Olha onde eu parei")
+    };
+    talk.chat.precede(&[old]);
     let late = said(Author::Me(0), "Leo", "Você está aí?");
     talk.chat.add(Line { waits_for: Some("Leo".into()), ..late });
     photo("amigos-conversa", true, USUAL, amid(&saved, &all).view());

@@ -164,6 +164,7 @@ impl Live {
                 private: false,
                 text: said.post.text.clone(),
                 time: None,
+                since: None,
                 at: *START + Duration::from_micros(u64::from(number)),
                 files,
                 number,

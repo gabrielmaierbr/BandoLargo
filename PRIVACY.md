@@ -62,7 +62,7 @@ Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a
 - **Os seus amigos** veem quando você está com o programa aberto, e os computadores de vocês ficam ligados direto. Por isso, **eles podem ver o seu IP mesmo fora de uma sala**.
 - **Um amigo** pode chamar você para a sala em que ele está.
 - **Quem só tem o seu ID** pode mandar um pedido, e consegue descobrir se o programa está aberto. Não vê o seu IP nem o seu nome.
-- As mensagens vão direto entre os dois computadores e ficam no registro dos dois, por 6 meses.
+- As mensagens vão direto entre os dois computadores e ficam no registro dos dois, por 6 meses. O programa as mostra de novo ao abrir: quem usar o seu computador com ele aberto pode lê-las.
 
 Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, Privacidade. Desligada, ninguém encontra você pelo ID.
 
@@ -90,7 +90,8 @@ A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apaga
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
 - **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, o banner, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
 - **Corrigir:** nome, foto e banner em Preferências, Meu perfil.
-- **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para isso, para ninguém perder uma prova sem querer.
+- **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para apagar tudo, para ninguém perder uma prova sem querer.
+- **Apagar a conversa com um amigo:** botão direito no amigo, Apagar conversa. Ela sai da tela e do registro deste computador, e deixa de servir de prova.
 - **Apagar tudo:** feche o programa e apague a pasta `BandoLargo` indicada acima.
 
 Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 6 meses. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).

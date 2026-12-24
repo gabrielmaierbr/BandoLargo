@@ -450,6 +450,15 @@ pub(crate) static TEXTS: Texts = Texts {
         remove_text: |a0| format!("¿Quitar a {a0} de tus amigos?"),
         yes_remove: "Quitar",
         block_text: |a0| format!("¿Bloquear a {a0}? También sale de tus amigos."),
+        erase: "Borrar conversación",
+        erase_text: |a0| {
+            format!(
+                "¿Borrar de este equipo la conversación con {a0}? Tampoco servirá ya como prueba en una denuncia."
+            )
+        },
+        yes_erase: "Borrar",
+        erased: "Conversación borrada.",
+        erase_failed: "No se pudo borrar todo. Inténtalo de nuevo.",
         talk_empty: "Ningún mensaje todavía. Lo que escriban va directo de un equipo al otro.",
         talk_offline: |a0| {
             format!("{a0} no está en línea. El mensaje llegará cuando los dos estén en línea.")

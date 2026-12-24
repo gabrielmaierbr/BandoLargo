@@ -2,13 +2,18 @@
 //!
 //! Só este usuário, neste computador, consegue ler. O que passa do prazo é apagado sozinho.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use crate::{place, secret};
 
 const DAY: u64 = 24 * 3600;
+
+/// Quem apaga lê e escreve o arquivo inteiro: uma linha nova não pode cair no meio disso.
+static TURN: Mutex<()> = Mutex::new(());
 
 /// Pasta do registro.
 #[derive(Debug, Clone)]
@@ -60,6 +65,7 @@ impl Record {
         }
         fs::create_dir_all(&self.0)?;
         let path = self.0.join(date(now / DAY)).with_extension("log");
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         file.write_all(format!("{sealed}\n").as_bytes())
     }
@@ -74,6 +80,37 @@ impl Record {
         let texts = self.files().into_iter().filter_map(|path| fs::read_to_string(path).ok());
         let lines = texts.flat_map(|text| text.lines().map(secret::unprotect).collect::<Vec<_>>());
         lines.filter(|line| !line.is_empty()).collect()
+    }
+
+    /// Apaga as linhas que `is_it` reconhece. O arquivo novo só toma o lugar do antigo inteiro.
+    ///
+    /// # Errors
+    /// Quando algum arquivo não pôde ser lido ou escrito. Os outros são apagados mesmo assim.
+    pub fn erase(&self, is_it: impl Fn(&str) -> bool) -> io::Result<()> {
+        let mut result = Ok(());
+        for path in self.files() {
+            result = result.and(Self::erase_in(&path, &is_it));
+        }
+        result
+    }
+
+    fn erase_in(path: &Path, is_it: impl Fn(&str) -> bool) -> io::Result<()> {
+        // Abrir as linhas demora, e não impede ninguém de escrever.
+        let text = fs::read_to_string(path)?;
+        let gone: HashSet<_> =
+            text.lines().filter(|line| is_it(&secret::unprotect(line))).collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = fs::read_to_string(path)?;
+        let kept: Vec<_> = now.lines().filter(|line| !gone.contains(line)).collect();
+        if kept.is_empty() {
+            return fs::remove_file(path);
+        }
+        let draft = path.with_extension("novo");
+        fs::write(&draft, kept.join("\n") + "\n")?;
+        fs::rename(draft, path)
     }
 
     /// Apaga o que passou do prazo. Um dia começado conta inteiro.
@@ -117,6 +154,12 @@ mod tests {
         // Uma linha cortada por uma queda de luz não leva as outras.
         fs::write(&record.files()[0], format!("{raw}00ff")).unwrap();
         assert_eq!(record.read(), ["primeira ção", "segunda", "terceira"]);
+        record.write(start + 2, "quarta").unwrap();
+        record.erase(|line| line == "quarta").unwrap();
+        assert_eq!(record.read(), ["primeira ção", "segunda", "terceira"]);
+        record.write(start + 40 * DAY, "sozinha").unwrap();
+        record.erase(|line| line == "sozinha").unwrap();
+        assert_eq!(record.files().len(), 2, "um dia vazio não fica");
         record.forget_old(start + Record::DAYS * DAY);
         assert_eq!(record.read().len(), 3);
         record.forget_old(start + (Record::DAYS + 1) * DAY);

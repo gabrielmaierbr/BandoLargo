@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::film::is_film;
 use crate::friends::PAST;
+use crate::past::OLD;
 use crate::pictures::Picture;
 use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
@@ -14,7 +15,7 @@ use bandolargo_network::{
 };
 
 /// Mensagens guardadas. As mais antigas saem.
-const MOST: usize = 500;
+pub const MOST: usize = 500;
 /// Uma entrega normal leva bem menos. Antes disto não vale avisar.
 const PATIENCE: Duration = Duration::from_secs(3);
 /// Quanto tempo a mensagem mostra “Copiado”.
@@ -64,6 +65,8 @@ pub struct Line {
     pub text: String,
     /// Hora e minuto.
     pub time: Option<(u16, u16)>,
+    /// Quando foi, em segundos desde 1970, se foi antes de o programa abrir.
+    pub since: Option<u64>,
     pub at: Instant,
     /// O que foi junto com o texto, ou no lugar dele.
     pub files: Vec<FileCard>,
@@ -97,7 +100,12 @@ impl FileCard {
 
     /// Veio em uma ligação que já acabou. O que não chegou não chega mais.
     pub fn is_past(&self) -> bool {
-        self.id.owner == Some(PAST)
+        self.id.owner == Some(PAST) || self.is_old()
+    }
+
+    /// É de outro dia: só ficou o nome.
+    pub fn is_old(&self) -> bool {
+        self.id.owner == Some(OLD)
     }
 
     /// O arquivo inteiro, se já está neste computador.
@@ -281,6 +289,13 @@ impl Chat {
         self.lines.drain(..extra);
     }
 
+    /// Põe o que é de antes acima do que já está aqui.
+    pub fn precede(&mut self, lines: &[Line]) {
+        self.lines.splice(0..0, lines.iter().cloned());
+        let extra = self.lines.len().saturating_sub(MOST);
+        self.lines.drain(..extra);
+    }
+
     /// Chegou com o painel fechado.
     pub fn announce(&mut self, who: String, text: &str) {
         self.unread += 1;
@@ -397,6 +412,7 @@ mod tests {
                 private: false,
                 text,
                 time: None,
+                since: None,
                 at: Instant::now(),
                 files: Vec::new(),
                 number,

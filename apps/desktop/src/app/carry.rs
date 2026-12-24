@@ -149,6 +149,7 @@ impl App {
                     self.carrying = Carry::Idle;
                     let words = self.t().settings.carry_done;
                     self.news = Some((words.to_owned(), Instant::now()));
+                    return self.recall();
                 }
             }
             CarryMessage::Close => self.carrying = Carry::Idle,
@@ -195,6 +196,7 @@ impl App {
         self.reopen_hubs();
         self.code = Some(code(identity.key()));
         self.identity = Some(Arc::new(identity));
+        self.circle.erased.clear();
         unpack_into(&mut self.settings, &mut luggage);
         self.blocked = blocked(&self.settings.people);
         if let Some(photo) = luggage.photo {

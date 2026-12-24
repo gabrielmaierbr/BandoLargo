@@ -270,9 +270,34 @@ impl App {
         for index in 0..count {
             has_changed |= self.follow_hub(index);
         }
+        has_changed |= self.join_twins();
         if has_changed {
             self.persist();
         }
+    }
+
+    /// Quem hospeda trocou de domínio, e a pessoa entrou pelo novo: é o mesmo servidor, com a mesma
+    /// chave. Continua um só na lista, no lugar de antes e com o endereço que acabou de funcionar.
+    fn join_twins(&mut self) -> bool {
+        let servers = &mut self.settings.servers;
+        let twins = (1..servers.len()).rev().find_map(|new| {
+            let is_open = self.hubs.lives[new].state.phase == Phase::Open;
+            let key = Some(&servers[new].key).filter(|key| is_open && !key.is_empty())?;
+            Some((servers[..new].iter().position(|server| server.key == *key)?, new))
+        });
+        let Some((old, new)) = twins else { return false };
+        servers[old].address = servers.remove(new).address;
+        self.hubs.lives[old] = self.hubs.lives.remove(new);
+        let moved = |index| match index {
+            index if index == new => old,
+            index if index > new => index - 1,
+            index => index,
+        };
+        self.hubs.page = self.hubs.page.map(|page| match page {
+            HubPage::Talk(index) => HubPage::Talk(moved(index)),
+            HubPage::Manage(index) => HubPage::Manage(moved(index)),
+        });
+        true
     }
 
     /// Verdadeiro quando há algo novo para salvar.
@@ -852,6 +877,27 @@ mod tests {
             all.any(|said| said.post.text == "bora às nove?")
         });
         assert_eq!(leo.hubs.lives[0].unread(&leo.settings.servers[0]), 1);
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// O servidor mudou de endereço, e Leo entra pelo novo sem tirar o antigo: na lista fica um só.
+    #[test]
+    fn a_new_address_does_not_double_the_server() {
+        let (ana, mut leo, server, folder) = toca("endereco");
+        let new = leo.settings.servers[0].address.clone();
+        leo.settings.servers[0].address = "antigo.invalid".into();
+        let before = SavedServer { name: "Outro".into(), ..SavedServer::default() };
+        leo.settings.servers.insert(0, before);
+        leo.reopen_hubs();
+        press(&mut leo, HubMessage::Address(new.clone()));
+        press(&mut leo, HubMessage::Enter);
+        assert_eq!(leo.settings.servers.len(), 3);
+        let mut ana = ana;
+        until([&mut ana, &mut leo], "juntar", |_, leo| leo.settings.servers.len() == 2);
+        assert_eq!(leo.settings.servers[1].address, new);
+        assert_eq!(leo.hubs.page, Some(HubPage::Talk(1)));
+        assert_eq!((leo.hubs.lives.len(), leo.hubs.lives[1].state.phase), (2, Phase::Open));
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

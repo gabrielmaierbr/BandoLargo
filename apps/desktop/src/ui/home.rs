@@ -584,7 +584,9 @@ impl<'a> Home<'a> {
                         Author::Peer(_) => &friend.name,
                     },
                     what: spoken(&line.text, line.files.iter().map(|file| file.name.as_str())),
-                    at: self.now.saturating_sub(line.at.elapsed().as_secs()),
+                    at: line
+                        .since
+                        .unwrap_or_else(|| self.now.saturating_sub(line.at.elapsed().as_secs())),
                 })
                 .collect();
             let Some(at) = lines.first().map(|line| line.at) else { continue };
