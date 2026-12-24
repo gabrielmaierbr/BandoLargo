@@ -2117,6 +2117,12 @@ fn stage_is_arranged_with_the_mouse() {
             if owner == first),
         "{sent:?}"
     );
+    // Clicar em qualquer lugar de uma que não assisto também começa a assistir.
+    let sent = mouse(&tiles, &[(900.0, 120.0, down), (900.0, 120.0, up)]);
+    assert!(
+        matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
+        "{sent:?}"
+    );
     // “Assistir” não amplia nem arrasta.
     let sent = mouse(&tiles, &[(1003.0, 189.0, down), (1003.0, 189.0, up)]);
     assert!(
@@ -2370,6 +2376,15 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
         };
         let sent = click(full.view(), USUAL, t.share.leave_full);
         assert!(matches!(sent[..], [Message::Stage(StageMessage::FullScreen(false)), ..]));
+        // Só no canto de baixo à direita, sem tapar a largura da tela.
+        for size in [SMALLEST, USUAL, Size::new(2560.0, 1440.0)] {
+            let mut screen = simulate(full.view(), size);
+            for words in [(t.share.their_screen)("Leo").as_str(), t.share.leave_full] {
+                let at = screen.find(words).unwrap().visible_bounds().unwrap();
+                assert!(at.x > size.width - 270.0 && at.x + at.width < size.width - 16.0);
+                assert!(at.y > size.height - 190.0 && at.y + at.height < size.height - 16.0);
+            }
+        }
     }
 }
 
@@ -3388,6 +3403,7 @@ fn photos() {
     photo("palco-minha", false, USUAL, mine.view());
     let full = CallView { full_screen: Some(true), ..staged(leo, &shown) };
     photo("palco-cheia", true, USUAL, full.view());
+    photo("palco-cheia-min", true, SMALLEST, CallView { t: es, ..full }.view());
     photo("pref-transmissao", true, USUAL, preferences(pt, Tab::Stream, &sounds, &devices).view());
 
     let mut busy = room(4);

@@ -363,7 +363,6 @@ pub struct ShareTexts {
     pub monitor_name: fn(&str) -> String,
     pub draw: &'static str,
     pub sound: &'static str,
-    pub sound_hint: &'static str,
     pub sound_none: &'static str,
     pub sound_window: &'static str,
     pub sound_all: &'static str,

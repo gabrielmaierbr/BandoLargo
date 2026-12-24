@@ -163,9 +163,11 @@ impl Call {
         let events: Vec<_> = std::iter::from_fn(|| self.room.poll()).collect();
         for event in &events {
             match event {
-                // Quem começa a compartilhar aparece para todos. Dá para parar de assistir.
-                Event::ShareStarted(Feed::Camera, id) if self.hidden.contains(id) => {}
-                Event::ShareStarted(feed, id) => self.watch(*feed, *id, true),
+                // A câmera aparece para todos. A tela espera a pessoa querer assistir: ninguém
+                // gasta internet com ela sem pedir.
+                Event::ShareStarted(Feed::Camera, id) if !self.hidden.contains(id) => {
+                    self.watch(Feed::Camera, *id, true);
+                }
                 Event::ShareEnded(feed, id) => self.screens.set_active(*feed, *id, false),
                 Event::Left(id) => {
                     for feed in Feed::ALL {

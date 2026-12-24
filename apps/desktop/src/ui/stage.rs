@@ -163,6 +163,8 @@ impl Tile {
 /// De quem assiste, embaixo da imagem, e quantas cabem.
 const WATCHER: f32 = 22.0;
 const MOST_WATCHERS: usize = 5;
+/// Do menu da tela cheia. Cabe o volume, e não muda com os números.
+const FULL_MENU: f32 = 248.0;
 /// Largura em que não cabe tudo embaixo da imagem.
 const TIGHT: f32 = 380.0;
 
@@ -202,7 +204,12 @@ impl<'a> Stage<'a> {
                 let strip = self.strip(size.width - 32.0);
                 container(strip).padding(Padding::from([0, 16]).bottom(12)).into()
             });
-            Mosaic::new(tiles, strip, focus).into()
+            let unseen = self.tiles.iter().filter(|tile| tile.screen.is_none());
+            let unseen = unseen.filter_map(|tile| match tile.owner {
+                Owner::Peer(id) => Some(id),
+                _ => None,
+            });
+            Mosaic::new(tiles, strip, focus).unseen(unseen.collect()).into()
         })
         .into()
     }
@@ -280,7 +287,12 @@ impl<'a> Stage<'a> {
             return card.into();
         }
         let focus = (!is_focused).then_some(owner);
-        let use_it = Message::Stage(StageMessage::Focus(focus));
+        let use_it = match owner {
+            // Também pelo teclado, a que não assisto começa.
+            Owner::Peer(id) if tile.screen.is_none() => StageMessage::Watch(Feed::Screen, id, true),
+            _ => StageMessage::Focus(focus),
+        };
+        let use_it = Message::Stage(use_it);
         let menu = Message::Menu(Some(Menu { target: Target::of(owner), at: None }));
         reach(card, move |press| match (press, owner) {
             (Press::Menu, _) | (Press::Use, Owner::Person(_)) => Some(menu.clone()),
@@ -465,22 +477,21 @@ impl<'a> Stage<'a> {
         let picture =
             container(view.view()).center(Fill).style(theme::plain(|_| iced::Color::BLACK));
         let bar = controls.then(|| {
-            let mut bar = row![
-                text(self.title(tile.owner, &tile.name)).size(14).font(fonts::BOLD),
-                caption(tile.quality(Some(shown.stats()))),
-                space::horizontal(),
-            ]
-            .spacing(12)
-            .align_y(Center);
-            if let Owner::Peer(id) = tile.owner
-                && let Some(volume) = tile.volume
-            {
-                bar = bar.push(self.volume(id, volume));
-            }
-            let leave = small(self.t.share.leave_full, Kind::Secondary, theme::LARGE)
+            // Um menu pequeno no canto: o que se assiste continua à vista embaixo.
+            let title = widgets::shorten(&self.title(tile.owner, &tile.name), 26);
+            let title = text(title).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None);
+            let detail = caption(tile.quality(Some(shown.stats())));
+            let words = column![title, detail.wrapping(text::Wrapping::None)].spacing(2);
+            let volume = match tile.owner {
+                Owner::Peer(id) => tile.volume.map(|volume| self.volume(id, volume)),
+                _ => None,
+            };
+            let leave = small(self.t.share.leave_full, Kind::Secondary, 0.0)
+                .width(Fill)
                 .on_press(Message::Stage(StageMessage::FullScreen(false)));
-            let bar = container(bar.push(leave)).padding([8, 14]).style(theme::panel);
-            container(bar).padding(Padding::new(16.0)).align_bottom(Fill)
+            let content = column![words].push(volume).push(leave).spacing(10);
+            let menu = container(content).padding(12).width(FULL_MENU).style(theme::panel);
+            container(menu).padding(16).align_right(Fill).align_bottom(Fill)
         });
         let all = stack![picture].push(bar);
         let all = mouse_area(all).on_move(|_| Message::Stage(StageMessage::Moved));

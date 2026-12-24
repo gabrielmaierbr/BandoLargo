@@ -3981,6 +3981,69 @@ pub mod tests {
         }
     }
 
+    /// Clica em cada tela que ainda não se assiste.
+    fn watch_all(app: &mut App) {
+        let hidden = app.tiles.iter().filter(|tile| tile.screen.is_none());
+        let hidden: Vec<_> = hidden
+            .filter_map(|tile| if let Owner::Peer(id) = tile.owner { Some(id) } else { None })
+            .collect();
+        for id in hidden {
+            let _ = app.update(Message::Stage(StageMessage::Watch(Feed::Screen, id, true)));
+        }
+    }
+
+    /// Quem compartilha aparece, mas a imagem só vem para quem clica, e ninguém mais.
+    #[test]
+    fn nobody_watches_a_screen_without_asking() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let _ = leo.update(Message::Pasted(Some(invite)));
+        let _ = leo.update(Message::PrepareJoin);
+        let _ = leo.update(Message::Enter);
+        let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| met(ana) && met(leo));
+        let watched = |ana: &App| call(ana).snapshot.people[0].watches_me;
+        let share = |app: &App, size| {
+            let stream = Stream { size, fps: 60, has_sound: false };
+            call(app).room().share(Feed::Screen, Some(stream), 1_000_000);
+        };
+        share(&ana, (1920, 1080));
+        let camera = Stream { size: (1280, 720), fps: 30, has_sound: false };
+        call(&ana).room().share(Feed::Camera, Some(camera), 1_000_000);
+        // A câmera chega sozinha, e a essa altura a tela também já teria chegado.
+        until([&mut ana, &mut leo], "a câmera", |ana, leo| {
+            watched(ana).camera && leo.tiles.iter().any(|tile| matches!(tile.owner, Owner::Peer(_)))
+        });
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "um tempo", |_, _| start.elapsed() > TICK * 20);
+        let screen = |leo: &App| {
+            let tile = leo.tiles.iter().find(|tile| matches!(tile.owner, Owner::Peer(_)));
+            tile.is_some_and(|tile| tile.screen.is_some())
+        };
+        assert!(!watched(&ana).screen && !screen(&leo));
+        watch_all(&mut leo);
+        until([&mut ana, &mut leo], "assistir", |ana, leo| watched(ana).screen && screen(leo));
+        // Mudar a transmissão não tira quem já assiste. Parar e começar de novo, sim.
+        share(&ana, (1280, 720));
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "mudar", |_, _| start.elapsed() > TICK * 20);
+        assert!(watched(&ana).screen && screen(&leo));
+        call(&ana).room().share(Feed::Screen, None, 0);
+        until([&mut ana, &mut leo], "parar", |_, leo| {
+            call(leo).snapshot.people[0].stream.screen.is_none()
+        });
+        share(&ana, (1280, 720));
+        until([&mut ana, &mut leo], "recomeçar", |_, leo| {
+            call(leo).snapshot.people[0].stream.screen.is_some()
+        });
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "um tempo", |_, _| start.elapsed() > TICK * 20);
+        assert!(!screen(&leo));
+    }
+
     /// Sozinho, o programa baixa o que achar. Pelo botão, espera a pessoa pedir.
     #[test]
     fn updates_wait_only_for_who_asked() {
@@ -4692,6 +4755,7 @@ pub mod tests {
         let mut screen = iced_test::Simulator::new(apps[2].view());
         let _ = screen.snapshot(&apps[2].theme(window::Id::unique())).unwrap();
         drop(screen);
+        watch_all(&mut apps[2]);
         wait(&mut apps, "as duas telas", &|apps| shown(&apps[2]) == 2);
         let mut slowest = Duration::ZERO;
         for turn in 0..10_u64 {
@@ -4702,7 +4766,8 @@ pub mod tests {
                 step(&mut apps);
             }
             enter(&mut apps[2], &invite);
-            wait(&mut apps, "volta", &|apps| met(&apps[2]));
+            wait(&mut apps, "volta", &|apps| met(&apps[2]) && apps[2].tiles.len() == 2);
+            watch_all(&mut apps[2]);
             let took = wait(&mut apps, "telas de volta", &|apps| shown(&apps[2]) == 2);
             println!("volta {turn}: {took:?}");
             slowest = slowest.max(took);
@@ -4914,7 +4979,13 @@ pub mod tests {
                 }
                 let before = seen(&ana);
                 send(&mut ana, ShareMessage::Start);
-                until([&mut ana, &mut leo], "a minha tela", |ana, _| !ana.tiles.is_empty());
+                until([&mut ana, &mut leo], "a minha tela", |ana, leo| {
+                    !ana.tiles.is_empty() && !leo.tiles.is_empty()
+                });
+                if before.is_none() {
+                    // Um clique só: as mudanças seguintes não podem derrubar quem assiste.
+                    watch_all(&mut leo);
+                }
                 if before.is_none() {
                     // Só a própria janela, sem nunca ter visto a tela de ninguém.
                     let size = iced::Size::new(1264.0, 761.0);
@@ -4945,6 +5016,7 @@ pub mod tests {
                 let limit = if *name == "começo" { 2500 } else { 400 };
                 assert!(first.is_some_and(|it| it < Duration::from_millis(limit)), "{name}");
                 assert!(at.elapsed() < Duration::from_millis(500), "{name}: parou");
+                assert!(leo.tiles[0].screen.is_some(), "{name}: deixou de assistir");
             }
         }
     }
@@ -5000,6 +5072,7 @@ pub mod tests {
             until([&mut ana, &mut leo], "tela anunciada", |_, leo| {
                 leo.tiles.first().is_some_and(|tile| tile.stream.fps == fps)
             });
+            watch_all(&mut leo);
             let _ = leo.update(Message::Stage(StageMessage::Focus(Some(leo.tiles[0].owner))));
             // Desenhar uma vez diz em qual placa está a janela.
             photo(&leo, "espera");

@@ -554,7 +554,7 @@ impl<'a> Share<'a> {
             }
         };
         let content = column![
-            column![text(t.sound).size(14).font(fonts::BOLD), caption(t.sound_hint)].spacing(2),
+            text(t.sound).size(14).font(fonts::BOLD),
             choice(SoundChoice::Nothing, t.sound_none),
             choice(SoundChoice::Window, t.sound_window),
             choice(SoundChoice::Computer, t.sound_all),

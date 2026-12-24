@@ -12,6 +12,8 @@ use iced::{
     window,
 };
 
+use bandolargo_network::{Feed, PeerId};
+
 use super::menu::{Menu, Target};
 use super::motion::{self, SCREEN, progress_at};
 use super::stage::{Owner, StageMessage};
@@ -41,6 +43,8 @@ pub struct Mosaic<'a> {
     elements: Vec<Element<'a, Message>>,
     /// A que está em destaque, ocupando tudo.
     focus: Option<usize>,
+    /// As telas a que não assisto: um clique começa.
+    unseen: Vec<PeerId>,
 }
 
 impl<'a> Mosaic<'a> {
@@ -53,7 +57,12 @@ impl<'a> Mosaic<'a> {
             tiles.into_iter().map(|(owner, size, view)| ((owner, size), view)).unzip();
         elements.extend(strip);
         let focus = items.iter().position(|(owner, _)| Some(*owner) == focus);
-        Self { items, elements, focus }
+        Self { items, elements, focus, unseen: Vec::new() }
+    }
+
+    pub fn unseen(mut self, unseen: Vec<PeerId>) -> Self {
+        self.unseen = unseen;
+        self
     }
 
     /// Com uma em destaque, só ela responde.
@@ -445,11 +454,14 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                 match before {
                     Grab::None => return,
                     Grab::Pressed(index, _) => {
-                        let other = if self.focus.is_some() { None } else { Some(owner(index)) };
-                        // Uma pessoa sem imagem não tem o que ampliar: abre o perfil dela.
-                        shell.publish(send(match other {
-                            Some(Owner::Person(id)) => StageMessage::Who(id),
-                            other => StageMessage::Focus(other),
+                        shell.publish(send(match owner(index) {
+                            Owner::Peer(id) if self.unseen.contains(&id) => {
+                                StageMessage::Watch(Feed::Screen, id, true)
+                            }
+                            _ if self.focus.is_some() => StageMessage::Focus(None),
+                            // Uma pessoa sem imagem não tem o que ampliar: abre o perfil dela.
+                            Owner::Person(id) => StageMessage::Who(id),
+                            other => StageMessage::Focus(Some(other)),
                         }));
                     }
                     Grab::Dragging(index, _) => {
