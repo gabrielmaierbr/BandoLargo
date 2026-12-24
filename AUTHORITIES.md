@@ -52,6 +52,10 @@ Qualquer participante pode gerar, pelo programa, um arquivo HTML com a conversa,
 - **Carimbo de horário:** nas versões 0.12.0 ou mais novas, os servidores assinam a hora em que o registro já existia, pelo relógio deles. O fim do arquivo traz as assinaturas e como conferir. Os servidores não guardam nada sobre isso.
 - **Código do computador:** 12 letras calculadas da chave, como `ABCD-EFGH-JKLM`. É também o ID usado na lista de amigos.
 
+## Servidores de grupo
+
+Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta `Servers`, ao lado de `Record`.
+
 ## Pedidos ao autor
 
 O autor pode explicar o funcionamento do programa, apontar os trechos do código e ajudar a interpretar um registro ou uma denúncia. Ordens judiciais são cumpridas dentro do que for tecnicamente possível.

@@ -549,6 +549,7 @@ pub struct HubTexts {
     pub address_hint: &'static str,
     pub no_address: &'static str,
     pub nobody: &'static str,
+    pub nobody_hint: &'static str,
     pub host_here: &'static str,
     pub host_note: &'static str,
     pub host_stop: &'static str,

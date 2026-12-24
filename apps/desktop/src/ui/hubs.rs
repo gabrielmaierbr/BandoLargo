@@ -371,7 +371,7 @@ impl<'a> HubView<'a> {
         width: f32,
     ) -> Element<'a, Message> {
         if live.state.channels.is_empty() {
-            return block(self.waiting(saved, live));
+            return block(self.waiting(saved, live, true));
         }
         let name = live.state.channels.iter().find(|channel| Some(channel.id) == live.channel);
         let name = name.map(|channel| {
@@ -481,7 +481,13 @@ impl<'a> HubView<'a> {
     }
 
     /// Enquanto não há o que mostrar: como está a ligação, e o gato se ela ainda pode vir.
-    fn waiting(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
+    /// `offers` põe aqui o botão de hospedar, que em Gerenciar já está ao lado.
+    fn waiting(
+        self,
+        saved: &'a SavedServer,
+        live: &'a HubLive,
+        offers: bool,
+    ) -> Element<'a, Message> {
         let words = status(self.t, saved, Some(live));
         let words = words.map_or(self.t.hub.connecting, |(words, _)| words);
         let is_stuck = live.is_broken
@@ -491,8 +497,10 @@ impl<'a> HubView<'a> {
             && !is_stuck
             && matches!(live.state.phase, Phase::Open | Phase::Connecting | Phase::Lost);
         let cat = is_trying.then(|| loader(LOADER));
-        let host = can_host(saved, live).then(|| self.host());
-        let content = column![].push(cat).push(quiet(words).center()).push(host);
+        let host = (offers && can_host(saved, live)).then(|| self.host());
+        let is_silent = live.state.is_silent && live.state.phase == Phase::Connecting;
+        let hint = is_silent.then(|| caption(self.t.hub.nobody_hint));
+        let content = column![].push(cat).push(quiet(words).center()).push(hint).push(host);
         let content = content.spacing(14).align_x(Center);
         container(content).padding(24).center(Fill).into()
     }
@@ -552,7 +560,7 @@ impl<'a> HubView<'a> {
         let all = pages.map_or(&[][..], |pages| &pages.all);
         if all.is_empty() && unsent.is_empty() {
             if pages.is_none_or(|pages| !pages.ready) {
-                return self.waiting(saved, live);
+                return self.waiting(saved, live, true);
             }
             return container(quiet(t.empty)).center(Fill).into();
         }
@@ -743,7 +751,7 @@ impl<'a> HubView<'a> {
     ) -> Element<'a, Message> {
         iced::widget::responsive(move |size| {
             let about = self.about(index, saved, live);
-            let leave = self.leave(live);
+            let leave = self.leave(saved, live);
             let cards = self.manage_cards(live);
             let is_open = live.state.phase == Phase::Open;
             if size.width < ABOUT + NARROW {
@@ -757,7 +765,7 @@ impl<'a> HubView<'a> {
             let about = container(block(container(about).padding(20))).width(ABOUT);
             let members = self.manage_members(live);
             let rest: Element<'a, Message> = if !is_open {
-                block(self.waiting(saved, live))
+                block(self.waiting(saved, live, false))
             } else if cards.is_empty() {
                 // Quem só participa vê as pessoas, na altura toda.
                 block(scroll(container(members).padding(20)))
@@ -1178,7 +1186,7 @@ impl<'a> HubView<'a> {
         container(content).padding(12).width(Fill).style(theme::inset).into()
     }
 
-    fn leave(self, live: &'a HubLive) -> Element<'a, Message> {
+    fn leave(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
         let is_inside = live.state.phase == Phase::Open && live.state.role != Role::Owner;
         let button = |label, kind, message| {
@@ -1189,6 +1197,9 @@ impl<'a> HubView<'a> {
                 button(t.erase, Kind::Danger, HubMessage::Leave { erase: true }),
                 button(t.leave, Kind::Secondary, HubMessage::Leave { erase: false }),
             ]
+        } else if saved.here {
+            // Primeiro para de hospedar: a chave dele sai junto da lista.
+            Vec::new()
         } else {
             vec![button(t.remove, Kind::Secondary, HubMessage::Remove)]
         };

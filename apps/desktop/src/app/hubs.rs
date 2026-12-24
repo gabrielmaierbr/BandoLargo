@@ -743,6 +743,15 @@ impl App {
             }
             HubMessage::Remove => {
                 if let Some(index) = shown {
+                    // Os dados que ficaram aqui só servem com a chave.
+                    let folder = self.hosting_folder(&self.settings.servers[index]);
+                    if let (Some(folder), Some(setup)) = (folder, self.setup_of(index))
+                        && folder.exists()
+                        && setup.write(&folder).is_err()
+                    {
+                        self.news = Some((self.t().hub.export_failed.to_owned(), Instant::now()));
+                        return Task::none();
+                    }
                     self.settings.servers.remove(index);
                     self.hubs.lives.remove(index);
                     self.hubs.page = None;
@@ -1015,6 +1024,7 @@ mod tests {
         press(&mut ana, HubMessage::Address(address.clone()));
         press(&mut ana, HubMessage::SaveAddress);
         press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        assert!(!data.join(Setup::FILE).exists());
         // Leo entra pelo endereço novo, e continua com um servidor só.
         press(&mut leo, HubMessage::Address(address.clone()));
         press(&mut leo, HubMessage::Enter);
@@ -1029,6 +1039,8 @@ mod tests {
         let me = Key::from_seed(leo.seed.unwrap()).unwrap();
         bandolargo_hub::download((&place, &me, server), &sent, &back, |_| true).unwrap();
         assert!(std::fs::read(back).unwrap() == content);
+        press(&mut ana, HubMessage::Remove);
+        assert_eq!(Setup::read(&data).unwrap().key, setup.key, "a chave fica com os dados");
         ana.stop_hosting();
         leo.stop_hosting();
         drop((ana, leo, new));

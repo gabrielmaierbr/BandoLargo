@@ -2060,6 +2060,21 @@ fn photos() {
     let small = Home { dark: false, ..home(es) }.view();
     let view = iced::widget::stack![small].push(toast::view(toasts()));
     photo("toasts-min", false, SMALLEST, view.into());
+    // Um servidor novo, o que fica neste computador, e um endereço em que ninguém atende.
+    let (mut mine, mut at_home) = hub(bandolargo_hub::Role::Owner);
+    let view = |t, servers: &[SavedServer], hubs: &Hubs, page, name: &str, size| {
+        photo(name, size != SMALLEST, size, hub_view(t, servers, hubs).view(page));
+    };
+    let address = std::mem::take(&mut at_home.address);
+    view(pt, &mine, &at_home, HubPage::Manage(1), "hospedar-novo", USUAL);
+    view(es, &mine, &at_home, HubPage::Manage(1), "hospedar-novo-min-es", SMALLEST);
+    (mine[0].here, mine[0].address) = (true, "K7QW-MRT4-XH2P".into());
+    at_home.address = mine[0].address.clone();
+    view(pt, &mine, &at_home, HubPage::Manage(0), "hospedar-aqui", Size::new(1280.0, 1000.0));
+    (mine[1].address, mine[1].seen) = (address, Default::default());
+    at_home.lives[1].state.is_silent = true;
+    view(pt, &mine, &at_home, HubPage::Talk(1), "hospedar-ninguem", USUAL);
+    view(es, &mine, &at_home, HubPage::Talk(1), "hospedar-ninguem-min-es", SMALLEST);
     // Quem chega sem ser conhecido, e uma sala salva que outra pessoa abriu.
     let doubts = |t: &'static Texts| {
         let id = "K7QW-MRT4-XH2P";

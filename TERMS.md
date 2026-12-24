@@ -24,6 +24,10 @@ O autor do projeto não recebe nem consegue ler nada disso. Veja a [política de
 - **Bloqueie:** você deixa de ouvir, ler e ver a pessoa. Ela sai dos seus amigos e não entra nas salas que você abrir.
 - **No Brasil:** em perigo, ligue 190. Para crimes em geral, procure uma delegacia ou a delegacia online do seu estado. Para exploração infantil, Disque 100 ou Polícia Federal. Não salve nem repasse imagens ilegais.
 
+## Se você hospeda um servidor de grupo
+
+Em uma máquina alugada ou no seu computador, o que fica guardado nele está com você, e não com o autor do programa. Cabe a você decidir quem entra, apagar o que for ilegal e responder às autoridades.
+
 ## Sem garantia
 
 O programa é oferecido como está, sem garantia, conforme a [licença GPL-3.0](LICENSE). Ele depende da sua internet e de servidores gratuitos, que podem parar.

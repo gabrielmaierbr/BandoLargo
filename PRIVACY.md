@@ -14,7 +14,7 @@ Dois servidores, um principal e um de reserva, apresentam quem tem o convite a q
 
 | | |
 |---|---|
-| **O que veem** | O IP de quem se conecta, um número de sala que não revela o convite, os horários e o tamanho das mensagens de entrada. Com a lista de amigos ligada, também um número fixo, calculado do seu ID, enquanto o programa está aberto |
+| **O que veem** | O IP de quem se conecta, um número de sala que não revela o convite, os horários e o tamanho das mensagens de entrada. Com a lista de amigos ligada, também um número fixo, calculado do seu ID, enquanto o programa está aberto. O mesmo vale para o código de um servidor que você hospeda ou visita |
 | **O que não veem** | A senha do convite, apelidos, IDs, quem é amigo de quem e o conteúdo dos pedidos, que chegam cifrados |
 | **Para quê** | Ligar as pessoas que pediram para entrar na mesma sala, ou que são amigas, e barrar excesso de conexões |
 | **Base legal** | Execução do serviço pedido por você (LGPD, art. 7º, V) e segurança (art. 7º, IX) |
@@ -54,6 +54,8 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.
 - Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
 - O autor do programa não tem acesso a esses servidores.
+- **Um servidor pode ficar no computador de um membro**, dentro do próprio programa. Os outros entram por um código, e a ligação vai direto entre os dois computadores. Quem hospeda e quem entra veem o IP um do outro. Quem ainda não foi aceito não recebe o IP de quem hospeda.
+- **Se você hospeda**, tudo fica na sua pasta de usuário, em `Servers`, e continua lá se você parar. Os arquivos e as mensagens não são cifrados no disco. Para apagar, pare de hospedar e apague a pasta.
 
 ## Amigos
 
