@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use bandolargo_hub::{
     Ask, Doing, Hello, Line, Packet, Purpose, Refusal, Result, Tell, Trouble, VERSION, accept,
+    sha256,
 };
 use rustls::ServerConfig;
 
@@ -110,11 +111,50 @@ fn visit(line: &mut Line, hub: &Hub) -> Result<()> {
         line.send(&Tell::Refused(Refusal::Version))?;
         return Ok(());
     }
+    // A chave é da pessoa, mas o computador é novo: alguém pode tê-la copiado.
+    if !hub.trusts(line.other, &hello.device) {
+        let is_talk = matches!(hello.purpose, Purpose::Talk { .. });
+        if !is_talk {
+            line.send(&Tell::Sorry { why: Trouble::NotAllowed, ticket: None })?;
+            return Ok(());
+        }
+        if hello.level == 0 {
+            line.send(&Tell::Refused(Refusal::Version))?;
+            return Ok(());
+        }
+        if !prove(line, hub, &hello.device)? {
+            return Ok(());
+        }
+    }
     match hello.purpose {
         Purpose::Talk { ref code } => talk(line, hub, &hello, code.as_deref()),
         Purpose::Upload { sha256, size } => upload(line, hub, &sha256, size),
         Purpose::Download { sha256, from } => download(line, hub, &sha256, from),
     }
+}
+
+/// Espera o código da segunda verificação. Devolve se veio o certo.
+fn prove(line: &mut Line, hub: &Hub, device: &str) -> Result<bool> {
+    line.send(&Tell::Guarded { server: hub.name() })?;
+    let mut heard = Instant::now();
+    while !hub.closing() {
+        let Some(packet) = line.receive::<Ask>(IDLE)? else {
+            if heard.elapsed() > SILENCE {
+                return Err("sumiu".into());
+            }
+            continue;
+        };
+        heard = Instant::now();
+        match packet {
+            Packet::Message(Ask::Ping) => line.send(&Tell::Pong)?,
+            Packet::Message(Ask::Code(code)) => match hub.open_guard(line.other, &code, device) {
+                Ok(()) => return Ok(true),
+                Err(why) => line.send(&Tell::Sorry { why, ticket: None })?,
+            },
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result<()> {
@@ -134,7 +174,20 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
     let (bell, knows_voice, moves) = (line.bell(), hello.voice, hello.moves);
     hub.sit(
         id,
-        Seat { key: me, out, bell, knows_voice, moves, voice: None, doing: Doing::default() },
+        Seat {
+            key: me,
+            out,
+            bell,
+            knows_voice,
+            moves,
+            level: hello.level,
+            device: Some(&hello.device)
+                .filter(|it| !it.is_empty())
+                .map(|it| sha256(it.as_bytes()))
+                .unwrap_or_default(),
+            voice: None,
+            doing: Doing::default(),
+        },
     );
     let result = (|| {
         let (mut heard, mut left, mut counted) = (Instant::now(), BURST, Instant::now());
@@ -168,6 +221,14 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
                 line.send(&tell)?;
             }
             if let Err(why) = answer {
+                // Um programa de antes não conhece os motivos novos, e desligaria.
+                let why = match why {
+                    Trouble::Slow(_) if hello.level == 0 => Trouble::TooFast,
+                    Trouble::NeedsGuard | Trouble::WrongCode if hello.level == 0 => {
+                        Trouble::NotAllowed
+                    }
+                    why => why,
+                };
                 line.send(&Tell::Sorry { why, ticket })?;
             }
         }

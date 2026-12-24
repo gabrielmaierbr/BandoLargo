@@ -27,6 +27,17 @@ pub struct Hello {
     /// Entende ser levado a outro canal de voz. Desde a 0.15.2.
     #[serde(default)]
     pub moves: bool,
+    /// O que mais o programa entende. Zero até a 0.15.4, e [`Hello::LEVEL`] agora.
+    #[serde(default)]
+    pub level: u32,
+    /// Reconhece este computador, para a segunda verificação não ser pedida de novo nele.
+    #[serde(default)]
+    pub device: String,
+}
+
+impl Hello {
+    /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
+    pub const LEVEL: u32 = 1;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +81,9 @@ pub struct Member {
     /// Canais de voz em que ninguém a ouve. [`Member::EVERYWHERE`] são todos.
     #[serde(default)]
     pub hushed: Vec<i64>,
+    /// Usa a segunda verificação. Só para quem cuida das pessoas.
+    #[serde(default)]
+    pub guarded: bool,
 }
 
 impl Member {
@@ -221,6 +235,15 @@ pub struct Channel {
     /// `None` em um pedido deixa como está: um programa de antes dos cargos não sabe disto.
     #[serde(default)]
     pub access: Option<Access>,
+    /// Modo lento: quantos segundos cada um espera entre duas mensagens. Zero desliga, e `None` em
+    /// um pedido deixa como está. Desde a 0.16.0.
+    #[serde(default)]
+    pub slow: Option<u32>,
+}
+
+impl Channel {
+    /// Seis horas.
+    pub const SLOWEST: u32 = 6 * 3600;
 }
 
 /// Um arquivo em uma mensagem.
@@ -380,6 +403,142 @@ impl Said {
     }
 }
 
+/// O que vale no servidor, para esta pessoa.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rules {
+    /// O servidor consegue levar a voz.
+    pub relay: bool,
+    /// Tudo passa por ele, e ninguém vê o IP de ninguém.
+    pub hidden: bool,
+    /// Quem tem algum poder só o usa com a segunda verificação.
+    pub strict: bool,
+    /// Eu uso a segunda verificação.
+    pub guarded: bool,
+}
+
+/// Alguém, com o nome que tinha na hora.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    pub key: PublicKey,
+    pub name: String,
+}
+
+/// Algo que ficou no registro da administração. Do que foi apagado, nunca o conteúdo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "kebab-case")]
+pub enum Deed {
+    Joined,
+    Left,
+    Admitted {
+        who: Named,
+    },
+    TurnedAway {
+        who: Named,
+    },
+    Banned {
+        who: Named,
+    },
+    Unbanned {
+        who: Named,
+    },
+    Role {
+        who: Named,
+        role: Role,
+    },
+    Granted {
+        who: Named,
+        grades: Vec<String>,
+    },
+    /// Em um canal de voz, ou em todos.
+    Hushed {
+        who: Named,
+        place: Option<String>,
+        on: bool,
+    },
+    Carried {
+        who: Named,
+        place: String,
+    },
+    /// A mensagem de outra pessoa.
+    Deleted {
+        who: Named,
+        place: String,
+    },
+    ChannelNew {
+        place: String,
+    },
+    ChannelRenamed {
+        from: String,
+        to: String,
+    },
+    ChannelAccess {
+        place: String,
+    },
+    ChannelKept {
+        place: String,
+        days: Option<u32>,
+    },
+    Slowed {
+        place: String,
+        seconds: u32,
+    },
+    ChannelGone {
+        place: String,
+    },
+    Sorted,
+    GradeNew {
+        grade: String,
+    },
+    GradeChanged {
+        grade: String,
+    },
+    GradeGone {
+        grade: String,
+    },
+    ServerRenamed {
+        to: String,
+    },
+    /// A imagem do servidor, ou um banner.
+    Pictured {
+        place: Option<String>,
+    },
+    Approval {
+        on: bool,
+    },
+    Hidden {
+        on: bool,
+    },
+    Strict {
+        on: bool,
+    },
+    Guarded {
+        on: bool,
+    },
+    Unguarded {
+        who: Named,
+    },
+    /// Entrou de um computador novo, com o código.
+    NewDevice,
+    /// De um servidor mais novo que este programa.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub id: i64,
+    /// Milésimos desde 1970.
+    pub at: u64,
+    pub by: Named,
+    pub deed: Deed,
+}
+
+impl Record {
+    /// Por quantos dias fica.
+    pub const DAYS: u64 = 180;
+}
+
 /// O que o programa pede.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Ask {
@@ -455,6 +614,26 @@ pub enum Ask {
     },
     /// Se alguém da administração precisa aceitar quem chega. Sem isso, quem espera entra.
     Approval(bool),
+    /// Esconde o IP de cada um dos outros. Desde a 0.16.0, como os de baixo.
+    Hide(bool),
+    /// Exige a segunda verificação de quem tem algum poder.
+    Strict(bool),
+    /// Liga a minha segunda verificação: o segredo, e um código que prova que o autenticador o tem.
+    Guard {
+        secret: String,
+        code: String,
+    },
+    /// Desliga a minha, com um código, ou a de alguém que perdeu o celular.
+    Unguard {
+        key: PublicKey,
+        code: String,
+    },
+    /// Estou em um computador novo. Um código, ou uma das senhas de reserva.
+    Code(String),
+    /// O registro da administração: os anteriores a este, ou os últimos.
+    Log {
+        before: Option<i64>,
+    },
     RenameServer {
         name: String,
     },
@@ -555,6 +734,19 @@ pub enum Tell {
     Signs(Vec<(Sign, Face)>),
     /// Se quem chega precisa ser aceito. Só para quem entende.
     Approval(bool),
+    /// Só para programas de nível 1, como os três abaixo.
+    Rules(Rules),
+    /// Este computador é novo: falta um código da segunda verificação.
+    Guarded {
+        server: String,
+    },
+    /// A segunda verificação foi ligada. As senhas de reserva só aparecem agora.
+    Spare(Vec<String>),
+    /// Do mais novo ao mais antigo.
+    Log {
+        all: Vec<Record>,
+        more: bool,
+    },
     /// Alguém me levou a este canal de voz. Só para quem entende.
     Carried {
         channel: i64,
@@ -632,9 +824,15 @@ pub enum Trouble {
     TooBig,
     Full,
     /// Muitos pedidos de uma vez.
+    /// Também quando se erra o código vezes demais.
     TooFast,
     /// O servidor não conseguiu gravar.
     Broken,
     /// O programa da outra pessoa ainda não entende isto. Só para quem pede algo que o tem.
     Old,
+    /// Modo lento: faltam tantos segundos. Só para o nível 1, como os dois abaixo.
+    Slow(u32),
+    /// Este servidor só deixa com a segunda verificação ligada.
+    NeedsGuard,
+    WrongCode,
 }

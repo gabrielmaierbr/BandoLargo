@@ -16,8 +16,8 @@ use bandolargo_protocol::PublicKey;
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Limits, Line,
-    Member, Post, Power, Purpose, Refusal, Result, Role, Said, Sign, Tell, Trouble, VERSION,
-    VoiceChannel, connect, sha256,
+    Member, Post, Power, Purpose, Record, Refusal, Result, Role, Rules, Said, Sign, Tell, Trouble,
+    VERSION, VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -37,6 +37,8 @@ pub enum Phase {
     Connecting,
     /// Falta um administrador aceitar.
     Waiting,
+    /// Este computador é novo para o servidor: falta o código da segunda verificação.
+    Guarded,
     Open,
     /// Caiu, e está tentando voltar.
     Lost,
@@ -89,6 +91,12 @@ pub struct State {
     pub approval: Option<bool>,
     /// O servidor repassa a voz quando a ligação direta não se forma.
     pub relay: bool,
+    /// `None` em um servidor de antes da 0.16.0.
+    pub rules: Option<Rules>,
+    /// As senhas de reserva, logo depois de ligar a segunda verificação.
+    pub spare: Vec<String>,
+    /// O registro da administração, do mais novo ao mais antigo, e se há outros. `None` até pedir.
+    pub log: Option<(Vec<Record>, bool)>,
     /// O canal de voz em que estou, e o meu bilhete. Conta de novo quando a ligação volta.
     pub voice: Option<(i64, String, Doing)>,
     pub members: Vec<Member>,
@@ -311,19 +319,13 @@ impl Worker {
         }
         *lock(&self.bell) = Some(line.bell());
         let purpose = Purpose::Talk { code: self.code.clone() };
-        line.send(&Hello {
-            version: VERSION,
-            name: self.name.clone(),
-            purpose,
-            voice: true,
-            moves: true,
-        })?;
+        line.send(&hello(&self.me, self.name.clone(), purpose))?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
         while !self.is_closed() {
             loop {
                 match self.asked.try_recv() {
                     // O que se escreve fora do ar espera em `unsent`.
-                    Ok(ask) if self.was_open() => line.send(&ask)?,
+                    Ok(ask) if self.was_open() || matches!(ask, Ask::Code(_)) => line.send(&ask)?,
                     Ok(_) => {}
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return Ok(true),
@@ -395,6 +397,17 @@ impl Worker {
             Tell::Signs(signs) => state.signs = signs,
             Tell::Banned(banned) => state.banned = banned,
             Tell::Approval(on) => state.approval = Some(on),
+            Tell::Rules(rules) => state.rules = Some(rules),
+            Tell::Guarded { server } => (state.phase, state.server) = (Phase::Guarded, server),
+            Tell::Spare(spare) => state.spare = spare,
+            Tell::Log { all, more } => {
+                let (known, has_more) = state.log.get_or_insert_default();
+                known.retain(|old| all.iter().all(|new| new.id != old.id));
+                known.extend(all);
+                known.sort_by_key(|record| std::cmp::Reverse(record.id));
+                // Pedir de novo os últimos não esconde que há outros antes.
+                *has_more = more;
+            }
             Tell::Carried { channel, by, keep } => {
                 let _ = self.tells.send(Event::Carried(channel, by, keep));
             }
@@ -467,7 +480,7 @@ impl Worker {
             Tell::Sorry { why, ticket } => {
                 state.unsent.retain(|(waiting, _)| Some(*waiting) != ticket);
                 // Até a 0.13.0, o servidor respondia assim ao sinal de vida de quem ainda espera.
-                if state.phase == Phase::Open {
+                if matches!(state.phase, Phase::Open | Phase::Guarded) {
                     let _ = self.tells.send(Event::Trouble(why));
                 }
             }
@@ -495,12 +508,17 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(len)
 }
 
+fn hello(me: &Key, name: String, purpose: Purpose) -> Hello {
+    let (level, device) = (Hello::LEVEL, me.device().to_owned());
+    Hello { version: VERSION, name, purpose, voice: true, moves: true, level, device }
+}
+
 fn begin(
     (address, me, known): (&Address, &Key, PublicKey),
     purpose: Purpose,
 ) -> Result<(Line, u64)> {
     let mut line = connect(address, me, Some(known))?;
-    line.send(&Hello { version: VERSION, name: String::new(), purpose, voice: true, moves: true })?;
+    line.send(&hello(me, String::new(), purpose))?;
     match line.wait::<Tell>(ANSWER)? {
         Packet::Message(Tell::Ready { from }) => Ok((line, from)),
         Packet::Message(Tell::Sorry { why, .. }) => Err(format!("{why:?}").into()),

@@ -14,7 +14,8 @@ const SILENCE: Duration = Duration::from_secs(45);
 const FORGET: Duration = Duration::from_secs(3600);
 /// De uma pessoa para outra, em bytes por segundo: voz de sobra, e uma tela mais simples.
 const RATE: f64 = 500_000.0;
-const BURST: f64 = 250_000.0;
+/// O mesmo quando ela é o único caminho: 16 Mb/s.
+const ONLY_WAY: f64 = 2_000_000.0;
 /// Os pacotes de voz são pequenos. Passam mesmo quando a tela já gastou a cota.
 const SMALL: usize = 400;
 /// Bilhetes de uma mesma pessoa.
@@ -34,15 +35,21 @@ struct Seat<P> {
 pub struct Switch<P> {
     seats: HashMap<Number, Seat<P>>,
     places: HashMap<P, Number>,
+    rate: f64,
 }
 
 impl<P> Default for Switch<P> {
     fn default() -> Self {
-        Self { seats: HashMap::new(), places: HashMap::new() }
+        Self { seats: HashMap::new(), places: HashMap::new(), rate: RATE }
     }
 }
 
 impl<P: Copy + Eq + Hash> Switch<P> {
+    /// Se todos falam só por aqui, cabe mais de cada um.
+    pub const fn set_only_way(&mut self, on: bool) {
+        self.rate = if on { ONLY_WAY } else { RATE };
+    }
+
     /// Aceita quem mostrar este bilhete, para falar com os do mesmo canal.
     pub fn admit(&mut self, ticket: Ticket, who: PublicKey, room: i64, now: Instant) {
         self.keep(|seat| now.duration_since(seat.heard) < FORGET);
@@ -99,17 +106,18 @@ impl<P: Copy + Eq + Hash> Switch<P> {
                 Some((from, READY_WORD.to_vec()))
             }
             Relayed::Data(to, content) => {
+                let (rate, burst) = (self.rate, self.rate / 2.0);
                 let me = *self.places.get(&from)?;
                 let is_here = |seat: &Seat<P>| now.duration_since(seat.heard) < SILENCE;
                 let other = self.seats.get(&to).filter(|it| is_here(it))?;
                 let (room, place) = (other.room, other.place?);
                 let seat = self.seats.get_mut(&me).filter(|it| is_here(it) && it.room == room)?;
-                let (left, at) = seat.left.entry(to).or_insert((BURST, now));
-                *left = (*left + now.duration_since(*at).as_secs_f64() * RATE).min(BURST);
+                let (left, at) = seat.left.entry(to).or_insert((burst, now));
+                *left = (*left + now.duration_since(*at).as_secs_f64() * rate).min(burst);
                 *at = now;
                 #[allow(clippy::cast_precision_loss)]
                 let after = *left - data.len() as f64;
-                if after < if data.len() <= SMALL { -BURST } else { 0.0 } {
+                if after < if data.len() <= SMALL { -burst } else { 0.0 } {
                     return None;
                 }
                 *left = after;

@@ -37,6 +37,7 @@ pub fn sha256(data: &[u8]) -> String {
 pub struct Key {
     seed: [u8; 32],
     pair: Ed25519KeyPair,
+    device: String,
 }
 
 impl Key {
@@ -49,7 +50,18 @@ impl Key {
     }
 
     pub fn from_seed(seed: [u8; 32]) -> Option<Self> {
-        Some(Self { seed, pair: Ed25519KeyPair::from_seed_unchecked(&seed).ok()? })
+        let pair = Ed25519KeyPair::from_seed_unchecked(&seed).ok()?;
+        Some(Self { seed, pair, device: String::new() })
+    }
+
+    /// Um segredo que só este computador tem. O servidor o reconhece.
+    #[must_use]
+    pub fn on_device(self, device: &str) -> Self {
+        Self { device: device.to_owned(), ..self }
+    }
+
+    pub fn device(&self) -> &str {
+        &self.device
     }
 
     pub fn public(&self) -> PublicKey {

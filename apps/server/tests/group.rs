@@ -6,9 +6,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Access, Address, Ask, Attached, Channel, Client, Doing, Edit, Event, Face, Grade, Key,
-    LinkPreview, Phase, Post, Power, Refusal, Role, Setup, Sign, State, Trouble, download, fetch,
-    upload, upload_bytes,
+    Access, Address, Ask, Attached, Channel, Client, Deed, Doing, Edit, Event, Face, Grade, Guard,
+    Key, LinkPreview, Phase, Post, Power, Refusal, Role, Setup, Sign, State, Trouble, download,
+    fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -326,8 +326,14 @@ fn files_stay_whole_and_within_the_limits() {
     ana.ask(Ask::NewChannel { name: "rápido".into() });
     until(&ana, "criar", |it| it.channels.len() == 2);
     let quick = ana.with(|it| it.channels[1].id);
-    let keep =
-        Channel { id: quick, name: "7 dias".into(), keep_days: Some(7), last: 0, access: None };
+    let keep = Channel {
+        id: quick,
+        name: "7 dias".into(),
+        keep_days: Some(7),
+        last: 0,
+        access: None,
+        slow: None,
+    };
     ana.ask(Ask::ChangeChannel(keep));
     until(&ana, "mudar", |it| it.channels[1].keep_days == Some(7));
     ana.ask(Ask::DropChannel { id: 1 });
@@ -663,7 +669,15 @@ fn people_are_carried_between_voice_channels() {
     // Um programa antigo não entende, e quem pediu fica sabendo.
     let purpose = Purpose::Talk { code: None };
     let mut old = connect(&address(&server), &key(5), None).unwrap();
-    let hello = Hello { version: VERSION, name: "Eva".into(), purpose, voice: true, moves: false };
+    let hello = Hello {
+        version: VERSION,
+        name: "Eva".into(),
+        purpose,
+        voice: true,
+        moves: false,
+        level: 0,
+        device: String::new(),
+    };
     old.send(&hello).unwrap();
     let ticket = Ticket::random().unwrap().to_string();
     old.send(&Ask::Voice { channel: Some(first), ticket, doing: Doing::default() }).unwrap();
@@ -777,8 +791,16 @@ fn waiting_is_silent() {
     let server = start(&place.0, &setup()).unwrap();
     let mut line = connect(&address(&server), &key(2), None).unwrap();
     let purpose = Purpose::Talk { code: None };
-    line.send(&Hello { version: VERSION, name: "Bia".into(), purpose, voice: true, moves: true })
-        .unwrap();
+    line.send(&Hello {
+        version: VERSION,
+        name: "Bia".into(),
+        purpose,
+        voice: true,
+        moves: true,
+        level: 0,
+        device: String::new(),
+    })
+    .unwrap();
     let limit = Duration::from_secs(5);
     assert!(matches!(line.wait::<Tell>(limit).unwrap(), Packet::Message(Tell::Waiting { .. })));
     line.send(&Ask::Ping).unwrap();
@@ -1055,4 +1077,176 @@ fn a_running_server_answers() {
     assert_eq!(socket.recv(&mut [0; 9]).unwrap(), 1, "a porta UDP responde");
     say(&ana, 1, 1, "olá do teste");
     until(&ana, "chegar", |it| texts(it, 1).len() == before + 1);
+}
+
+fn seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// Entra de um computador que só ele tem.
+fn enter_from(server: &Server, number: u8, name: &str, device: &str) -> Client {
+    Client::open(address(server), key(number).on_device(device), name.into(), None, None)
+}
+
+/// Sem conta nenhuma: a chave é a pessoa, e o código prova que é ela em um computador novo.
+#[test]
+fn a_copied_key_is_not_enough_with_the_second_check() {
+    let place = Place::new("verificacao");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter_from(&server, 1, "Ana", "pc da ana");
+    until(&ana, "entrar", |it| it.phase == Phase::Open && it.rules.is_some());
+    let guard = Guard::random().unwrap();
+    let turn_on = |code: String| Ask::Guard { secret: guard.to_string(), code };
+    ana.ask(turn_on("000000".into()));
+    assert_eq!(trouble(&ana), Trouble::WrongCode);
+    // Exigir dos outros antes de ter a própria trancaria a dona do lado de fora.
+    ana.ask(Ask::Strict(true));
+    assert_eq!(trouble(&ana), Trouble::NeedsGuard);
+    ana.ask(turn_on(guard.code(seconds())));
+    until(&ana, "ligar", |it| it.spare.len() == 8 && it.rules.unwrap().guarded);
+    let spare = ana.with(|it| it.spare.clone());
+
+    // No mesmo computador, nada é pedido. Em outro, com a mesma chave, nem baixar arquivo dá.
+    drop(ana);
+    let ana = enter_from(&server, 1, "Ana", "pc da ana");
+    until(&ana, "voltar sem código", |it| it.phase == Phase::Open);
+    let thief = enter_from(&server, 1, "Ana", "outro pc");
+    until(&thief, "ser barrado", |it| it.phase == Phase::Guarded && it.channels.is_empty());
+    let (at, copied) = (address(&server), key(1).on_device("outro pc"));
+    let place_of = (&at, &copied, ana.with(|it| it.key.unwrap()));
+    assert!(upload_bytes(place_of, b"oi").is_err());
+    let old = enter(&server, 1, "Ana", None);
+    until(&old, "sem se identificar", |it| it.phase == Phase::Guarded);
+    // Pedir outra coisa antes do código não adianta.
+    thief.ask(Ask::NewChannel { name: "invadido".into() });
+    for _ in 0..5 {
+        thief.ask(Ask::Code("123456".into()));
+        assert_eq!(trouble(&thief), Trouble::WrongCode);
+    }
+    // Depois de cinco erros, nem o certo vale, por um tempo.
+    thief.ask(Ask::Code(spare[0].clone()));
+    assert_eq!(trouble(&thief), Trouble::TooFast);
+    assert_eq!(ana.with(|it| it.channels.len()), 1);
+    drop((ana, thief, old, server));
+
+    // Uma senha de reserva abre o computador novo, uma vez só.
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter_from(&server, 1, "Ana", "notebook");
+    until(&ana, "pedir", |it| it.phase == Phase::Guarded);
+    ana.ask(Ask::Code(spare[0].to_lowercase()));
+    until(&ana, "entrar", |it| it.phase == Phase::Open && it.rules.is_some());
+    let other = enter_from(&server, 1, "Ana", "terceiro");
+    until(&other, "pedir", |it| it.phase == Phase::Guarded);
+    other.ask(Ask::Code(spare[0].clone()));
+    assert_eq!(trouble(&other), Trouble::WrongCode);
+
+    // Exigida, quem administra só manda com ela ligada. Quem não manda em nada não percebe.
+    let leo = enter_from(&server, 2, "Leo", "pc do leo");
+    until(&leo, "Leo", |it| it.phase == Phase::Open);
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Admin });
+    ana.ask(Ask::Strict(true));
+    until(&leo, "exigir", |it| it.role == Role::Admin && it.rules.is_some_and(|it| it.strict));
+    leo.ask(Ask::NewChannel { name: "jogos".into() });
+    assert_eq!(trouble(&leo), Trouble::NeedsGuard);
+    say(&leo, 2, 1, "conversar pode");
+    until(&ana, "ver Leo sem ela", |it| {
+        it.members.iter().any(|it| it.name == "Leo" && !it.guarded)
+    });
+    let his = Guard::random().unwrap();
+    leo.ask(Ask::Guard { secret: his.to_string(), code: his.code(seconds()) });
+    until(&leo, "Leo ligar", |it| it.rules.is_some_and(|it| it.guarded));
+    leo.ask(Ask::NewChannel { name: "jogos".into() });
+    until(&leo, "criar", |it| it.channels.len() == 2);
+    // Perdeu o celular: quem está acima desliga por ele. O contrário, não.
+    leo.ask(Ask::Unguard { key: key(1).public(), code: String::new() });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::Unguard { key: key(2).public(), code: String::new() });
+    until(&leo, "desligar", |it| it.rules.is_some_and(|it| !it.guarded));
+}
+
+/// Tudo o que a administração faz fica anotado, com quem fez e o nome que tinha, e só ela lê.
+#[test]
+fn what_the_staff_does_is_written_down() {
+    let place = Place::new("registro");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open);
+    let leo = enter(&server, 2, "Leo", None);
+    until(&ana, "Leo bater", |it| it.waiting.len() == 1);
+    ana.ask(Ask::Admit { key: key(2).public(), yes: true });
+    until(&leo, "Leo entrar", |it| it.phase == Phase::Open);
+    let channel = ana.with(|it| it.channels[0].clone());
+    say(&leo, 2, 1, "apaga isto");
+    leo.ask(Ask::History { channel: channel.id, before: None });
+    until(&leo, "mandar", |it| it.pages.values().any(|page| page.all.len() == 1));
+    let id = leo.with(|it| it.pages[&channel.id].all[0].id);
+    ana.ask(Ask::Delete { id });
+    ana.ask(Ask::NewChannel { name: "jogos".into() });
+    ana.ask(Ask::ChangeChannel(Channel { name: "papo".into(), slow: Some(30), ..channel }));
+    ana.ask(Ask::Hide(false));
+    until(&ana, "mostrar", |it| it.rules.is_some_and(|it| it.relay && !it.hidden));
+    ana.ask(Ask::Hush { key: key(2).public(), voice: None, on: true });
+    ana.ask(Ask::Ban { key: key(2).public(), on: true });
+    ana.ask(Ask::Log { before: None });
+    until(&ana, "ler", |it| it.log.as_ref().is_some_and(|(all, _)| all.len() == 8));
+    let (all, more) = ana.with(|it| it.log.clone().unwrap());
+    let who = bandolargo_hub::Named { key: key(2).public(), name: "Leo".into() };
+    let place_name = || "# papo".to_owned();
+    let told: Vec<_> = all.iter().rev().map(|it| it.deed.clone()).collect();
+    let wanted = [
+        Deed::Admitted { who: who.clone() },
+        Deed::Deleted { who: who.clone(), place: "# geral".into() },
+        Deed::ChannelNew { place: "# jogos".into() },
+        Deed::ChannelRenamed { from: "# geral".into(), to: place_name() },
+        Deed::Slowed { place: place_name(), seconds: 30 },
+        Deed::Hidden { on: false },
+        Deed::Hushed { who: who.clone(), place: None, on: true },
+        Deed::Banned { who },
+    ];
+    assert_eq!(told, wanted);
+    assert!(!more && all.iter().all(|it| it.by.name == "Ana" && it.at.abs_diff(now()) < 60_000));
+    assert!(!format!("{all:?}").contains("apaga isto"), "o que foi apagado não fica no registro");
+
+    let duda = enter(&server, 3, "Duda", None);
+    until(&ana, "Duda bater", |it| it.waiting.len() == 1);
+    ana.ask(Ask::Admit { key: key(3).public(), yes: true });
+    until(&duda, "Duda entrar", |it| it.phase == Phase::Open);
+    duda.ask(Ask::Log { before: None });
+    assert_eq!(trouble(&duda), Trouble::NotAllowed);
+}
+
+/// No modo lento, cada um espera a própria vez. Quem cuida das mensagens não espera.
+#[test]
+fn a_slow_channel_makes_people_wait() {
+    let place = Place::new("lento");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "Ana", |it| it.phase == Phase::Open);
+    let leo = enter(&server, 2, "Leo", None);
+    until(&leo, "Leo", |it| it.phase == Phase::Open);
+    let channel = ana.with(|it| it.channels[0].clone());
+    assert_eq!(channel.slow, Some(0));
+    ana.ask(Ask::ChangeChannel(Channel { slow: Some(2), ..channel.clone() }));
+    until(&leo, "ficar lento", |it| it.channels[0].slow == Some(2));
+    // Um programa de antes muda o nome sem saber do modo lento: ele continua.
+    let renamed = Channel { name: "papo".into(), slow: None, ..channel.clone() };
+    ana.ask(Ask::ChangeChannel(renamed));
+    until(&leo, "mudar o nome", |it| {
+        it.channels[0].name == "papo" && it.channels[0].slow == Some(2)
+    });
+    leo.ask(Ask::History { channel: channel.id, before: None });
+    say(&leo, 2, 1, "um");
+    say(&leo, 2, 2, "dois");
+    assert!(matches!(trouble(&leo), Trouble::Slow(1..=2)));
+    for ticket in 1..4 {
+        say(&ana, 1, ticket, &format!("Ana {ticket}"));
+    }
+    let count = |it: &State| it.pages.get(&channel.id).map_or(0, |page| page.all.len());
+    until(&leo, "ouvir Ana", |it| count(it) == 4);
+    thread::sleep(Duration::from_millis(2100));
+    say(&leo, 2, 3, "agora sim");
+    until(&leo, "passar", |it| count(it) == 5 && it.unsent.is_empty());
 }

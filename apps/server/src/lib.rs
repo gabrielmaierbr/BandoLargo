@@ -57,7 +57,7 @@ impl Server {
     /// # Errors
     /// Quando a pasta não abre, ou a porta está em uso.
     pub fn start(folder: &Path, setup: &Setup, places: &[IpAddr]) -> Result<Self> {
-        let hub = Arc::new(Hub::open(folder, setup)?);
+        let hub = Arc::new(Hub::open(folder, setup, places.iter().all(IpAddr::is_loopback))?);
         let config = setup.key().ok_or("sem chave")?.server()?;
         let mut threads = Vec::new();
         let mut address = None;

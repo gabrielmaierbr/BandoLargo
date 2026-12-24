@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Access, Attached, Channel, Edit, Face, Grade, LinkPreview, Member, Post, Result, Role, Said,
-    Sign, VoiceChannel,
+    Access, Attached, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Named, Post, Record,
+    Result, Role, Said, Sign, VoiceChannel,
 };
 use bandolargo_protocol::PublicKey;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -83,6 +83,17 @@ CREATE TABLE IF NOT EXISTS signs (
     kind INTEGER NOT NULL, target INTEGER NOT NULL,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256),
     PRIMARY KEY (kind, target)) STRICT;
+CREATE TABLE IF NOT EXISTS slow (
+    channel INTEGER PRIMARY KEY REFERENCES channels (id) ON DELETE CASCADE,
+    seconds INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, key TEXT NOT NULL,
+    name TEXT NOT NULL, deed TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS guards (
+    key TEXT PRIMARY KEY, secret TEXT NOT NULL, last INTEGER NOT NULL, spare TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS devices (
+    key TEXT NOT NULL, device TEXT NOT NULL, since INTEGER NOT NULL,
+    PRIMARY KEY (key, device)) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS learn AFTER INSERT ON messages BEGIN
@@ -213,6 +224,7 @@ impl Store {
     }
 
     pub fn forget_member(&self, key: PublicKey) -> Answer<()> {
+        self.drop_guard(key)?;
         self.0.execute("DELETE FROM members WHERE key = ?", [key.to_string()]).map(drop)
     }
 
@@ -267,6 +279,7 @@ impl Store {
                 banner,
                 grades,
                 hushed,
+                guarded: false,
             }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()
@@ -493,7 +506,7 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let talk = query.query_row([voice], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(Channel { id, name, keep_days, last, access: None })
+            Ok(Channel { id, name, keep_days, last, access: None, slow: None })
         });
         talk.optional()
     }
@@ -544,10 +557,11 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(Channel { id, name, keep_days, last, access: None })
+            Ok(Channel { id, name, keep_days, last, access: None, slow: None })
         })?;
         let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
         for channel in &mut all {
+            channel.slow = Some(self.slow(channel.id)?);
             channel.access = Some(self.access(Kind::Text, channel.id)?);
         }
         let order = self.order(Kind::Text)?;
@@ -564,6 +578,103 @@ impl Store {
         let changed =
             self.0.execute(query, params![channel.name, channel.keep_days, channel.id])?;
         Ok(changed > 0)
+    }
+
+    /// Quantos segundos cada um espera entre duas mensagens.
+    pub fn slow(&self, channel: i64) -> Answer<u32> {
+        let mut query = self.0.prepare_cached("SELECT seconds FROM slow WHERE channel = ?")?;
+        let seconds = query.query_row([channel], |row| row.get(0)).optional()?;
+        Ok(seconds.unwrap_or(0))
+    }
+
+    pub fn set_slow(&self, channel: i64, seconds: u32) -> Answer<()> {
+        let query = if seconds == 0 {
+            "DELETE FROM slow WHERE channel = ?1 AND ?2 = 0"
+        } else {
+            "INSERT INTO slow VALUES (?1, ?2) ON CONFLICT DO UPDATE SET seconds = excluded.seconds"
+        };
+        self.0.execute(query, params![channel, seconds]).map(drop)
+    }
+
+    pub fn note(&self, by: &Named, deed: &Deed, now: u64) -> Answer<()> {
+        let deed = serde_json::to_string(deed).unwrap_or_default();
+        let query = "INSERT INTO log (at, key, name, deed) VALUES (?, ?, ?, ?)";
+        self.0.execute(query, params![signed(now), by.key.to_string(), by.name, deed]).map(drop)
+    }
+
+    /// Do mais novo ao mais antigo, e se há outros antes.
+    pub fn log(&self, before: Option<i64>) -> Answer<(Vec<Record>, bool)> {
+        let query = "SELECT id, at, key, name, deed FROM log WHERE id < ? ORDER BY id DESC LIMIT ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let values = params![before.unwrap_or(i64::MAX), PAGE + 1];
+        let rows = query.query_map(values, |row| {
+            let (at, key): (i64, String) = (row.get(1)?, row.get(2)?);
+            let by = key.parse().ok().zip(Some(row.get(3)?));
+            let deed = serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or(Deed::Unknown);
+            let by = by.map(|(key, name)| Named { key, name });
+            Ok(by.map(|by| Record { id: 0, at: at.unsigned_abs(), by, deed }).zip(row.get(0)?))
+        })?;
+        let mut all = Vec::new();
+        for row in rows {
+            all.extend(row?.map(|(record, id): (Record, i64)| Record { id, ..record }));
+        }
+        let more = all.len() > PAGE;
+        all.truncate(PAGE);
+        Ok((all, more))
+    }
+
+    /// O segredo, até quando os códigos já foram usados, e os resumos das senhas de reserva.
+    pub fn guard(&self, key: PublicKey) -> Answer<Option<(String, u64, Vec<String>)>> {
+        let mut query =
+            self.0.prepare_cached("SELECT secret, last, spare FROM guards WHERE key = ?")?;
+        let found = query.query_row([key.to_string()], |row| {
+            let spare = serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default();
+            Ok((row.get(0)?, row.get::<_, i64>(1)?.unsigned_abs(), spare))
+        });
+        found.optional()
+    }
+
+    pub fn set_guard(
+        &self,
+        key: PublicKey,
+        (secret, last, spare): (&str, u64, &[String]),
+    ) -> Answer<()> {
+        let spare = serde_json::to_string(spare).unwrap_or_default();
+        let query = "INSERT INTO guards VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET \
+            secret = excluded.secret, last = excluded.last, spare = excluded.spare";
+        self.0.execute(query, params![key.to_string(), secret, signed(last), spare]).map(drop)
+    }
+
+    /// Junto com os computadores conhecidos.
+    pub fn drop_guard(&self, key: PublicKey) -> Answer<()> {
+        for query in ["DELETE FROM guards WHERE key = ?", "DELETE FROM devices WHERE key = ?"] {
+            self.0.execute(query, [key.to_string()])?;
+        }
+        Ok(())
+    }
+
+    /// Quem usa a segunda verificação.
+    pub fn guarded(&self) -> Answer<Vec<PublicKey>> {
+        let mut query = self.0.prepare_cached("SELECT key FROM guards")?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+        let all: Vec<_> = rows.collect::<Answer<_>>()?;
+        Ok(all.iter().filter_map(|key| key.parse().ok()).collect())
+    }
+
+    /// `device` já é um resumo: quem lê o banco não consegue se passar por ele.
+    pub fn knows_device(&self, key: PublicKey, device: &str) -> Answer<bool> {
+        let query = "SELECT EXISTS (SELECT 1 FROM devices WHERE key = ? AND device = ?)";
+        self.0.query_row(query, [&key.to_string(), device], |row| row.get(0))
+    }
+
+    /// Fica com os mais novos.
+    pub fn add_device(&self, key: PublicKey, device: &str, now: u64) -> Answer<()> {
+        let key = key.to_string();
+        let query = "INSERT OR REPLACE INTO devices VALUES (?, ?, ?)";
+        self.0.execute(query, params![key, device, signed(now)])?;
+        let query = "DELETE FROM devices WHERE key = ?1 AND device NOT IN \
+            (SELECT device FROM devices WHERE key = ?1 ORDER BY since DESC LIMIT 10)";
+        self.0.execute(query, [key]).map(drop)
     }
 
     pub fn drop_channel(&self, id: i64) -> Answer<()> {
@@ -759,6 +870,11 @@ impl Store {
 
     /// O que passou do prazo do canal.
     pub fn expire(&self, now: u64) -> Answer<Vec<(i64, i64)>> {
+        let old = signed(now.saturating_sub(Record::DAYS * DAY));
+        self.0.execute(
+            "DELETE FROM log WHERE at < ? OR id <= (SELECT max(id) FROM log) - 50000",
+            [old],
+        )?;
         let query = "DELETE FROM messages WHERE id IN (SELECT messages.id FROM messages \
             JOIN channels ON channels.id = channel \
             WHERE arrived < ?1 - keep_days * ?2) RETURNING id, channel";

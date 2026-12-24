@@ -5,6 +5,7 @@
 
 mod address;
 mod client;
+mod guard;
 mod key;
 mod line;
 mod message;
@@ -13,12 +14,13 @@ mod switch;
 
 pub use address::{Address, PORT};
 pub use client::{Client, Event, Pages, Phase, State, download, fetch, upload, upload_bytes};
+pub use guard::Guard;
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
-    Access, Ask, Attached, Channel, Doing, Edit, Face, Grade, Hello, Limits, LinkPreview, Member,
-    Post, Power, Purpose, Refusal, Role, Said, Sign, Tell, Trouble, VERSION, VoiceChannel,
-    clean_title,
+    Access, Ask, Attached, Channel, Deed, Doing, Edit, Face, Grade, Hello, Limits, LinkPreview,
+    Member, Named, Post, Power, Purpose, Record, Refusal, Role, Rules, Said, Sign, Tell, Trouble,
+    VERSION, VoiceChannel, clean_title,
 };
 
 pub use setup::Setup;
