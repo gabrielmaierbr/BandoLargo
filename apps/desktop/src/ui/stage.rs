@@ -165,6 +165,8 @@ impl Tile {
 /// De quem assiste, embaixo da imagem, e quantas cabem.
 const WATCHER: f32 = 22.0;
 const MOST_WATCHERS: usize = 5;
+/// Largura em que não cabe tudo embaixo da imagem.
+const TIGHT: f32 = 380.0;
 
 #[derive(Clone, Copy)]
 pub struct Stage<'a> {
@@ -248,9 +250,9 @@ impl<'a> Stage<'a> {
 
     fn tile(self, tile: &'a Tile, is_focused: bool) -> Element<'a, Message> {
         let owner = tile.owner;
-        let (voice, person) = match owner {
-            Owner::Camera(id) | Owner::Person(id) => (self.voice(id), self.person(id)),
-            Owner::Me | Owner::Peer(_) => (Voice::Quiet, None),
+        let voice = match owner {
+            Owner::Camera(id) | Owner::Person(id) => self.voice(id),
+            Owner::Me | Owner::Peer(_) => Voice::Quiet,
         };
         let back: Pick = match owner {
             Owner::Person(_) => |c| c.surface,
@@ -261,29 +263,14 @@ impl<'a> Stage<'a> {
             .height(Fill)
             .clip(true)
             .style(theme::plain(back));
-        let title = self.title(owner, &tile.name);
-        let title = text(title).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-        let status = match owner {
-            Owner::Camera(None) | Owner::Person(None) => Status::mine(self.mute),
-            _ => person.map(Status::of).unwrap_or_default(),
+        let words: Element<'a, Message> = if tile.watchers.is_empty() {
+            self.words(tile, is_focused, f32::INFINITY)
+        } else {
+            responsive(move |size| {
+                container(self.words(tile, is_focused, size.width)).center_y(Fill).into()
+            })
+            .into()
         };
-        let mark = status.marks();
-        let sound = tile.volume.map(|percent| {
-            let percent = caption(format!("{percent}%")).wrapping(text::Wrapping::None);
-            row![icons::icon(Icon::Sound, 14.0, |c| c.secondary), percent]
-                .spacing(4)
-                .align_y(Center)
-        });
-        let detail = self.detail(tile, is_focused);
-        let hint = is_focused.then(|| caption(self.t.share.focus_hint));
-        let words = row![container(title).width(Fill).clip(true)]
-            .push(hint)
-            .push(self.watchers(tile))
-            .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))
-            .push(mark)
-            .push(sound)
-            .spacing(10)
-            .align_y(Center);
         let words = container(words).padding([0, 10]).center_y(mosaic::FOOTER - 5.0);
         let card = container(column![picture, words])
             .padding(5)
@@ -305,8 +292,44 @@ impl<'a> Stage<'a> {
         .into()
     }
 
+    /// O que está escrito embaixo de uma imagem.
+    fn words(self, tile: &'a Tile, is_focused: bool, width: f32) -> Element<'a, Message> {
+        let owner = tile.owner;
+        let title = self.title(owner, &tile.name);
+        let title = text(title).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+        let status = match owner {
+            Owner::Camera(None) | Owner::Person(None) => Status::mine(self.mute),
+            Owner::Camera(id) | Owner::Person(id) => {
+                self.person(id).map(Status::of).unwrap_or_default()
+            }
+            Owner::Me | Owner::Peer(_) => Status::default(),
+        };
+        let mark = status.marks();
+        let sound = tile.volume.map(|percent| {
+            let percent = caption(format!("{percent}%")).wrapping(text::Wrapping::None);
+            row![icons::icon(Icon::Sound, 14.0, |c| c.secondary), percent]
+                .spacing(4)
+                .align_y(Center)
+        });
+        // Em pouco espaço, quem assiste vale mais que a qualidade e o volume, que estão no menu.
+        let is_tight = width < TIGHT && !tile.watchers.is_empty();
+        let detail = self.detail(tile, is_focused).filter(|_| !is_tight);
+        let sound = sound.filter(|_| !is_tight);
+        let most = if is_tight { 3 } else { MOST_WATCHERS };
+        let hint = is_focused.then(|| caption(self.t.share.focus_hint));
+        row![container(title).width(Fill).clip(true)]
+            .push(hint)
+            .push(self.watchers(tile, most))
+            .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))
+            .push(mark)
+            .push(sound)
+            .spacing(10)
+            .align_y(Center)
+            .into()
+    }
+
     /// As fotos de quem assiste a esta tela.
-    fn watchers(self, tile: &Tile) -> Option<Element<'a, Message>> {
+    fn watchers(self, tile: &Tile, most: usize) -> Option<Element<'a, Message>> {
         let known = |id: &Option<PeerId>| match id {
             None => Some((self.t.room.you, 0, self.portraits.of(None))),
             Some(_) => {
@@ -317,10 +340,7 @@ impl<'a> Stage<'a> {
         let all: Vec<_> = tile.watchers.iter().filter_map(known).collect();
         (!all.is_empty()).then(|| {
             let icon = icons::icon(Icon::Eye, 14.0, |c| c.secondary);
-            row![icon, widgets::faces(all, WATCHER, MOST_WATCHERS)]
-                .spacing(6)
-                .align_y(Center)
-                .into()
+            row![icon, widgets::faces(all, WATCHER, most)].spacing(6).align_y(Center).into()
         })
     }
 

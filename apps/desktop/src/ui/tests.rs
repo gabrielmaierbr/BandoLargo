@@ -1351,6 +1351,26 @@ fn members_have_options_for_who_runs_the_server() {
     assert!(matches!(sent[..], [Message::Hub(HubMessage::BanFrom(0, who))] if who == leo));
 }
 
+/// Muita gente assistindo, na menor janela, não empurra o nome da transmissão para fora.
+#[test]
+fn who_watches_leaves_room_for_the_name() {
+    let t = Language::PortugueseBrazil.texts();
+    let some = room(9);
+    let mut shown = tiles();
+    shown[0].watchers = (1..9).map(|id| Some(PeerId(id))).chain([None]).collect();
+    let quality = "1440p · 60 FPS";
+    for size in [USUAL, SMALLEST] {
+        let view = CallView { tiles: &shown, sharing: Some(Some(false)), ..call(t, &some, &[]) };
+        let mut screen = simulate(view.view(), size);
+        let title = screen.find((t.share.their_screen)("Leo").as_str()).unwrap();
+        let seen = title.visible_bounds().unwrap();
+        assert!(seen.width >= title.bounds().width - 0.5, "{size:?}: {seen:?}");
+        let more = if size == USUAL { "+5" } else { "+7" };
+        assert!(screen.find(more).is_ok(), "{size:?}");
+        assert!(screen.find(quality).is_ok(), "a dos outros continua");
+    }
+}
+
 /// Clicar em alguém da chamada, ou no nome em cima das opções, abre o perfil.
 #[test]
 fn a_click_on_someone_opens_the_profile() {
