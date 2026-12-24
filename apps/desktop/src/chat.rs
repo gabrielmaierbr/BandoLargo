@@ -77,6 +77,8 @@ pub struct Line {
     pub preview: Option<LinkCard>,
     /// Não chegou a esta pessoa antes de a ligação cair. Vai de novo quando ela voltar.
     pub waits_for: Option<String>,
+    /// Já chegou, mas a pessoa quer parecer fora: aparece como se esperasse por ela.
+    pub seems_late: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -372,7 +374,7 @@ impl Chat {
 
     /// Nomes de quem ainda não recebeu, quando já deveria.
     pub fn missing<'a>(&self, line: &'a Line, snapshot: &'a Snapshot) -> Vec<&'a str> {
-        if let Some(name) = &line.waits_for {
+        if let Some(name) = line.waits_for.as_ref().or(line.seems_late.as_ref()) {
             return vec![name];
         }
         let Author::Me(number) = line.author else { return Vec::new() };
@@ -437,6 +439,7 @@ mod tests {
                 number,
                 preview: None,
                 waits_for: None,
+                seems_late: None,
             });
         }
         assert_eq!((chat.lines.len(), chat.lines[0].text.as_str()), (MOST, "1"));

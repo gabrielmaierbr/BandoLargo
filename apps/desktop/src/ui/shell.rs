@@ -39,7 +39,6 @@ const GAME: f32 = 42.0;
 #[derive(Clone, Copy)]
 pub struct Mini<'a> {
     pub room: &'a str,
-    pub mute: MuteState,
     /// Comigo.
     pub people: usize,
     pub others: &'a [Person],
@@ -98,14 +97,14 @@ pub fn voice_tools<'a>(t: &'a Texts, mute: MuteState) -> [(Button<'a, Message>, 
     } else if mute.is_mic_muted() {
         (Icon::MicOff, Kind::Muted, r.mic_muted)
     } else {
-        (Icon::Mic, Kind::Secondary, r.mic)
+        (Icon::Mic, Kind::Quiet, r.mic)
     };
     let press = (!mute.is_deafened() && !mute.is_hushed()).then_some(Message::ToggleMic);
     let mic = (tool(icon, kind).on_press_maybe(press), label);
     let (icon, kind, label) = if mute.is_deafened() {
         (Icon::HeadphonesOff, Kind::Muted, r.all_muted)
     } else {
-        (Icon::Headphones, Kind::Secondary, r.all)
+        (Icon::Headphones, Kind::Quiet, r.all)
     };
     [mic, (tool(icon, kind).on_press(Message::ToggleDeafen), label)]
 }
@@ -181,7 +180,13 @@ impl<'a> Shell<'a> {
     fn left(self, width: f32) -> Element<'a, Message> {
         if !self.is_whole(width) {
             let game = self.home.game.map(|game| self.game_tile(&game.source.name));
-            let me = column![].push(game).push(self.home.my_tile()).push(self.home.gear());
+            // Com a chamada na tela, os controles já estão embaixo dela.
+            let has_dock = self.home.mini.is_some_and(|mini| mini.is_large);
+            let tools = voice_tools(self.home.t, self.home.mute);
+            let tools = tools.map(|(tool, label)| hinted(tool, label));
+            let tools = (!has_dock).then(|| column(tools).spacing(2));
+            let me = column![].push(game).push(self.home.my_tile()).push(tools);
+            let me = me.push(self.home.gear());
             let me = me.spacing(6).align_x(Center);
             let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
             return column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL).into();
@@ -240,7 +245,8 @@ impl<'a> Shell<'a> {
         spot(hint::hint(tile, name.to_owned(), hint::Side::Above), Target::Game)
     }
 
-    /// A chamada minimizada. Clicar no nome, ou em ampliar, volta a ela.
+    /// A chamada minimizada. O cartão de cima inteiro volta a ela. O microfone e o áudio total ficam
+    /// no meu cartão, logo abaixo.
     fn call(self, mini: Mini<'a>) -> Element<'a, Message> {
         let t = self.home.t;
         let large = || Message::PlaceCall(CallPlace::Large);
@@ -248,17 +254,20 @@ impl<'a> Shell<'a> {
         let detail = caption(summary(t, mini.people, mini.lasted));
         let words = column![name, detail].spacing(1);
         let words = words.push(space().width(Fill));
-        let words =
-            row![icons::icon(Icon::Sound, 16.0, |c| c.success), words].spacing(10).align_y(Center);
+        let words = row![
+            icons::icon(Icon::Sound, 16.0, |c| c.success),
+            words,
+            super::button::mark(Icon::Expand, 15.0)
+        ]
+        .spacing(10)
+        .align_y(Center);
         let words = button(container(words).center_y(Fill))
             .kind(Kind::Quiet)
             .padding([0, 6])
             .width(Fill)
             .height(theme::CONTROL_LARGE)
             .on_press(large());
-        let expand = tool(Icon::Expand, Kind::Secondary).on_press(large());
-        let head = row![words, hinted(expand, t.hub.back_to_call)].spacing(6).align_y(Center);
-        let [mic, all] = voice_tools(t, mini.mute);
+        let head = hint::hint(words, t.hub.back_to_call, hint::Side::Above);
         let leave = tool(Icon::Exit, Kind::Danger).on_press(Message::Leave);
         // Todos do mesmo tamanho, do começo ao fim da linha.
         let wide = |(tool, label): (Button<'a, Message>, &'a str)| -> Element<'a, Message> {
@@ -266,7 +275,7 @@ impl<'a> Shell<'a> {
         };
         let share = wide(share_tool(t, mini.is_sharing));
         let share = if mini.is_sharing { opener(share, Target::Sharing) } else { share };
-        let tools = row![wide(mic), wide(all), share, wide((leave, t.room.leave))].spacing(6);
+        let tools = row![share, wide((leave, t.room.leave))].spacing(6);
         let content = column![head, tools].spacing(8);
         container(content).padding(9).width(Fill).style(theme::block).into()
     }

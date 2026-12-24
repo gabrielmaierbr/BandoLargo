@@ -20,7 +20,9 @@ use crate::feed::Feed;
 use crate::meeting;
 use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outgoing};
 use crate::peer::Peer;
-use crate::snapshot::{self, About, Board, End, Event, FileId, Key, Phase, Snapshot, View};
+use crate::snapshot::{
+    self, About, Board, End, Event, FileId, Key, Phase, Snapshot, Standing, View,
+};
 use crate::sockets::Sockets;
 use crate::{Look, Network, Photo, Preview, Result, Sink, Sinks};
 
@@ -303,6 +305,11 @@ impl Room {
     /// Desisto de chamar o amigo desta conversa.
     pub fn call_off(&self) {
         self.command(Command::CallOff);
+    }
+
+    /// Conta ao amigo desta conversa como apareço, e o que estou jogando.
+    pub fn set_presence(&self, presence: Standing) {
+        self.command(Command::Presence(presence));
     }
 
     /// Quem não entra nas salas que eu abrir. Quem já estiver em uma sai dela.

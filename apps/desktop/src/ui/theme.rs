@@ -3,6 +3,7 @@
 //! Passar o mouse só muda cor e borda. Nenhum estado muda o tamanho de um controle.
 
 use super::motion::mix;
+use bandolargo_network::Mood;
 use iced::widget::{checkbox, container, pick_list, progress_bar, radio, scrollable, slider, svg};
 use iced::widget::{overlay::menu, text, text_input};
 use iced::{Border, Color, Shadow, Theme, border, theme};
@@ -439,12 +440,23 @@ pub fn badge(pick: Pick) -> impl Fn(&Theme) -> container::Style {
 }
 
 /// Se um amigo está online. O contorno separa a marca da foto embaixo dela.
-pub fn dot(is_on: bool) -> impl Fn(&Theme) -> container::Style {
+/// `None` para quem está fora.
+pub fn dot(mood: Option<Mood>) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);
-        let color = if is_on { c.success } else { c.muted };
+        let color = mood_color(mood)(c);
         let border = border::rounded(4).color(c.subtle).width(2);
         container::Style { border, ..container::background(color) }
+    }
+}
+
+/// A cor de cada status.
+pub fn mood_color(mood: Option<Mood>) -> Pick {
+    match mood {
+        Some(Mood::Online) => |c| c.success,
+        Some(Mood::Away) => |c| c.warning,
+        Some(Mood::Busy) => |c| c.danger,
+        Some(Mood::Invisible) | None => |c| c.muted,
     }
 }
 

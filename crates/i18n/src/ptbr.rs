@@ -1,7 +1,7 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
-    FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts,
-    RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, MoodTexts,
+    ProfileTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -30,7 +30,6 @@ pub(crate) static TEXTS: Texts = Texts {
         talks: "Conversas recentes",
         more: "Mais opções",
         start: "Início",
-        people_online: "Com o programa aberto agora",
         just_now: "agora há pouco",
         hours_ago: |a0| format!("há {a0} h"),
         day_ago: "há 1 dia",
@@ -776,6 +775,17 @@ pub(crate) static TEXTS: Texts = Texts {
         unguarded: |a0| format!("desligou a verificação de {a0}"),
         new_device: "entrou de um computador novo",
         unknown: "fez algo que esta versão não conhece",
+    },
+    moods: MoodTexts {
+        online: "Online",
+        away: "Ausente",
+        busy: "Ocupado",
+        invisible: "Invisível",
+        how_long: "Por quanto tempo",
+        until_changed: "Até eu mudar",
+        old_server: "Um dos seus servidores precisa ser atualizado para esconder você.",
+        is_busy: |a0| format!("{a0} está ocupado."),
+        show_game: "Mostrar o jogo aberto aos amigos",
     },
     crash: CrashTexts {
         title: "O BandoLargo fechou por uma falha",

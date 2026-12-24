@@ -280,6 +280,7 @@ impl Store {
                 name,
                 role,
                 online: false,
+                mood: Default::default(),
                 face,
                 banner,
                 grades,

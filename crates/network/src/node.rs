@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
 use bandolargo_protocol::{
-    Codec, Control, Invite, Member, PeerId, PublicKey, Stream, clean_name, number_of,
+    Codec, Control, Invite, Member, Mood, PeerId, Presence, PublicKey, Stream, clean_name,
+    number_of,
 };
 
 pub use chat::Chat;
@@ -34,7 +35,9 @@ use crate::identity::is_proven;
 use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
-use crate::snapshot::{About, Arrival, Board, End, Event, FileId, Key, Path, Person, Phase};
+use crate::snapshot::{
+    About, Arrival, Board, End, Event, FileId, Key, Path, Person, Phase, Playing, Standing,
+};
 use crate::sockets::Sockets;
 use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Sinks, photo};
 
@@ -129,6 +132,7 @@ pub enum Command {
     /// Recusa a chamada dele, ou desiste da minha.
     Decline,
     CallOff,
+    Presence(Standing),
     /// Encerra para todos.
     Close,
     /// Só acorda a thread.
@@ -395,6 +399,11 @@ impl Node {
             return self.prove_myself(id);
         }
         let (mic, all) = self.muted;
+        // Antes de provar quem sou: quem me conhece não me vê online nem por um instante.
+        if self.network.pair {
+            let presence = self.presence();
+            self.send(id, &presence);
+        }
         self.send(id, &Control::Muted { mic, all });
         if self.network.reduced > 0 {
             self.send(id, &Control::Reduced(self.network.reduced));
@@ -417,6 +426,14 @@ impl Node {
         } else if id == self.host {
             self.back_with_host();
         }
+    }
+
+    fn presence(&self) -> Control {
+        let Standing { mood, playing } = &self.network.presence;
+        let playing = playing.as_ref().map(|it| {
+            (it.name.clone(), u32::try_from(it.since.elapsed().as_secs()).unwrap_or(u32::MAX))
+        });
+        Control::Presence(Presence { mood: *mood, playing })
     }
 
     /// A conexão caiu ou não se formou. Quem saiu de propósito se despede antes.
@@ -481,6 +498,18 @@ impl Node {
                 }
                 Control::CallOff => {
                     self.board.tell(Event::CallOff);
+                    return None;
+                }
+                Control::Presence(Presence { mood, playing }) => {
+                    let playing = playing.and_then(|(name, seconds)| {
+                        let since = Duration::from_secs(seconds.into());
+                        let since = Instant::now().checked_sub(since)?;
+                        let name = clean_name(&name);
+                        (!name.is_empty()).then_some(Playing { name, since })
+                    });
+                    if let Some(peer) = self.peer(from) {
+                        (peer.mood, peer.playing) = (mood, playing);
+                    }
                     return None;
                 }
                 // A dois, ninguém troca de papel nem traz mais gente.
@@ -780,6 +809,13 @@ impl Node {
             Command::Call(invite, room) if self.network.pair => {
                 self.broadcast(&Control::Call { invite, room });
             }
+            Command::Presence(presence) => {
+                self.network.presence = presence;
+                if self.network.pair {
+                    let presence = self.presence();
+                    self.broadcast(&presence);
+                }
+            }
             Command::Decline if self.network.pair => self.broadcast(&Control::Declined),
             Command::CallOff if self.network.pair => self.broadcast(&Control::CallOff),
             Command::Unplug(out) => self.sockets.unplugged = out,
@@ -854,6 +890,8 @@ impl Node {
                 photo: peer.and_then(|peer| peer.photo.clone()),
                 motion: peer.and_then(|peer| peer.motion.clone()),
                 banner: peer.map_or_else(Look::default, |peer| peer.banner.clone()),
+                mood: peer.map_or_else(Mood::default, |peer| peer.mood),
+                playing: peer.and_then(|peer| peer.playing.clone()),
             }
         };
         let others = self.members.iter().filter(|member| member.id != self.me.id);

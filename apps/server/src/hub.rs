@@ -14,7 +14,7 @@ use bandolargo_hub::{
     VoiceChannel, clean_title, sha256,
 };
 use bandolargo_protocol::{
-    LentPass, PublicKey, clean_name, clean_text, group_letters, random_secret,
+    LentPass, Mood, PublicKey, clean_name, clean_text, group_letters, random_secret,
 };
 
 use crate::Flag;
@@ -58,6 +58,8 @@ pub struct Seat {
     pub moves: bool,
     /// O que mais entende. Ver [`bandolargo_hub::Hello::level`].
     pub level: u32,
+    /// Como quer aparecer.
+    pub mood: Mood,
     /// O resumo do que reconhece o computador.
     pub device: String,
     /// O canal de voz em que está.
@@ -438,9 +440,14 @@ impl Hub {
             let read = |waiting| store.members(waiting).unwrap_or_default();
             (read(false), read(true), store.banned().unwrap_or_default())
         };
-        let online: Vec<_> = lock(&self.seats).values().map(|seat| seat.key).collect();
+        let online: Vec<_> = lock(&self.seats)
+            .values()
+            .filter(|seat| seat.mood.is_visible())
+            .map(|seat| (seat.key, seat.mood))
+            .collect();
         for member in &mut members {
-            member.online = online.contains(&member.key);
+            let mood = online.iter().find(|(key, _)| *key == member.key).map(|(_, mood)| *mood);
+            (member.online, member.mood) = (mood.is_some(), mood.unwrap_or_default());
         }
         // Só quem pode aceitar fica sabendo de quem espera, e de quem está bloqueado.
         let (greeters, others): (Vec<_>, Vec<_>) =
@@ -969,6 +976,12 @@ impl Hub {
                 self.carry(&rights, other, channel, keep)?;
                 let (who, place) = (self.named(other), self.voice_name(channel));
                 self.note(key, &Deed::Carried { who, place });
+            }
+            Ask::Mood(mood) => {
+                if let Some(seat) = lock(&self.seats).get_mut(&seat) {
+                    seat.mood = mood;
+                }
+                self.show_members();
             }
             Ask::Expel(other) => {
                 can(Power::People)?;

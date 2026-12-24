@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::PublicKey;
+use bandolargo_network::{Mood, Playing, PublicKey};
 use bandolargo_storage::{Bond, Friend};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, row, space, stack, text};
@@ -19,7 +19,7 @@ use super::theme::{self, Kind, Voice};
 use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_icon,
 };
-use crate::app::{Message, ProfileMessage, to_friend};
+use crate::app::{Message, ProfileMessage, mood_name, to_friend};
 use crate::friends::{Circle, Doubt, Live, Trouble};
 use crate::past::Past;
 use crate::portraits::Portraits;
@@ -155,11 +155,11 @@ impl<'a> FriendsView<'a> {
         index: usize,
         key: Option<PublicKey>,
         live: Option<&Live>,
-        is_online: bool,
+        mood: Option<Mood>,
     ) -> Element<'a, Message> {
         let photo = self.photo(key, live);
         let face = avatar(name, index, FACE, Voice::Quiet, photo);
-        let dot = container(space()).width(12).height(12).style(theme::dot(is_online));
+        let dot = container(space()).width(12).height(12).style(theme::dot(mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         container(stack![face, dot]).width(FACE).height(FACE).into()
     }
@@ -281,8 +281,11 @@ impl<'a> FriendsView<'a> {
         }
         let live = self.live(friend);
         let is_online = live.is_some_and(|(_, live)| live.is_online());
-        let status = caption(if is_online { t.online } else { t.offline });
-        let status = if is_online { status.style(theme::tinted(|c| c.success)) } else { status };
+        let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
+        let status = match live.and_then(|(_, live)| live.playing()) {
+            Some(playing) => playing_line(playing),
+            None => mood_line(self.t, mood, t.offline),
+        };
         let unread = live.map_or(0, |(_, live)| live.talk.chat.unread);
         let unread = (unread > 0).then(|| {
             let count = if unread > 9 { "9+".to_owned() } else { unread.to_string() };
@@ -292,7 +295,7 @@ impl<'a> FriendsView<'a> {
         });
         let words = column![self.name(&friend.name), status].spacing(1).width(Fill);
         let key = friend.key.parse::<PublicKey>().ok();
-        let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), is_online);
+        let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), mood);
         let quiet = key.filter(|key| self.circle.quiet.contains(key));
         let quiet = quiet.map(|_| super::icons::icon(Icon::BellOff, 14.0, |c| c.secondary));
         let content = row![face, words].push(quiet).push(unread).spacing(10).align_y(Center);
@@ -365,8 +368,11 @@ impl<'a> FriendsView<'a> {
             Some(Bond::Asked) => (t.waiting_answer, t.talk_asked),
             _ => (t.stranger, t.talk_stranger),
         };
-        let status = caption(if is_online { t.online } else { away });
-        let status = if is_online { status.style(theme::tinted(|c| c.success)) } else { status };
+        let mood = live.mood().filter(|mood| mood.is_visible());
+        let status = match live.playing() {
+            Some(playing) => playing_line(playing),
+            None => mood_line(self.t, mood, away),
+        };
         let back = button(iced::widget::center(mark(Icon::Back, 16.0)))
             .kind(Kind::Quiet)
             .padding(0)
@@ -374,7 +380,7 @@ impl<'a> FriendsView<'a> {
             .height(theme::CONTROL_SMALL)
             .on_press(send(FriendsMessage::Close));
         let who = row![
-            self.face(name, index + 1, Some(key), Some(live), is_online),
+            self.face(name, index + 1, Some(key), Some(live), mood),
             column![self.name(name), status].spacing(1).width(Fill),
         ];
         let who = with_menu(who.spacing(10).align_y(Center), Target::Friend(key));
@@ -393,6 +399,38 @@ impl<'a> FriendsView<'a> {
         let chat = chat.view().map(move |message| to_friend(key, message));
         column![head, edge, space().height(12), chat].into()
     }
+}
+
+/// Como alguém aparece, com a cor de cada status. `away` quando está fora.
+pub fn mood_line<'a>(t: &'a Texts, mood: Option<Mood>, away: &'a str) -> Element<'a, Message> {
+    match mood {
+        Some(mood) => {
+            let color = theme::mood_color(Some(mood));
+            caption(mood_name(t, mood)).style(theme::tinted(color)).into()
+        }
+        None => caption(away).into(),
+    }
+}
+
+/// Há quanto tempo se joga, sem contar os segundos.
+pub fn played(playing: &Playing) -> String {
+    let minutes = playing.since.elapsed().as_secs() / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{} min", minutes.max(1)),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// O jogo aberto e o tempo. O nome cede lugar antes do tempo.
+pub fn playing_line<'a>(playing: &Playing) -> Element<'a, Message> {
+    let name = caption(playing.name.clone()).wrapping(text::Wrapping::None);
+    let name = container(name.style(theme::tinted(|c| c.success))).clip(true);
+    let time = caption(played(playing)).wrapping(text::Wrapping::None);
+    row![super::icons::icon(Icon::Game, 13.0, |c| c.success), name.max_width(118), time]
+        .spacing(6)
+        .align_y(Center)
+        .into()
 }
 
 /// O botão que abre a lista durante uma chamada. Fica rosa quando há algo por ler.

@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_network::{
-    Book, Contact, End, Event, FriendEvent, Friends, Online, Person, PublicKey, Room, clean_name,
-    code, read_code,
+    Book, Contact, End, Event, FriendEvent, Friends, Mood, Network, Online, Person, PublicKey,
+    Room, clean_name, code, read_code,
 };
 use bandolargo_storage::{Bond, Friend};
 use iced::widget::{operation, responsive, space, stack};
@@ -59,6 +59,7 @@ fn waiting_line(text: String, name: String, time: Option<(u16, u16)>) -> Line {
     Line {
         author: Author::Me(0),
         waits_for: Some(name.clone()),
+        seems_late: None,
         name,
         private: true,
         text,
@@ -280,7 +281,9 @@ impl App {
         }
         let name = clean_name(&self.settings.interface.nickname);
         if self.circle.desk.is_none() {
-            self.circle.desk = Friends::open(&name, self.network(), Book::default());
+            let presence = self.standing().clone();
+            let network = Network { presence, ..self.network() };
+            self.circle.desk = Friends::open(&name, network, Book::default());
             self.circle.name.clone_from(&name);
             self.sync_friends();
         } else if self.circle.name != name {
@@ -330,6 +333,11 @@ impl App {
         snapshot.people.retain(|person| person.identity == Some(key));
         snapshot.people.truncate(1);
         live.snapshot = snapshot;
+        if live.is_online() {
+            for line in live.talk.chat.lines.iter_mut().filter(|line| line.seems_late.is_some()) {
+                line.seems_late = None;
+            }
+        }
         let person = live.snapshot.people.first().cloned();
         if let Some(person) = person.filter(|person| live.peer != Some(person.id)) {
             live.peer = Some(person.id);
@@ -418,6 +426,12 @@ impl App {
     pub(super) fn is_writing_ahead(&self) -> bool {
         let Some(Other::Friend(key)) = self.talking else { return false };
         self.circle.lives.get(&key).is_some_and(|live| live.snapshot.people.is_empty())
+    }
+
+    /// O amigo desta conversa está invisível.
+    pub(super) fn hides_from_me(&self) -> bool {
+        let Some(Other::Friend(key)) = self.talking else { return false };
+        self.circle.lives.get(&key).and_then(Live::mood) == Some(Mood::Invisible)
     }
 
     /// Guarda a mensagem até os dois se ligarem. Para quem não é amigo, manda também o pedido.
@@ -721,6 +735,8 @@ impl App {
         self.menu.is_some_and(|menu| match menu.target {
             Target::Friend(_)
             | Target::Quiet(_)
+            | Target::Me
+            | Target::MoodTime
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)
@@ -774,6 +790,8 @@ impl App {
                 ]);
                 Some((shorten(&friend.name, 24), items))
             }
+            Target::Me => Some(self.my_options()),
+            Target::MoodTime => Some(self.mood_times()),
             Target::Quiet(key) => {
                 let items = crate::ui::ring::times(t).map(|(label, time)| {
                     Item::Action(label, Message::Friends(FriendsMessage::Quiet(key, Some(time))))
@@ -810,6 +828,7 @@ impl App {
                 })?;
                 let items = files.options(file).into_iter().map(|item| match item {
                     Item::Action(label, message) => Item::Action(label, to_other(other, message)),
+                    Item::Mood(label, mood, on, message) => Item::Mood(label, mood, on, message),
                     Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
                     Item::Check(label, on, message) => {
                         Item::Check(label, on, to_other(other, message))

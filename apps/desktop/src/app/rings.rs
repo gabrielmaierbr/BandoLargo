@@ -2,19 +2,20 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{Invite, PublicKey};
+use bandolargo_network::{Invite, Mood, PublicKey};
 use bandolargo_storage::{Bond, Friend};
 use iced::{Task, window};
 
-use super::{App, CallPlace, Goal, Message, Stage};
+use super::{App, CallPlace, Goal, Message, Stage, now};
 use crate::bootstrap::ring_settings;
-use crate::journal::now;
 use crate::ui::ring;
 
 /// Quanto tempo uma chamada toca.
 const RINGS: Duration = Duration::from_secs(45);
 /// O amigo responde na hora que recebeu. Sem isto, a versão dele não entende.
 const ANSWERS: Duration = Duration::from_secs(4);
+/// Mais que o maior prazo de silenciar, em segundos.
+const LONGEST: u64 = 7 * 24 * 3600;
 
 /// Um amigo me chamou para uma sala.
 #[derive(Debug, Clone)]
@@ -53,8 +54,11 @@ impl App {
     pub(super) fn follow_quiet(&mut self) {
         let now = now();
         let mut has_ended = false;
+        // A 0.16.0 guardava a hora em milésimos: nenhum prazo que se escolhe chega tão longe.
+        let is_over =
+            |until: u64| until <= now || (until > now + LONGEST && until < Friend::FOREVER);
         for friend in &mut self.settings.friends {
-            if friend.quiet_until.take_if(|until| *until <= now).is_some() {
+            if friend.quiet_until.take_if(|until| is_over(*until)).is_some() {
                 has_ended = true;
             }
         }
@@ -87,6 +91,14 @@ impl App {
             return;
         }
         let (name, at) = (self.name_of(key), Instant::now());
+        // Ocupado: nem aparece. Quem chama fica sabendo, e aqui fica só o aviso de que houve.
+        if self.is_busy() {
+            if let Some((Some(line), _)) = self.circle.line(key) {
+                line.decline();
+            }
+            self.news = Some(((self.t().friends.missed)(&self.name_of(key)), Instant::now()));
+            return;
+        }
         self.is_calling |= !self.focused;
         self.rings.called.retain(|called| called.key != key);
         self.rings.called.push(Called { key, name, room, invite, at });
@@ -115,7 +127,13 @@ impl App {
     pub(super) fn declined(&mut self, key: PublicKey) {
         if self.rings.waiting.contains(&key) {
             self.rings.waiting.retain(|it| *it != key);
-            self.news = Some(((self.t().friends.declined)(&self.name_of(key)), Instant::now()));
+            let mood = self.circle.lives.get(&key).map(crate::friends::Live::mood);
+            let words = if mood == Some(Some(Mood::Busy)) {
+                self.t().moods.is_busy
+            } else {
+                self.t().friends.declined
+            };
+            self.news = Some((words(&self.name_of(key)), Instant::now()));
         }
     }
 
@@ -315,6 +333,10 @@ mod tests {
         };
         quiet(&mut app, Some(3600));
         assert!(app.is_quiet(key));
+        // Contra o relógio de verdade: uma hora são 3600 segundos.
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        let left = app.settings.friends[0].quiet_until.unwrap() - clock.as_secs();
+        assert!((3595..=3601).contains(&left), "{left}");
         app.settings.friends[0].quiet_until = Some(now() - 1);
         app.follow_quiet();
         assert!(!app.is_quiet(key) && app.settings.friends[0].quiet_until.is_none());

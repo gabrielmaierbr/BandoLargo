@@ -207,6 +207,11 @@ fn put<K: Copy + Eq + Hash>(
     }
 }
 
+/// A versão animada de uma foto de perfil, salva neste computador.
+pub fn film(motion: &[u8]) -> Option<Film> {
+    read_frames(motion, Shape::Square)
+}
+
 /// Os quadros em um arquivo só: quantos são e, de cada um, a duração, o tamanho e o JPEG.
 fn write_frames(frames: &[(Vec<u8>, Duration)]) -> Option<Vec<u8>> {
     let mut file = MARK.to_vec();

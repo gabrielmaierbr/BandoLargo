@@ -388,6 +388,8 @@ impl<'a> CallView<'a> {
             // Quem mostra é a lista deles.
             Target::Friend(_)
             | Target::Quiet(_)
+            | Target::Me
+            | Target::MoodTime
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)

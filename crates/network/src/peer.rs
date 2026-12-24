@@ -5,7 +5,9 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
-use bandolargo_protocol::{Block, Codec, Control, Member, PeerId, PublicKey, Stream, number_of};
+use bandolargo_protocol::{
+    Block, Codec, Control, Member, Mood, PeerId, PublicKey, Stream, number_of,
+};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::{ChannelConfig, ChannelId, Reliability};
@@ -24,7 +26,7 @@ use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
 use crate::pace::Pace;
 use crate::photo::{self, Arriving};
-use crate::snapshot::{Path, Why};
+use crate::snapshot::{Path, Playing, Why};
 use crate::sockets::Sockets;
 use crate::trace::{half, halves, note, note_once};
 use crate::{Look, Photo, Picture, Result, Sink};
@@ -152,6 +154,8 @@ pub struct Peer {
     pub arriving: Arriving,
     pub banner: Look,
     pub arriving_banner: Arriving,
+    pub mood: Mood,
+    pub playing: Option<Playing>,
     /// Partes das minhas imagens de perfil que faltam mandar.
     pub leaving: VecDeque<Control>,
     pub reduced: u8,
@@ -251,6 +255,8 @@ impl Peer {
             arriving_banner: Arriving::default(),
             leaving: VecDeque::new(),
             reduced: 0,
+            mood: Mood::default(),
+            playing: None,
             identity: None,
             prints: Prints::default(),
             dig: None,

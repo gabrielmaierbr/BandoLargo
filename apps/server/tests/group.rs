@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Address, Ask, Attached, Channel, Client, Deed, Doing, Edit, Event, Face, Grade, Guard,
-    Key, LinkPreview, Phase, Post, Power, Refusal, Role, Setup, Sign, State, Trouble, download,
-    fetch, upload, upload_bytes,
+    Key, LinkPreview, Mood, Phase, Post, Power, Refusal, Role, Setup, Sign, State, Trouble,
+    download, fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -624,6 +624,44 @@ fn someone_can_be_hushed_for_everyone() {
     until(&leo, "voltar calado", |it| it.phase == Phase::Open && is_hushed(it, voice));
 }
 
+/// Quem está invisível nunca aparece aqui, nem ao chegar, e ninguém sabe a diferença.
+#[test]
+fn an_invisible_member_looks_offline() {
+    let place = Place::new("invisivel");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    let bia = enter(&server, 2, "Bia", None);
+    until(&ana, "Bia", |it| it.members.len() == 2);
+    let shown = |it: &State| {
+        let bia = it.members.iter().find(|it| it.key == key(2).public()).unwrap();
+        (bia.online, bia.mood)
+    };
+    assert_eq!(ana.with(shown), (true, Mood::Online));
+    for (mood, seen) in [
+        (Mood::Busy, (true, Mood::Busy)),
+        (Mood::Invisible, (false, Mood::Online)),
+        (Mood::Away, (true, Mood::Away)),
+    ] {
+        bia.set_mood(mood);
+        until(&ana, "mudar", |it| shown(it) == seen);
+    }
+    drop(bia);
+    until(&ana, "sair", |it| !shown(it).0);
+    // Chegando já invisível, nem por um instante.
+    let address = bandolargo_hub::Address {
+        host: server.address.ip().to_string(),
+        port: server.address.port(),
+    };
+    let hidden = key(2).in_mood(Mood::Invisible);
+    let bia = Client::open(address, hidden, "Bia".into(), None, None);
+    until(&bia, "entrar", |it| it.phase == Phase::Open);
+    for _ in 0..40 {
+        assert!(!ana.with(shown).0);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Quem cuida das pessoas tira alguém do canal de voz, e ela pode voltar.
 #[test]
 fn someone_can_be_expelled_from_a_voice_channel() {
@@ -717,6 +755,7 @@ fn people_are_carried_between_voice_channels() {
         voice: true,
         moves: false,
         level: 0,
+        mood: Mood::default(),
         device: String::new(),
     };
     old.send(&hello).unwrap();
@@ -841,6 +880,7 @@ fn waiting_is_silent() {
         voice: true,
         moves: true,
         level: 0,
+        mood: Mood::default(),
         device: String::new(),
     })
     .unwrap();

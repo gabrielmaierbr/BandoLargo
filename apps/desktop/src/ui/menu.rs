@@ -10,7 +10,7 @@ use iced::{
 };
 
 use bandolargo_hub::Sign;
-use bandolargo_network::{FileId, PeerId, PublicKey};
+use bandolargo_network::{FileId, Mood, PeerId, PublicKey};
 
 use super::button::button;
 use super::fonts;
@@ -41,6 +41,10 @@ pub enum Target {
     Said(PeerId),
     /// Alguém da lista de amigos.
     Friend(PublicKey),
+    /// O meu cartão: como apareço, e o meu perfil.
+    Me,
+    /// Por quanto tempo ficar com este status.
+    MoodTime,
     /// Por quanto tempo silenciar as mensagens dele.
     Quiet(PublicKey),
     /// Sala da lista, pelo lugar nela.
@@ -85,6 +89,8 @@ pub enum Item<'a> {
     Action(&'a str, Message),
     /// Abre outra lista, no mesmo lugar.
     More(&'a str, Target),
+    /// Um status, com a cor dele, e se é o de agora.
+    Mood(&'a str, Mood, bool, Message),
     /// Algo que fica ligado ou desligado.
     Check(&'a str, bool, Message),
     /// Encerra algo.
@@ -122,6 +128,14 @@ pub fn view<'a>(
             Item::Named(label, message) => (action(label, message, false), ITEM),
             Item::Action(label, message) => (action(label, message, false), ITEM),
             Item::Danger(label, message) => (action(label, message, true), ITEM),
+            Item::Mood(label, mood, on, message) => {
+                let label = text(label).size(13).font(fonts::SEMIBOLD);
+                let dot = container(iced::widget::space()).width(10).height(10);
+                let dot = dot.style(theme::dot(Some(mood)));
+                let tick = on.then(|| icon(Icon::Check, 12.0, |c| c.accent));
+                let line = row![dot, container(label).width(Fill)].push(tick);
+                (chosen(line.spacing(10).align_y(Center), message), ITEM)
+            }
             Item::Check(label, on, message) => {
                 let label = text(label).size(13).font(fonts::SEMIBOLD);
                 let label = label.wrapping(text::Wrapping::None);

@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::file::FileNote;
+use crate::mood::Presence;
 use crate::who::PublicKey;
 
 /// Nenhuma mensagem legítima chega perto disto.
@@ -179,6 +180,8 @@ pub enum Control {
     Declined,
     /// Quem chamou desistiu, ou já saiu da sala.
     CallOff,
+    /// Entre amigos: como quem envia quer aparecer, e o que está jogando. Desde a 0.17.0.
+    Presence(Presence),
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
@@ -262,6 +265,7 @@ mod tests {
             Control::Ringing,
             Control::Declined,
             Control::CallOff,
+            Control::Presence(Presence::default()),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),

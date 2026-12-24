@@ -181,6 +181,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
             knows_voice,
             moves,
             level: hello.level,
+            mood: hello.mood,
             device: Some(&hello.device)
                 .filter(|it| !it.is_empty())
                 .map(|it| sha256(it.as_bytes()))

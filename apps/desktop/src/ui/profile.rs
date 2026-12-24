@@ -1,14 +1,14 @@
 //! A prévia do perfil de alguém: a imagem larga, a foto, quem é e o que dá para fazer.
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::{PeerId, PublicKey, code};
+use bandolargo_network::{Mood, PeerId, Playing, PublicKey, code};
 use bandolargo_storage::Bond;
 use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, scrollable, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
 
 use super::fonts;
-use super::friends::FriendsMessage;
+use super::friends::{FriendsMessage, mood_line, playing_line};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, shorten, small};
 use crate::app::{Message, ProfileMessage};
@@ -43,7 +43,9 @@ pub struct Profile<'a> {
     pub is_me: bool,
     /// Está transmitindo na chamada em que estou, e se já assisto.
     pub screen: Option<(PeerId, bool)>,
-    pub is_online: bool,
+    /// Como aparece. `None` para quem está fora.
+    pub mood: Option<Mood>,
+    pub playing: Option<&'a Playing>,
     pub places: Vec<Place<'a>>,
     /// O que há entre nós na lista de amigos.
     pub bond: Option<Bond>,
@@ -82,7 +84,7 @@ impl<'a> Profile<'a> {
         let wide = container(banner(self.banner, self.index, top));
         let wide = wide.width(Fill).height(WIDTH / Shape::Wide.ratio());
         let face = avatar(&self.name, self.index, FACE, Voice::Quiet, self.photo);
-        let dot = container(space()).width(18).height(18).style(theme::dot(self.is_online));
+        let dot = container(space()).width(18).height(18).style(theme::dot(self.mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         let face = container(stack![face, dot]).width(FACE).height(FACE);
         let face = container(face).padding(RING).style(theme::ring);
@@ -98,9 +100,8 @@ impl<'a> Profile<'a> {
     fn body(self) -> Element<'a, Message> {
         let f = &self.t.friends;
         let name = text(shorten(&self.name, 32)).size(20).font(fonts::BOLD);
-        let status = caption(if self.is_online { f.online } else { f.offline });
-        let status =
-            if self.is_online { status.style(theme::tinted(|c| c.success)) } else { status };
+        let status = mood_line(self.t, self.mood, f.offline);
+        let playing = self.playing.map(playing_line);
         let label = if self.copied { f.copied } else { f.copy };
         let copy = small(label, Kind::Secondary, theme::SMALL).on_press(send(ProfileMessage::Copy));
         let id = column![caption("ID"), text(code(self.key)).size(14).font(fonts::BOLD)];
@@ -126,7 +127,7 @@ impl<'a> Profile<'a> {
             let head = head.style(theme::tinted(|c| c.secondary));
             column![head].extend(places).spacing(8)
         });
-        column![column![name, status].spacing(2), id]
+        column![column![name, status].push(playing).spacing(3), id]
             .push(places)
             .push(self.last())
             .spacing(14)

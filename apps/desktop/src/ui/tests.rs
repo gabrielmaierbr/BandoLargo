@@ -6,8 +6,8 @@ use std::sync::{Arc, LazyLock};
 use bandolargo_hub::Sign;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Each, Feed, FileId, Invite, Keeping, Look, Nat, Path, PeerId, Person, Phase, PublicKey, Reach,
-    Snapshot, Stream, Transfer, TransferState, code,
+    Each, Feed, FileId, Invite, Keeping, Look, Mood, Nat, Path, PeerId, Person, Phase, Playing,
+    PublicKey, Reach, Snapshot, Stream, Transfer, TransferState, code,
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{
@@ -89,6 +89,8 @@ fn home(t: &'static Texts) -> Home<'static> {
         open: nobody(),
         here: None,
         game: None,
+        mood: Mood::Online,
+        mute: MuteState::default(),
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
         servers: &[],
@@ -97,6 +99,17 @@ fn home(t: &'static Texts) -> Home<'static> {
         known: &[],
         online: Some(12),
     }
+}
+
+/// Um jogo aberto há uma hora e vinte.
+fn playing() -> &'static Playing {
+    static ONE: LazyLock<Playing> = LazyLock::new(|| Playing {
+        name: "Counter-Strike 2".into(),
+        since: std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(4980))
+            .unwrap_or_else(std::time::Instant::now),
+    });
+    &ONE
 }
 
 /// A tela inicial, com a pergunta sobre uma sala por cima.
@@ -151,6 +164,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         name: name.into(),
         role,
         online,
+        mood: Mood::default(),
         face: None,
         banner: None,
         grades: Vec::new(),
@@ -469,6 +483,8 @@ pub fn person(id: PeerId, name: &str) -> Person {
         speaking: false,
         voice_lost: 0,
         stream: Each::default(),
+        mood: Mood::default(),
+        playing: None,
         watched: Each::default(),
         watches_me: Each::default(),
         watchers: Vec::new(),
@@ -537,7 +553,6 @@ fn mini(is_large: bool) -> Mini<'static> {
     Mini {
         others: &OTHERS,
         room: "voz",
-        mute: MuteState::default(),
         people: 3,
         lasted: std::time::Duration::from_secs(1452),
         is_sharing: false,
@@ -658,6 +673,7 @@ fn busy_chat() -> Chat {
             number: 0,
             preview: None,
             waits_for: None,
+            seems_late: None,
         });
     };
     say(Author::Peer(PeerId(0)), "Leo", false, "Olha o FPS liso, zero travamento! 🐱🔥");
@@ -722,6 +738,7 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 number: 0,
                 preview: None,
                 waits_for: None,
+                seems_late: None,
             });
             transfers.extend(states.iter().map(|(peer, done, state)| Transfer {
                 id,
@@ -873,6 +890,7 @@ fn only_my_rooms_can_be_renamed() {
                 | Item::Profile(_)
                 | Item::Named(..)
                 | Item::Check(..)
+                | Item::Mood(..)
                 | Item::More(..) => None,
             });
             all.collect::<Vec<_>>()
@@ -1740,7 +1758,8 @@ fn anyone_can_be_written_to_from_the_profile() {
             banner: None,
             is_me: false,
             screen: None,
-            is_online: false,
+            mood: None,
+            playing: None,
             places: Vec::new(),
             bond,
             has_friends: true,
@@ -2073,6 +2092,7 @@ fn preferences<'a>(
         carrying: &Carry::Idle,
         devices: lobby(t, devices),
         video: video(),
+        show_game: true,
         cards: &[],
         auto_update: true,
         update: &Status::Latest,
@@ -3173,6 +3193,7 @@ fn photos() {
             is_primary: false,
         },
         program: "cs2".into(),
+        running: std::time::Duration::from_secs(4980),
     }));
     photo("jogo-inicio", true, USUAL, Home { game: Some(game), ..home(pt) }.view());
     let with_game = |t, mini| Home { game: Some(game), mini, ..home(t) };
@@ -3220,9 +3241,11 @@ fn photos() {
             id: id.into(),
             name: name.into(),
             photo: None,
+            motion: None,
             has_pin,
         },
         photo: None,
+        film: None,
     };
     let mut gate = crate::app::Gate {
         all: vec![shown("", "Gabriel", true), shown("2", "Bia Fernandes", false)],
@@ -3384,7 +3407,8 @@ fn photos() {
         banner,
         is_me: false,
         screen: None,
-        is_online: true,
+        mood: Some(Mood::Busy),
+        playing: Some(playing()),
         places: vec![Place {
             server: "Toca do bando",
             role: Some(t.hub.admin),
@@ -3566,7 +3590,39 @@ fn photos() {
         Home { friends: friends(t, all), ..home(t) }
     }
     let mut all = circle();
+    // Um joga, outro está ocupado e o terceiro, ausente.
+    let moods = [Mood::Online, Mood::Busy, Mood::Away];
+    for (index, mood) in (1..=3_u8).zip(moods) {
+        if let Some(live) = all.lives.get_mut(&PublicKey([index; 32])) {
+            live.snapshot.people = vec![person(PeerId(index.into()), "Leo")];
+            let person = &mut live.snapshot.people[0];
+            person.mood = mood;
+            person.playing = (index == 1).then(|| playing().clone());
+        }
+    }
     photo("amigos", true, USUAL, amid(&saved, &all).view());
+    // Os status, no meu cartão.
+    let t = Language::PortugueseBrazil.texts();
+    let options = |t: &'static Texts| {
+        let mut items: Vec<_> = Mood::ALL
+            .map(|mood| {
+                Item::Mood(crate::app::mood_name(t, mood), mood, mood == Mood::Busy, Message::Tick)
+            })
+            .into();
+        items.push(Item::More(t.moods.how_long, super::menu::Target::MoodTime));
+        items.push(Item::Action(t.settings.configure, Message::OpenProfile));
+        items
+    };
+    let mut quiet = MuteState::new(true);
+    let me = Home { mood: Mood::Busy, mute: quiet, ..amid(&saved, &all) };
+    let at = Some(iced::Point::new(60.0, 740.0));
+    let list = super::menu::view("Gabriel".into(), options(t), at, USUAL);
+    photo("status", true, USUAL, iced::widget::stack![me.view(), list].into());
+    quiet.toggle_deafen();
+    let small = Home { mood: Mood::Away, mute: quiet, dark: false, ..amid_es(&all) };
+    let list =
+        super::menu::view("Gabriel".into(), options(Language::Spanish.texts()), at, SMALLEST);
+    photo("status-min-es", false, SMALLEST, iced::widget::stack![small.view(), list].into());
     photo("larga-amigos", true, WIDE, amid(&saved, &all).view());
     all.trouble = Some(Trouble::BadId);
     photo("amigos-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
@@ -3593,6 +3649,7 @@ fn photos() {
         number: 0,
         preview: None,
         waits_for: None,
+        seems_late: None,
     };
     talk.chat.add(said(Author::Peer(PeerId(1)), "Leo", "Bora jogar hoje?"));
     talk.chat.add(said(Author::Me(1), "Leo", "Bora! Abro a sala às nove."));

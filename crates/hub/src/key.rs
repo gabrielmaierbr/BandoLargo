@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ::aws_lc_rs::digest::{SHA256, digest};
 use ::aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
-use bandolargo_protocol::PublicKey;
+use bandolargo_protocol::{Mood, PublicKey};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{AlwaysResolvesClientRawPublicKeys, ClientConfig};
 use rustls::crypto::aws_lc_rs as crypto;
@@ -38,6 +38,8 @@ pub struct Key {
     seed: [u8; 32],
     pair: Ed25519KeyPair,
     device: String,
+    /// Vale também para quando a ligação cair e voltar.
+    mood: Arc<Mutex<Mood>>,
 }
 
 impl Key {
@@ -51,13 +53,23 @@ impl Key {
 
     pub fn from_seed(seed: [u8; 32]) -> Option<Self> {
         let pair = Ed25519KeyPair::from_seed_unchecked(&seed).ok()?;
-        Some(Self { seed, pair, device: String::new() })
+        Some(Self { seed, pair, device: String::new(), mood: Arc::default() })
     }
 
     /// Um segredo que só este computador tem. O servidor o reconhece.
     #[must_use]
     pub fn on_device(self, device: &str) -> Self {
         Self { device: device.to_owned(), ..self }
+    }
+
+    /// Como apareço nos servidores. Quem o guardar muda também o de uma ligação aberta.
+    #[must_use]
+    pub fn in_mood(self, mood: Mood) -> Self {
+        Self { mood: Arc::new(Mutex::new(mood)), ..self }
+    }
+
+    pub(crate) const fn mood(&self) -> &Arc<Mutex<Mood>> {
+        &self.mood
     }
 
     pub fn device(&self) -> &str {

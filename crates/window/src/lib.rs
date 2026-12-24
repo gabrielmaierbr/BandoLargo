@@ -36,6 +36,8 @@ mod crash;
 pub use crash::{fail, frames, watch};
 mod firewall;
 pub use firewall::{Firewall, ask_firewall, firewall, open_firewall};
+mod idle;
+pub use idle::idle;
 mod instance;
 pub use instance::{Instance, ONLY};
 mod startup;

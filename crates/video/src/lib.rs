@@ -67,7 +67,7 @@ pub use codec::{
     Source, SourceId, Stats, region_size,
 };
 pub use frame::{Frame, Screen, SharedTexture};
-pub use games::{Game, game};
+pub use games::{Game, game, is_open};
 pub use playback::{Film, Playback, Sound};
 
 /// Quem mostra a lista do que compartilhar é o sistema, e não o programa.

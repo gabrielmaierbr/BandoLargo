@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{Context, SHA256};
-use bandolargo_protocol::PublicKey;
+use bandolargo_protocol::{Mood, PublicKey};
 
 use crate::line::Packet;
 use crate::{
@@ -172,6 +172,7 @@ pub struct Client {
     state: Arc<Mutex<State>>,
     closed: Arc<AtomicBool>,
     bell: Arc<Mutex<Option<Bell>>>,
+    mood: Arc<Mutex<Mood>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -199,6 +200,7 @@ impl Client {
         let state = Arc::new(Mutex::new(State { key: known, ..State::default() }));
         let closed = Arc::new(AtomicBool::new(false));
         let bell = Arc::<Mutex<Option<Bell>>>::default();
+        let mood = me.mood().clone();
         let mut worker = Worker {
             address,
             me,
@@ -211,12 +213,19 @@ impl Client {
             bell: bell.clone(),
         };
         thread::spawn(move || worker.run());
-        Self { asks, events: Mutex::new(events), state, closed, bell }
+        Self { asks, events: Mutex::new(events), state, closed, bell, mood }
     }
 
     fn ring(&self) {
         if let Some(bell) = &*lock(&self.bell) {
             bell.ring();
+        }
+    }
+
+    /// Como apareço agora, e depois de uma queda.
+    pub fn set_mood(&self, mood: Mood) {
+        if std::mem::replace(&mut *lock(&self.mood), mood) != mood {
+            self.ask(Ask::Mood(mood));
         }
     }
 
@@ -522,7 +531,8 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
 
 fn hello(me: &Key, name: String, purpose: Purpose) -> Hello {
     let (level, device) = (Hello::LEVEL, me.device().to_owned());
-    Hello { version: VERSION, name, purpose, voice: true, moves: true, level, device }
+    let mood = *me.mood().lock().unwrap_or_else(PoisonError::into_inner);
+    Hello { version: VERSION, name, purpose, voice: true, moves: true, level, device, mood }
 }
 
 fn begin(

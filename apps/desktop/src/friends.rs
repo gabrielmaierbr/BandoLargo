@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{FileId, Friends, Look, PeerId, Person, PublicKey, Room, Snapshot};
+use bandolargo_network::{
+    FileId, Friends, Look, Mood, PeerId, Person, Playing, PublicKey, Room, Snapshot,
+};
 
 use crate::chat::{Author, Chat};
 use crate::film::Showing;
@@ -111,8 +113,19 @@ pub struct Live {
 }
 
 impl Live {
+    /// Quem está invisível conta como fora.
     pub fn is_online(&self) -> bool {
-        self.snapshot.people.iter().any(|person| person.connected)
+        self.mood().is_some_and(Mood::is_visible)
+    }
+
+    /// Como aparece agora. `None` sem ligação.
+    pub fn mood(&self) -> Option<Mood> {
+        self.snapshot.people.iter().find(|person| person.connected).map(|person| person.mood)
+    }
+
+    pub fn playing(&self) -> Option<&Playing> {
+        let person = self.snapshot.people.first()?;
+        person.playing.as_ref().filter(|_| self.is_online())
     }
 
     /// Troca a ligação, ou fica sem nenhuma.

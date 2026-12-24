@@ -21,6 +21,7 @@ pub struct Texts {
     pub friends: FriendTexts,
     pub hub: HubTexts,
     pub deeds: DeedTexts,
+    pub moods: MoodTexts,
     pub crash: CrashTexts,
     pub safety: SafetyTexts,
     pub files: FileTexts,
@@ -53,7 +54,6 @@ pub struct HomeTexts {
     pub talks: &'static str,
     pub more: &'static str,
     pub start: &'static str,
-    pub people_online: &'static str,
     pub just_now: &'static str,
     pub hours_ago: fn(&str) -> String,
     pub day_ago: &'static str,
@@ -823,6 +823,20 @@ pub struct DeedTexts {
     pub unguarded: fn(&str) -> String,
     pub new_device: &'static str,
     pub unknown: &'static str,
+}
+
+/// Como a pessoa aparece para os outros.
+#[derive(Debug)]
+pub struct MoodTexts {
+    pub online: &'static str,
+    pub away: &'static str,
+    pub busy: &'static str,
+    pub invisible: &'static str,
+    pub how_long: &'static str,
+    pub until_changed: &'static str,
+    pub old_server: &'static str,
+    pub is_busy: fn(&str) -> String,
+    pub show_game: &'static str,
 }
 
 /// Quando o programa cai.

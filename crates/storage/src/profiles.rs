@@ -21,6 +21,8 @@ pub struct Profile {
     pub name: String,
     /// Pequena, em JPEG.
     pub photo: Option<Vec<u8>>,
+    /// A versão animada dela.
+    pub motion: Option<Vec<u8>>,
     pub has_pin: bool,
 }
 
@@ -39,7 +41,13 @@ fn read(root: &Path, id: &str) -> Profile {
     let store = Store::at(&data);
     // Sem abrir nada que esteja cifrado.
     let name = store.nickname();
-    Profile { id: id.to_owned(), name, photo: store.photo(), has_pin: pin::is_set(&data) }
+    Profile {
+        id: id.to_owned(),
+        name,
+        photo: store.photo(),
+        motion: store.motion(),
+        has_pin: pin::is_set(&data),
+    }
 }
 
 /// O primeiro, e os outros na ordem em que foram criados.

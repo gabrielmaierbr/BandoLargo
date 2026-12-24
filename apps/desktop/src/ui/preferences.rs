@@ -106,6 +106,8 @@ pub struct Preferences<'a> {
     pub robbed: Option<Action>,
     pub devices: Lobby<'a>,
     pub video: &'a Video,
+    /// Os amigos veem o jogo aberto.
+    pub show_game: bool,
     /// Nomes das placas de vídeo.
     pub cards: &'a [String],
     pub auto_update: bool,
@@ -489,9 +491,12 @@ impl<'a> Preferences<'a> {
                 row![name, drop].align_y(Center).into()
             });
             let ignored: Vec<_> = ignored.collect();
+            let show = option(self.t.moods.show_game, "", self.show_game, |on| {
+                Message::Game(GameMessage::Show(on))
+            });
             let list = (!ignored.is_empty())
                 .then(|| column![caption(t.not_games)].extend(ignored).spacing(4));
-            card(column![suggest].push(list).spacing(14)).width(Fill).into()
+            card(column![suggest, show].push(list).spacing(14)).width(Fill).into()
         });
         let right = std::iter::once(card(encoding).into()).chain(games).collect();
         let cards = [vec![picture.into(), card(upload).into()], right];

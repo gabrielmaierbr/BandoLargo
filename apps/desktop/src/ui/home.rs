@@ -5,7 +5,8 @@ use std::collections::HashSet;
 
 use bandolargo_hub::{Channel, Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
-use bandolargo_network::PublicKey;
+use bandolargo_network::{Mood, PublicKey};
+use bandolargo_session::MuteState;
 use bandolargo_storage::{Bond, KnownPerson, SavedRoom, SavedServer};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, responsive, row, space, text};
@@ -13,16 +14,16 @@ use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
 use super::call::hinted;
-use super::friends::{FriendsMessage, FriendsView, PANEL};
+use super::friends::{self, FriendsMessage, FriendsView, PANEL};
 use super::hubs::{HubView, status, tool};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Target};
 use super::motion::enter;
-use super::shell::{GAP, Mini, Shell, clock};
+use super::shell::{GAP, Mini, Shell, clock, voice_tools};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, card, faces, footer, input, shorten, title};
 use super::{dialog, fonts, hint, widgets};
-use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message};
+use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, my_menu};
 use crate::chat::Author;
 use crate::portraits::Portraits;
 
@@ -66,6 +67,9 @@ pub struct Home<'a> {
     /// A sala em que estou, pela chave.
     pub here: Option<&'a str>,
     pub friends: FriendsView<'a>,
+    /// Como apareço, e se falo e ouço. Fora de uma chamada, vale para a próxima.
+    pub mood: Mood,
+    pub mute: MuteState,
     /// O jogo aberto agora.
     pub game: Option<&'a bandolargo_video::Game>,
     /// Nos canais de voz, só quem é amigo aparece.
@@ -124,7 +128,7 @@ fn badge<'a>(count: usize) -> Element<'a, Message> {
 }
 
 fn live_dot<'a>() -> Element<'a, Message> {
-    container(space()).width(10).height(10).style(theme::dot(true)).into()
+    container(space()).width(10).height(10).style(theme::dot(Some(Mood::Online))).into()
 }
 
 /// A última mensagem que vi neste canal.
@@ -162,11 +166,11 @@ impl<'a> Home<'a> {
     /// Quantos estão com o programa aberto agora. Só o número.
     fn counter(self) -> Element<'a, Message> {
         let Some(count) = self.online else { return space().into() };
-        let dot = container(space()).width(10).height(10).style(theme::dot(true));
+        let dot = container(space()).width(10).height(10).style(theme::dot(Some(Mood::Online)));
         let words = widgets::caption((self.t.hub.online)(&count.to_string()));
         let words = words.wrapping(text::Wrapping::None);
         let counter = row![dot, widgets::level(words)].spacing(7).align_y(Center);
-        super::hint::hint(counter, self.t.home.people_online, super::hint::Side::Below)
+        counter.into()
     }
 
     /// As páginas de servidor, com o que esta tela já sabe.
@@ -254,15 +258,19 @@ impl<'a> Home<'a> {
 
     /// Embaixo de tudo, do começo ao fim da coluna.
     pub fn me(self) -> Element<'a, Message> {
-        let who = row![self.my_face(36.0), self.my_name()].spacing(10).align_y(Center);
+        let status = friends::mood_line(self.t, Some(self.mood), "");
+        let words = container(column![self.my_name(), status].spacing(1)).width(Fill).clip(true);
+        let who = row![self.my_face(36.0), words].spacing(10).align_y(Center);
         let who = button(container(who).center_y(Fill))
             .kind(Kind::Quiet)
             .padding([0, 6])
             .width(Fill)
             .height(theme::CONTROL_LARGE)
-            .on_press(Message::OpenProfile);
-        let who = hint::hint(who, self.t.settings.configure, hint::Side::Above);
-        let me = row![who, self.gear()].spacing(6).align_y(Center).padding(9);
+            .on_press(my_menu());
+        let who = menu::opener(who, Target::Me);
+        let [mic, all] = voice_tools(self.t, self.mute).map(|(tool, label)| hinted(tool, label));
+        let tools = row![mic, all, self.gear()].spacing(2);
+        let me = row![who, tools].spacing(4).align_y(Center).padding(9);
         container(me).width(Fill).style(theme::block).into()
     }
 
@@ -273,8 +281,8 @@ impl<'a> Home<'a> {
             .padding(0)
             .width(LARGE + 8.0)
             .height(LARGE + 8.0)
-            .on_press(Message::OpenProfile);
-        hint::hint(me, self.t.settings.configure, hint::Side::Above)
+            .on_press(my_menu());
+        menu::opener(me, Target::Me)
     }
 
     fn add(self, size: f32) -> Element<'a, Message> {
@@ -311,7 +319,10 @@ impl<'a> Home<'a> {
     }
 
     fn my_face(self, size: f32) -> Element<'a, Message> {
-        avatar(self.nickname, 0, size, Voice::Quiet, self.portraits.of(None))
+        let face = avatar(self.nickname, 0, size, Voice::Quiet, self.portraits.of(None));
+        let dot = container(space()).width(12).height(12).style(theme::dot(Some(self.mood)));
+        let dot = container(dot).align_right(Fill).align_bottom(Fill);
+        container(iced::widget::stack![face, dot]).width(size).height(size).into()
     }
 
     fn my_name(self) -> Element<'a, Message> {

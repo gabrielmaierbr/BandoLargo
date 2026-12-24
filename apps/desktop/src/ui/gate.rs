@@ -9,6 +9,7 @@ use iced::{Center, Element, Fill, Padding};
 use super::button::{button, mark};
 use super::fonts;
 use super::icons::{self, Icon};
+use super::motion::enter;
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title,
@@ -66,14 +67,22 @@ pub fn view<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message
         Step::Remove(id) => remove(t, gate, id),
         Step::Import(_) => import(t, gate),
     };
-    container(content).center(Fill).style(theme::plain(|c| c.background)).into()
+    // Cada passo surge com suavidade, em vez de trocar de repente.
+    let step = match &gate.step {
+        Step::Choose => 40_u64,
+        Step::Pin { .. } => 41,
+        Step::Remove(_) => 42,
+        Step::Import(_) => 43,
+    };
+    let content = enter(step, container(content).center(Fill));
+    container(content).style(theme::plain(|c| c.background)).into()
 }
 
 fn choose<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message> {
     let p = &t.profiles;
     let one = |(index, shown): (usize, &'a Shown)| {
         let profile = &shown.profile;
-        let face = avatar(&profile.name, index, FACE, Voice::Quiet, shown.photo.as_ref());
+        let face = avatar(&profile.name, index, FACE, Voice::Quiet, shown.face());
         let lock = profile.has_pin.then(|| {
             let lock = container(icons::icon(Icon::Lock, 14.0, |c| c.text)).center(26);
             container(lock.style(theme::panel)).align_right(FACE).align_bottom(FACE)
@@ -127,7 +136,7 @@ fn pin<'a>(t: &'a Texts, gate: &'a Gate, id: &str, removes: bool) -> Element<'a,
     let p = &t.profiles;
     let found = gate.all.iter().enumerate().find(|(_, it)| it.profile.id == id);
     let who = found.map(|(index, shown)| {
-        let face = avatar(&shown.profile.name, index, FACE, Voice::Quiet, shown.photo.as_ref());
+        let face = avatar(&shown.profile.name, index, FACE, Voice::Quiet, shown.face());
         let name = text(name_of(t, shown)).size(20).font(fonts::BOLD);
         column![face, name].spacing(14).align_x(Center)
     });

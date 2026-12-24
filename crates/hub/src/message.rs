@@ -1,6 +1,6 @@
 //! O que se diz pela ligação. Campos novos entram com valor padrão, e uma versão antiga os ignora.
 
-use bandolargo_protocol::PublicKey;
+use bandolargo_protocol::{Mood, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::Key;
@@ -33,6 +33,9 @@ pub struct Hello {
     /// Reconhece este computador, para a segunda verificação não ser pedida de novo nele.
     #[serde(default)]
     pub device: String,
+    /// Como apareço desde o começo. Desde a 0.17.0.
+    #[serde(default)]
+    pub mood: Mood,
 }
 
 impl Hello {
@@ -70,6 +73,9 @@ pub struct Member {
     pub role: Role,
     #[serde(default)]
     pub online: bool,
+    /// Quem está invisível vem como fora do ar, e ninguém fica sabendo da diferença.
+    #[serde(default)]
+    pub mood: Mood,
     #[serde(default)]
     pub face: Option<Face>,
     /// A imagem larga do perfil.
@@ -608,6 +614,8 @@ pub enum Ask {
         #[serde(default)]
         keep: bool,
     },
+    /// Como quero aparecer aos membros. Desde a 0.17.0.
+    Mood(Mood),
     /// Tira alguém do canal de voz em que está. Ela pode voltar. Desde a 0.16.0.
     Expel(PublicKey),
     /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.15.2.

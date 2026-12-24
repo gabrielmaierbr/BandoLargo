@@ -14,6 +14,8 @@ use iced::{Task, window};
 
 use super::carry::{self, Luggage};
 use super::{App, Message, Stage};
+use crate::pictures::Film;
+use crate::portraits;
 use crate::ui::gate::PIN_FIELD;
 
 /// Um perfil na tela de escolha.
@@ -21,6 +23,14 @@ use crate::ui::gate::PIN_FIELD;
 pub struct Shown {
     pub profile: Profile,
     pub photo: Option<Handle>,
+    pub film: Option<Arc<Film>>,
+}
+
+impl Shown {
+    /// A foto, ou o quadro de agora.
+    pub fn face(&self) -> Option<&Handle> {
+        self.film.as_deref().map(Film::now).or(self.photo.as_ref())
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -86,7 +96,8 @@ pub enum PinMessage {
 fn show(root: &std::path::Path) -> Vec<Shown> {
     let all = profiles::all(root).into_iter().map(|profile| {
         let photo = profile.photo.clone().map(Handle::from_bytes);
-        Shown { profile, photo }
+        let film = profile.motion.as_deref().and_then(portraits::film).map(Arc::new);
+        Shown { profile, photo, film }
     });
     all.collect()
 }
@@ -144,6 +155,12 @@ impl App {
                 | Message::Tray(_)
                 | Message::Walk { .. }
         )
+    }
+
+    /// Alguma foto da escolha se mexe, e há alguém olhando.
+    pub(super) fn is_gate_moving(&self) -> bool {
+        let gate = self.gate.as_ref().filter(|_| self.focused && !self.away);
+        gate.is_some_and(|gate| gate.all.iter().any(|shown| shown.film.is_some()))
     }
 
     pub(super) fn gate(&mut self, message: GateMessage) -> Task<Message> {

@@ -23,6 +23,7 @@ pub use message::{
     VERSION, VoiceChannel, clean_title,
 };
 
+pub use bandolargo_protocol::Mood;
 pub use setup::Setup;
 pub use switch::Switch;
 

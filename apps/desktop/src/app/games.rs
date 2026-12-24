@@ -1,4 +1,4 @@
-//! O jogo aberto durante uma chamada, para compartilhar a janela dele com um clique.
+//! O jogo aberto: aparece no meu cartão e para os amigos, e se compartilha com um clique.
 
 use std::time::{Duration, Instant};
 
@@ -35,13 +35,18 @@ pub enum GameMessage {
     /// Tira da lista dos que não são jogos.
     Allow(String),
     Suggest(bool),
+    /// Os amigos veem o que estou jogando.
+    Show(bool),
 }
 
 impl App {
-    /// Com a janela à vista ou em uma chamada. Sem ninguém para ver, não se procura.
+    /// Com a janela à vista, em uma chamada ou para contar aos amigos. Sem ninguém para ver, não se
+    /// procura.
     pub(super) fn follow_game(&mut self) -> Task<Message> {
         let video = &self.settings.video;
-        let is_wanted = video.suggest_games && (matches!(self.stage, Stage::Call(_)) || !self.away);
+        let is_seen = matches!(self.stage, Stage::Call(_)) || !self.away;
+        let is_told = self.settings.interface.show_game && self.circle.desk.is_some();
+        let is_wanted = (video.suggest_games && is_seen) || is_told;
         if !is_wanted {
             self.games.open = None;
             return Task::none();
@@ -51,9 +56,12 @@ impl App {
             return Task::none();
         }
         (self.games.looked, self.games.is_looking) = (Some(Instant::now()), true);
-        let ignored = video.not_games.clone();
-        in_background(move || bandolargo_video::game(&ignored))
-            .map(|found| Message::Game(GameMessage::Found(found.flatten())))
+        let (ignored, last) = (video.not_games.clone(), self.games.open.clone());
+        in_background(move || {
+            // Minimizado, ele some da lista de janelas, e continua aberto.
+            bandolargo_video::game(&ignored).or(last.filter(bandolargo_video::is_open))
+        })
+        .map(|found| Message::Game(GameMessage::Found(found.flatten())))
     }
 
     /// O jogo aberto, para mostrar em cima da chamada ou do meu perfil.
@@ -94,12 +102,34 @@ impl App {
                 self.settings.video.not_games.retain(|it| *it != program);
                 self.persist();
             }
+            GameMessage::Show(on) => {
+                self.settings.interface.show_game = on;
+                self.persist();
+            }
             GameMessage::Suggest(on) => {
                 self.settings.video.suggest_games = on;
                 self.persist();
             }
         }
         Task::none()
+    }
+
+    /// Faz de conta que há um jogo aberto.
+    #[cfg(test)]
+    pub(super) fn moods_play_for_test(&mut self, name: &str, seconds: u64) {
+        self.games.is_looking = true;
+        self.games.open = Some(Game {
+            source: bandolargo_video::Source {
+                id: bandolargo_video::SourceId::Window(7),
+                name: name.into(),
+                size: (1920, 1080),
+                hertz: 0,
+                process: Some(9),
+                is_primary: false,
+            },
+            program: "jogo".into(),
+            running: Duration::from_secs(seconds),
+        });
     }
 
     /// Ao abrir a tela de compartilhar, a janela do jogo já vem escolhida.
@@ -128,6 +158,7 @@ mod tests {
                 is_primary: false,
             },
             program: "cs2".into(),
+            running: Duration::from_secs(4980),
         };
         let say = |app: &mut App, message| drop(app.update(Message::Game(message)));
         let _ = ana.update(Message::PrepareRoom);
@@ -154,6 +185,7 @@ mod tests {
         // Com a janela escondida e fora de uma chamada, nem se procura.
         let _ = ana.update(Message::Leave);
         ana.away = true;
+        ana.settings.interface.show_game = false;
         ana.games.is_looking = false;
         let _ = ana.follow_game();
         assert!(!ana.games.is_looking && ana.games.open.is_none());

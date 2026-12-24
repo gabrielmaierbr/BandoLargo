@@ -14,11 +14,11 @@ use bandolargo_hub::Sign;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
-    MEETING_POINTS, Nat, Network, Online, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN,
-    STUN_TOO, Snapshot, Stream, TransferState, Why, check_meeting, check_nat, clean_file_name,
-    clean_name, code, is_open, size_of, trace_to,
+    MEETING_POINTS, Mood, Nat, Network, Online, PeerId, Person, Proof, PublicKey, Refusal, Room,
+    STUN, STUN_TOO, Snapshot, Stream, TransferState, Why, check_meeting, check_nat,
+    clean_file_name, clean_name, code, is_open, size_of, trace_to,
 };
-use bandolargo_session::Change;
+use bandolargo_session::{Change, MuteState};
 use bandolargo_storage::{
     Bond, Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place,
 };
@@ -96,6 +96,7 @@ mod gate;
 mod guide;
 mod hosting;
 mod hubs;
+mod mood;
 mod places;
 mod profile;
 mod rings;
@@ -113,6 +114,7 @@ pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
+pub use mood::{mood_name, my_menu};
 pub use profile::ProfileMessage;
 pub use rings::Called;
 pub use shelf::HUB;
@@ -196,6 +198,11 @@ pub enum Message {
     OtherAccount(bool),
     /// Aceita ou não o convite deste amigo.
     AnswerCall(PublicKey, bool),
+    /// Como apareço para os outros, e por quanto tempo.
+    Mood(Mood),
+    KeepMood(Option<u64>),
+    /// Há quanto tempo ninguém mexe no computador.
+    Idle(Option<Duration>),
     /// Chama os amigos online que já estiveram nesta sala.
     CallAll,
     /// Se o repasse deste servidor meu respondeu.
@@ -614,6 +621,7 @@ pub struct App {
     /// Falta escolher quem vai usar o programa.
     gate: Option<Gate>,
     games: games::Games,
+    moods: mood::Moods,
     /// Pôr, trocar ou tirar o PIN.
     pin_form: Option<PinForm>,
     /// A janela mudou, e o novo tamanho ainda vai ser salvo.
@@ -712,6 +720,7 @@ impl App {
             guide: None,
             gate: None,
             games: games::Games::default(),
+            moods: mood::Moods::default(),
             pin_form: None,
             window_moved: None,
             other_account: None,
@@ -982,6 +991,9 @@ impl App {
             }
             Message::Dismiss(told) => self.told.push(told),
             Message::AnswerCall(key, yes) => return self.answer_call(key, yes),
+            Message::Mood(mood) => self.set_mood(mood),
+            Message::KeepMood(time) => self.keep_mood(time),
+            Message::Idle(idle) => self.heard_idle(idle),
             Message::CallAll => self.call_all(),
             Message::Lends(server, works) => self.lends = Some((server, works)),
             Message::RoomsOpen(open) => self.open_rooms = open,
@@ -1137,12 +1149,25 @@ impl App {
                     && let Some(change) = call.toggle_mic()
                 {
                     self.play(cue_of(change));
+                } else if !matches!(self.stage, Stage::Call(_)) {
+                    let mut mute = self.my_mute();
+                    if let Some(change) = mute.toggle_mic() {
+                        self.settings.audio.join_muted = mute.chose_silence();
+                        self.play(cue_of(change));
+                        self.persist();
+                    }
                 }
             }
             Message::ToggleDeafen => {
                 if let Stage::Call(call) = &mut self.stage {
                     let change = call.toggle_deafen();
                     self.play(cue_of(change));
+                } else {
+                    let mut mute = self.my_mute();
+                    let change = mute.toggle_deafen();
+                    self.settings.audio.join_deafened = mute.is_deafened();
+                    self.play(cue_of(change));
+                    self.persist();
                 }
             }
             Message::CopyInvite => {
@@ -1992,6 +2017,7 @@ impl App {
                             passing: false,
                         });
                     }
+                    let seems_late = self.hides_from_me().then(|| name.clone());
                     self.talk.chat.add(Line {
                         author: Author::Me(number),
                         private: id.is_some(),
@@ -2004,6 +2030,7 @@ impl App {
                         number,
                         preview: None,
                         waits_for: None,
+                        seems_late,
                     });
                     self.talk.chat.draft.clear();
                     sent.into_iter().for_each(|what| self.note(what));
@@ -2557,7 +2584,7 @@ impl App {
         if !self.is_chat_open() {
             let words = sent.as_deref().unwrap_or(&text);
             let in_call = matches!(self.stage, Stage::Call(_));
-            if self.talking.is_some() && in_call && !is_quiet {
+            if self.talking.is_some() && in_call && !is_quiet && !self.is_busy() {
                 let text = (self.t().friends.wrote)(&name, &shorten(words, 60));
                 self.news = Some((text, Instant::now()));
             }
@@ -2596,13 +2623,14 @@ impl App {
             number,
             preview: None,
             waits_for: None,
+            seems_late: None,
         });
     }
 
     /// Com outro programa na frente, o botão da barra de tarefas pisca até a pessoa voltar. Com a
     /// janela fechada não há botão, e o ícone ao lado do relógio ganha um ponto.
     fn call_attention(&mut self) -> Task<Message> {
-        if !std::mem::take(&mut self.is_calling) {
+        if !std::mem::take(&mut self.is_calling) || self.is_busy() {
             return Task::none();
         }
         if let Some(tray) = &self.tray {
@@ -2854,6 +2882,7 @@ impl App {
             relay: None,
             hidden: false,
             lent: None,
+            presence: self.standing().clone(),
         }
     }
 
@@ -2910,11 +2939,22 @@ impl App {
         };
     }
 
+    /// Se falo e ouço agora ou, fora de uma chamada, como entro na próxima.
+    fn my_mute(&self) -> MuteState {
+        if let Stage::Call(call) = &self.stage {
+            return call.mute();
+        }
+        let mut mute = MuteState::new(self.settings.audio.join_muted);
+        if self.settings.audio.join_deafened {
+            mute.toggle_deafen();
+        }
+        mute
+    }
+
     fn mini(&self) -> Option<Mini<'_>> {
         let Stage::Call(call) = &self.stage else { return None };
         Some(Mini {
             room: &call.snapshot.room,
-            mute: call.mute(),
             people: call.snapshot.people.len() + 1,
             others: &call.snapshot.people,
             lasted: call.since.elapsed(),
@@ -2955,7 +2995,9 @@ impl App {
             open: &self.open_rooms,
             here: self.saved_as.as_deref().filter(|_| matches!(self.stage, Stage::Call(_))),
             friends: self.friends_view(),
-            game: self.suggested_game(),
+            game: self.suggested_game().filter(|_| self.settings.video.suggest_games),
+            mood: self.mood(),
+            mute: self.my_mute(),
             only_friends: self.settings.interface.only_friends,
             mini: self.mini(),
             known: &self.settings.people,
@@ -3020,7 +3062,8 @@ impl App {
     /// Com o áudio total desligado, só a confirmação dele toca.
     fn play(&mut self, cue: Cue) {
         let deafened = matches!(&self.stage, Stage::Call(call) if call.mute().is_deafened());
-        if !self.settings.sounds.enabled || (deafened && cue != Cue::DeafenOn) {
+        let is_held = self.is_busy() && interrupts(cue);
+        if !self.settings.sounds.enabled || is_held || (deafened && cue != Cue::DeafenOn) {
             return;
         }
         if let Some(cues) = &mut self.cues {
@@ -3379,6 +3422,9 @@ impl App {
                 if let Some(camera) = camera {
                     call.bring_camera(camera);
                 }
+                if self.settings.audio.join_deafened {
+                    call.toggle_deafen();
+                }
                 self.stage = Stage::Call(Box::new(call));
                 self.call_place = CallPlace::Large;
             }
@@ -3443,6 +3489,7 @@ impl App {
             self.follow_shelves(),
             self.look_for_cameras(),
             self.follow_game(),
+            self.follow_mood(),
             self.follow_lender(),
         ]);
         self.follow_voice();
@@ -3849,7 +3896,8 @@ impl App {
         let mut chats = has_chat.then_some(&self.talk).into_iter().chain(other);
         if chats.any(Talk::is_moving) {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
-        } else if self.portraits.is_moving(!self.is_call_large())
+        } else if self.is_gate_moving()
+            || self.portraits.is_moving(!self.is_call_large())
             || self
                 .portraits
                 .has_moving_banner(self.tab == Some(Tab::Profile) || self.is_mine(self.profile))
@@ -4036,6 +4084,7 @@ impl App {
                 robbed: self.robbed,
                 devices: self.lobby(),
                 video: &self.settings.video,
+                show_game: self.settings.interface.show_game,
                 cards: &self.cards,
                 auto_update: self.settings.interface.auto_update,
                 update: &self.update,
@@ -4148,6 +4197,20 @@ fn line<'a>(
         (None, Stage::Call(call)) => Some((Some(call.room()), &call.snapshot)),
         _ => None,
     }
+}
+
+/// Os sons que chamam a atenção para algo de fora da chamada. Ocupado, não tocam.
+const fn interrupts(cue: Cue) -> bool {
+    matches!(
+        cue,
+        Cue::FriendCall
+            | Cue::FriendRequest
+            | Cue::JoinRequest
+            | Cue::MessageGroup
+            | Cue::MessagePrivate
+            | Cue::FileOffer
+            | Cue::FileComplete
+    )
 }
 
 /// Só arquivos comuns. Pastas ficam de fora.
@@ -4734,6 +4797,38 @@ pub mod tests {
         ana.close_call(false);
         until([&mut ana, &mut leo], "desistiu", |_, leo| leo.rings.called.is_empty());
         assert!(ana.settings.rooms.is_empty() && leo.news.take().is_some());
+        // Ocupado, Leo nem vê a chamada, e Ana sabe por quê.
+        let mood = |app: &App, key| app.circle.lives[&key].mood();
+        let _ = leo.update(Message::Mood(Mood::Busy));
+        until([&mut ana, &mut leo], "ocupado", |ana, _| mood(ana, l) == Some(Mood::Busy));
+        let _ = ana.update(Message::Friends(Said::Call(l)));
+        until([&mut ana, &mut leo], "está ocupado", |ana, leo| {
+            assert!(leo.rings.called.is_empty());
+            ana.news.as_ref().is_some_and(|(words, _)| words.contains("ocupado"))
+        });
+        ana.close_call(false);
+        // Invisível, parece fora, e as mensagens chegam sem entregar isso.
+        let _ = leo.update(Message::Mood(Mood::Invisible));
+        until([&mut ana, &mut leo], "sumir", |ana, _| !online(ana, l));
+        let _ = ana.update(Message::Friend(l, ChatMessage::Draft("está aí?".into())));
+        let _ = ana.update(Message::Friend(l, ChatMessage::Send));
+        until([&mut ana, &mut leo], "chegar", |_, leo| {
+            leo.circle.lives[&a].talk.chat.lines.iter().any(|line| line.text == "está aí?")
+        });
+        let seems_late =
+            |app: &App| app.circle.lives[&l].talk.chat.lines.last().unwrap().seems_late.is_some();
+        assert!(seems_late(&ana));
+        // Volta, e conta o que está jogando.
+        leo.moods_play_for_test("Counter-Strike 2", 4980);
+        let _ = leo.update(Message::Mood(Mood::Online));
+        until([&mut ana, &mut leo], "jogando", |ana, _| {
+            ana.circle.lives[&l].playing().is_some_and(|it| {
+                it.name == "Counter-Strike 2" && it.since.elapsed().as_secs() / 60 == 83
+            })
+        });
+        assert!(!seems_late(&ana) && online(&ana, l));
+        leo.circle.lives.get_mut(&a).unwrap().talk.chat.read();
+        leo.news = None;
         // Silenciado, o que ele escreve chega sem avisar.
         let _ = leo.update(Message::Friends(Said::Quiet(a, Some(3600))));
         for text in ["oi", "psiu"] {

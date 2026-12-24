@@ -34,8 +34,8 @@ mod wire;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
-    Codec, Invite, Keeping, Lent, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, Ticket,
-    clean_name, clean_text,
+    Codec, Invite, Keeping, Lent, MAX_TEXT_LETTERS, Mood, PeerId, PublicKey, Refusal, Stream,
+    Ticket, clean_name, clean_text,
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
@@ -49,8 +49,8 @@ pub use proof::{Content, Proof, Statement};
 pub use relay::{RelayPass, relay_answers};
 pub use room::{MediaSender, Room};
 pub use snapshot::{
-    About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,
-    TransferState, Why,
+    About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Playing, Reach, Snapshot,
+    Standing, Transfer, TransferState, Why,
 };
 
 pub use trace::trace_to;
@@ -161,6 +161,8 @@ pub struct Network {
     pub hidden: bool,
     /// O servidor por onde passa a sala que eu criar, e a senha dela. Vai no convite.
     pub lent: Option<Lent>,
+    /// Como apareço para os amigos.
+    pub presence: Standing,
 }
 
 impl Network {

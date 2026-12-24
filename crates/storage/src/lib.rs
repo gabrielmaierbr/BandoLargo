@@ -57,6 +57,12 @@ pub struct Interface {
     pub approval: bool,
     /// Nos canais de voz da tela inicial, mostrar só quem é amigo.
     pub only_friends: bool,
+    /// Como apareço para os outros, e até quando, em segundos desde 1970.
+    pub mood: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood_until: Option<u64>,
+    /// Os amigos veem o jogo que estou jogando.
+    pub show_game: bool,
     /// Entrar direto, sem a tela que confere o som e a câmera.
     pub skip_lobby: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
@@ -107,6 +113,9 @@ impl Default for Interface {
             friends: true,
             approval: true,
             only_friends: false,
+            mood: String::new(),
+            mood_until: None,
+            show_game: true,
             skip_lobby: false,
             terms: 0,
             window: None,
@@ -122,6 +131,8 @@ pub struct Audio {
     pub input: Option<String>,
     pub output: Option<String>,
     pub join_muted: bool,
+    /// Entrar sem ouvir nada, como o botão ao lado do meu nome deixou.
+    pub join_deafened: bool,
     /// De 0 a 200. Com o ganho automático, 100 é o volume ideal.
     pub input_volume: u16,
     pub auto_gain: bool,
@@ -147,6 +158,7 @@ impl Default for Audio {
             input: None,
             output: None,
             join_muted: false,
+            join_deafened: false,
             input_volume: 100,
             auto_gain: true,
             even_voices: true,
@@ -902,6 +914,9 @@ mod tests {
                 link_previews: false,
                 approval: false,
                 only_friends: true,
+                mood: "ocupado".into(),
+                mood_until: Some(1_800_000_000),
+                show_game: false,
                 skip_lobby: true,
                 friends: false,
                 window: Some(WindowPlace {
@@ -918,6 +933,7 @@ mod tests {
                 input: Some("{0.0.1}".into()),
                 output: None,
                 join_muted: true,
+                join_deafened: true,
                 input_volume: 150,
                 auto_gain: false,
                 even_voices: false,

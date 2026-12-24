@@ -1,7 +1,7 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
-    FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts,
-    RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, MoodTexts,
+    ProfileTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -30,7 +30,6 @@ pub(crate) static TEXTS: Texts = Texts {
         talks: "Recent chats",
         more: "More options",
         start: "Home",
-        people_online: "With the app open now",
         just_now: "just now",
         hours_ago: |a0| format!("{a0} h ago"),
         day_ago: "1 day ago",
@@ -770,6 +769,17 @@ pub(crate) static TEXTS: Texts = Texts {
         unguarded: |a0| format!("turned off {a0}'s verification"),
         new_device: "came in from a new computer",
         unknown: "did something this version does not know",
+    },
+    moods: MoodTexts {
+        online: "Online",
+        away: "Away",
+        busy: "Busy",
+        invisible: "Invisible",
+        how_long: "For how long",
+        until_changed: "Until I change it",
+        old_server: "One of your servers needs an update to hide you.",
+        is_busy: |a0| format!("{a0} is busy."),
+        show_game: "Show friends the open game",
     },
     crash: CrashTexts {
         title: "BandoLargo closed because of an error",

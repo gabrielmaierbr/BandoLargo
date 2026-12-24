@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use bandolargo_hub::Role;
-use bandolargo_network::{Feed, Look, PeerId, PublicKey, code};
+use bandolargo_network::{Feed, Look, Mood, PeerId, PublicKey, code};
 use iced::widget::image::Handle;
 use iced::{Task, clipboard, window};
 
@@ -207,10 +207,21 @@ impl App {
             screen: person
                 .filter(|person| person.stream.screen.is_some())
                 .map(|person| (person.id, person.watched.screen)),
-            is_online: is_me
-                || person.is_some_and(|person| person.connected)
-                || live.is_some_and(crate::friends::Live::is_online)
-                || shared.iter().any(|(.., member)| member.online),
+            mood: if is_me {
+                Some(self.mood())
+            } else {
+                // O amigo conta melhor que o servidor, e a chamada mostra quem está nela.
+                let friend = live.and_then(crate::friends::Live::mood);
+                let mut members = shared.iter().filter(|(.., member)| member.online);
+                let member = members.next().map(|(.., member)| member.mood);
+                let here = person.filter(|person| person.connected).map(|_| Mood::Online);
+                friend.filter(|mood| mood.is_visible()).or(member).or(here)
+            },
+            playing: if is_me {
+                self.my_playing()
+            } else {
+                live.and_then(crate::friends::Live::playing)
+            },
             places: places.collect(),
             bond: friend.map(|friend| friend.bond),
             has_friends: self.settings.interface.friends,
@@ -239,7 +250,7 @@ mod tests {
         assert!(!app.has_dialog());
         let _ = app.handle(Message::Profile(ProfileMessage::Open(mine)));
         let view = app.profile_view().unwrap();
-        assert!(view.is_me && view.name == "Ana" && view.is_online && view.bond.is_none());
+        assert!(view.is_me && view.name == "Ana" && view.mood.is_some() && view.bond.is_none());
         // Um atraso de outra abertura não troca o fundo desta.
         app.is_frosting = true;
         app.frosted(app.frosts + 1, None);

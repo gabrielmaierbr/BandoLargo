@@ -1,7 +1,7 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
 use bandolargo_hub::{
-    Access, Channel, Grade, Member, Phase, Power, Refusal, Role, Said, Sign, VoiceChannel,
+    Access, Channel, Grade, Member, Mood, Phase, Power, Refusal, Role, Said, Sign, VoiceChannel,
 };
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, PublicKey, Way, code};
@@ -106,6 +106,8 @@ const SPEAKS: [u32; 3] = [0, 12, 2];
 const CARRIES: [u32; 3] = [0, 15, 2];
 /// E desta, tirar alguém do canal de voz.
 const EXPELS: [u32; 3] = [0, 16, 0];
+/// E desta, aparecer ausente, ocupado ou invisível.
+const MOODS: [u32; 3] = [0, 17, 0];
 /// E desta, mudar uma mensagem já escrita.
 const EDITS: [u32; 3] = [0, 15, 3];
 /// E desta, as imagens largas, e a administração também muda a do servidor.
@@ -600,7 +602,9 @@ impl<'a> HubView<'a> {
             let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
             let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
             let lock = lock(channel.access.as_ref());
-            let dot = is_new.then(|| container(space()).width(8).height(8).style(theme::dot(true)));
+            let dot = is_new.then(|| {
+                container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online)))
+            });
             let line = row![].push(grip(is_free));
             let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
             let line = line.push(lock).push(dot).spacing(6);
@@ -855,7 +859,8 @@ impl<'a> HubView<'a> {
         let is_new = talk
             .zip(self.servers.get(index))
             .is_some_and(|(talk, saved)| talk.last > super::home::seen(saved, talk.id));
-        let dot = is_new.then(|| container(space()).width(8).height(8).style(theme::dot(true)));
+        let dot = is_new
+            .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
         let of = Sign::Voice(voice.id);
         let line = line.push(dot).align_y(Center);
         let enter = match self.hubs.lives.get(index).filter(|_| has_signs) {
@@ -939,7 +944,7 @@ impl<'a> HubView<'a> {
         let here = self.home.mini.filter(|call| call.place == Some((index, voice.id)));
         if let Some(call) = here {
             if Some(member.key) == self.me {
-                let mine = Status::mine(call.mute);
+                let mine = Status::mine(self.home.mute);
                 return (mine.voice(call.am_speaking), mine);
             }
             let person = call.others.iter().find(|it| it.identity == Some(member.key));
@@ -1208,6 +1213,12 @@ impl<'a> HubView<'a> {
         })
     }
 
+    /// Algum servidor em que estou é antigo, e mostra a todos que estou aqui.
+    pub fn shows_everyone(self) -> bool {
+        let mut open = self.hubs.lives.iter().filter(|live| live.state.phase == Phase::Open);
+        open.any(|live| version(&live.state.running) < MOODS)
+    }
+
     /// Os que estão com o programa aberto primeiro.
     fn people(self, live: &'a HubLive) -> Element<'a, Message> {
         let mut all: Vec<_> = live.state.members.iter().enumerate().collect();
@@ -1234,7 +1245,11 @@ impl<'a> HubView<'a> {
             Role::Member => None,
         };
         let name = text(shorten(&member.name, 22)).size(13).font(fonts::SEMIBOLD);
-        let name = if member.online { name } else { name.style(theme::tinted(|c| c.secondary)) };
+        // Eu me vejo como escolhi aparecer, mesmo invisível para os outros.
+        let is_me = Some(member.key) == self.me;
+        let mood = if is_me { Some(self.home.mood) } else { Some(member.mood) };
+        let mood = mood.filter(|_| member.online || is_me);
+        let name = if mood.is_some() { name } else { name.style(theme::tinted(|c| c.secondary)) };
         let grades: Vec<_> = grades_of(live, member)
             .map(|grade| {
                 let name = text(shorten(&grade.name, 20)).size(12).font(fonts::SEMIBOLD);
@@ -1243,7 +1258,7 @@ impl<'a> HubView<'a> {
             .collect();
         let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
         let words = column![name].push(role.map(caption)).push(grades).spacing(1);
-        let dot = container(space()).width(10).height(10).style(theme::dot(member.online));
+        let dot = container(space()).width(10).height(10).style(theme::dot(mood));
         let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
         let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.danger));
         let line = row![self.face(index, member.key, &member.name, FACE), words.width(Fill)];

@@ -97,6 +97,7 @@ pub fn recall(record: &Record, me: PublicKey, before: u64) -> HashMap<PublicKey,
             number: 0,
             preview: None,
             waits_for: None,
+            seems_late: None,
         });
     }
     let recent = |mut past: Past| {

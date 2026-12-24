@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bandolargo_domain::Role;
-use bandolargo_protocol::{Codec, Invite, Keeping, PeerId, PublicKey, Refusal, Stream, clean_name};
+use bandolargo_protocol::{
+    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Stream, clean_name,
+};
 
 use crate::feed::{Each, Feed};
 use crate::{Look, Photo, Preview, Proof};
@@ -78,6 +80,23 @@ pub struct Person {
     pub motion: Photo,
     /// A imagem larga do perfil dela.
     pub banner: Look,
+    /// Como ela quer aparecer. Só entre amigos.
+    pub mood: Mood,
+    pub playing: Option<Playing>,
+}
+
+/// Como apareço para os amigos.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Standing {
+    pub mood: Mood,
+    pub playing: Option<Playing>,
+}
+
+/// O jogo aberto de alguém.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playing {
+    pub name: String,
+    pub since: Instant,
 }
 
 impl Person {

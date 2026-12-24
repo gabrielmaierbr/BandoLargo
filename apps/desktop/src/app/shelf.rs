@@ -174,6 +174,7 @@ impl Live {
                     .filter(|card| said.text().contains(&card.link))
                     .cloned(),
                 waits_for: None,
+                seems_late: None,
             }
         });
         self.talk.chat.lines = lines.collect();

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Key, Pages, Phase,
-    Post, Role, Said, Setup, Sign, State, Trouble, upload,
+    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Key, Mood, Pages,
+    Phase, Post, Role, Said, Setup, Sign, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_text,
@@ -326,6 +326,13 @@ impl Hubs {
 }
 
 impl Live {
+    /// Conta ao servidor como apareço, se mudou.
+    pub fn set_mood(&self, mood: Mood) {
+        if let Some(client) = &self.client {
+            client.set_mood(mood);
+        }
+    }
+
     /// Uma mensagem à vista, na conversa ou no que a busca achou.
     pub fn said(&self, id: i64) -> Option<&Said> {
         self.visible().iter().find(|said| said.id == id)
@@ -437,7 +444,7 @@ impl App {
         if self.settings.interface.terms < super::TERMS {
             return;
         }
-        let count = self.settings.servers.len();
+        let (count, mood) = (self.settings.servers.len(), self.mood());
         self.hubs.lives.resize_with(count, Live::default);
         let name = clean_name(&self.settings.interface.nickname);
         if !name.is_empty() {
@@ -454,7 +461,7 @@ impl App {
             let (None, Some(address), Some(seed)) = (&live.client, place, self.seed) else {
                 continue;
             };
-            let me = Key::from_seed(seed).map(|me| me.on_device(&self.device));
+            let me = Key::from_seed(seed).map(|me| me.on_device(&self.device).in_mood(mood));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
                 let known = saved.key.parse().ok();

@@ -3,7 +3,9 @@
 //! antitrapaça estranhar.
 
 #[cfg(windows)]
-pub use system::game;
+pub use system::{game, is_open};
+
+use std::time::Duration;
 
 use crate::Source;
 
@@ -13,6 +15,14 @@ pub struct Game {
     pub source: Source,
     /// O nome do arquivo, sem `.exe` e em minúsculas. É o que se ignora.
     pub program: String,
+    /// Há quanto tempo o programa dele está aberto.
+    pub running: Duration,
+}
+
+/// Se o programa deste jogo continua aberto, mesmo com a janela minimizada.
+#[cfg(not(windows))]
+pub fn is_open(_: &Game) -> bool {
+    false
 }
 
 /// No Linux quem escolhe a janela é a pessoa, em uma pergunta do sistema.
@@ -134,14 +144,15 @@ mod system {
     use std::sync::{Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, HWND};
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
         RegOpenKeyExW,
     };
+    use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
     use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, GetForegroundWindow, GetWindowLongW, WS_CAPTION,
@@ -157,18 +168,45 @@ mod system {
 
     static KNOWN: Mutex<Option<(Instant, HashSet<String>)>> = Mutex::new(None);
 
-    fn path_of(process: u32) -> Option<String> {
+    /// O caminho do programa, e há quanto tempo está aberto.
+    fn about(process: u32) -> Option<(String, Duration)> {
         let mut path = [0; LONGEST];
         let mut len = LONGEST as u32;
+        let mut started = FILETIME::default();
         // SAFETY: o identificador é fechado aqui, e o texto tem o tamanho dito.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
             let path = PWSTR(path.as_mut_ptr());
             let done = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, path, &raw mut len);
+            let mut other = [FILETIME::default(); 3];
+            let [exited, kernel, user] = &mut other;
+            let _ = GetProcessTimes(handle, &raw mut started, exited, kernel, user);
             let _ = CloseHandle(handle);
             done.ok()?;
         }
-        Some(String::from_utf16_lossy(path.get(..len as usize)?).to_lowercase())
+        let path = String::from_utf16_lossy(path.get(..len as usize)?).to_lowercase();
+        // Os dois em décimos de microssegundo, desde 1601.
+        let ticks = |it: FILETIME| u64::from(it.dwHighDateTime) << 32 | u64::from(it.dwLowDateTime);
+        // SAFETY: sem parâmetros. Devolve uma cópia.
+        let now = ticks(unsafe { GetSystemTimeAsFileTime() });
+        let started = Some(ticks(started)).filter(|it| *it > 0).unwrap_or(now);
+        Some((path, Duration::from_micros(now.saturating_sub(started) / 10)))
+    }
+
+    /// Se o programa deste jogo continua aberto, mesmo com a janela minimizada.
+    pub fn is_open(game: &Game) -> bool {
+        const RUNNING: u32 = 259;
+        let Some(process) = game.source.process else { return false };
+        let mut code = 0;
+        // SAFETY: o identificador é fechado aqui.
+        unsafe {
+            let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) else {
+                return false;
+            };
+            let done = GetExitCodeProcess(handle, &raw mut code);
+            let _ = CloseHandle(handle);
+            done.is_ok() && code == RUNNING
+        }
     }
 
     /// Os programas que a barra de jogos do Windows já reconheceu.
@@ -239,7 +277,7 @@ mod system {
             .into_iter()
             .filter_map(|source| {
                 let SourceId::Window(window) = source.id else { return None };
-                let path = path_of(source.process?)?;
+                let (path, running) = about(source.process?)?;
                 let clues = Clues {
                     path: &path,
                     title: &source.name,
@@ -247,7 +285,7 @@ mod system {
                     covers: covers(&source, window),
                 };
                 let program = program_of(&path).to_owned();
-                is_game(&clues, ignored).then_some((window, Game { source, program }))
+                is_game(&clues, ignored).then_some((window, Game { source, program, running }))
             })
             .collect();
         let at = found.iter().position(|(window, _)| *window == front).unwrap_or(0);
@@ -320,7 +358,7 @@ mod tests {
     fn an_open_game_is_found() {
         let found = game(&[]).expect("nenhum jogo");
         println!("{} ({}) {:?}", found.source.name, found.program, found.source.size);
-        assert_eq!(found.program, "jogo_simulado");
+        assert!(found.program == "jogo_simulado" && is_open(&found));
         assert_ne!(game(&["jogo_simulado".into()]).map(|it| it.program), Some(found.program));
     }
 }
