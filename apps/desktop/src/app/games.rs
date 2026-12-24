@@ -137,7 +137,10 @@ mod tests {
         ana.games.is_looking = true;
         let offered = |app: &App| app.suggested_game().is_some();
         say(&mut ana, GameMessage::Found(Some(game(1))));
-        assert!(offered(&ana) && ana.toasts().is_empty(), "só o nome dele, sem interromper");
+        assert!(
+            offered(&ana) && !ana.toasts().iter().any(|it| it.text.contains("Counter")),
+            "só o nome dele, sem interromper"
+        );
         say(&mut ana, GameMessage::Dismiss);
         say(&mut ana, GameMessage::Found(Some(game(1))));
         assert!(!offered(&ana), "já dispensado");

@@ -230,7 +230,7 @@ impl<'a> Lobby<'a> {
         let hides = self.hides.filter(|_| self.creating);
         let hides = hides.map(|on| check(t.hides, on, Message::HideRooms));
         let room = self.owns.then(|| {
-            let checks = column![].push(keep).push(guests).push(hides).spacing(10).width(Fill);
+            let checks = column![].push(keep).push(guests).spacing(10).width(Fill);
             row![].push(name).push(checks).spacing(32).align_y(Center)
         });
         let cancel = action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM);
@@ -238,7 +238,8 @@ impl<'a> Lobby<'a> {
         let note = container(caption(t.kept_note).center()).center_x(Fill);
         let buttons = row![cancel.on_press(Message::Back), note, enter];
         let again = check(t.dont_show, self.skips, Message::SkipLobby);
-        let content = column![].push(room).push(again).push(buttons.spacing(16).align_y(Center));
+        let last = row![again].push(hides).spacing(32);
+        let content = column![].push(room).push(last).push(buttons.spacing(16).align_y(Center));
         card(content.spacing(16)).width(Fill).into()
     }
 }

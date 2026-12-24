@@ -99,7 +99,7 @@ pub(crate) static TEXTS: Texts = Texts {
         join_camera: "Entrar com a câmera ligada",
         camera_off: "Câmera desligada",
         keep: "Salvar a sala, com o mesmo código",
-        hides: "Esconder os IPs, pelo meu servidor (só versões 0.16 ou mais novas)",
+        hides: "Esconder os IPs, pelo meu servidor (0.16 ou mais nova)",
         guests: "Participantes podem reabrir sem mim",
         enter: "Entrar na chamada",
         no_microphone: "Nenhum microfone funcionando. Você pode entrar e só ouvir.",

@@ -2553,19 +2553,20 @@ impl App {
             self.add_line((from, number), name.clone(), text.clone(), private, file);
         }
         // De quem eu silenciei, a mensagem só espera na lista.
-        if matches!(self.talking, Some(Other::Friend(key)) if self.is_quiet(key)) {
-            return;
-        }
+        let is_quiet = matches!(self.talking, Some(Other::Friend(key)) if self.is_quiet(key));
         if !self.is_chat_open() {
             let words = sent.as_deref().unwrap_or(&text);
             let in_call = matches!(self.stage, Stage::Call(_));
-            if self.talking.is_some() && in_call {
+            if self.talking.is_some() && in_call && !is_quiet {
                 let text = (self.t().friends.wrote)(&name, &shorten(words, 60));
                 self.news = Some((text, Instant::now()));
             }
             let is_private = private && self.talking.is_none();
             let who = if is_private { (self.t().chat.private_from)(&name) } else { name };
             self.talk.chat.announce(who, words);
+        }
+        if is_quiet {
+            return;
         }
         self.is_calling |= !self.focused;
         self.play(match (is_file, private) {
@@ -4714,6 +4715,34 @@ pub mod tests {
         // Fora de uma sala não há para onde chamar.
         let _ = ana.update(Message::Friends(Said::Invite(l)));
         assert!(ana.rings.calling.is_empty());
+        // “Chamar” abre uma sala só para os dois, que não fica salva. Leo recusa, e Ana fica sabendo.
+        let _ = ana.update(Message::Friends(Said::Call(l)));
+        assert_eq!(ana.settings.rooms.len(), 0);
+        until([&mut ana, &mut leo], "tocando", |_, leo| leo.rings.called.len() == 1);
+        assert_eq!(leo.rings.called[0].room, "Ana e Leo");
+        until([&mut ana, &mut leo], "recebida", |ana, _| ana.news.is_some());
+        let _ = leo.update(Message::AnswerCall(a, false));
+        until([&mut ana, &mut leo], "recusada", |ana, _| {
+            ana.news.as_ref().is_some_and(|(words, _)| words.contains("recusou"))
+        });
+        // Chama de novo e desiste: para de tocar do outro lado.
+        let _ = ana.update(Message::Friends(Said::Call(l)));
+        until([&mut ana, &mut leo], "tocando de novo", |ana, leo| {
+            leo.rings.called.len() == 1 && ana.rings.calling.is_empty()
+        });
+        ana.close_call(false);
+        until([&mut ana, &mut leo], "desistiu", |_, leo| leo.rings.called.is_empty());
+        assert!(ana.settings.rooms.is_empty() && leo.news.take().is_some());
+        // Silenciado, o que ele escreve chega sem avisar.
+        let _ = leo.update(Message::Friends(Said::Quiet(a, Some(3600))));
+        for text in ["oi", "psiu"] {
+            let _ = ana.update(Message::Friend(l, ChatMessage::Draft(text.into())));
+            let _ = ana.update(Message::Friend(l, ChatMessage::Send));
+        }
+        until([&mut ana, &mut leo], "por ler", |_, leo| leo.circle.lives[&a].talk.chat.unread == 2);
+        assert!(leo.circle.unread() == 0 && !leo.is_calling && leo.news.is_none());
+        let _ = leo.update(Message::Friends(Said::Quiet(a, None)));
+        assert_eq!(leo.circle.unread(), 2);
         let _ = ana.update(Message::PrepareRoom);
         let _ = ana.update(Message::Enter);
         until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.key.is_some());
@@ -4738,6 +4767,11 @@ pub mod tests {
             key.invite.secret
         };
         assert_eq!(is_open(&leo.servers, &secret(&leo)), Some(true));
+        // Ana pode chamar de novo quem já esteve aqui, com um clique.
+        until([&mut ana, &mut leo], "sem Leo", |ana, _| ana.absent() == [l]);
+        let _ = ana.update(Message::CallAll);
+        until([&mut ana, &mut leo], "chamado outra vez", |_, leo| leo.rings.called.len() == 1);
+        let _ = leo.update(Message::AnswerCall(a, false));
         ana.close_call(true);
         until([&mut ana, &mut leo], "vazia", |_, leo| {
             is_open(&leo.servers, &secret(leo)) == Some(false)

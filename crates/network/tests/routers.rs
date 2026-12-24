@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use bandolargo_hub::Switch;
 use bandolargo_meeting_point as meeting_point;
 use bandolargo_network::{
-    End, Event, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
+    End, Event, Lent, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
 };
 
 /// Os dois servidores que contam como somos vistos.
@@ -18,6 +18,8 @@ const OUTSIDE: [&str; 2] = ["203.0.113.1:3478", "203.0.113.2:3478"];
 
 /// O servidor de um grupo, com o repasse.
 const RELAY: &str = "203.0.113.9:47800";
+/// A senha de uma sala que passa por ele.
+const LENT: [u8; 12] = [5; 12];
 
 /// Como o roteador escolhe a porta de fora.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +127,7 @@ impl World {
         for (at, ticket) in tickets.into_iter().enumerate() {
             switch.admit(ticket, PublicKey([at as u8; 32]), 1, Instant::now());
         }
+        switch.lend([(LENT, 1)]);
         let relay: SocketAddr = RELAY.parse().unwrap();
         let mut homes = [Home::new(kinds[0], 1, seed), Home::new(kinds[1], 2, seed ^ 0xBAD0)];
         let doors = [0, 1].map(|at: usize| homes[at].door.local_addr().unwrap());
@@ -301,7 +304,7 @@ fn the_group_server_joins_two_shifty_routers() {
 /// endereço nem tenta o do outro, nem quando o outro, em uma versão antiga, conta o dele.
 #[test]
 fn hidden_people_never_touch_each_other() {
-    let run = |hidden: [bool; 2]| {
+    let run = |hidden: [bool; 2], is_lent: bool| {
         let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
         let world = World::start([Kind::Steady; 2], 31, tickets);
         let meeting = meeting_point::Server::start();
@@ -309,8 +312,14 @@ fn hidden_people_never_touch_each_other() {
             meeting: vec![meeting.address.clone()],
             stun: OUTSIDE.map(str::to_owned).to_vec(),
             gateway: Some(world.doors[at]),
-            relay: Some(RelayPass { server: RELAY.into(), ticket: tickets[at], lent: None }),
+            // Em uma sala emprestada, só quem a abre sabe do servidor: aos outros, conta o convite.
+            relay: (!is_lent).then(|| RelayPass {
+                server: RELAY.into(),
+                ticket: tickets[at],
+                lent: None,
+            }),
             hidden: hidden[at],
+            lent: (is_lent && at == 0).then(|| Lent { server: RELAY.into(), pass: LENT }),
             ..Network::default()
         };
         let heard = Arc::new(AtomicU32::new(0));
@@ -341,9 +350,10 @@ fn hidden_people_never_touch_each_other() {
         host.close();
         strays
     };
-    assert_eq!(run([true; 2]), 0, "alguém falou direto");
+    assert_eq!(run([true; 2], false), 0, "alguém falou direto");
+    assert_eq!(run([false; 2], true), 0, "na sala pelo servidor de quem a criou");
     // Só quem está na versão antiga pergunta de fora como é visto. Nada chega à outra casa.
-    assert!(run([true, false]) < 40);
+    assert!(run([true, false], false) < 40);
 }
 
 /// Com ele a voz começa logo, e passa a ir direto quando dá.
