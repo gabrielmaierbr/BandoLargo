@@ -129,7 +129,7 @@ fn no_hubs() -> &'static Hubs {
 /// Uma conversa em um servidor, com quem manda e quem espera.
 fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     use bandolargo_hub::{
-        Attached, Channel, Limits, Member, Pages, Phase, Post, Role, Said, State, VoiceChannel,
+        Attached, Channel, Doing, Limits, Member, Pages, Phase, Post, Role, Said, State, VoiceChannel,
     };
     let member = |key: u8, name: &str, role, online| Member {
         key: PublicKey([key; 32]),
