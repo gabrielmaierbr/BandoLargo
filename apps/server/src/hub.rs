@@ -62,6 +62,9 @@ pub struct Hub {
     /// `None` quando quem hospeda não quer.
     pub switch: Option<Mutex<Switch<Origin>>>,
     seats: Mutex<HashMap<u64, Seat>>,
+    /// Quem conta uma mudança lê e manda de uma vez só. Sem isto, duas ao mesmo tempo poderiam sair
+    /// fora de ordem, e a lista velha ficaria na tela de todos.
+    turn: Mutex<()>,
 }
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -119,6 +122,7 @@ impl Hub {
             approval: setup.approval,
             switch: setup.relay.then(Mutex::default),
             seats: Mutex::default(),
+            turn: Mutex::default(),
         })
     }
 
@@ -245,6 +249,7 @@ impl Hub {
     }
 
     pub fn show_members(&self) {
+        let _turn = lock(&self.turn);
         let (mut members, waiting, banned) = {
             let store = lock(&self.store);
             let read = |waiting| store.members(waiting).unwrap_or_default();
@@ -267,12 +272,14 @@ impl Hub {
     }
 
     fn show_grades(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
         let grades = lock(&self.store).grades().unwrap_or_default();
         let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
         self.tell(&Tell::Grades(grades), |key| wants(key) && inside.contains(&key));
     }
 
     fn show_image(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
         let image = lock(&self.store).image().unwrap_or_default();
         let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
         self.tell(&Tell::Image(image), |key| wants(key) && inside.contains(&key));
@@ -296,6 +303,7 @@ impl Hub {
     }
 
     fn show_channels(&self) -> Answer {
+        let _turn = lock(&self.turn);
         for rights in self.rights() {
             let tell = Tell::Channels(self.channels_of(&rights)?);
             self.tell(&tell, |key| key == rights.key);
@@ -305,6 +313,7 @@ impl Hub {
 
     /// Os canais de voz que cada um vê e quem está neles, a quem está dentro e `wants`.
     fn show_voices(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
         let mut all = lock(&self.store).voices().unwrap_or_default();
         for seat in lock(&self.seats).values() {
             let voice = all.iter_mut().find(|voice| Some(voice.id) == seat.voice);

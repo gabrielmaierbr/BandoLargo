@@ -432,6 +432,35 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
     assert_eq!(hear(0), Some(READY_WORD.to_vec()));
 }
 
+/// Todos entram e saem ao mesmo tempo, muitas vezes: a última lista que chega é a verdadeira.
+#[test]
+fn everyone_moving_at_once_ends_with_the_right_list() {
+    let place = Place::new("juntos");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let all: Vec<_> = (1..=4).map(|number| enter(&server, number, "Gente", None)).collect();
+    for client in &all {
+        until(client, "ver o canal de voz", |it| it.voices.len() == 1);
+    }
+    let channel = all[0].with(|it| it.voices[0].id);
+    let tickets: Vec<_> = all.iter().map(|_| Ticket::random().unwrap().to_string()).collect();
+    for round in 0..18 {
+        let channel = (round % 2 == 0).then_some(channel);
+        for (client, ticket) in all.iter().zip(&tickets) {
+            client.ask(Ask::Voice { channel, ticket: ticket.clone(), doing: Doing::default() });
+        }
+        let count = if channel.is_some() { all.len() } else { 0 };
+        for client in &all {
+            until(client, "a lista certa", |it| it.voices[0].people.len() == count);
+        }
+        // Uma lista velha que chegasse agora tomaria o lugar dela.
+        thread::sleep(Duration::from_millis(60));
+        for client in &all {
+            assert_eq!(client.with(|it| it.voices[0].people.len()), count);
+        }
+    }
+}
+
 /// Quem espera ser aceito fica quieto: o sinal de vida tem resposta, e a recusa que os servidores
 /// antigos davam a ele não vira aviso.
 #[test]
