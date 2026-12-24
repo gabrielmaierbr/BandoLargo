@@ -172,8 +172,9 @@ impl App {
                         };
                         let (look, face) = (look.clone(), face.clone());
                         let (list, address) = (self.hub_faces.ready.clone(), address.clone());
+                        let device = self.device.clone();
                         std::thread::spawn(move || {
-                            let me = Key::from_seed(seed)?;
+                            let me = Key::from_seed(seed)?.on_device(&device);
                             for part in [look.still, look.motion].into_iter().flatten() {
                                 upload_bytes((&address, &me, server), &part).ok()?;
                             }
@@ -209,8 +210,9 @@ impl App {
             }
             // Uma de cada vez: as fotos não têm pressa.
             let list = self.hub_faces.arrived.clone();
+            let device = self.device.clone();
             std::thread::spawn(move || {
-                let me = Key::from_seed(seed)?;
+                let me = Key::from_seed(seed)?.on_device(&device);
                 let get = |hash: &str, most| {
                     fetch((&address, &me, server), hash, most).ok().map(Arc::<[u8]>::from)
                 };

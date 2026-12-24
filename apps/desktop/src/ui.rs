@@ -31,6 +31,7 @@ pub mod safety;
 pub mod screen;
 pub mod share;
 pub mod shell;
+pub mod staff;
 pub mod stage;
 pub mod switch;
 pub mod theme;

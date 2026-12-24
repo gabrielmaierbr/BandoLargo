@@ -24,7 +24,7 @@ bandolargo-storage = { path = "../../crates/storage" }
 bandolargo-updater = { path = "../../crates/updater" }
 bandolargo-video = { path = "../../crates/video" }
 bandolargo-window = { path = "../../crates/window" }
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "svg", "tokio", "wgpu"] }
+iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "qr_code", "svg", "tokio", "wgpu"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 png = "0.18"
 num-traits = "0.2"

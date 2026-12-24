@@ -498,6 +498,13 @@ struct IdentityFile {
     secrets: Vec<String>,
 }
 
+/// `device.toml`.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct DeviceFile {
+    hidden: String,
+}
+
 /// Atalhos que valem com qualquer programa na frente, em `hotkeys.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -644,6 +651,26 @@ impl Store {
         let file: IdentityFile = self.read("identity");
         let mut known = file.secrets.iter().map(|hidden| secret::unprotect(hidden));
         known.find(|secret| !secret.is_empty())
+    }
+
+    /// O que faz um servidor reconhecer este computador. Não sai daqui nem quando a conta é levada a
+    /// outro: lá, a segunda verificação precisa ser pedida.
+    pub fn device(&self) -> Option<String> {
+        let file: DeviceFile = self.read("device");
+        let known = secret::unprotect(&file.hidden);
+        if !known.is_empty() {
+            return Some(known);
+        }
+        let mut bytes = [0_u8; 32];
+        aws_lc_rs::rand::fill(&mut bytes).ok()?;
+        let new: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hidden = secret::protect(&new);
+        if hidden.is_empty() {
+            return None;
+        }
+        fs::create_dir_all(&self.0).ok()?;
+        self.write("device", &DeviceFile { hidden }).ok()?;
+        Some(new)
     }
 
     /// Passa a usar a identidade deste segredo. A que estava em uso continua guardada, atrás dela.

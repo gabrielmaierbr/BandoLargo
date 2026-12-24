@@ -714,7 +714,9 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
     let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
         .map(|(number, name)| enter(&server, number, name, None));
     for client in [&ana, &bia, &leo] {
-        until(client, "ver o canal de voz", |it| it.voices.len() == 1 && it.relay);
+        until(client, "ver o canal de voz", |it| {
+            it.voices.len() == 1 && it.rules.is_some_and(|rules| rules.relay)
+        });
     }
     bia.ask(Ask::NewVoice { name: "meu".into() });
     assert_eq!(trouble(&bia), Trouble::NotAllowed);

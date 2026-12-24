@@ -231,6 +231,13 @@ impl Client {
         self.ring();
     }
 
+    /// A pessoa já guardou as senhas de reserva.
+    pub fn forget_spare(&self) {
+        let mut state = lock(&self.state);
+        state.spare.clear();
+        state.version += 1;
+    }
+
     pub fn state(&self) -> State {
         lock(&self.state).clone()
     }

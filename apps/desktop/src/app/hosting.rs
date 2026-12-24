@@ -151,8 +151,8 @@ fn seed_of(setup: &Setup) -> Option<Arc<Identity>> {
 }
 
 fn start(folder: &Path, setup: &Setup, network: Network) -> bandolargo_hub::Result<Hosted> {
-    // Só daqui: nenhuma porta se abre para fora, e a voz já vai direto entre as pessoas.
-    let setup = Setup { port: 0, relay: false, ..setup.clone() };
+    // Só daqui: nenhuma porta se abre para fora. Quem é de fora chega por um túnel, com a voz também.
+    let setup = Setup { port: 0, ..setup.clone() };
     let server = Server::start(folder, &setup, &[Ipv4Addr::LOCALHOST.into()])?;
     let mut judge = server.judge();
     let identity = Some(seed_of(&setup).ok_or("sem chave")?);

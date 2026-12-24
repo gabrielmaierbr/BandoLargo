@@ -11,6 +11,8 @@ use bandolargo_protocol::{
 /// Sem sinal por este tempo, nada mais é repassado a este programa.
 const SILENCE: Duration = Duration::from_secs(45);
 /// E depois deste, o bilhete é esquecido.
+/// Depois de sair, para a despedida chegar aos outros.
+const FAREWELL: Duration = Duration::from_secs(2);
 const FORGET: Duration = Duration::from_secs(3600);
 /// De uma pessoa para outra, em bytes por segundo: voz de sobra, e uma tela mais simples.
 const RATE: f64 = 500_000.0;
@@ -27,6 +29,8 @@ struct Seat<P> {
     room: i64,
     place: Option<P>,
     heard: Instant,
+    /// Saiu do canal, e só falta se despedir.
+    until: Option<Instant>,
     /// Quanto ainda cabe para cada um.
     left: HashMap<Number, (f64, Instant)>,
 }
@@ -52,11 +56,13 @@ impl<P: Copy + Eq + Hash> Switch<P> {
 
     /// Aceita quem mostrar este bilhete, para falar com os do mesmo canal.
     pub fn admit(&mut self, ticket: Ticket, who: PublicKey, room: i64, now: Instant) {
-        self.keep(|seat| now.duration_since(seat.heard) < FORGET);
+        self.keep(|seat| {
+            now.duration_since(seat.heard) < FORGET && seat.until.is_none_or(|until| now < until)
+        });
         let number = ticket.number();
         if let Some(seat) = self.seats.get_mut(&number) {
             if seat.ticket == ticket && seat.who == who {
-                (seat.room, seat.heard) = (room, now);
+                (seat.room, seat.heard, seat.until) = (room, now, None);
             }
             return;
         }
@@ -65,12 +71,16 @@ impl<P: Copy + Eq + Hash> Switch<P> {
             let oldest = mine().min_by_key(|(_, seat)| seat.heard).map(|(number, _)| *number);
             self.keep(|seat| Some(seat.ticket.number()) != oldest);
         }
-        let seat = Seat { ticket, who, room, place: None, heard: now, left: HashMap::new() };
+        let seat =
+            Seat { ticket, who, room, place: None, heard: now, until: None, left: HashMap::new() };
         self.seats.insert(number, seat);
     }
 
-    pub fn dismiss(&mut self, ticket: Ticket) {
-        self.keep(|seat| seat.ticket != ticket);
+    /// Saiu por vontade própria: ainda dá tempo de dizer tchau.
+    pub fn dismiss(&mut self, ticket: Ticket, now: Instant) {
+        if let Some(seat) = self.seats.values_mut().find(|seat| seat.ticket == ticket) {
+            seat.until = Some(now + FAREWELL);
+        }
     }
 
     /// Os desta pessoa em um canal.
@@ -108,7 +118,10 @@ impl<P: Copy + Eq + Hash> Switch<P> {
             Relayed::Data(to, content) => {
                 let (rate, burst) = (self.rate, self.rate / 2.0);
                 let me = *self.places.get(&from)?;
-                let is_here = |seat: &Seat<P>| now.duration_since(seat.heard) < SILENCE;
+                let is_here = |seat: &Seat<P>| {
+                    now.duration_since(seat.heard) < SILENCE
+                        && seat.until.is_none_or(|until| now < until)
+                };
                 let other = self.seats.get(&to).filter(|it| is_here(it))?;
                 let (room, place) = (other.room, other.place?);
                 let seat = self.seats.get_mut(&me).filter(|it| is_here(it) && it.room == room)?;
@@ -158,6 +171,12 @@ mod tests {
         switch.pass(0, &tickets[0].hello(), later).unwrap();
         assert_eq!(switch.pass(0, &to(1), later), None);
         switch.pass(9, &tickets[1].hello(), later).unwrap();
+        assert!(switch.pass(0, &to(1), later).is_some());
+        // Quem sai ainda se despede. Quem é tirado, não.
+        switch.dismiss(tickets[0], later);
+        assert!(switch.pass(0, &to(1), later + Duration::from_secs(1)).is_some());
+        assert_eq!(switch.pass(0, &to(1), later + FAREWELL), None);
+        switch.admit(tickets[0], PublicKey([0; 32]), 1, later);
         assert!(switch.pass(0, &to(1), later).is_some());
         switch.dismiss_all(PublicKey([1; 32]));
         assert_eq!(switch.pass(0, &to(1), later), None);

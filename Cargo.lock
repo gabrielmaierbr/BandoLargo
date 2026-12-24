@@ -2405,6 +2405,7 @@ dependencies = [
  "iced_renderer",
  "log",
  "num-traits",
+ "qrcode",
  "rustc-hash 2.1.5",
  "thiserror 2.0.21",
  "unicode-segmentation",
@@ -3963,6 +3964,12 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "qrcode"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "166f136dfdb199f98186f3649cf7a0536534a61417a1a30221b492b4fb60ce3f"
 
 [[package]]
 name = "quick-error"

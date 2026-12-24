@@ -50,6 +50,8 @@ const PROOF_LIMIT: Duration = Duration::from_secs(10);
 const FAREWELL: Duration = Duration::from_millis(250);
 
 pub enum Command {
+    /// Sai já, sem passar a sala a ninguém: todos estão saindo ao mesmo tempo.
+    Vanish,
     /// Um pacote solto chegou à porta de um túnel.
     Loose {
         number: u32,
@@ -249,6 +251,7 @@ impl Node {
                         return Stop::Over(End::Mine);
                     }
                 }
+                Ok(Command::Vanish) => return Stop::Over(End::Mine),
                 Ok(Command::Close) => {
                     if self.is_host() {
                         self.broadcast(&Control::Closed);

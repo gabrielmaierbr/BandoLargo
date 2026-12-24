@@ -251,6 +251,11 @@ impl Room {
         self.command(Command::Unheard(who));
     }
 
+    /// Sai na hora, para voltar logo. Quem abriu a sala não espera alguém ficar no lugar.
+    pub fn vanish(&self) {
+        self.command(Command::Vanish);
+    }
+
     /// Para quem desligou o áudio total, que não recebe a minha voz, saber quem fala. Chamar quando
     /// muda.
     pub fn set_speaking(&self, on: bool) {

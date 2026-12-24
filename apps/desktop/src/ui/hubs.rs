@@ -91,7 +91,7 @@ impl std::fmt::Display for Keep {
 }
 
 /// Data e hora, no fuso daqui.
-fn when(at: u64) -> String {
+pub fn when(at: u64) -> String {
     bandolargo_window::local_moment(at / 1000).map_or_else(String::new, |it| {
         format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
     })
@@ -178,9 +178,11 @@ fn toggled(all: &[i64], id: i64) -> Vec<i64> {
 }
 
 /// Escolhas lado a lado, que passam para a linha de baixo quando não cabem.
-fn chips<'a>(all: impl IntoIterator<Item = (&'a str, bool, HubMessage)>) -> Element<'a, Message> {
+fn chips<'a, T: AsRef<str>>(
+    all: impl IntoIterator<Item = (T, bool, HubMessage)>,
+) -> Element<'a, Message> {
     let all = all.into_iter().map(|(label, is_on, message)| {
-        let label = text(shorten(label, 24)).size(12).font(fonts::SEMIBOLD);
+        let label = text(shorten(label.as_ref(), 24)).size(12).font(fonts::SEMIBOLD);
         button(container(label.wrapping(text::Wrapping::None)).center_y(Fill))
             .kind(if is_on { Kind::Selected } else { Kind::Secondary })
             .padding([0, 12])
@@ -266,6 +268,7 @@ pub fn status<'a>(
         Phase::Open => return None,
         Phase::Connecting => (t.connecting, |c| c.secondary),
         Phase::Waiting => (t.waiting, |c| c.warning),
+        Phase::Guarded => (t.new_device, |c| c.warning),
         Phase::Lost => (t.lost, |c| c.warning),
         Phase::Refused(Refusal::No) => (t.refused, |c| c.danger),
         Phase::Refused(Refusal::Banned) => (t.banned, |c| c.danger),
@@ -325,8 +328,11 @@ impl<'a> HubView<'a> {
             HubDialog::Delete(id) => self.confirm_delete(id),
             HubDialog::Edits(id) => self.edits(id),
             HubDialog::CarryLive(index, key, channel) => self.ask_carry(index, key, channel),
+            HubDialog::Guard => self.guard_dialog(),
+            HubDialog::Log => self.log(),
         };
-        dialog::over(frost, card(content).max_width(480), Some(send(HubMessage::Open(None))))
+        let width = if dialog == HubDialog::Log { 620 } else { 480 };
+        dialog::over(frost, card(content).max_width(width), Some(send(HubMessage::Open(None))))
     }
 
     fn back(self, to: Option<HubPage>) -> Button<'a, Message> {
@@ -550,7 +556,13 @@ impl<'a> HubView<'a> {
             let mark = if is_voice { "" } else { "# " };
             let name = format!("{mark}{}", shorten(&channel.name, 40));
             let name = text(name).size(14).font(fonts::BOLD);
-            let name = row![].push(sound).push(name).spacing(8).align_y(Center);
+            let slow = channel.slow.filter(|slow| *slow > 0).map(|slow| {
+                let icon = super::icons::icon(Icon::Clock, 13.0, |c| c.secondary);
+                let words = caption(super::staff::span(u64::from(slow)));
+                let pace = row![icon, words].spacing(5).align_y(Center);
+                hint::hint(pace, self.t.hub.slow, hint::Side::Below)
+            });
+            let name = row![].push(sound).push(name).push(slow).spacing(8).align_y(Center);
             column![container(name).padding([12, 16]), line()]
         });
         let words = column![].push(name).push(self.messages(saved, live)).push(line());
@@ -953,6 +965,9 @@ impl<'a> HubView<'a> {
         live: &'a HubLive,
         offers: bool,
     ) -> Element<'a, Message> {
+        if live.state.phase == Phase::Guarded {
+            return self.prove();
+        }
         let words = status(self.t, saved, Some(live));
         let words = words.map_or(self.t.hub.connecting, |(words, _)| words);
         let is_stuck = live.broken.is_some()
@@ -1284,9 +1299,10 @@ impl<'a> HubView<'a> {
             let members = self.manage_members(live);
             let rest: Element<'a, Message> = if !is_open {
                 block(self.waiting(saved, live, false))
-            } else if cards.is_empty() {
+            } else if !live.state.can(self.me, Power::Channels) && live.state.role < Role::Admin {
                 // Quem só participa vê as pessoas, na altura toda.
-                block(scroll(container(members).padding(20)))
+                let all = column![members].extend(cards).spacing(20);
+                block(scroll(container(all).padding(20)))
             } else {
                 let is_wide = size.width >= ABOUT + 2.0 * NARROW + GAP;
                 let members = card(members).width(Fill).into();
@@ -1306,7 +1322,7 @@ impl<'a> HubView<'a> {
         let voices = (has_channels && has_faces(running)).then(|| self.manage_voices(live));
         let has_grades = is_open && live.state.role >= Role::Admin && has_grades(running);
         let grades = has_grades.then(|| self.manage_grades(live));
-        [channels, voices, grades].into_iter().flatten().collect()
+        [channels, voices, grades, self.manage_safety(live)].into_iter().flatten().collect()
     }
 
     /// Imagem, nome, endereço, espaço e versão.
@@ -1463,12 +1479,46 @@ impl<'a> HubView<'a> {
                     HubMessage::Keep(Channel { access: Some(access), ..channel.clone() })
                 });
             let sign = self.sign_tools(live, Sign::Text(channel.id));
-            let line = row![name].push(sign).push(gate).push(keep).push(drop);
+            let (slow, paces) = self.pace(channel);
+            let choices = paces.or(choices);
+            let line = row![name].push(sign).push(slow).push(gate).push(keep).push(drop);
             let line = line.spacing(8).align_y(Center);
             column![line].push(choices).spacing(8).into()
         });
         let head = text(t.channels).size(14).font(fonts::SEMIBOLD);
         card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
+    }
+
+    /// O modo lento de um canal: o botão que abre a escolha e, aberta, as opções.
+    fn pace(
+        self,
+        channel: &'a Channel,
+    ) -> (Option<Element<'a, Message>>, Option<Element<'a, Message>>) {
+        const PACES: [u32; 8] = [0, 5, 10, 30, 60, 300, 900, 3600];
+        let Some(now) = channel.slow else { return (None, None) };
+        let t = &self.t.hub;
+        let editing = Editing::Slow(channel.id);
+        let is_open = self.hubs.editing == Some(editing);
+        let kind = match (is_open, now) {
+            (true, _) => Kind::Selected,
+            (false, 0) => Kind::Quiet,
+            (false, _) => Kind::Secondary,
+        };
+        let next = (!is_open).then_some(editing);
+        let tool = tool(Icon::Clock, kind).on_press(send(HubMessage::Edit(next)));
+        let choices = is_open.then(|| {
+            let all = PACES.map(|pace| {
+                let label = if pace == 0 {
+                    t.slow_off.to_owned()
+                } else {
+                    super::staff::span(u64::from(pace))
+                };
+                let change = Channel { slow: Some(pace), ..channel.clone() };
+                (label, pace == now, HubMessage::Keep(change))
+            });
+            column![caption(t.slow), chips(all)].spacing(6).into()
+        });
+        (Some(hinted(tool, t.slow)), choices)
     }
 
     fn manage_voices(self, live: &'a HubLive) -> Element<'a, Message> {
@@ -1523,6 +1573,25 @@ impl<'a> HubView<'a> {
                 .align_y(Center)
                 .into();
             }
+            if self.hubs.editing == Some(Editing::Unguarding(key)) {
+                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
+                let yes = small(t.guard_off, Kind::Danger, theme::MEDIUM);
+                let name = text((t.unguard_ask)(&shorten(&member.name, 22))).size(13).width(Fill);
+                return row![
+                    name,
+                    no.on_press(send(HubMessage::Edit(None))),
+                    yes.on_press(send(HubMessage::Unguard(key))),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into();
+            }
+            // Para quem perdeu o celular.
+            let can_free = member.guarded && role > member.role && role >= Role::Admin;
+            let unguard = can_free.then(|| {
+                let ask = HubMessage::Edit(Some(Editing::Unguarding(key)));
+                hinted(tool(Icon::Shield, Kind::Quiet).on_press(send(ask)), t.unguard)
+            });
             let give = (can_give && member.role != Role::Owner).then(|| {
                 let give = tool(Icon::Star, Kind::Quiet);
                 hinted(give.on_press(send(HubMessage::AskGive(Some(key)))), t.give)
@@ -1564,6 +1633,7 @@ impl<'a> HubView<'a> {
                 .push(befriend)
                 .push(change)
                 .push(tag)
+                .push(unguard)
                 .push(give)
                 .push(ban)
                 .spacing(8)

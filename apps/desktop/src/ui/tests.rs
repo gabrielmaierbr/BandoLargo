@@ -149,6 +149,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         banner: None,
         grades: Vec::new(),
         hushed: Vec::new(),
+        guarded: false,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -188,6 +189,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         keep_days,
         last,
         access: None,
+        slow: None,
     };
     let voice = |id, name: &str, people: &[u8]| VoiceChannel {
         id,
@@ -2970,6 +2972,7 @@ fn photos() {
         keep_days: None,
         last: 9,
         access: None,
+        slow: None,
     };
     live.state.voices[0].talk = Some(talk.clone());
     live.state.voices[1].talk =
@@ -3022,6 +3025,66 @@ fn photos() {
     let live = members.dialog(HubDialog::CarryLive(0, PublicKey([2; 32]), 2), None);
     let page = members.view(HubPage::Talk(0));
     photo("servidor-mover-transmitindo", true, USUAL, iced::widget::stack![page, live].into());
+    // Segurança: o que se liga, o código, as senhas de reserva e o registro.
+    let mut staff = hub(bandolargo_hub::Role::Owner);
+    staff.1.page = Some(HubPage::Manage(0));
+    let state = &mut staff.1.lives[0].state;
+    let rules = bandolargo_hub::Rules { relay: true, hidden: true, strict: false, guarded: false };
+    (state.running, state.rules) = (env!("CARGO_PKG_VERSION").into(), Some(rules));
+    state.members[1].guarded = true;
+    for (channel, slow) in state.channels.iter_mut().zip([0, 30, 300]) {
+        channel.slow = Some(slow);
+    }
+    let named = |key: u8, name: &str| bandolargo_hub::Named {
+        key: PublicKey([key; 32]),
+        name: name.into(),
+    };
+    let deeds = {
+        use bandolargo_hub::Deed;
+        let (leo, duda) = (named(2, "Leo"), named(4, "Duda"));
+        [
+            Deed::Hidden { on: true },
+            Deed::Slowed { place: "# jogos".into(), seconds: 30 },
+            Deed::Deleted { who: leo.clone(), place: "# geral".into() },
+            Deed::Hushed { who: duda.clone(), place: None, on: true },
+            Deed::Granted { who: leo.clone(), grades: vec!["Moderação".into(), "Jogos".into()] },
+            Deed::ChannelRenamed { from: "# bagunça".into(), to: "# memes".into() },
+            Deed::Admitted { who: duda },
+            Deed::Role { who: leo, role: bandolargo_hub::Role::Admin },
+            Deed::NewDevice,
+        ]
+    };
+    let log = deeds.into_iter().enumerate().map(|(at, deed)| bandolargo_hub::Record {
+        id: 100 - at as i64,
+        at: 1_790_000_000_000 - at as u64 * 3_700_000,
+        by: if at % 3 == 2 { named(2, "Leo") } else { named(1, "Gabriel") },
+        deed,
+    });
+    state.log = Some((log.collect(), true));
+    staff.1.editing = Some(crate::app::Editing::Slow(2));
+    photo(
+        "seguranca-gerenciar",
+        true,
+        USUAL,
+        hub_view(pt, &staff.0, &staff.1).view(HubPage::Manage(0)),
+    );
+    let above = |name: &str, dark, size, t, hubs: &Hubs, dialog| {
+        let view = hub_view(t, &staff.0, hubs);
+        let layers = iced::widget::stack![view.view(HubPage::Manage(0)), view.dialog(dialog, None)];
+        photo(name, dark, size, layers.into());
+    };
+    above("seguranca-registro", true, USUAL, pt, &staff.1, HubDialog::Log);
+    above("seguranca-registro-min-es", false, SMALLEST, es, &staff.1, HubDialog::Log);
+    let guard: bandolargo_hub::Guard = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".parse().unwrap();
+    let drawn = iced::widget::qr_code::Data::new(guard.link("Toca do bando")).unwrap();
+    staff.1.guarding = Some(crate::app::Guarding { guard, picture: drawn });
+    above("seguranca-ligar", true, USUAL, pt, &staff.1, HubDialog::Guard);
+    above("seguranca-ligar-min-es", false, SMALLEST, es, &staff.1, HubDialog::Guard);
+    staff.1.lives[0].state.spare = (1..=8).map(|at| format!("K{at}QW-MR{at}T")).collect();
+    above("seguranca-reserva", true, USUAL, pt, &staff.1, HubDialog::Guard);
+    staff.1.lives[0].state.phase = bandolargo_hub::Phase::Guarded;
+    staff.1.lives[0].state.channels.clear();
+    photo("seguranca-codigo", true, USUAL, hub_view(pt, &staff.0, &staff.1).view(HubPage::Talk(0)));
     let delete = members.dialog(HubDialog::Delete(2), None);
     let page = members.view(HubPage::Talk(0));
     photo("servidor-apagar", true, USUAL, iced::widget::stack![page, delete].into());

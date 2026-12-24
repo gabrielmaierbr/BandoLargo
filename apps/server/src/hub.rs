@@ -343,7 +343,8 @@ impl Hub {
         self.show_approval(|other| other == key);
         self.show_rules(|other| other == key);
         self.show_members();
-        self.show_voices(|other| other == key);
+        // A todos: quem está em um canal de voz só deixa entrar quem ele sabe que pode.
+        self.show_voices(|_| true);
     }
 
     pub fn stand(&self, id: u64) {
@@ -511,7 +512,8 @@ impl Hub {
         self.show_signs(|other| other == key);
         self.show_approval(|other| other == key);
         self.show_rules(|other| other == key);
-        self.show_voices(|other| other == key);
+        // A todos: quem está em um canal de voz só deixa entrar quem ele sabe que pode.
+        self.show_voices(|_| true);
         Ok(())
     }
 
@@ -654,7 +656,7 @@ impl Hub {
         if let (Some(switch), Ok(ticket)) = (&self.switch, ticket.parse()) {
             match channel {
                 Some(room) => lock(switch).admit(ticket, key, room, Instant::now()),
-                None => lock(switch).dismiss(ticket),
+                None => lock(switch).dismiss(ticket, Instant::now()),
             }
         }
         if let Some(seat) = lock(&self.seats).get_mut(&id) {

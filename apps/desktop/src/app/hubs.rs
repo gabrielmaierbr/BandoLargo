@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Key, Pages, Phase, Post,
-    Role, Said, Setup, Sign, State, Trouble, upload,
+    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Key, Pages, Phase,
+    Post, Role, Said, Setup, Sign, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_text,
@@ -148,6 +148,20 @@ pub enum HubMessage {
     TooOld,
     /// Troca a lista de membros pela de amigos, ou volta.
     Friends,
+    /// Esconde o IP de cada membro dos outros, ou não.
+    Hide(bool),
+    Strict(bool),
+    Proof(String),
+    /// Liga a segunda verificação com o código escrito, ou desliga.
+    Guard(bool),
+    Unguard(PublicKey),
+    /// Entra com o código escrito, no servidor à vista.
+    Prove,
+    /// As senhas de reserva já foram anotadas.
+    SpareKept,
+    CopySpare,
+    /// Registros mais antigos.
+    OlderLog,
     SetRole(PublicKey, Role),
     /// Passar a posse não se desfaz sozinho: pergunta antes.
     AskGive(Option<PublicKey>),
@@ -180,6 +194,10 @@ pub enum Editing {
     DroppingGrade(i64),
     /// Os cargos desta pessoa.
     Member(PublicKey),
+    /// O modo lento deste canal.
+    Slow(i64),
+    /// Pergunta antes de desligar a verificação de alguém.
+    Unguarding(PublicKey),
 }
 
 /// Um quadro por cima da tela em que a pessoa está.
@@ -196,6 +214,10 @@ pub enum HubDialog {
     Delete(i64),
     /// Os textos que esta mensagem já teve.
     Edits(i64),
+    /// Liga ou desliga a minha segunda verificação no servidor à vista.
+    Guard,
+    /// O que a administração do servidor à vista fez.
+    Log,
     /// Levar esta pessoa a este canal com o que ela está mostrando?
     CarryLive(usize, PublicKey, i64),
 }
@@ -238,6 +260,14 @@ pub struct Live {
     pub broken: Option<Broken>,
     /// A pasta em que está.
     pub folder: Option<PathBuf>,
+    /// Quando escrevi pela última vez em cada canal, para o modo lento.
+    spoke: HashMap<i64, Instant>,
+}
+
+/// A segunda verificação sendo ligada.
+pub struct Guarding {
+    pub guard: Guard,
+    pub picture: iced::widget::qr_code::Data,
 }
 
 #[derive(Default)]
@@ -260,6 +290,9 @@ pub struct Hubs {
     pub new_voice: String,
     pub dropping_voice: Option<i64>,
     pub editing: Option<Editing>,
+    pub guarding: Option<Guarding>,
+    /// O código de seis números que a pessoa está escrevendo.
+    pub proof: String,
     /// O servidor com os canais destravados.
     pub arranging: Option<usize>,
     pub new_grade: String,
@@ -421,7 +454,8 @@ impl App {
             let (None, Some(address), Some(seed)) = (&live.client, place, self.seed) else {
                 continue;
             };
-            if let Some(me) = Key::from_seed(seed).filter(|_| !name.is_empty()) {
+            let me = Key::from_seed(seed).map(|me| me.on_device(&self.device));
+            if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
                 let known = saved.key.parse().ok();
                 live.client = Some(Client::open(address, me, name.clone(), known, code));
@@ -544,7 +578,14 @@ impl App {
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
             Event::Trouble(trouble) => {
                 let most = live.state.limits.map_or(0, |limits| limits.file);
+                let is_locked = live.state.phase == Phase::Guarded;
                 let words = match trouble {
+                    Trouble::Slow(left) => (t.slow_wait)(&crate::ui::staff::span(u64::from(*left))),
+                    Trouble::NeedsGuard => t.needs_guard.to_owned(),
+                    Trouble::WrongCode => t.wrong_code.to_owned(),
+                    Trouble::TooFast if is_locked || self.hubs.dialog == Some(HubDialog::Guard) => {
+                        t.too_many_codes.to_owned()
+                    }
                     Trouble::NotAllowed => t.not_allowed.to_owned(),
                     Trouble::Gone => t.gone.to_owned(),
                     Trouble::TooBig => (t.too_big)(&size(most, self.t())),
@@ -580,6 +621,7 @@ impl App {
         let ticket = live.tickets;
         let post = Post::write(&me, key, (channel, journal::now()), text, files);
         let of = post.signature.clone();
+        live.spoke.insert(channel, Instant::now());
         live.ask(Ask::Say { ticket, post });
         Some(of)
     }
@@ -617,6 +659,18 @@ impl App {
                 } else if before != Some(HubDialog::Host) {
                     (self.hubs.name, self.hubs.address) = Default::default();
                     self.hubs.code.clear();
+                }
+                (self.hubs.guarding, self.hubs.proof) = (None, String::new());
+                match dialog {
+                    Some(HubDialog::Guard) => {
+                        self.hubs.guarding = shown.and_then(|index| self.start_guard(index))
+                    }
+                    Some(HubDialog::Log) => ask(self, Ask::Log { before: None }),
+                    // Fechar sem dizer que anotou também vale: elas não aparecem de novo.
+                    None if before == Some(HubDialog::Guard) => {
+                        return self.hub(HubMessage::SpareKept);
+                    }
+                    _ => {}
                 }
             }
             HubMessage::Go(page) => {
@@ -1040,6 +1094,46 @@ impl App {
                 }
             }
             HubMessage::Friends => self.hubs.friends = !self.hubs.friends,
+            HubMessage::Hide(on) => ask(self, Ask::Hide(on)),
+            HubMessage::Strict(on) => ask(self, Ask::Strict(on)),
+            HubMessage::Proof(code) => self.hubs.proof = code,
+            HubMessage::Guard(on) => {
+                let code = std::mem::take(&mut self.hubs.proof);
+                let guard = self.hubs.guarding.as_ref().map(|it| it.guard.to_string());
+                match (on, guard, self.identity.as_ref().map(|it| it.key())) {
+                    (true, Some(secret), _) => ask(self, Ask::Guard { secret, code }),
+                    (false, _, Some(key)) => {
+                        ask(self, Ask::Unguard { key, code });
+                    }
+                    _ => {}
+                }
+            }
+            HubMessage::Unguard(key) => {
+                self.hubs.editing = None;
+                ask(self, Ask::Unguard { key, code: String::new() });
+            }
+            HubMessage::Prove => {
+                let code = std::mem::take(&mut self.hubs.proof);
+                ask(self, Ask::Code(code));
+            }
+            HubMessage::SpareKept => {
+                self.hubs.dialog = None;
+                for client in self.hubs.lives.iter().filter_map(|live| live.client.as_ref()) {
+                    client.forget_spare();
+                }
+            }
+            HubMessage::CopySpare => {
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get(index)) {
+                    return iced::clipboard::write(live.state.spare.join("\r\n"));
+                }
+            }
+            HubMessage::OlderLog => {
+                let live = shown.and_then(|index| self.hubs.lives.get(index));
+                let oldest = live.and_then(|live| live.state.log.as_ref()?.0.last());
+                if let Some(before) = oldest.map(|record| record.id) {
+                    ask(self, Ask::Log { before: Some(before) });
+                }
+            }
             HubMessage::TooOld => {
                 self.news = Some((self.t().hub.too_old.to_owned(), Instant::now()));
             }
@@ -1084,6 +1178,14 @@ impl App {
         Task::none()
     }
 
+    fn start_guard(&self, index: usize) -> Option<Guarding> {
+        let state = &self.hubs.lives.get(index)?.state;
+        state.rules.filter(|rules| !rules.guarded)?;
+        let guard = Guard::random().ok()?;
+        let picture = iced::widget::qr_code::Data::new(guard.link(&state.server)).ok()?;
+        Some(Guarding { guard, picture })
+    }
+
     pub(super) fn setup_of(&self, index: usize) -> Option<Setup> {
         let saved = self.settings.servers.get(index)?;
         let mut setup = Setup::parse(&saved.setup).ok()?;
@@ -1122,6 +1224,24 @@ impl App {
         if has_new_link { self.look_for_hub(key, of, &text) } else { Task::none() }
     }
 
+    pub(super) fn my_key(&self) -> Option<Key> {
+        Some(Key::from_seed(self.seed?)?.on_device(&self.device))
+    }
+
+    /// Quanto falta para eu poder escrever de novo neste canal, no modo lento.
+    fn slow_left(&self, index: usize, channel: i64) -> Option<u64> {
+        let live = &self.hubs.lives[index];
+        let me = self.identity.as_ref().map(|it| it.key());
+        let slow = live
+            .state
+            .channel(channel)?
+            .slow
+            .filter(|_| !live.state.can(me, bandolargo_hub::Power::Messages))?;
+        let left =
+            Duration::from_secs(slow.into()).checked_sub(live.spoke.get(&channel)?.elapsed())?;
+        Some(left.as_secs() + 1)
+    }
+
     pub(super) fn send_in_hub(&mut self) -> Task<Message> {
         let Some(Other::Hub(key)) = self.talking else { return Task::none() };
         let Some(index) = self.hub_index(key) else { return Task::none() };
@@ -1139,12 +1259,21 @@ impl App {
         if live.sending.is_some() || (text.is_empty() && files.is_empty()) {
             return Task::none();
         }
+        if let Some(left) = self.slow_left(index, channel) {
+            // O que foi escrito continua no campo.
+            let t = self.t();
+            let words = (t.hub.slow_wait)(&crate::ui::staff::span(left));
+            self.news = Some((words, Instant::now()));
+            return Task::none();
+        }
+        let me = self.my_key();
+        let (live, files) = (&mut self.hubs.lives[index], &mut self.talk.chat.files);
         if files.is_empty() {
             self.talk.chat.draft.clear();
             let of = self.say_in_hub(key, channel, text.clone(), Vec::new());
             return of.map_or_else(Task::none, |of| self.look_for_hub(key, of, &text));
         }
-        let (Some(address), Some(me)) = (place, self.seed.and_then(Key::from_seed)) else {
+        let (Some(address), Some(me)) = (place, me) else {
             return Task::none();
         };
         let (files, progress) = (std::mem::take(files), Arc::new(AtomicU32::new(0)));
@@ -1364,6 +1493,24 @@ mod tests {
         });
         say(&mut leo, "cheguei sem mexer no roteador");
         until([&mut ana, &mut leo], "conversa", |ana, _| texts(ana).len() == 1);
+
+        // A voz também vai pelo túnel, e nenhum dos dois vê o endereço do outro na chamada.
+        let voice = leo.hubs.lives[0].state.voices[0].id;
+        press(&mut ana, HubMessage::JoinVoice(0, voice));
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        let by_server = |app: &App| match &app.stage {
+            crate::app::Stage::Call(call) => call.snapshot.people.iter().any(|person| {
+                person.connected && person.path == Some(bandolargo_network::Path::Relayed)
+            }),
+            _ => false,
+        };
+        until([&mut ana, &mut leo], "falar pelo túnel", |ana, leo| {
+            by_server(ana) && by_server(leo)
+        });
+        let _ = leo.update(Message::Leave);
+        let _ = ana.update(Message::Leave);
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
 
         // Um arquivo passa pelo mesmo caminho.
         let file = folder.join("mapa.zip");
@@ -1776,6 +1923,125 @@ mod tests {
         let _ = leo.update(Message::Leave);
         leo.carried(0, first, "Ana", true);
         assert!(matches!(leo.stage, Stage::Home));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Escondido, tudo passa pelo servidor. Se a administração mudar isso no meio da conversa, os
+    /// dois voltam sozinhos ao canal, do outro jeito.
+    #[test]
+    fn the_staff_decides_if_people_see_each_others_address() {
+        use bandolargo_network::Path;
+        let (mut ana, mut leo, server, folder) = toca("escondido");
+        let voice = leo.hubs.lives[0].state.voices[0].id;
+        press(&mut ana, HubMessage::JoinVoice(0, voice));
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        let path = |app: &App| match &app.stage {
+            crate::app::Stage::Call(call) => {
+                call.snapshot.people.iter().find(|person| person.connected)?.path
+            }
+            _ => None,
+        };
+        let both = |ana: &App, leo: &App| [path(ana), path(leo)];
+        until([&mut ana, &mut leo], "pelo servidor", |ana, leo| {
+            both(ana, leo) == [Some(Path::Relayed); 2]
+        });
+        let _ = leo.update(Message::ToggleMic);
+        press(&mut leo, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut leo, HubMessage::Hide(false));
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Hide(false));
+        until([&mut ana, &mut leo], "direto", |ana, leo| both(ana, leo) == [Some(Path::Local); 2]);
+        let crate::app::Stage::Call(call) = &leo.stage else { panic!("caiu") };
+        assert!(call.mute().is_mic_muted(), "quem estava mudo continua mudo");
+        press(&mut ana, HubMessage::Hide(true));
+        until([&mut ana, &mut leo], "de novo pelo servidor", |ana, leo| {
+            both(ana, leo) == [Some(Path::Relayed); 2]
+        });
+        // O registro conta quem mudou, e Leo não o vê.
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Log)));
+        until([&mut ana, &mut leo], "registro", |ana, _| {
+            let log = ana.hubs.lives[0].state.log.as_ref();
+            log.is_some_and(|(all, _)| {
+                let hides =
+                    all.iter().filter(|it| matches!(it.deed, bandolargo_hub::Deed::Hidden { .. }));
+                hides.count() == 2 && all.iter().all(|it| ["Ana", "Leo"].contains(&&*it.by.name))
+            })
+        });
+        assert!(leo.home().hub().manage_safety(&leo.hubs.lives[0]).is_some());
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Ligar a segunda verificação mostra as senhas de reserva uma vez. Com a mesma conta em outro
+    /// computador, só se entra com o código.
+    #[test]
+    fn a_new_computer_asks_for_the_code() {
+        let (mut ana, mut leo, server, folder) = toca("codigo-novo");
+        press(&mut leo, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut leo, HubMessage::Open(Some(HubDialog::Guard)));
+        let guard = leo.hubs.guarding.as_ref().unwrap().guard.clone();
+        let now = || journal::now() / 1000;
+        press(&mut leo, HubMessage::Proof(guard.code(now())));
+        press(&mut leo, HubMessage::Guard(true));
+        until([&mut ana, &mut leo], "ligar", |_, leo| leo.hubs.lives[0].state.spare.len() == 8);
+        let spare = leo.hubs.lives[0].state.spare[3].clone();
+        press(&mut leo, HubMessage::Open(None));
+        until([&mut ana, &mut leo], "esquecer", |_, leo| {
+            leo.hubs.dialog.is_none() && leo.hubs.lives[0].state.spare.is_empty()
+        });
+        until([&mut ana, &mut leo], "Ana ver", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().any(|it| it.name == "Leo" && it.guarded)
+        });
+
+        leo.device = "outro computador".into();
+        leo.reopen_hubs();
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        let phase = |app: &App| app.hubs.lives.first().map(|live| live.state.phase);
+        until([&mut ana, &mut leo], "pedir", |_, leo| phase(leo) == Some(Phase::Guarded));
+        press(&mut leo, HubMessage::Proof("000000".into()));
+        press(&mut leo, HubMessage::Prove);
+        until([&mut ana, &mut leo], "recusar", |_, leo| {
+            leo.news.as_ref().is_some_and(|(words, _)| words == leo.t().hub.wrong_code)
+        });
+        press(&mut leo, HubMessage::Proof(spare));
+        press(&mut leo, HubMessage::Prove);
+        until([&mut ana, &mut leo], "entrar", |_, leo| phase(leo) == Some(Phase::Open));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// No modo lento, a segunda mensagem espera no campo, sem se perder.
+    #[test]
+    fn slow_mode_keeps_what_was_typed() {
+        let (mut ana, mut leo, server, folder) = toca("lento");
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        let channel = ana.hubs.lives[0].state.channels[0].clone();
+        press(&mut ana, HubMessage::Keep(Channel { slow: Some(60), ..channel }));
+        until([&mut ana, &mut leo], "ficar lento", |_, leo| {
+            let live = &leo.hubs.lives[0];
+            live.state.channels[0].slow == Some(60) && !live.opened.is_empty()
+        });
+        let write = |app: &mut App, text: &str| {
+            let key = app.hubs.lives[0].state.key.unwrap();
+            press(app, HubMessage::Chat(key, ChatMessage::Draft(text.into())));
+            press(app, HubMessage::Chat(key, ChatMessage::Send));
+            app.hubs.lives[0].talk.chat.draft.clone()
+        };
+        assert_eq!(write(&mut leo, "um"), "");
+        assert_eq!(write(&mut leo, "dois"), "dois");
+        assert!(
+            leo.news
+                .as_ref()
+                .is_some_and(|(words, _)| words.contains("1 min") || words.contains(" s"))
+        );
+        // Quem cuida das mensagens não espera.
+        assert_eq!([write(&mut ana, "três"), write(&mut ana, "quatro")], ["", ""]);
+        until([&mut ana, &mut leo], "chegar", |ana, _| {
+            ana.hubs.lives[0].state.pages.values().any(|page| page.all.len() == 3)
+        });
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

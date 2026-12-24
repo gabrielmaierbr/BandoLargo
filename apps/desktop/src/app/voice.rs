@@ -1,13 +1,16 @@
 //! Canais de voz de um servidor: a chamada de sempre, com a porta aberta aos membros.
 
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use bandolargo_hub::{Address, Ask, Doing, Phase, State, VoiceChannel};
 use bandolargo_network::{
     About, Invite, Keeping, Key as RoomKey, Network, PublicKey, RelayPass, Ticket,
 };
+use bandolargo_session::MuteState;
 
 use super::{App, CallPlace, Goal, HubPage, Stage};
+use crate::call::Images;
 
 /// O canal em que estou.
 #[derive(Debug)]
@@ -19,10 +22,30 @@ pub struct Seat {
     only: Vec<PublicKey>,
     secret: String,
     relay: Option<RelayPass>,
+    /// Só pelo servidor, sem ninguém ver o IP de ninguém.
+    hidden: bool,
     /// O que o servidor já sabe de mim, e quando contei.
     doing: Doing,
     told: Instant,
 }
+
+/// O que não se perde ao sair de uma chamada e voltar.
+pub struct Kept {
+    images: Images,
+    mute: MuteState,
+    place: CallPlace,
+    page: Option<HubPage>,
+}
+
+/// Fora do canal por um instante, porque o jeito de se ligar mudou.
+pub struct Returning {
+    at: Instant,
+    server: PublicKey,
+    channel: i64,
+    kept: Kept,
+}
+
+const BACK: Duration = Duration::from_millis(1500);
 
 /// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
 const TELL_EVERY: Duration = Duration::from_millis(700);
@@ -30,6 +53,11 @@ const TELL_EVERY: Duration = Duration::from_millis(700);
 /// Também em IPv6, com a porta sempre à mostra.
 fn relay_address(Address { host, port }: &Address) -> String {
     if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
+}
+
+/// Se neste servidor ninguém vê o IP de ninguém.
+fn is_hidden(state: &State) -> bool {
+    state.rules.is_some_and(|rules| rules.relay && rules.hidden)
 }
 
 /// Um servidor de antes dos cargos não diz: qualquer membro.
@@ -66,7 +94,12 @@ impl App {
             return;
         };
         let only = allowed(state, &voice);
-        let relay = state.relay.then(|| RelayPass { server: relay_address(&address), ticket });
+        let hidden = is_hidden(state);
+        let has_relay = state.rules.map_or(state.relay, |rules| rules.relay);
+        // O túnel até um servidor em casa só serve quando tudo passa por ele.
+        let is_tunnel = address.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        let relay = (has_relay && (hidden || !is_tunnel))
+            .then(|| RelayPass { server: relay_address(&address), ticket });
         let VoiceChannel { name, secret, pass, .. } = voice;
         if matches!(self.stage, Stage::Call(_)) {
             self.close_call(false);
@@ -84,6 +117,7 @@ impl App {
             only,
             secret: secret.clone(),
             relay,
+            hidden,
             doing: Doing::default(),
             told: Instant::now(),
         });
@@ -118,11 +152,22 @@ impl App {
     /// mudou.
     pub(super) fn move_to(&mut self, index: usize, channel: i64, keep: bool) -> Option<bool> {
         self.voice_place().filter(|(at, now)| *at == index && *now != channel)?;
+        let kept = self.keep_call(keep)?;
+        self.enter_voice(index, channel);
+        self.restore_call(kept)
+    }
+
+    /// O que continua igual ao voltar para uma chamada.
+    fn keep_call(&mut self, keep: bool) -> Option<Kept> {
         let Stage::Call(call) = &mut self.stage else { return None };
         let images = if keep { call.take_images() } else { (None, None) };
+        Some(Kept { images, mute: call.mute(), place: self.call_place, page: self.hubs.page })
+    }
+
+    /// Devolve se havia imagem no ar.
+    fn restore_call(&mut self, kept: Kept) -> Option<bool> {
+        let Kept { images, mute: before, place, page } = kept;
         let has_images = images.0.is_some() || images.1.is_some();
-        let (before, place, page) = (call.mute(), self.call_place, self.hubs.page);
-        self.enter_voice(index, channel);
         let Stage::Call(call) = &mut self.stage else { return None };
         if before.chose_silence() != call.mute().chose_silence() {
             call.toggle_mic();
@@ -141,7 +186,8 @@ impl App {
         let network = self.network();
         match &self.voice {
             Some(seat) => {
-                Network { only: Some(seat.only.clone()), relay: seat.relay.clone(), ..network }
+                let (only, relay) = (Some(seat.only.clone()), seat.relay.clone());
+                Network { only, relay, hidden: seat.hidden, ..network }
             }
             None => network,
         }
@@ -160,8 +206,30 @@ impl App {
         self.hubs.page.get_or_insert(HubPage::Talk(index));
     }
 
+    /// Volta ao canal de que todos saíram, na hora combinada.
+    fn come_back(&mut self) {
+        let Some(returning) = &self.returning else { return };
+        // Foi para outro lugar enquanto isso.
+        if !matches!(self.stage, Stage::Home) {
+            self.returning = None;
+            return;
+        }
+        let server = returning.server;
+        let index = self.hubs.lives.iter().position(|it| it.state.key == Some(server));
+        let is_open = index.is_some_and(|it| self.hubs.lives[it].state.phase == Phase::Open);
+        if Instant::now() < returning.at || !is_open {
+            return;
+        }
+        if let (Some(index), Some(Returning { channel, kept, .. })) = (index, self.returning.take())
+        {
+            self.enter_voice(index, channel);
+            let _ = self.restore_call(kept);
+        }
+    }
+
     /// Mantém a chamada em dia com o servidor: quem é membro, a senha, e se o canal ainda existe.
     pub(super) fn follow_voice(&mut self) {
+        self.come_back();
         let place = self.voice_place();
         let Some(seat) = &mut self.voice else { return };
         let Stage::Call(call) = &self.stage else { return self.leave_voice() };
@@ -196,6 +264,20 @@ impl App {
         let mine = self.identity.as_ref().map(|it| it.key());
         let me = state.members.iter().find(|member| Some(member.key) == mine);
         let is_hushed = me.is_some_and(|me| me.is_hushed(channel));
+        if state.rules.is_some() && seat.hidden != is_hidden(state) {
+            // A administração mudou isto no meio da conversa: volta ao canal do jeito novo.
+            // Todos saem, e só depois voltam: quem chegasse antes bateria na chamada antiga dos outros.
+            let first = seat.server.0[0];
+            let mine = self.identity.as_ref().map_or(first, |it| it.key().0[0]);
+            let at = Instant::now() + BACK + Duration::from_millis(3 * u64::from(mine));
+            let server = seat.server;
+            call.room().vanish();
+            if let Some(kept) = self.keep_call(true) {
+                self.close_call(false);
+                self.returning = Some(Returning { at, server, channel, kept });
+            }
+            return;
+        }
         let only = allowed(state, voice);
         let shown = call.snapshot.invite.as_ref().filter(|_| call.snapshot.is_host);
         let is_old = shown.is_some_and(|invite| invite.secret != voice.secret);

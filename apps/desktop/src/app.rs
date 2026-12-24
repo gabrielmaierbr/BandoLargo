@@ -103,6 +103,8 @@ pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
+#[cfg(test)]
+pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use profile::ProfileMessage;
 pub use shelf::HUB;
@@ -455,6 +457,8 @@ pub struct App {
     hub_faces: Faces,
     /// O canal de voz em que estou.
     voice: Option<Seat>,
+    /// Fora do canal de voz por um instante, e já voltando.
+    returning: Option<voice::Returning>,
     bad_photo: bool,
     /// O que há no registro, enquanto a página está aberta.
     logs: Option<Vec<CallLog>>,
@@ -550,6 +554,8 @@ pub struct App {
     identity: Option<Arc<Identity>>,
     /// O segredo dela, com que entro nos servidores de grupo.
     seed: Option<[u8; 32]>,
+    /// O que só este computador tem, para os servidores o reconhecerem.
+    device: String,
     /// O código dela, para comparar em voz alta.
     code: Option<String>,
     room_name: String,
@@ -647,6 +653,12 @@ impl App {
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
         let (identity, seed) = identity(store.as_ref()).unzip();
         let identity = identity.map(Arc::new);
+        let device = store.as_ref().and_then(Store::device).or_else(|| {
+            // Sem onde guardar, vale só até fechar.
+            let seed = bandolargo_hub::Key::random_seed().ok()?;
+            Some(bandolargo_hub::sha256(&seed))
+        });
+        let device = device.unwrap_or_default();
         let people_blocked = blocked(&settings.people);
         let mut portraits = Portraits::default();
         let motion = store.as_ref().and_then(Store::motion).map(Into::into);
@@ -695,6 +707,7 @@ impl App {
             portraits,
             hub_faces: Faces::default(),
             voice: None,
+            returning: None,
             bad_photo: false,
             logs: None,
             report: None,
@@ -750,6 +763,7 @@ impl App {
             code: identity.as_ref().map(|identity| code(identity.key())),
             identity,
             seed,
+            device,
             room_name: String::new(),
             met: HashSet::new(),
             pings: Pings::default(),
@@ -2724,6 +2738,7 @@ impl App {
             door: None,
             only: None,
             relay: None,
+            hidden: false,
         }
     }
 
