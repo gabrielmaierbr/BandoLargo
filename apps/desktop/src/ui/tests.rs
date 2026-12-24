@@ -2189,6 +2189,33 @@ fn play(
     screen.into_messages().collect()
 }
 
+/// Na janela de sempre, os botões de entrar aparecem inteiros, com tudo à vista em cima.
+#[test]
+fn the_buttons_before_joining_are_never_squeezed() {
+    let devices = [];
+    for language in Language::ALL {
+        let t = language.texts();
+        for (size, creating) in [(USUAL, true), (USUAL, false), (SMALLEST, true)] {
+            let mut screen = simulate(Lobby { creating, ..lobby(t, &devices) }.view(), size);
+            let label = screen.find(t.lobby.enter).unwrap().visible_bounds().unwrap();
+            // Um clique na altura de um botão inteiro ainda é dele.
+            for y in [-16.0, 16.0] {
+                let view = Lobby { creating, ..lobby(t, &devices) }.view();
+                let at = label.center();
+                let (down, up) = (
+                    iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
+                    iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left),
+                );
+                let mut screen = simulate(view, size);
+                screen.point_at(iced::Point::new(at.x, at.y + y));
+                let _ = screen.simulate([down, up].map(iced::Event::Mouse));
+                let sent: Vec<_> = screen.into_messages().collect();
+                assert!(matches!(sent[..], [Message::Enter]), "{size:?} {y}: {sent:?}");
+            }
+        }
+    }
+}
+
 /// Só a imagem que está à vista, ou quase, pede para vir.
 #[test]
 fn pictures_of_a_server_come_as_they_are_seen() {
