@@ -27,7 +27,8 @@ window() { xdotool search --sync --onlyvisible --name BandoLargo | head -1; }
 echo "== abre e traz os dados que estavam ao lado"
 place="$home/Meu Bando"; mkdir -p "$place"; cp "$real" "$place/Bando.AppImage"
 mkdir -p "$place/Data/Settings"
-printf 'version = 2\nterms = 2\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' \
+# Sem ninguém para aceitar quem chega depois.
+printf 'version = 2\nterms = 2\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
     > "$place/Data/Settings/interface.toml"
 "$place/Bando.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
 timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma janela"

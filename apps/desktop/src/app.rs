@@ -3999,6 +3999,14 @@ pub mod tests {
         image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 90])).save(&print).unwrap();
         let _ = leo.update(Message::Chat(ChatMessage::Attached(vec![attachment(print).unwrap()])));
         write(&mut leo, "");
+        // De quem acabou de chegar, a imagem espera Ana pedir.
+        let offered = |app: &App| {
+            let mut lines = app.talk.chat.lines.iter().flat_map(|line| &line.files);
+            lines.find(|file| file.is_held(&call(app).snapshot)).map(|file| file.id)
+        };
+        until([&mut ana, &mut leo], "oferta", |ana, _| offered(ana).is_some());
+        let picture = offered(&ana).unwrap();
+        let _ = ana.update(Message::Chat(ChatMessage::Show(picture)));
         let logs = |app: &App| calls(app.talk.journal.record.as_ref().unwrap());
         let proofs = |app: &App| {
             let logs = logs(app);
@@ -4533,7 +4541,9 @@ pub mod tests {
         assert_eq!(saved, Some(Resume { room: 0, muted: true, deafened: true }));
         assert!(matches!(leo.stage, Stage::Home));
         // O programa novo só tem o que foi gravado.
+        let servers = leo.servers.clone();
         let mut leo = App::new(leo.settings.clone(), None, None);
+        leo.servers = servers;
         let _ = leo.resume();
         assert!(leo.settings.interface.resume.is_none() && !leo.settings.audio.join_muted);
         until([&mut ana, &mut leo], "volta", |ana, leo| met(ana) && met(leo));
@@ -4661,8 +4671,13 @@ pub mod tests {
             let card = app.talk.chat.lines[0].preview.as_ref().unwrap();
             assert_eq!((card.link.as_str(), card.site.as_str()), (link, "youtube.com"));
             assert_eq!(card.title, "Me at the zoo");
-            assert!(card.picture.as_ref().is_some_and(|(_, size)| size.0 >= 300));
         }
+        // A imagem, só para quem a mandou: Leo acabou de conhecer Ana.
+        let picture = |app: &App| {
+            let card = app.talk.chat.lines[0].preview.as_ref().unwrap();
+            card.picture.as_ref().map(|(_, size)| size.0)
+        };
+        assert!(picture(&ana).is_some_and(|width| width >= 300) && picture(&leo).is_none());
     }
 
     /// Vídeo e imagem no chat, do clique até sair da sala. Os vídeos são de `tools/film-test.ps1`,
@@ -5142,7 +5157,10 @@ pub mod tests {
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&copy).unwrap());
         assert_eq!(leo.settings.interface.download_folder.as_deref(), Some(&*home));
 
-        // Uma imagem chega sem ninguém aceitar, e some do disco ao sair.
+        // Entre conhecidos, uma imagem chega sem ninguém aceitar, e some do disco ao sair.
+        for app in [&mut ana, &mut leo] {
+            app.newcomers.clear();
+        }
         let text = id;
         let photo = home.join("foto.png");
         image::RgbImage::from_pixel(640, 360, image::Rgb([220, 30, 90])).save(&photo).unwrap();
