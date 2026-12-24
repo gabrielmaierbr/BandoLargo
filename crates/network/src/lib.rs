@@ -28,6 +28,7 @@ mod sockets;
 mod stamp;
 mod trace;
 mod traversal;
+mod tunnel;
 mod wire;
 
 pub use bandolargo_domain::{Action, Role};
@@ -53,6 +54,7 @@ pub use snapshot::{
 
 pub use trace::trace_to;
 pub use traversal::{Nat, check_nat};
+pub use tunnel::{Admission, Gate, Tunnel, Way};
 
 /// JPEG quadrado e pequeno, ou nada.
 pub type Photo = Option<Arc<[u8]>>;

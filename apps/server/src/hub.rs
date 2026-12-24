@@ -92,7 +92,7 @@ fn broken(error: rusqlite::Error) -> Trouble {
 
 impl Hub {
     pub fn open(folder: &Path, setup: &Setup) -> Result<Self> {
-        let store = Store::open(&folder.join("servidor.db"))?;
+        let store = Store::open(&folder.join(crate::DATABASE))?;
         if store.fact(NAME)?.is_none() {
             store.set_fact(NAME, &setup.name)?;
         }
@@ -167,6 +167,10 @@ impl Hub {
             store.set_fact(CODE, "").map_err(broken)?;
         }
         Ok(standing)
+    }
+
+    pub fn standing(&self, key: PublicKey) -> Option<Standing> {
+        lock(&self.store).standing(key).ok().flatten()
     }
 
     pub fn role(&self, key: PublicKey) -> Option<Role> {

@@ -1,5 +1,6 @@
 //! Servidores de grupo: criar, entrar, conversar e guardar a configuração dos que são meus.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -7,15 +8,16 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Access, Address, Ask, Attached, Channel, Client, Event, Face, Grade, Key, Phase, Post, Role,
-    Setup, State, Trouble, upload,
+    Access, Ask, Attached, Channel, Client, Event, Face, Grade, Key, Phase, Post, Role, Setup,
+    State, Trouble, upload,
 };
 use bandolargo_network::{
-    FileId, PublicKey, Room, Snapshot, clean_file_name, clean_name, clean_text,
+    FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_text,
 };
 use bandolargo_storage::SavedServer;
 use iced::Task;
 
+use super::hosting::{Hosted, code_of, read_place};
 use super::shelf::Shelf;
 use super::{App, CallPlace, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
@@ -23,6 +25,7 @@ use crate::friends::{Other, Talk};
 use crate::journal;
 use crate::ui::files::size;
 use crate::ui::hubs::has_previews;
+use bandolargo_server::copy_data;
 
 /// O que vai junto na pasta exportada, para quem hospeda.
 const COMPOSE: &str = include_str!("../../../server/docker/compose.yml");
@@ -45,7 +48,12 @@ pub enum HubMessage {
     SaveAddress,
     Code(String),
     Enter,
+    /// Liga ou desliga, neste computador, o servidor à vista.
+    Host(bool),
+    /// Copia o código dele.
+    CopyCode,
     Export,
+    ExportTo(PathBuf, Arc<Setup>),
     Exported(Option<bool>),
     Channel(i64),
     /// Da conversa, neste servidor.
@@ -147,6 +155,10 @@ pub struct Live {
     /// Canais de que já pedi as mensagens. A ligação os mantém em dia.
     opened: Vec<i64>,
     tickets: u64,
+    /// O caminho até ele, se estiver no computador de alguém.
+    pub way: Option<Way>,
+    /// É daqui, e não ligou.
+    pub is_broken: bool,
 }
 
 #[derive(Default)]
@@ -169,6 +181,12 @@ pub struct Hubs {
     pub grade_name: String,
     /// Quem talvez receba a posse do servidor.
     pub giving: Option<PublicKey>,
+    /// Os que estão ligados aqui, pela chave.
+    pub hosted: HashMap<String, Hosted>,
+    /// Os que não ligaram, e por quê.
+    pub broken: HashMap<String, String>,
+    /// Pelo código.
+    pub tunnels: HashMap<String, Tunnel>,
 }
 
 impl Hubs {
@@ -207,16 +225,25 @@ impl Live {
 }
 
 /// Grava a pasta e a mostra.
-fn write_kit(folder: &Path, setup: &Setup) -> std::io::Result<()> {
-    let compose = write_kit_files(folder, setup)?;
+/// Com `data`, vai junto tudo o que o servidor já guardou.
+fn write_kit(folder: &Path, setup: &Setup, data: Option<&Path>) -> std::io::Result<()> {
+    let compose = write_kit_files(folder, setup, data)?;
     bandolargo_window::reveal(&compose);
     Ok(())
 }
 
-fn write_kit_files(folder: &Path, setup: &Setup) -> std::io::Result<PathBuf> {
+fn write_kit_files(folder: &Path, setup: &Setup, data: Option<&Path>) -> std::io::Result<PathBuf> {
     // Um nome que serve em qualquer sistema.
     let folder = folder.join(clean_file_name(&format!("Servidor {}", setup.name)));
-    setup.write(&folder.join("dados"))?;
+    let place = folder.join("dados");
+    // Misturar com o que já está ali poderia trocar um servidor por outro.
+    if data.is_some() && place.join("servidor.db").exists() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    if let Some(data) = data {
+        copy_data(data, &place).map_err(std::io::Error::other)?;
+    }
+    setup.write(&place)?;
     std::fs::write(folder.join("compose.yml"), COMPOSE)?;
     // O Bloco de Notas antigo só separa as linhas assim.
     std::fs::write(folder.join("LEIA-ME.txt"), READ_ME.replace('\n', "\r\n"))?;
@@ -253,11 +280,16 @@ impl App {
         let count = self.settings.servers.len();
         self.hubs.lives.resize_with(count, Live::default);
         let name = clean_name(&self.settings.interface.nickname);
-        for (index, saved) in self.settings.servers.iter().enumerate() {
+        if !name.is_empty() {
+            self.follow_hosting();
+        }
+        for index in 0..count {
+            let (saved, place) = (&self.settings.servers[index], self.place_of(index));
+            let way = self.way_of(saved);
+            let broken = self.hubs.broken.contains_key(&saved.key);
             let live = &mut self.hubs.lives[index];
-            let (None, Ok(address), Some(seed)) =
-                (&live.client, saved.address.parse::<Address>(), self.seed)
-            else {
+            (live.way, live.is_broken) = (way, broken);
+            let (None, Some(address), Some(seed)) = (&live.client, place, self.seed) else {
                 continue;
             };
             if let Some(me) = Key::from_seed(seed).filter(|_| !name.is_empty()) {
@@ -385,6 +417,8 @@ impl App {
     /// Esquece as ligações: a lista ou quem eu sou mudou.
     pub(super) fn reopen_hubs(&mut self) {
         self.hubs.lives.clear();
+        // A conta mudou, e quem bate é outra pessoa.
+        self.hubs.tunnels.clear();
     }
 
     /// Manda, e devolve a assinatura, pela qual a mensagem se acha depois.
@@ -473,9 +507,10 @@ impl App {
             }
             HubMessage::Address(address) => self.hubs.address = address,
             HubMessage::SaveAddress => {
-                let address = self.hubs.address.parse::<Address>();
-                if let (Some(index), Ok(address)) = (shown, address) {
-                    self.settings.servers[index].address = address.to_string();
+                if let (Some(index), Some(address)) = (shown, read_place(&self.hubs.address)) {
+                    let saved = &mut self.settings.servers[index];
+                    // Agora ele fica em outro lugar. O que está aqui continua guardado.
+                    (saved.address, saved.here) = (address, false);
                     self.hubs.lives[index] = Live::default();
                     self.persist();
                     self.follow_hubs();
@@ -483,10 +518,9 @@ impl App {
             }
             HubMessage::Code(code) => self.hubs.code = code,
             HubMessage::Enter => {
-                let Ok(address) = self.hubs.address.parse::<Address>() else {
+                let Some(address) = read_place(&self.hubs.address) else {
                     return Task::none();
                 };
-                let address = address.to_string();
                 let servers = &mut self.settings.servers;
                 let known = servers.iter().position(|server| server.address == address);
                 let index = known.unwrap_or_else(|| {
@@ -513,9 +547,35 @@ impl App {
                 let chosen = dialog(self.main, |dialog| dialog.pick_folder());
                 return chosen.and_then(move |folder| {
                     let (folder, setup) = (folder.path().to_owned(), setup.clone());
-                    in_background(move || write_kit(&folder, &setup).is_ok())
-                        .map(|done| Message::Hub(HubMessage::Exported(done)))
+                    Task::done(Message::Hub(HubMessage::ExportTo(folder, setup)))
                 });
+            }
+            HubMessage::ExportTo(folder, setup) => {
+                let key = setup.key().map(|key| key.public().to_string());
+                let saved = self.settings.servers.iter().find(|it| Some(&it.key) == key.as_ref());
+                let data = saved.and_then(|saved| self.hosting_folder(saved));
+                let data = data.filter(|data| data.join("servidor.db").exists());
+                return in_background(move || write_kit(&folder, &setup, data.as_deref()).is_ok())
+                    .map(|done| Message::Hub(HubMessage::Exported(done)));
+            }
+            HubMessage::Host(on) => {
+                if let Some(index) = shown {
+                    let saved = &mut self.settings.servers[index];
+                    saved.here = on;
+                    saved.address = code_of(saved).filter(|_| on).unwrap_or_default();
+                    self.hubs.address.clone_from(&saved.address);
+                    self.hubs.broken.remove(&saved.key);
+                    self.hubs.lives[index] = Live::default();
+                    self.persist();
+                    self.follow_hubs();
+                }
+            }
+            HubMessage::CopyCode => {
+                let saved = shown.and_then(|index| self.settings.servers.get(index));
+                if let Some(code) = saved.and_then(code_of) {
+                    self.news = Some((self.t().hub.code_copied.to_owned(), Instant::now()));
+                    return iced::clipboard::write(code);
+                }
             }
             HubMessage::Exported(done) => {
                 let t = &self.t().hub;
@@ -702,6 +762,7 @@ impl App {
     pub(super) fn send_in_hub(&mut self) -> Task<Message> {
         let Some(Other::Hub(key)) = self.talking else { return Task::none() };
         let Some(index) = self.hub_index(key) else { return Task::none() };
+        let place = self.place_of(index);
         let live = &mut self.hubs.lives[index];
         let text = clean_text(&self.talk.chat.draft);
         let files = &mut self.talk.chat.files;
@@ -714,8 +775,7 @@ impl App {
             let of = self.say_in_hub(key, channel, text.clone(), Vec::new());
             return of.map_or_else(Task::none, |of| self.look_for_hub(key, of, &text));
         }
-        let address = self.settings.servers[index].address.parse::<Address>();
-        let (Ok(address), Some(me)) = (address, self.seed.and_then(Key::from_seed)) else {
+        let (Some(address), Some(me)) = (place, self.seed.and_then(Key::from_seed)) else {
             return Task::none();
         };
         let (files, progress) = (std::mem::take(files), Arc::new(AtomicU32::new(0)));
@@ -881,6 +941,114 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Ana hospeda no próprio computador, Leo entra pelo código, e depois tudo vai para outro lugar.
+    #[test]
+    fn a_server_lives_here_and_then_moves_with_everything() {
+        let folder = std::env::temp_dir().join(format!("bando-aqui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        ana.store = Some(bandolargo_storage::Store::at(&folder.join("ana")));
+        press(&mut ana, HubMessage::Name("Toca".into()));
+        press(&mut ana, HubMessage::Create);
+        press(&mut ana, HubMessage::Host(true));
+        let code = ana.settings.servers[0].address.clone();
+        assert_eq!(bandolargo_network::read_code(&code).as_ref(), Some(&code));
+        until([&mut ana, &mut leo], "abrir aqui", |ana, _| {
+            ana.hubs.lives[0].state.phase == Phase::Open
+                && ana.hubs.hosted.values().all(Hosted::is_reachable)
+        });
+        assert_eq!(ana.hubs.lives[0].state.role, Role::Owner);
+        assert!(!ana.hubs.lives[0].state.relay);
+
+        // Leo digita o código de qualquer jeito, e espera ser aceito. Ana fica sabendo.
+        press(&mut leo, HubMessage::Address(code.to_lowercase().replace('-', " ")));
+        press(&mut leo, HubMessage::Enter);
+        assert_eq!(leo.settings.servers[0].address, code);
+        until([&mut ana, &mut leo], "Leo bater", |ana, leo| {
+            leo.hubs.lives[0].way == Some(Way::Waiting)
+                && ana.hubs.lives[0].state.waiting.len() == 1
+        });
+        assert!(leo.hubs.lives[0].client.is_none(), "nada passou ainda");
+        let key = ana.hubs.lives[0].state.waiting[0].key;
+        press(&mut ana, HubMessage::Admit(key, true));
+        until([&mut ana, &mut leo], "aceito", |ana, _| ana.hubs.lives[0].state.members.len() == 2);
+        // Aceito, entraria sozinho na próxima pergunta. Aqui, sem esperar por ela.
+        leo.reopen_hubs();
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "Leo entrar", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                app.hubs.lives[0].state.phase == Phase::Open && !app.hubs.lives[0].opened.is_empty()
+            })
+        });
+        say(&mut leo, "cheguei sem mexer no roteador");
+        until([&mut ana, &mut leo], "conversa", |ana, _| texts(ana).len() == 1);
+
+        // Um arquivo passa pelo mesmo caminho.
+        let file = folder.join("mapa.zip");
+        let content: Vec<u8> = (0..700_000_u32).map(|at| (at * 7 % 251) as u8).collect();
+        std::fs::write(&file, &content).unwrap();
+        let (address, me) = (leo.place_of(0).unwrap(), Key::from_seed(leo.seed.unwrap()).unwrap());
+        let server = leo.hubs.lives[0].state.key.unwrap();
+        let sent = upload((&address, &me, server), &file, "mapa.zip".into(), |_| true).unwrap();
+        let channel = leo.hubs.lives[0].channel.unwrap();
+        leo.say_in_hub(server, channel, "o mapa".into(), vec![sent.clone()]);
+        until([&mut ana, &mut leo], "arquivo", |ana, _| texts(ana).len() == 2);
+
+        // Vai para outro lugar com tudo, e o daqui continua no ar enquanto isso.
+        let setup = ana.setup_of(0).unwrap();
+        let data = ana.hosting_folder(&ana.settings.servers[0]).unwrap();
+        let kit = write_kit_files(&folder.join("fora"), &setup, Some(&data)).unwrap();
+        assert!(write_kit_files(&folder.join("fora"), &setup, Some(&data)).is_err());
+        assert_eq!(ana.hubs.lives[0].state.phase, Phase::Open);
+        let place = kit.with_file_name("dados");
+        let read = Setup::read(&place).unwrap();
+        assert!(read.relay && read.port == bandolargo_hub::PORT);
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Host(false));
+        assert!(ana.hubs.hosted.is_empty() && ana.settings.servers[0].address.is_empty());
+        assert!(data.join(bandolargo_server::DATABASE).exists(), "o daqui não some");
+        let new = Setup { port: 0, ..read };
+        let new = Server::start(&place, &new, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
+        let address = format!("127.0.0.1:{}", new.address.port());
+        press(&mut ana, HubMessage::Address(address.clone()));
+        press(&mut ana, HubMessage::SaveAddress);
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        // Leo entra pelo endereço novo, e continua com um servidor só.
+        press(&mut leo, HubMessage::Address(address.clone()));
+        press(&mut leo, HubMessage::Enter);
+        until([&mut ana, &mut leo], "mudança", |ana, leo| {
+            leo.settings.servers.len() == 1
+                && leo.settings.servers[0].address == address
+                && [ana, leo].iter().all(|app| texts(app).len() == 2)
+        });
+        assert_eq!(ana.hubs.lives[0].state.role, Role::Owner);
+        let place = leo.place_of(0).unwrap();
+        let back = folder.join("de-volta.zip");
+        let me = Key::from_seed(leo.seed.unwrap()).unwrap();
+        bandolargo_hub::download((&place, &me, server), &sent, &back, |_| true).unwrap();
+        assert!(std::fs::read(back).unwrap() == content);
+        ana.stop_hosting();
+        leo.stop_hosting();
+        drop((ana, leo, new));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Em um endereço sem servidor, a pessoa fica sabendo, em vez de esperar para sempre.
+    #[test]
+    fn a_silent_address_is_not_an_endless_wait() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        press(&mut ana, HubMessage::Name("Toca".into()));
+        press(&mut ana, HubMessage::Create);
+        press(&mut ana, HubMessage::Address("127.0.0.1:9".into()));
+        press(&mut ana, HubMessage::SaveAddress);
+        until([&mut ana, &mut leo], "silêncio", |ana, _| ana.hubs.lives[0].state.is_silent);
+        assert_eq!(ana.hubs.lives[0].state.phase, Phase::Connecting);
+        // O mesmo para o código de quem está com o programa fechado.
+        press(&mut leo, HubMessage::Address("ABCD-EFGH-JKLM".into()));
+        press(&mut leo, HubMessage::Enter);
+        until([&mut ana, &mut leo], "fechado", |_, leo| leo.hubs.lives[0].way == Some(Way::Absent));
+    }
+
     /// O servidor mudou de endereço, e Leo entra pelo novo sem tirar o antigo: na lista fica um só.
     #[test]
     fn a_new_address_does_not_double_the_server() {
@@ -999,7 +1167,7 @@ mod tests {
             ana.hubs.lives[0].sending.is_some() && ana.hubs.lives[0].talk.chat.files.is_empty()
         );
         // Fora da janela não há quem rode as tarefas: aqui, é como elas fariam.
-        let address = ana.settings.servers[0].address.parse::<Address>().unwrap();
+        let address = ana.settings.servers[0].address.parse::<bandolargo_hub::Address>().unwrap();
         let me = Key::from_seed(ana.seed.unwrap()).unwrap();
         let sent = upload((&address, &me, key), &path, "grande.png".into(), |_| true).unwrap();
         let channel = ana.hubs.lives[0].channel.unwrap();
@@ -1077,7 +1245,7 @@ mod tests {
         let (mut ana, mut leo, server, folder) = toca("filme");
         let key = ana.hubs.lives[0].state.key.unwrap();
         let film = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/filmes/h264.mp4");
-        let address = ana.settings.servers[0].address.parse::<Address>().unwrap();
+        let address = ana.settings.servers[0].address.parse::<bandolargo_hub::Address>().unwrap();
         let me = Key::from_seed(ana.seed.unwrap()).unwrap();
         let sent = upload((&address, &me, key), Path::new(film), "gol.mp4".into(), |_| true);
         press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
@@ -1186,7 +1354,7 @@ mod tests {
 
         // A senha muda quando alguém deixa o servidor. Quem está na chamada nem percebe.
         let eve = Key::from_seed([9; 32]).unwrap();
-        let address: Address = leo.settings.servers[0].address.parse().unwrap();
+        let address: bandolargo_hub::Address = leo.settings.servers[0].address.parse().unwrap();
         let eve = Client::open(address, eve, "Eva".into(), None, None);
         until([&mut ana, &mut leo], "Eva", |ana, _| ana.hubs.lives[0].state.members.len() == 3);
         let old = call(&ana).snapshot.invite.clone().unwrap().secret;
@@ -1219,7 +1387,7 @@ mod tests {
     fn the_exported_folder_has_all_that_hosting_needs() {
         let folder = std::env::temp_dir().join(format!("bando-pasta-{}", std::process::id()));
         let setup = Setup::new("Toca: do/bando", None).unwrap();
-        write_kit_files(&folder, &setup).unwrap();
+        write_kit_files(&folder, &setup, None).unwrap();
         let kit = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
         assert_eq!(Setup::read(&kit.join("dados")).unwrap(), setup);
         let compose = std::fs::read_to_string(kit.join("compose.yml")).unwrap();

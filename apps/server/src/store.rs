@@ -14,6 +14,16 @@ const DAY: u64 = 24 * 3600 * 1000;
 /// Quantas mensagens por página.
 pub const PAGE: usize = 50;
 
+/// Uma cópia inteira do banco, mesmo com o servidor escrevendo nele.
+pub fn copy(from: &Path, to: &Path) -> bandolargo_hub::Result<()> {
+    if !from.exists() || to.exists() {
+        return Err("não há o que copiar, ou já há um servidor ali".into());
+    }
+    let to = to.to_str().ok_or("a pasta tem letras que o banco não aceita")?;
+    Connection::open(from)?.execute("VACUUM INTO ?1", [to])?;
+    Ok(())
+}
+
 const TABLES: &str = "
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = FULL;

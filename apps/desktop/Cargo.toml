@@ -18,6 +18,7 @@ bandolargo-hub = { path = "../../crates/hub" }
 bandolargo-i18n = { path = "../../crates/i18n" }
 bandolargo-links = { path = "../../crates/links" }
 bandolargo-network = { path = "../../crates/network" }
+bandolargo-server = { path = "../server" }
 bandolargo-session = { path = "../../crates/session" }
 bandolargo-storage = { path = "../../crates/storage" }
 bandolargo-updater = { path = "../../crates/updater" }
@@ -38,7 +39,6 @@ winresource = "0.1.31"
 
 [dev-dependencies]
 bandolargo-meeting-point = { path = "../../crates/meeting-point" }
-bandolargo-server = { path = "../server" }
 iced_test = "0.14"
 ttf-parser = "0.25.1"
 

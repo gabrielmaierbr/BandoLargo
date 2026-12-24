@@ -47,7 +47,8 @@ impl Place {
         let mut crowd = lock(crowd());
         let total: usize = crowd.values().sum();
         let mine = crowd.entry(ip).or_default();
-        if total >= MOST || *mine >= MOST_EACH {
+        // Do próprio computador vêm todos os que chegam pelo túnel, e ele tem os limites dele.
+        if total >= MOST || (*mine >= MOST_EACH && !ip.is_loopback()) {
             return None;
         }
         *mine += 1;

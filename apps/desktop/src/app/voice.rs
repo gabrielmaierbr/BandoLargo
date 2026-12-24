@@ -56,8 +56,8 @@ impl App {
         let Some(live) = self.hubs.lives.get(index) else { return };
         let state = &live.state;
         let voice = state.voices.iter().find(|voice| voice.id == channel);
-        let address = self.settings.servers.get(index).map(|it| it.address.parse::<Address>());
-        let (Some(voice), Some(server), Some(Ok(address)), Ok(ticket)) =
+        let address = self.place_of(index);
+        let (Some(voice), Some(server), Some(address), Ok(ticket)) =
             (voice.cloned(), state.key, address, Ticket::random())
         else {
             return;

@@ -1,0 +1,157 @@
+//! Um servidor neste computador, visto por outra pessoa sem nenhuma porta aberta.
+
+use std::io::{Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use bandolargo_meeting_point::Server;
+use bandolargo_network::{Admission, Gate, Identity, Network, Tunnel, Way, code};
+
+fn person() -> Arc<Identity> {
+    Arc::new(Identity::from_seed(&Identity::new_seed().unwrap()).unwrap())
+}
+
+fn network(who: &Arc<Identity>) -> Network {
+    static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
+    let server = std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
+    Network { identity: Some(who.clone()), meeting: vec![server], ..Network::default() }
+}
+
+fn until(what: &str, mut check: impl FnMut() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(25);
+    while !check() {
+        assert!(Instant::now() < limit, "não aconteceu: {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Devolve o que recebe, até o outro lado acabar. Conta as ligações que ainda estão abertas.
+fn echo() -> (SocketAddr, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (address, open) = (listener.local_addr().unwrap(), Arc::<AtomicUsize>::default());
+    let count = open.clone();
+    thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            let count = count.clone();
+            count.fetch_add(1, Ordering::Relaxed);
+            thread::spawn(move || {
+                let mut out = socket.try_clone().unwrap();
+                let _ = std::io::copy(&mut socket, &mut out);
+                let _ = out.shutdown(Shutdown::Write);
+                count.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+    });
+    (address, open)
+}
+
+fn bytes(seed: u8, len: usize) -> Vec<u8> {
+    (0..len).map(|at| (at * 31 + at / 251) as u8 ^ seed).collect()
+}
+
+fn round(address: SocketAddr, seed: u8, len: usize) {
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let (mut out, data) = (socket.try_clone().unwrap(), bytes(seed, len));
+    let sent = data.clone();
+    let writer = thread::spawn(move || {
+        out.write_all(&sent).unwrap();
+        out.shutdown(Shutdown::Write).unwrap();
+    });
+    let mut back = Vec::new();
+    socket.read_to_end(&mut back).unwrap();
+    writer.join().unwrap();
+    assert!(back == data, "voltaram {} de {len}", back.len());
+}
+
+#[test]
+fn many_streams_cross_whole_and_the_way_comes_back() {
+    let (server, ana) = (person(), person());
+    let (address, open) = echo();
+    let gate = |to| Gate::open(network(&server), to, |_, _| Admission::In).unwrap();
+    let first = gate(address);
+    until("porta", || first.is_open());
+    let tunnel = Tunnel::open(code(server.key()), "Ana".into(), network(&ana)).unwrap();
+    until("caminho", || tunnel.way() == Way::Open);
+    let start = Instant::now();
+    let all: Vec<_> = [(1, 5), (2, 100_000), (3, 6_000_000), (4, 3_000_000)]
+        .map(|(seed, len)| {
+            let address = tunnel.address;
+            thread::spawn(move || round(address, seed, len))
+        })
+        .into();
+    all.into_iter().for_each(|one| one.join().unwrap());
+    println!("9,1 MB de ida e volta em {:?}", start.elapsed());
+    until("fechar", || open.load(Ordering::Relaxed) == 0);
+
+    // Quem desliga no meio solta os dois lados.
+    let mut half = TcpStream::connect(tunnel.address).unwrap();
+    half.write_all(b"oi").unwrap();
+    until("chegar", || open.load(Ordering::Relaxed) == 1);
+    drop(half);
+    until("soltar", || open.load(Ordering::Relaxed) == 0);
+
+    // O computador que hospeda desliga e volta.
+    let mut held = TcpStream::connect(tunnel.address).unwrap();
+    held.write_all(b"oi").unwrap();
+    until("segurar", || open.load(Ordering::Relaxed) == 1);
+    drop(first);
+    until("cair", || tunnel.way() != Way::Open);
+    held.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut rest = Vec::new();
+    let _ = held.read_to_end(&mut rest);
+    until("ninguém atende", || tunnel.way() == Way::Absent);
+    let _again = gate(address);
+    until("voltar", || tunnel.way() == Way::Open);
+    round(tunnel.address, 9, 50_000);
+}
+
+#[test]
+fn the_server_decides_who_crosses() {
+    let (server, ana, eve) = (person(), person(), person());
+    let (address, open) = echo();
+    let answer = Arc::new(AtomicU8::new(0));
+    let (says, key) = (answer.clone(), ana.key());
+    let gate = Gate::open(network(&server), address, move |who, name| {
+        match (who == key && name == "Ana", says.load(Ordering::Relaxed)) {
+            (true, 0) => Admission::Waiting,
+            (true, _) => Admission::In,
+            _ => Admission::Refused,
+        }
+    });
+    let gate = gate.unwrap();
+    until("porta", || gate.is_open());
+    let code = code(server.key());
+    let tunnel = Tunnel::open(code.clone(), "Ana".into(), network(&ana)).unwrap();
+    let other = Tunnel::open(code.clone(), "Eva".into(), network(&eve)).unwrap();
+    until("esperar", || tunnel.way() == Way::Waiting);
+    until("recusar", || other.way() == Way::Refused);
+    // Nada chega ao servidor, nem uma ligação vazia.
+    let _ = TcpStream::connect(tunnel.address).unwrap().write_all(b"oi");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(open.load(Ordering::Relaxed), 0);
+    // Aceita, entra na próxima pergunta, sem fazer nada.
+    answer.store(1, Ordering::Relaxed);
+    drop(tunnel);
+    let tunnel = Tunnel::open(code, "Ana".into(), network(&ana)).unwrap();
+    until("entrar", || tunnel.way() == Way::Open);
+    round(tunnel.address, 1, 1000);
+}
+
+/// Quem sabe o código pode atender no lugar do servidor que está desligado. O programa percebe.
+#[test]
+fn an_impostor_at_the_door_is_noticed() {
+    let (server, eve, ana) = (person(), person(), person());
+    let tunnel = Tunnel::open(code(server.key()), "Ana".into(), network(&ana)).unwrap();
+    until("ninguém", || tunnel.way() == Way::Absent);
+    let gate = Gate::open(network(&eve), "127.0.0.1:9".parse().unwrap(), |_, _| Admission::In);
+    let gate = gate.unwrap();
+    until("porta", || gate.is_open());
+    // O código dela é outro: ninguém que procure o servidor chega aqui.
+    let wrong = Tunnel::open(code(eve.key()), "Ana".into(), network(&ana)).unwrap();
+    until("abrir", || wrong.way() == Way::Open);
+    assert_ne!(tunnel.way(), Way::Open);
+}

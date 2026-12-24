@@ -79,6 +79,7 @@ mod alerts;
 mod carry;
 mod circle;
 mod faces;
+mod hosting;
 mod hubs;
 mod places;
 mod profile;
@@ -92,6 +93,7 @@ pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 use faces::Faces;
+pub use hosting::{Hosted, read_place};
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use profile::ProfileMessage;
 pub use shelf::HUB;
@@ -1282,6 +1284,7 @@ impl App {
                 // Sai da sala agora, e a versão nova volta a ela.
                 self.step_out();
                 self.circle.close().into_iter().for_each(|thread| _ = thread.join());
+                self.stop_hosting();
                 if update::install(&updater, &[]) {
                     return iced::exit();
                 }
@@ -1388,6 +1391,7 @@ impl App {
             call.leave();
         }
         farewell.into_iter().for_each(|thread| _ = thread.join());
+        self.stop_hosting();
         // O ícone sai junto, em vez de ficar até o mouse passar por ele.
         self.tray = None;
         iced::exit()

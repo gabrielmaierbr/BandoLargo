@@ -10,6 +10,7 @@ use aws_lc_rs::digest::{Context, SHA256};
 /// O que ficou pela metade espera por este tempo quem o mandava.
 const HALF_WAY: Duration = Duration::from_secs(2 * 24 * 3600);
 const PIECE: usize = 256 * 1024;
+const KEPT: &str = "arquivos";
 
 pub struct Files {
     kept: PathBuf,
@@ -21,9 +22,29 @@ pub fn is_hash(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Os arquivos inteiros. O que estava chegando a pessoa manda de novo.
+pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (from.join(KEPT), to.join(KEPT));
+    fs::create_dir_all(&to)?;
+    for drawer in fs::read_dir(from)? {
+        let drawer = drawer?;
+        let target = to.join(drawer.file_name());
+        fs::create_dir_all(&target)?;
+        for file in fs::read_dir(drawer.path())? {
+            let file = file?;
+            match fs::copy(file.path(), target.join(file.file_name())) {
+                // Apagado agora, por quem o mandou.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                other => _ = other?,
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Files {
     pub fn open(folder: &Path) -> io::Result<Self> {
-        let files = Self { kept: folder.join("arquivos"), arriving: folder.join("chegando") };
+        let files = Self { kept: folder.join(KEPT), arriving: folder.join("chegando") };
         fs::create_dir_all(&files.kept)?;
         fs::create_dir_all(&files.arriving)?;
         Ok(files)

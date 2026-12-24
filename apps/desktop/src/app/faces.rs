@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Address, Ask, Face, Key, Member, Phase, fetch, sha256, upload_bytes};
+use bandolargo_hub::{Ask, Face, Key, Member, Phase, fetch, sha256, upload_bytes};
 use bandolargo_network::{Look, Photo, PublicKey};
 use iced::Task;
 
@@ -131,9 +131,9 @@ impl App {
         ];
         let ready = take(&self.hub_faces.ready);
         let mut wanted: HashMap<Of, Face> = HashMap::new();
-        for (live, saved) in self.hubs.lives.iter().zip(&self.settings.servers) {
+        for (index, live) in self.hubs.lives.iter().enumerate() {
             let state = &live.state;
-            let (Some(server), Ok(address)) = (state.key, saved.address.parse::<Address>()) else {
+            let (Some(server), Some(address)) = (state.key, self.place_of(index)) else {
                 continue;
             };
             let is_open = state.phase == Phase::Open;

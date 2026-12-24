@@ -67,6 +67,8 @@ pub struct State {
     /// Muda junto com qualquer outra coisa aqui, para quem desenha saber quando copiar.
     pub version: u64,
     pub phase: Phase,
+    /// Da última vez, nada respondeu neste endereço.
+    pub is_silent: bool,
     pub server: String,
     /// Versão do programa que hospeda.
     pub running: String,
@@ -258,10 +260,16 @@ impl Worker {
                     let mut state = lock(&self.state);
                     (state.phase, state.version) = (Phase::Changed, state.version + 1);
                 }
+                let mut state = lock(&self.state);
+                (state.is_silent, state.version) = (true, state.version + 1);
+                drop(state);
                 return Err(error);
             }
         };
-        lock(&self.state).key = Some(line.other);
+        {
+            let mut state = lock(&self.state);
+            (state.key, state.is_silent) = (Some(line.other), false);
+        }
         *lock(&self.bell) = Some(line.bell());
         let purpose = Purpose::Talk { code: self.code.clone() };
         line.send(&Hello { version: VERSION, name: self.name.clone(), purpose, voice: true })?;

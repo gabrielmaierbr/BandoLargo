@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bandolargo_hub::{Address, Key, PORT, Result, Setup, connect};
-use bandolargo_server::Server;
+use bandolargo_server::{DATABASE, Server};
 
 const HELP: &str = "\
 Servidor do BandoLargo
@@ -81,7 +81,7 @@ fn run(folder: Option<PathBuf>) -> Result<()> {
     let folder = folder.unwrap_or_else(|| PathBuf::from("dados"));
     if !folder.join(Setup::FILE).exists() {
         // Um banco sem a configuração: criar outra chave faria dele outro servidor.
-        if folder.join("servidor.db").exists() {
+        if folder.join(DATABASE).exists() {
             return Err("há dados aqui, mas falta o servidor.toml. Traga a cópia dele.".into());
         }
         Setup::new("", None)?.write(&folder)?;

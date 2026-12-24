@@ -22,7 +22,7 @@ use bandolargo_protocol::{
 pub use chat::Chat;
 pub use continuity::{Continuity, Returned};
 pub use files::{Files, Outgoing};
-pub use hosting::Hosting;
+pub use hosting::{Hosting, proven_key};
 pub use video::MyVideo;
 
 use bandolargo_transfer::{Digest, FileTrouble, Progress};

@@ -225,7 +225,7 @@ impl App {
 
     pub(super) fn hub_place(&self, key: PublicKey) -> Option<(usize, Address, Key)> {
         let index = self.hub_index(key)?;
-        let address = self.settings.servers.get(index)?.address.parse().ok()?;
+        let address = self.place_of(index)?;
         Some((index, address, Key::from_seed(self.seed?)?))
     }
 

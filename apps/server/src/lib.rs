@@ -16,11 +16,27 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use bandolargo_hub::{Result, Setup};
+use bandolargo_protocol::PublicKey;
 
 use crate::hub::Hub;
+pub use crate::store::Standing;
 
+/// O chat e os membros, dentro da pasta.
+pub const DATABASE: &str = "servidor.db";
 /// Intervalo entre as arrumações: prazos dos canais e arquivos que ninguém citou.
 const SWEEP: Duration = Duration::from_secs(3600);
+
+/// Leva para outra pasta tudo o que um servidor guardou, mesmo com ele ligado. O que for escrito
+/// depois não vai junto. A configuração, com a chave, é escrita à parte.
+///
+/// # Errors
+/// Quando não há servidor em `from`, já há um em `to`, ou falta espaço.
+pub fn copy_data(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    store::copy(&from.join(DATABASE), &to.join(DATABASE))?;
+    files::copy(from, to)?;
+    Ok(())
+}
 
 /// Um servidor ligado. Descartar o desliga.
 pub struct Server {
@@ -75,6 +91,20 @@ impl Server {
         }));
         let code = hub.code();
         Ok(Self { hub, code, address, threads })
+    }
+
+    /// Diz em que pé está quem bate antes de se ligar, e avisa a administração de quem é novo.
+    /// `None` quando não há lugar para mais ninguém esperar.
+    pub fn judge(&self) -> impl FnMut(PublicKey, &str) -> Option<Standing> + Send + use<> {
+        let hub = self.hub.clone();
+        move |key, name| {
+            let is_new = hub.standing(key).is_none();
+            let standing = hub.greet(key, name, None).ok()?;
+            if is_new {
+                hub.show_members();
+            }
+            Some(standing)
+        }
     }
 
     /// Fica ligado para sempre.

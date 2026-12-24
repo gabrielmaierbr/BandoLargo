@@ -429,6 +429,9 @@ pub struct SavedServer {
     /// A configuração, com a chave, se foi criado aqui. Em memória, o texto. No arquivo, cifrada.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub setup: String,
+    /// Fica neste computador, e funciona enquanto o programa estiver aberto.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub here: bool,
     /// A última mensagem lida de cada canal.
     pub seen: BTreeMap<String, i64>,
 }
@@ -856,6 +859,7 @@ mod tests {
             }],
             servers: vec![SavedServer {
                 address: "bando.exemplo.com".into(),
+                here: true,
                 name: "Toca".into(),
                 key: "ab".into(),
                 setup: "key = \"segredo\"\n".into(),

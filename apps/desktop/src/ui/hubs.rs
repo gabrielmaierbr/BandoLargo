@@ -1,10 +1,10 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
 use bandolargo_hub::{
-    Access, Address, Channel, Grade, Member, Phase, Power, Refusal, Role, Said, VoiceChannel,
+    Access, Channel, Grade, Member, Phase, Power, Refusal, Role, Said, VoiceChannel,
 };
 use bandolargo_i18n::Texts;
-use bandolargo_network::{FileId, PublicKey, code};
+use bandolargo_network::{FileId, PublicKey, Way, code};
 use bandolargo_storage::SavedServer;
 use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
@@ -29,7 +29,8 @@ use super::widgets::{
 };
 use super::{fonts, hint};
 use crate::app::{
-    Editing, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, ProfileMessage, to_other,
+    Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, ProfileMessage,
+    read_place, to_other,
 };
 use crate::chat::ChatMessage;
 use crate::friends::Other;
@@ -197,6 +198,27 @@ pub fn status<'a>(
     if saved.address.is_empty() {
         return Some((t.no_address, |c| c.warning));
     }
+    if live.is_some_and(|live| live.is_broken) {
+        return Some((t.host_failed, |c| c.danger));
+    }
+    let phase = live.map_or(Phase::Connecting, |live| live.state.phase);
+    let is_away = matches!(phase, Phase::Connecting | Phase::Lost);
+    if let Some(way) = live.and_then(|live| live.way).filter(|_| is_away) {
+        return Some(match way {
+            Way::Connecting | Way::Open => (t.connecting, |c| c.secondary),
+            Way::Waiting => (t.waiting, |c| c.warning),
+            Way::Refused => (t.refused, |c| c.danger),
+            Way::Absent => (t.absent, |c| c.warning),
+            Way::NoPath => (t.no_way, |c| c.warning),
+            Way::Offline => (t.offline, |c| c.warning),
+        });
+    }
+    if phase == Phase::Connecting && saved.here {
+        return Some((t.hosting, |c| c.secondary));
+    }
+    if phase == Phase::Connecting && live.is_some_and(|live| live.state.is_silent) {
+        return Some((t.nobody, |c| c.warning));
+    }
     Some(match live.map_or(Phase::Connecting, |live| live.state.phase) {
         Phase::Open => return None,
         Phase::Connecting => (t.connecting, |c| c.secondary),
@@ -207,6 +229,12 @@ pub fn status<'a>(
         Phase::Refused(Refusal::Version) => (t.outdated, |c| c.danger),
         Phase::Changed => (t.changed, |c| c.danger),
     })
+}
+
+/// Foi criado aqui e nunca funcionou em lugar nenhum: dá para hospedar sem haver dois iguais.
+fn can_host(saved: &SavedServer, live: &HubLive) -> bool {
+    let is_new = saved.address.is_empty() || saved.seen.is_empty();
+    !saved.setup.is_empty() && !saved.here && is_new && live.state.phase != Phase::Open
 }
 
 impl<'a> HubView<'a> {
@@ -281,8 +309,7 @@ impl<'a> HubView<'a> {
 
     fn enter(self) -> Element<'a, Message> {
         let t = &self.t.hub;
-        let ready = self.hubs.address.parse::<Address>().is_ok();
-        let ready = ready.then_some(send(HubMessage::Enter));
+        let ready = read_place(&self.hubs.address).map(|_| send(HubMessage::Enter));
         let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)))
             .on_submit_maybe(ready.clone());
         let code = input(t.code, &self.hubs.code, |code| send(HubMessage::Code(code)))
@@ -457,11 +484,47 @@ impl<'a> HubView<'a> {
     fn waiting(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
         let words = status(self.t, saved, Some(live));
         let words = words.map_or(self.t.hub.connecting, |(words, _)| words);
+        let is_stuck = live.is_broken
+            || live.state.is_silent
+            || live.way.is_some_and(|way| !matches!(way, Way::Connecting | Way::Open));
         let is_trying = !saved.address.is_empty()
+            && !is_stuck
             && matches!(live.state.phase, Phase::Open | Phase::Connecting | Phase::Lost);
         let cat = is_trying.then(|| loader(LOADER));
-        let content = column![].push(cat).push(quiet(words).center()).spacing(14).align_x(Center);
+        let host = can_host(saved, live).then(|| self.host());
+        let content = column![].push(cat).push(quiet(words).center()).push(host);
+        let content = content.spacing(14).align_x(Center);
         container(content).padding(24).center(Fill).into()
+    }
+
+    fn host(self) -> Button<'a, Message> {
+        action(self.t.hub.host_here, Kind::Primary, theme::LARGE)
+            .on_press(send(HubMessage::Host(true)))
+    }
+
+    /// Onde o servidor fica, para quem o criou: neste computador ou em outro.
+    fn hosting(self, saved: &'a SavedServer, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        let t = &self.t.hub;
+        if can_host(saved, live) {
+            let host = self.host().width(Fill);
+            return Some(column![host, caption(t.host_note)].spacing(8).into());
+        }
+        if !saved.here {
+            return None;
+        }
+        let is_reachable = self.hubs.hosted.get(&saved.key).is_some_and(Hosted::is_reachable);
+        let head = (live.state.phase == Phase::Open).then(|| {
+            // Sem internet, funciona só para quem está neste computador.
+            let (words, color): (_, Pick) =
+                if is_reachable { (t.hosted, |c| c.success) } else { (t.offline, |c| c.warning) };
+            caption(words).style(theme::tinted(color))
+        });
+        let copy = small(t.copy_code, Kind::Primary, 0.0).width(Fill);
+        let copy = copy.on_press(send(HubMessage::CopyCode));
+        let stop = small(t.host_stop, Kind::Secondary, 0.0).width(Fill);
+        let stop = stop.on_press(send(HubMessage::Host(false)));
+        let content = column![].push(head).push(copy).push(caption(t.host_note)).push(stop);
+        Some(content.spacing(8).into())
     }
 
     fn messages(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
@@ -759,11 +822,12 @@ impl<'a> HubView<'a> {
             let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)));
             self.saving(t.name, name.on_submit_maybe(ready.clone()), ready)
         });
-        let address = self.hubs.address.parse::<Address>();
-        let ready = address.is_ok_and(|it| it.to_string() != saved.address);
-        let ready = ready.then(|| send(HubMessage::SaveAddress));
+        let place = read_place(&self.hubs.address).filter(|place| *place != saved.address);
+        let ready = place.map(|_| send(HubMessage::SaveAddress));
         let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)));
-        let address = self.saving(t.address, address.on_submit_maybe(ready.clone()), ready);
+        let label = if saved.here { t.server_code } else { t.address };
+        let address = self.saving(label, address.on_submit_maybe(ready.clone()), ready);
+        let hosting = self.hosting(saved, live);
 
         let used = live.state.limits.filter(|_| is_open).map(|limits| {
             #[allow(clippy::cast_precision_loss)]
@@ -790,6 +854,7 @@ impl<'a> HubView<'a> {
             .push(image)
             .push(rename)
             .push(address)
+            .push(hosting)
             .push(used)
             .push(running)
             .push(kit)

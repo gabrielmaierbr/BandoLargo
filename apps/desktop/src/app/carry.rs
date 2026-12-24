@@ -84,6 +84,11 @@ fn unpack_into(settings: &mut Settings, luggage: &mut Luggage) {
     settings.servers.truncate(SavedServer::MOST);
 }
 
+/// O que é deste computador fica nele.
+fn away(server: SavedServer) -> SavedServer {
+    SavedServer { here: false, ..server }
+}
+
 impl App {
     pub(super) fn carry(&mut self, message: CarryMessage) -> Task<Message> {
         match message {
@@ -171,7 +176,8 @@ impl App {
             friends: self.settings.friends.clone(),
             people: self.settings.people.clone(),
             rooms: self.settings.rooms.clone(),
-            servers: self.settings.servers.clone(),
+            // O que fica aqui continua aqui. De lá, chega-se pelo código.
+            servers: self.settings.servers.iter().cloned().map(away).collect(),
         };
         pack(&serde_json::to_vec(&luggage).ok()?).ok()
     }
