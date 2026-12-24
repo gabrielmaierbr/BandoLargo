@@ -37,6 +37,8 @@ pub struct Lobby<'a> {
     /// Guardar a sala nova, e deixar os outros abrirem a que é minha.
     pub keep: bool,
     pub guests: bool,
+    /// A sala nova passa pelo meu servidor. `None` sem um que sirva.
+    pub hides: Option<bool>,
     /// Nome escolhido para a sala nova. Vazio usa o de sempre.
     pub room_name: &'a str,
     pub inputs: &'a [DeviceChoice],
@@ -225,8 +227,10 @@ impl<'a> Lobby<'a> {
         let keep = self.creating.then(|| check(t.keep, self.keep, Message::KeepRoom));
         let guests = (self.owns && (self.keep || !self.creating))
             .then(|| check(t.guests, self.guests, Message::GuestsReopen));
+        let hides = self.hides.filter(|_| self.creating);
+        let hides = hides.map(|on| check(t.hides, on, Message::HideRooms));
         let room = self.owns.then(|| {
-            let checks = column![].push(keep).push(guests).spacing(10).width(Fill);
+            let checks = column![].push(keep).push(guests).push(hides).spacing(10).width(Fill);
             row![].push(name).push(checks).spacing(32).align_y(Center)
         });
         let cancel = action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM);

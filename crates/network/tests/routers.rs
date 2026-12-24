@@ -206,7 +206,7 @@ fn talk_until(
         meeting: vec![meeting.address.clone()],
         stun: OUTSIDE.map(str::to_owned).to_vec(),
         gateway: Some(world.doors[at]),
-        relay: path.map(|_| RelayPass { server: RELAY.into(), ticket: tickets[at] }),
+        relay: path.map(|_| RelayPass { server: RELAY.into(), ticket: tickets[at], lent: None }),
         ..Network::default()
     };
     let heard = Arc::new(AtomicU32::new(0));
@@ -309,7 +309,7 @@ fn hidden_people_never_touch_each_other() {
             meeting: vec![meeting.address.clone()],
             stun: OUTSIDE.map(str::to_owned).to_vec(),
             gateway: Some(world.doors[at]),
-            relay: Some(RelayPass { server: RELAY.into(), ticket: tickets[at] }),
+            relay: Some(RelayPass { server: RELAY.into(), ticket: tickets[at], lent: None }),
             hidden: hidden[at],
             ..Network::default()
         };

@@ -45,6 +45,8 @@ impl App {
             || self.cropping.is_some()
             || self.question.is_some()
             || self.camera_page.is_some()
+            || self.forgetting.is_some()
+            || self.renaming.is_some()
     }
 
     /// Enquanto a foto do fundo não chega, a tela continua como estava.

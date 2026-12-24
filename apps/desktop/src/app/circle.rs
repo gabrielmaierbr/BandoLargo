@@ -869,7 +869,8 @@ impl App {
         let profile = profile.map(|profile| {
             dialog::over(frost, profile.view(), Some(Message::Profile(ProfileMessage::Close)))
         });
-        let dialog = dialog.or(profile).filter(|_| self.is_dialog_ready());
+        let room = self.home().question(frost);
+        let dialog = dialog.or(profile).or(room).filter(|_| self.is_dialog_ready());
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
         let is_busy = enlarged.is_some() || menu.is_some() || dialog.is_some();
         stack![behind(is_busy, self.screen())]

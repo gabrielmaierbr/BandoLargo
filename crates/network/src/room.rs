@@ -93,10 +93,12 @@ impl Room {
         let (board, view) = snapshot::board();
         let sender = commands.clone();
         let owner = network.identity.as_ref().map(|identity| identity.key());
+        let lent = network.lent.clone();
+        let network = network.through(lent.as_ref());
         let about = About { owner, ..about };
         let visitor = Visitor::new(name, muted, network, sinks, board, commands.clone());
         let server = visitor.network.meeting.first().cloned();
-        let invite = Invite { addresses: Vec::new(), secret, server };
+        let invite = Invite { addresses: Vec::new(), secret, server, lent };
         let key = Key { invite, pass: random_secret()? };
         let node = visitor.open(about, key, 0)?;
         let thread = thread::spawn(move || stay(node, &sender, &received));
@@ -115,6 +117,7 @@ impl Room {
         let (board, view) = snapshot::board();
         board.update(|snapshot| snapshot.invite = Some(invite.clone()));
         let sender = commands.clone();
+        let network = network.through(invite.lent.as_ref());
         let visitor = Visitor::new(name, muted, network, sinks, board.clone(), commands.clone());
         let thread = thread::spawn(move || match visitor.ask(&invite) {
             // O que a pessoa fez enquanto entrava está na fila, inclusive desistir.
@@ -126,7 +129,7 @@ impl Room {
 
     /// Liga para um amigo, pela porta em `network.door`.
     pub(crate) fn call_friend(secret: String, name: &str, network: Network) -> Self {
-        let invite = Invite { addresses: Vec::new(), secret, server: None };
+        let invite = Invite { addresses: Vec::new(), secret, server: None, lent: None };
         Self::join(invite, name, (true, true), network, deaf())
     }
 
@@ -156,6 +159,7 @@ impl Room {
         let sender = commands.clone();
         let me = network.identity.as_ref().map(|identity| identity.key());
         let is_mine = about.owner.is_some() && about.owner == me;
+        let network = network.through(key.invite.lent.as_ref());
         let may_open = is_mine || about.keeping != Keeping::Owner;
         let visitor = Visitor::new(name, muted, network, sinks, board.clone(), commands.clone());
         let found = move || {

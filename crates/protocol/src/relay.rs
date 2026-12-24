@@ -11,7 +11,12 @@ const HELLO: u8 = 0xC1;
 const READY: u8 = 0xC2;
 /// Um pacote: o número, e o conteúdo.
 const DATA: u8 = 0xC3;
+/// Quem não é do servidor, com a senha da sala que o dono dele abriu por ali.
+const VISIT: u8 = 0xC4;
 const HEAD: usize = 9;
+
+/// Deixa quem tem o convite de uma sala usar o repasse, só para falar com os dela.
+pub type LentPass = [u8; 12];
 
 /// Público: os outros o usam para mandar.
 pub type Number = [u8; 8];
@@ -63,6 +68,11 @@ impl Ticket {
     pub fn hello(&self) -> Vec<u8> {
         [&[HELLO][..], &self.0].concat()
     }
+
+    /// O mesmo, para quem só tem o convite da sala.
+    pub fn visit(&self, pass: &LentPass) -> Vec<u8> {
+        [&[VISIT][..], pass, &self.0].concat()
+    }
 }
 
 /// O número escrito como um endereço, para a conexão o tratar como outro caminho qualquer. A
@@ -83,6 +93,7 @@ pub fn number_of(address: SocketAddr) -> Option<Number> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Relayed<'a> {
     Hello(Ticket),
+    Visit(LentPass, Ticket),
     Ready,
     Data(Number, &'a [u8]),
 }
@@ -91,6 +102,10 @@ pub fn read_relayed(data: &[u8]) -> Option<Relayed<'_>> {
     let (kind, rest) = data.split_first()?;
     match *kind {
         HELLO => Some(Relayed::Hello(Ticket(rest.try_into().ok()?))),
+        VISIT => {
+            let (pass, ticket) = rest.split_first_chunk()?;
+            Some(Relayed::Visit(*pass, Ticket(ticket.try_into().ok()?)))
+        }
         READY if rest.is_empty() => Some(Relayed::Ready),
         DATA => rest.split_first_chunk().map(|(number, data)| Relayed::Data(*number, data)),
         _ => None,
@@ -129,6 +144,7 @@ mod tests {
     fn packets_are_read_back_and_nothing_else_is() {
         let ticket = Ticket::random().unwrap();
         assert_eq!(read_relayed(&ticket.hello()), Some(Relayed::Hello(ticket)));
+        assert_eq!(read_relayed(&ticket.visit(&[9; 12])), Some(Relayed::Visit([9; 12], ticket)));
         assert_eq!(read_relayed(&READY_WORD), Some(Relayed::Ready));
         let packet = wrap_relayed([7; 8], b"voz");
         assert_eq!(read_relayed(&packet), Some(Relayed::Data([7; 8], b"voz")));

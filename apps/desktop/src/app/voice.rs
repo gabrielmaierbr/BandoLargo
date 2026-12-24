@@ -3,9 +3,9 @@
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Address, Ask, Doing, Phase, State, VoiceChannel};
+use bandolargo_hub::{Address, Ask, Doing, Phase, Role, State, VoiceChannel};
 use bandolargo_network::{
-    About, Invite, Keeping, Key as RoomKey, Network, PublicKey, RelayPass, Ticket,
+    About, Invite, Keeping, Key as RoomKey, Lent, Network, PublicKey, RelayPass, Ticket,
 };
 use bandolargo_session::MuteState;
 
@@ -98,8 +98,11 @@ impl App {
         let has_relay = state.rules.map_or(state.relay, |rules| rules.relay);
         // O túnel até um servidor em casa só serve quando tudo passa por ele.
         let is_tunnel = address.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        let relay = (has_relay && (hidden || !is_tunnel))
-            .then(|| RelayPass { server: relay_address(&address), ticket });
+        let relay = (has_relay && (hidden || !is_tunnel)).then(|| RelayPass {
+            server: relay_address(&address),
+            ticket,
+            lent: None,
+        });
         let VoiceChannel { name, secret, pass, .. } = voice;
         if matches!(self.stage, Stage::Call(_)) {
             self.close_call(false);
@@ -121,8 +124,8 @@ impl App {
             doing: Doing::default(),
             told: Instant::now(),
         });
-        let invite =
-            Invite { addresses: Vec::new(), secret, server: self.servers.first().cloned() };
+        let server = self.servers.first().cloned();
+        let invite = Invite { addresses: Vec::new(), secret, server, lent: None };
         let about = About { owner: None, keeping: Keeping::Nobody, ..name.as_str().into() };
         self.prepare(Goal::Reopen(RoomKey { invite, pass }, about));
         self.enter();
@@ -191,6 +194,41 @@ impl App {
             }
             None => network,
         }
+    }
+
+    /// O endereço de um servidor meu que pode levar uma sala, como quem está de fora o alcança. O que
+    /// fica na casa de alguém não serve: só os membros chegam a ele.
+    pub(super) fn lender(&self) -> Option<(usize, String)> {
+        let lives = self.hubs.lives.iter().enumerate();
+        let mut mine = lives.filter(|(_, live)| {
+            let state = &live.state;
+            let is_mine = state.role == Role::Owner && state.phase == Phase::Open;
+            is_mine && state.rules.is_some_and(|rules| rules.relay)
+        });
+        mine.find_map(|(index, _)| {
+            let address = self.place_of(index)?;
+            let is_tunnel = address.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+            (!is_tunnel).then(|| (index, relay_address(&address)))
+        })
+    }
+
+    /// Conta ao meu servidor que esta sala passa por ele.
+    pub(super) fn lend(&self, lent: &Lent) {
+        if let Some((index, server)) = self.lender()
+            && server == lent.server
+        {
+            let pass = lent.pass.iter().map(|byte| format!("{byte:02x}")).collect();
+            self.hubs.lives[index].ask(Ask::Lend(pass));
+        }
+    }
+
+    /// A sala que vou criar, pelo meu servidor.
+    pub(super) fn new_lent(&self) -> Option<Lent> {
+        let (_, server) = self.lender()?;
+        let seed = bandolargo_hub::Key::random_seed().ok()?;
+        let lent = Lent { server, pass: *seed.first_chunk()? };
+        self.lend(&lent);
+        Some(lent)
     }
 
     /// Conta que saí, e volta à página do servidor.

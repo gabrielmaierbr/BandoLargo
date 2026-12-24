@@ -34,7 +34,7 @@ mod wire;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
-    Codec, Invite, Keeping, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, Ticket,
+    Codec, Invite, Keeping, Lent, MAX_TEXT_LETTERS, PeerId, PublicKey, Refusal, Stream, Ticket,
     clean_name, clean_text,
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
@@ -159,4 +159,18 @@ pub struct Network {
     /// Tudo passa pelo repasse, e ninguém fica sabendo o endereço de ninguém. Sem repasse, a
     /// conexão não se forma.
     pub hidden: bool,
+    /// O servidor por onde passa a sala que eu criar, e a senha dela. Vai no convite.
+    pub lent: Option<Lent>,
+}
+
+impl Network {
+    /// Se a sala passa por um servidor, é só por ele que se fala nela.
+    pub(crate) fn through(mut self, lent: Option<&Lent>) -> Self {
+        if let (Some(lent), Ok(ticket)) = (lent, Ticket::random()) {
+            let (server, pass) = (lent.server.clone(), Some(lent.pass));
+            self.relay = Some(RelayPass { server, ticket, lent: pass });
+            (self.hidden, self.lent) = (true, Some(lent.clone()));
+        }
+        self
+    }
 }

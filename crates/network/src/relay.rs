@@ -4,7 +4,9 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed};
+use bandolargo_protocol::{
+    LentPass, Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed,
+};
 
 use crate::wire::Wire;
 
@@ -19,9 +21,15 @@ pub struct RelayPass {
     /// `endereço:porta`, em UDP.
     pub server: String,
     pub ticket: Ticket,
+    /// A senha da sala, para quem não é do servidor.
+    pub lent: Option<LentPass>,
 }
 
 impl RelayPass {
+    fn hello(&self) -> Vec<u8> {
+        self.lent.map_or_else(|| self.ticket.hello(), |lent| self.ticket.visit(&lent))
+    }
+
     /// O endereço deste computador que leva ao servidor.
     pub(crate) fn nearest(&self) -> io::Result<IpAddr> {
         let mut last = io::ErrorKind::AddrNotAvailable.into();
@@ -43,7 +51,7 @@ impl RelayPass {
 
 pub struct Relay {
     server: SocketAddr,
-    ticket: Ticket,
+    hello: Vec<u8>,
     /// O meu número, como um endereço.
     pub address: SocketAddr,
     pub is_ready: bool,
@@ -56,7 +64,7 @@ impl Relay {
         let mut found = pass.server.to_socket_addrs().ok()?;
         let server = found.find(|server| server.is_ipv4() == local.is_ipv4())?;
         let address = address_of(pass.ticket.number());
-        Some(Self { server, ticket: pass.ticket, address, is_ready: false, asked: None })
+        Some(Self { server, hello: pass.hello(), address, is_ready: false, asked: None })
     }
 
     pub fn owns(&self, from: SocketAddr) -> bool {
@@ -68,7 +76,7 @@ impl Relay {
         let wait = if self.is_ready { KEEP } else { INSIST };
         if self.asked.is_none_or(|at| at.elapsed() >= wait) {
             self.asked = Some(Instant::now());
-            let _ = wire.send_to(&self.ticket.hello(), self.server);
+            let _ = wire.send_to(&self.hello, self.server);
         }
     }
 
@@ -80,7 +88,7 @@ impl Relay {
                 None
             }
             Relayed::Data(number, content) => Some((address_of(number), content)),
-            Relayed::Hello(_) => None,
+            Relayed::Hello(_) | Relayed::Visit(..) => None,
         }
     }
 

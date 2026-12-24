@@ -13,7 +13,9 @@ use bandolargo_hub::{
     Named, Post, Power, Result, Role, Rules, Said, Setup, Sign, Switch, Tell, Trouble,
     VoiceChannel, clean_title, sha256,
 };
-use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters, random_secret};
+use bandolargo_protocol::{
+    LentPass, PublicKey, clean_name, clean_text, group_letters, random_secret,
+};
 
 use crate::Flag;
 use crate::files::{Files, is_hash};
@@ -98,6 +100,18 @@ fn plain(code: &str) -> String {
     letters.collect::<String>().to_ascii_uppercase()
 }
 
+/// A senha de uma sala emprestada, escrita em hexadecimal.
+fn read_pass(text: &str) -> Option<LentPass> {
+    let (pairs, []) = text.as_bytes().as_chunks::<2>() else { return None };
+    let byte = |pair: &[u8; 2]| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
+    pairs.iter().map(byte).collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
+fn lent(store: &Store) -> Vec<(LentPass, i64)> {
+    let all = store.lent().unwrap_or_default();
+    all.into_iter().filter_map(|(pass, id)| Some((read_pass(&pass)?, id))).collect()
+}
+
 /// Sem escolha, sim.
 fn is_hidden(store: &Store) -> bool {
     store.fact(HIDDEN).map_or(true, |it| it.is_none_or(|it| it != "0"))
@@ -152,6 +166,7 @@ impl Hub {
         let mut switch = setup.relay.then(Switch::default);
         if let Some(switch) = &mut switch {
             switch.set_only_way(is_hidden(&store));
+            switch.lend(lent(&store));
         }
         Ok(Self {
             store: Mutex::new(store),
@@ -1257,6 +1272,16 @@ impl Hub {
                 self.note(key, &Deed::Pictured { place });
                 self.show_signs(|_| true);
                 self.drop_loose();
+            }
+            Ask::Lend(pass) => {
+                needs(Role::Owner)?;
+                let switch = self.switch.as_ref().ok_or(Trouble::NotAllowed)?;
+                read_pass(&pass).ok_or(Trouble::NotAllowed)?;
+                let store = lock(&self.store);
+                store.lend(&pass, now()).map_err(broken)?;
+                let rooms = lent(&store);
+                drop(store);
+                lock(switch).lend(rooms);
             }
             Ask::Hide(on) => {
                 needs(Role::Admin)?;

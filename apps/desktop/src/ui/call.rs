@@ -75,7 +75,9 @@ const ROOMY: f32 = 960.0;
 
 /// “Janela flutuante”, na barra estreita.
 pub const FLOAT_NARROW: f32 = 142.0;
-/// Entre os botões da barra de controles, e antes de Sair.
+/// Da barra de controles até os botões.
+const EDGE: f32 = 9.0;
+/// Entre eles, e antes de Sair.
 const APART: f32 = 8.0;
 
 /// Os tamanhos da barra de controles. O nome de um botão some antes de algum sair da tela.
@@ -254,7 +256,7 @@ impl<'a> CallView<'a> {
         let middle = row![block(middle)].push(beside).spacing(SPACE).height(Fill);
         let page = column![stack![middle].push(above), self.dock(size)].spacing(SPACE);
         stack![page]
-            .push(self.leave_menu.then(|| self.menu(size)))
+            .push(self.leave_menu.then(|| self.menu()))
             .push(self.audio_menu.then(|| self.reductions(size)))
             .push((self.share_menu && self.sharing.is_some()).then(|| self.share_options(size)))
             .into()
@@ -823,27 +825,26 @@ impl<'a> CallView<'a> {
             button.on_press(Message::Float(FloatMessage::Toggle))
         });
         let leave = action(t.leave, Kind::Danger, dock.leave).height(theme::CONTROL_LARGE);
+        let more = self.can_end().then(|| {
+            button(iced::widget::center(mark(Icon::ChevronUp, 16.0)))
+                .kind(Kind::Media)
+                .padding(0)
+                .width(CHEVRON)
+                .height(theme::CONTROL_LARGE)
+                .on_press(Message::LeaveMenu)
+        });
+        // Sair fica longe do que se usa toda hora.
         let controls = row![
             mic,
             all,
             camera,
             self.share(dock.share),
             float,
-            space::horizontal().width(APART),
+            space::horizontal(),
             leave.on_press(Message::Leave),
-        ]
-        .push(self.can_end().then(|| {
-            let more = mark(Icon::ChevronUp, 16.0);
-            button(iced::widget::center(more))
-                .kind(Kind::Media)
-                .padding(0)
-                .width(CHEVRON)
-                .height(theme::CONTROL_LARGE)
-                .on_press(Message::LeaveMenu)
-        }))
-        .spacing(APART)
-        .align_y(Center);
-        container(controls).padding(9).center_x(Fill).style(theme::block).into()
+        ];
+        let controls = controls.push(more).spacing(APART).align_y(Center);
+        container(controls).padding(EDGE).width(Fill).style(theme::block).into()
     }
 
     /// Sozinho, sair já encerra.
@@ -852,26 +853,20 @@ impl<'a> CallView<'a> {
     }
 
     /// Fica logo acima de Sair.
-    fn menu(self, size: Size) -> Element<'a, Message> {
+    fn menu(self) -> Element<'a, Message> {
         let end = action(self.t.room.end, Kind::Danger, theme::LARGE)
             .on_press(Message::Ask(Question::EndRoom));
         let menu = opaque(unfold(1.0, container(end).padding(8).style(theme::panel)));
-        let place = container(menu).align_right(self.dock_width(size));
-        Self::above_dock(place.into(), Message::LeaveMenu)
+        Self::above_dock(container(menu).align_right(Fill).into(), Message::LeaveMenu)
     }
 
     /// Menu logo acima da barra. Clicar fora fecha.
     fn above_dock(place: Element<'a, Message>, close: Message) -> Element<'a, Message> {
         let place = container(place)
-            .center_x(Fill)
+            .width(Fill)
             .align_bottom(Fill)
-            .padding(Padding::default().bottom(DOCK));
+            .padding(Padding::from([0.0, EDGE]).bottom(DOCK));
         mouse_area(place).on_press(close).into()
-    }
-
-    /// A barra de controles, para alinhar um menu com um botão dela.
-    fn dock_width(self, size: Size) -> f32 {
-        Dock::of(size).width(self.sharing.flatten().is_some(), self.can_end())
     }
 
     /// Reduzir o áudio total sem silenciar, logo acima dele.
@@ -898,8 +893,7 @@ impl<'a> CallView<'a> {
         let width = media + Joint::GAP + CHEVRON;
         let menu = container(list).padding(6).width(width).style(theme::panel);
         let menu = opaque(unfold(1.0, menu));
-        let place =
-            container(menu).width(self.dock_width(size)).padding(Padding::ZERO.left(media + 8.0));
+        let place = container(menu).padding(Padding::ZERO.left(media + APART));
         Self::above_dock(place.into(), Message::AudioMenu)
     }
 
@@ -924,8 +918,7 @@ impl<'a> CallView<'a> {
         let menu = opaque(unfold(1.0, menu));
         let dock = Dock::of(size);
         let left = dock.media + APART + dock.media + Joint::GAP + CHEVRON + APART + dock.camera;
-        let place =
-            container(menu).width(self.dock_width(size)).padding(Padding::ZERO.left(left + APART));
+        let place = container(menu).padding(Padding::ZERO.left(left + APART));
         Self::above_dock(place.into(), Message::ShareMenu)
     }
 

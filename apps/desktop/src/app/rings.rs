@@ -39,8 +39,6 @@ pub struct Rings {
     next: Vec<PublicKey>,
     /// A próxima sala é só para esta conversa, e não fica salva.
     pub is_private: bool,
-    /// Escolhendo por quanto tempo silenciar quem chama.
-    pub choosing: bool,
     /// O aviso por cima de outro programa.
     pub window: Option<window::Id>,
 }
@@ -76,10 +74,6 @@ impl App {
             self.persist();
         }
         self.follow_quiet();
-        // Quem silencia no meio do toque não quer atender.
-        if until.is_some() {
-            let _ = self.answer_call(key, false);
-        }
     }
 
     /// Este amigo me chamou para uma sala.
@@ -93,7 +87,7 @@ impl App {
             return;
         }
         let (name, at) = (self.name_of(key), Instant::now());
-        self.is_calling |= !self.focused && !self.is_quiet(key);
+        self.is_calling |= !self.focused;
         self.rings.called.retain(|called| called.key != key);
         self.rings.called.push(Called { key, name, room, invite, at });
     }
@@ -146,13 +140,9 @@ impl App {
                 }
             }
         }
-        if self.rings.called.is_empty() {
-            self.rings.choosing = false;
-        }
         let deafened = matches!(&self.stage, Stage::Call(call) if call.mute().is_deafened());
-        let is_loud = self.rings.called.iter().any(|called| !self.is_quiet(called.key));
         if let Some(cues) = &self.cues {
-            cues.ring(is_loud && self.settings.sounds.enabled && !deafened);
+            cues.ring(!self.rings.called.is_empty() && self.settings.sounds.enabled && !deafened);
         }
         self.follow_ring_window()
     }
@@ -166,7 +156,7 @@ impl App {
                 window::close(id)
             }
             None if wanted && self.main.is_some() => {
-                let (id, opening) = window::open(ring_settings(ring::size(self.rings.choosing)));
+                let (id, opening) = window::open(ring_settings(ring::SIZE));
                 self.rings.window = Some(id);
                 opening.then(window::raw_id::<Message>).then(|window| {
                     bandolargo_window::show_quietly(window);
@@ -175,13 +165,6 @@ impl App {
             }
             _ => Task::none(),
         }
-    }
-
-    /// Mostra ou esconde por quanto tempo silenciar.
-    pub(super) fn choose_quiet(&mut self) -> Task<Message> {
-        self.rings.choosing = !self.rings.choosing;
-        let size = ring::size(self.rings.choosing);
-        self.rings.window.map_or_else(Task::none, |id| window::resize(id, size))
     }
 
     /// Chama um amigo para a sala em que estou.
@@ -262,7 +245,6 @@ impl App {
         let mut all = self.rings.called.iter();
         let Some(index) = all.position(|called| called.key == key) else { return Task::none() };
         let called = self.rings.called.remove(index);
-        self.rings.choosing = false;
         if !yes {
             if let Some((Some(room), _)) = self.circle.line(key) {
                 room.decline();

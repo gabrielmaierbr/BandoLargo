@@ -211,6 +211,7 @@ impl Node {
             addresses: Vec::new(),
             secret: self.secret,
             server: self.network.meeting.first().cloned(),
+            lent: self.network.lent.clone(),
         };
         let visitor = Visitor {
             name: self.me.name,

@@ -131,6 +131,7 @@ pub struct LobbyTexts {
     pub join_camera: &'static str,
     pub camera_off: &'static str,
     pub keep: &'static str,
+    pub hides: &'static str,
     pub guests: &'static str,
     pub enter: &'static str,
     pub no_microphone: &'static str,

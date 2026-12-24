@@ -48,7 +48,12 @@ impl Hosting {
         let servers = network.meeting.clone();
         Self {
             // As versões até a 0.8.0 só procuram a sala no servidor que está no convite.
-            invite: Invite { addresses: Vec::new(), secret, server: servers.first().cloned() },
+            invite: Invite {
+                addresses: Vec::new(),
+                secret,
+                server: servers.first().cloned(),
+                lent: network.lent.clone(),
+            },
             status: vec![Status::Connecting; servers.len()],
             meetings: servers.iter().map(|_| [None, None]).collect(),
             servers,

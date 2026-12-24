@@ -7,6 +7,7 @@ use bandolargo_hub::{Channel, Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{Bond, KnownPerson, SavedRoom, SavedServer};
+use iced::widget::image::Handle;
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
@@ -20,7 +21,7 @@ use super::motion::enter;
 use super::shell::{GAP, Mini, Shell, clock};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, card, faces, footer, input, shorten, title};
-use super::{fonts, hint, widgets};
+use super::{dialog, fonts, hint, widgets};
 use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message};
 use crate::chat::Author;
 use crate::portraits::Portraits;
@@ -409,8 +410,6 @@ impl<'a> Home<'a> {
         let content = column![]
             .push((!self.has_name()).then(|| self.nameless()))
             .push(self.start())
-            .push(self.renaming.map(|(index, name)| self.rename(index, name)))
-            .push(self.forgetting.and_then(|index| self.forget(index)))
             .push(self.happening(if width >= TRIO { 3 } else { 2 }))
             .extend(self.saved(if width >= PAIR { 2 } else { 1 }))
             .push(self.recent_talks())
@@ -470,6 +469,16 @@ impl<'a> Home<'a> {
         let buttons = row![space::horizontal(), join, create].spacing(10);
         let content = column![title(t.join_title), invite].push(warning).push(buttons);
         card(content.spacing(12)).width(Fill).into()
+    }
+
+    /// Esquecer uma sala ou trocar o nome dela, no meio da tela.
+    pub fn question(self, frost: Option<&Handle>) -> Option<Element<'a, Message>> {
+        let (card, close) = match (self.forgetting, self.renaming) {
+            (Some(index), _) => (self.forget(index)?, Message::AskForget(None)),
+            (_, Some((index, name))) => (self.rename(index, name), Message::AskRename(None)),
+            _ => return None,
+        };
+        Some(dialog::over(frost, container(card).width(440), Some(close)))
     }
 
     fn rename(self, index: usize, name: &'a str) -> Element<'a, Message> {

@@ -49,6 +49,8 @@ pub struct Interface {
     /// A sala que eu crio fica guardada, e os outros também podem abri-la.
     pub keep_rooms: bool,
     pub guests_reopen: bool,
+    /// A sala que eu crio passa pelo meu servidor, e ninguém vê o IP de ninguém.
+    pub hide_rooms: bool,
     /// Buscar o título e a imagem dos links que mando no chat.
     pub link_previews: bool,
     /// Mostrar aos amigos quando estou online, e receber pedidos e mensagens deles.
@@ -103,6 +105,7 @@ impl Default for Interface {
             knows_tray: false,
             keep_rooms: true,
             guests_reopen: false,
+            hide_rooms: false,
             link_previews: true,
             friends: true,
             approval: true,
@@ -899,6 +902,7 @@ mod tests {
                 knows_tray: true,
                 keep_rooms: false,
                 guests_reopen: true,
+                hide_rooms: true,
                 link_previews: false,
                 approval: false,
                 only_friends: true,

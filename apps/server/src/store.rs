@@ -11,6 +11,9 @@ use bandolargo_protocol::PublicKey;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const DAY: u64 = 24 * 3600 * 1000;
+/// Salas de fora que passam por aqui, e por quantos dias sem ninguém as abrir.
+const MOST_LENT: u32 = 20;
+const LENT_DAYS: u64 = 90;
 /// Quantas mensagens por página.
 pub const PAGE: usize = 50;
 
@@ -89,6 +92,8 @@ CREATE TABLE IF NOT EXISTS slow (
 CREATE TABLE IF NOT EXISTS log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, key TEXT NOT NULL,
     name TEXT NOT NULL, deed TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS lent (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, pass TEXT NOT NULL UNIQUE, last INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS guards (
     key TEXT PRIMARY KEY, secret TEXT NOT NULL, last INTEGER NOT NULL, spare TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS devices (
@@ -594,6 +599,22 @@ impl Store {
             "INSERT INTO slow VALUES (?1, ?2) ON CONFLICT DO UPDATE SET seconds = excluded.seconds"
         };
         self.0.execute(query, params![channel, seconds]).map(drop)
+    }
+
+    /// Lembra a senha de uma sala que passa por aqui. As mais velhas dão lugar.
+    pub fn lend(&self, pass: &str, now: u64) -> Answer<()> {
+        let query = "INSERT INTO lent (pass, last) VALUES (?, ?)
+            ON CONFLICT (pass) DO UPDATE SET last = excluded.last";
+        self.0.execute(query, params![pass, signed(now)])?;
+        let query = "DELETE FROM lent WHERE last < ? OR id NOT IN
+            (SELECT id FROM lent ORDER BY last DESC, id DESC LIMIT ?)";
+        let oldest = signed(now.saturating_sub(LENT_DAYS * DAY));
+        self.0.execute(query, params![oldest, MOST_LENT]).map(drop)
+    }
+
+    pub fn lent(&self) -> Answer<Vec<(String, i64)>> {
+        let mut query = self.0.prepare_cached("SELECT pass, id FROM lent")?;
+        query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
     }
 
     pub fn note(&self, by: &Named, deed: &Deed, now: u64) -> Answer<()> {

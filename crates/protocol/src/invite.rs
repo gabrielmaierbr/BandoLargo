@@ -6,12 +6,22 @@ use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 
+use crate::relay::LentPass;
+
 /// Sem letras e números que se confundem.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /// Mais que isto não é um convite nosso.
 const MAX_ADDRESSES: usize = 8;
 /// Cinco bits por letra: 80 bits.
 const SECRET_LEN: usize = 16;
+
+/// A sala passa pelo servidor de quem a criou, e ninguém vê o IP de ninguém.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lent {
+    /// `endereço:porta`.
+    pub server: String,
+    pub pass: LentPass,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invite {
@@ -20,13 +30,15 @@ pub struct Invite {
     pub secret: String,
     /// Ponto de encontro. Com ele, o convite não leva endereço nenhum.
     pub server: Option<String>,
+    /// Só as versões desde a 0.16.0 leem um convite com isto.
+    pub lent: Option<Lent>,
 }
 
 impl Invite {
     /// # Errors
     /// Quando o sistema não consegue sortear.
     pub fn new(addresses: Vec<SocketAddr>) -> Result<Self, getrandom::Error> {
-        Ok(Self { addresses, secret: random_secret()?, server: None })
+        Ok(Self { addresses, secret: random_secret()?, server: None, lent: None })
     }
 
     /// Só alcança quem está na mesma rede.
@@ -120,6 +132,11 @@ impl fmt::Display for Invite {
             content.extend([1, u8::try_from(server.len()).map_err(|_| fmt::Error)?]);
             content.extend(server.bytes());
         }
+        if let Some(lent) = &self.lent {
+            content.extend([2, u8::try_from(lent.server.len()).map_err(|_| fmt::Error)?]);
+            content.extend(lent.server.bytes());
+            content.extend(lent.pass);
+        }
         for address in &self.addresses {
             match address.ip() {
                 IpAddr::V4(ip) => {
@@ -138,21 +155,31 @@ impl fmt::Display for Invite {
     }
 }
 
+/// Um nome de servidor, com o tamanho antes.
+fn place(content: &[u8]) -> Option<(String, &[u8])> {
+    let (len, rest) = content.split_first()?;
+    let (name, rest) = rest.split_at_checked(usize::from(*len))?;
+    let is_valid = |byte: &u8| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']')
+    };
+    let is_name = !name.is_empty() && name.iter().all(is_valid);
+    is_name.then(|| String::from_utf8(name.to_vec()).ok().map(|name| (name, rest))).flatten()
+}
+
 /// O que o código guarda, uma coisa atrás da outra.
-fn places(mut content: &[u8]) -> Option<(Vec<SocketAddr>, Option<String>)> {
-    let (mut found, mut server) = (Vec::new(), None);
+fn places(mut content: &[u8]) -> Option<(Vec<SocketAddr>, Option<String>, Option<Lent>)> {
+    let (mut found, mut server, mut lent) = (Vec::new(), None, None);
     while let Some((kind, rest)) = content.split_first() {
         let (ip, rest): (IpAddr, _) = match kind {
-            1 => {
-                let (len, rest) = rest.split_first()?;
-                let (name, rest) = rest.split_at_checked(usize::from(*len))?;
-                let is_valid =
-                    |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':');
-                if name.is_empty() || !name.iter().all(is_valid) || server.is_some() {
-                    return None;
-                }
-                server = Some(String::from_utf8(name.to_vec()).ok()?);
-                content = rest;
+            1 if server.is_none() => {
+                let (name, rest) = place(rest)?;
+                (server, content) = (Some(name), rest);
+                continue;
+            }
+            2 if lent.is_none() => {
+                let (server, rest) = place(rest)?;
+                let (pass, rest) = rest.split_first_chunk()?;
+                (lent, content) = (Some(Lent { server, pass: *pass }), rest);
                 continue;
             }
             4 => rest.split_first_chunk::<4>().map(|(ip, rest)| ((*ip).into(), rest))?,
@@ -164,7 +191,7 @@ fn places(mut content: &[u8]) -> Option<(Vec<SocketAddr>, Option<String>)> {
         content = rest;
     }
     let is_enough = server.is_some() || !found.is_empty();
-    (is_enough && found.len() <= MAX_ADDRESSES).then_some((found, server))
+    (is_enough && found.len() <= MAX_ADDRESSES).then_some((found, server, lent))
 }
 
 impl FromStr for Invite {
@@ -180,8 +207,8 @@ impl FromStr for Invite {
         if checksum(&[content, secret.as_bytes()].concat()) != *sum {
             return Err(());
         }
-        let (addresses, server) = places(content).ok_or(())?;
-        Ok(Self { addresses, secret: secret.to_owned(), server })
+        let (addresses, server, lent) = places(content).ok_or(())?;
+        Ok(Self { addresses, secret: secret.to_owned(), server, lent })
     }
 }
 
@@ -218,6 +245,7 @@ mod tests {
             addresses: vec!["200.1.2.3:47801".parse().unwrap()],
             secret: "K7QWMRT4XH2PZN8C".into(),
             server: None,
+            lent: None,
         };
         let code = invite.to_string();
         assert!(!code.contains("200") && !code.contains('.') && code.len() < 45, "{code}");
@@ -238,6 +266,9 @@ mod tests {
         let invite = Invite { server, ..Invite::new(Vec::new()).unwrap() };
         assert!(!invite.is_local());
         assert_eq!(invite.to_string().parse(), Ok(invite.clone()));
+        let through = Lent { server: "[2804::7]:47800".into(), pass: [7; 12] };
+        let through = Invite { lent: Some(through), ..invite.clone() };
+        assert_eq!(through.to_string().parse(), Ok(through));
         let strange = Invite { server: Some("a/b?c".into()), ..invite };
         assert!(strange.to_string().parse::<Invite>().is_err());
     }

@@ -5,7 +5,7 @@ use std::hash::Hash;
 use std::time::{Duration, Instant};
 
 use bandolargo_protocol::{
-    Number, PublicKey, READY_WORD, Relayed, Ticket, read_relayed, wrap_relayed,
+    LentPass, Number, PublicKey, READY_WORD, Relayed, Ticket, read_relayed, wrap_relayed,
 };
 
 /// Sem sinal por este tempo, nada mais é repassado a este programa.
@@ -22,6 +22,8 @@ const ONLY_WAY: f64 = 2_000_000.0;
 const SMALL: usize = 400;
 /// Bilhetes de uma mesma pessoa.
 const MOST_EACH: usize = 4;
+/// Pessoas de uma vez em uma sala emprestada.
+const MOST_GUESTS: usize = 16;
 
 struct Seat<P> {
     ticket: Ticket,
@@ -40,11 +42,14 @@ pub struct Switch<P> {
     seats: HashMap<Number, Seat<P>>,
     places: HashMap<P, Number>,
     rate: f64,
+    /// As salas de fora que passam por aqui, com o número de cada uma. É sempre negativo, para não
+    /// se confundir com um canal.
+    lent: HashMap<LentPass, i64>,
 }
 
 impl<P> Default for Switch<P> {
     fn default() -> Self {
-        Self { seats: HashMap::new(), places: HashMap::new(), rate: RATE }
+        Self { seats: HashMap::new(), places: HashMap::new(), rate: RATE, lent: HashMap::new() }
     }
 }
 
@@ -52,6 +57,29 @@ impl<P: Copy + Eq + Hash> Switch<P> {
     /// Se todos falam só por aqui, cabe mais de cada um.
     pub const fn set_only_way(&mut self, on: bool) {
         self.rate = if on { ONLY_WAY } else { RATE };
+    }
+
+    /// Aceita, em cada uma destas salas, quem tiver a senha dela.
+    pub fn lend(&mut self, rooms: impl IntoIterator<Item = (LentPass, i64)>) {
+        self.lent = rooms.into_iter().map(|(pass, id)| (pass, -id.abs().max(1))).collect();
+        let rooms: Vec<_> = self.lent.values().copied().collect();
+        self.keep(|seat| seat.room >= 0 || rooms.contains(&seat.room));
+    }
+
+    /// Quem chega com a senha de uma sala emprestada.
+    fn visit(&mut self, pass: &LentPass, ticket: Ticket, now: Instant) {
+        let number = ticket.number();
+        let Some(room) = self.lent.get(pass).copied() else { return };
+        if self.seats.contains_key(&number) {
+            return;
+        }
+        self.keep(|seat| seat.room >= 0 || now.duration_since(seat.heard) < SILENCE);
+        if self.seats.values().filter(|seat| seat.room == room).count() < MOST_GUESTS {
+            // Quem ela é não importa aqui, nem se sabe. O número serve para não a confundir.
+            let mut who = [0; 32];
+            who[..8].copy_from_slice(&number);
+            self.admit(ticket, PublicKey(who), room, now);
+        }
     }
 
     /// Aceita quem mostrar este bilhete, para falar com os do mesmo canal.
@@ -101,8 +129,12 @@ impl<P: Copy + Eq + Hash> Switch<P> {
 
     /// O que fazer com um pacote: para onde mandar, e o quê.
     pub fn pass(&mut self, from: P, data: &[u8], now: Instant) -> Option<(P, Vec<u8>)> {
-        match read_relayed(data)? {
-            Relayed::Hello(ticket) => {
+        let relayed = read_relayed(data)?;
+        if let Relayed::Visit(pass, ticket) = &relayed {
+            self.visit(pass, *ticket, now);
+        }
+        match relayed {
+            Relayed::Hello(ticket) | Relayed::Visit(_, ticket) => {
                 let number = ticket.number();
                 let seat = self.seats.get_mut(&number).filter(|seat| seat.ticket == ticket)?;
                 seat.heard = now;
@@ -116,7 +148,6 @@ impl<P: Copy + Eq + Hash> Switch<P> {
                 Some((from, READY_WORD.to_vec()))
             }
             Relayed::Data(to, content) => {
-                let (rate, burst) = (self.rate, self.rate / 2.0);
                 let me = *self.places.get(&from)?;
                 let is_here = |seat: &Seat<P>| {
                     now.duration_since(seat.heard) < SILENCE
@@ -124,6 +155,9 @@ impl<P: Copy + Eq + Hash> Switch<P> {
                 };
                 let other = self.seats.get(&to).filter(|it| is_here(it))?;
                 let (room, place) = (other.room, other.place?);
+                // Em uma sala emprestada, este é sempre o único caminho.
+                let rate = if room < 0 { ONLY_WAY } else { self.rate };
+                let burst = rate / 2.0;
                 let seat = self.seats.get_mut(&me).filter(|it| is_here(it) && it.room == room)?;
                 let (left, at) = seat.left.entry(to).or_insert((burst, now));
                 *left = (*left + now.duration_since(*at).as_secs_f64() * rate).min(burst);
@@ -144,6 +178,35 @@ impl<P: Copy + Eq + Hash> Switch<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Com a senha do convite se fala com os da sala, e com mais ninguém.
+    #[test]
+    fn a_lent_room_is_apart_from_everything_else() {
+        let (now, mut switch) = (Instant::now(), Switch::<usize>::default());
+        let tickets = [(); 4].map(|()| Ticket::random().unwrap());
+        switch.lend([([1; 12], 1), ([2; 12], 2)]);
+        switch.admit(tickets[3], PublicKey([9; 32]), 1, now);
+        let _ = switch.pass(3, &tickets[3].hello(), now);
+        let passes = [[1; 12], [1; 12], [2; 12]];
+        for (at, pass) in passes.iter().enumerate() {
+            assert_eq!(
+                switch.pass(at, &tickets[at].visit(pass), now),
+                Some((at, READY_WORD.into()))
+            );
+        }
+        assert!(switch.pass(7, &Ticket::random().unwrap().visit(&[3; 12]), now).is_none());
+        let mut reaches =
+            |to: usize| switch.pass(0, &wrap_relayed(tickets[to].number(), b"oi"), now).is_some();
+        assert_eq!([1, 2, 3].map(&mut reaches), [true, false, false]);
+        // Cheia, ninguém mais entra. Esquecida, todos saem.
+        let more = (0..20).filter(|at| {
+            let ticket = Ticket::random().unwrap();
+            switch.pass(100 + at, &ticket.visit(&[1; 12]), now).is_some()
+        });
+        assert_eq!(more.count(), MOST_GUESTS - 2);
+        switch.lend([([2; 12], 2)]);
+        assert!(switch.pass(0, &wrap_relayed(tickets[1].number(), b"oi"), now).is_none());
+    }
 
     #[test]
     fn only_people_of_the_same_channel_reach_each_other() {

@@ -99,6 +99,11 @@ fn home(t: &'static Texts) -> Home<'static> {
     }
 }
 
+/// A tela inicial, com a pergunta sobre uma sala por cima.
+fn asked(home: Home<'_>) -> Element<'_, Message> {
+    iced::widget::stack![home.view()].push(home.question(None)).into()
+}
+
 /// A lista ao lado. Quem estiver em `circle` está online.
 fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
     static ALL: LazyLock<Vec<Friend>> = LazyLock::new(|| {
@@ -348,6 +353,7 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         owns: true,
         keep: true,
         guests: false,
+        hides: Some(true),
         room_name: "",
         inputs: devices,
         outputs: devices,
@@ -513,6 +519,7 @@ fn room(people: usize) -> Snapshot {
             addresses: vec!["192.168.0.10:47800".parse().unwrap()],
             secret: "K7QWMRT4XH2PZN8C".to_owned(),
             server: None,
+            lent: None,
         }),
         reach: Reach::Meeting,
         approval: true,
@@ -885,7 +892,7 @@ fn only_my_rooms_can_be_renamed() {
         let theirs = labels(&options(2, nobody()));
         assert_eq!(theirs, [h.join, h.favorite, h.forget], "só quem criou reabre");
         for size in [SMALLEST, USUAL] {
-            let view = |name| Home { rooms: &saved, renaming: Some((0, name)), ..home(t) }.view();
+            let view = |name| asked(Home { rooms: &saved, renaming: Some((0, name)), ..home(t) });
             let sent = click(view("Toca"), size, t.hub.save);
             assert!(matches!(sent[..], [Message::RenameSaved]), "{sent:?}");
             assert!(click(view("  "), size, t.hub.save).is_empty());
@@ -2459,7 +2466,15 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
             assert_eq!(simulate(view(None), size).find(t.share.sharing).is_ok(), size != SMALLEST);
             let shares = |it: &Message| matches!(it, Message::ShareMenu);
             assert!(keyboard::sent_by(view(None), size).iter().any(shares));
-            let sent = click(view(None), size, t.share.watch);
+            // Em um quadro estreito, só o ícone.
+            let sent = if simulate(view(None), size).find(t.share.watch).is_ok() {
+                click(view(None), size, t.share.watch)
+            } else {
+                let watch = |it: &Message| {
+                    matches!(it, Message::Stage(StageMessage::Watch(Feed::Screen, _, true)))
+                };
+                keyboard::sent_by(view(None), size).into_iter().filter(watch).collect()
+            };
             assert!(
                 matches!(
                     sent[..],
@@ -2530,7 +2545,7 @@ fn main_buttons_are_reachable(language: Language) {
         let sent = click(home(t).view(), size, t.home.join_room);
         assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
         let saved = saved_rooms();
-        let view = |forgetting| Home { rooms: &saved, forgetting, ..home(t) }.view();
+        let view = |forgetting| asked(Home { rooms: &saved, forgetting, ..home(t) });
         // Cada sala da lista abre a sua, com o teclado também.
         let sent = keyboard::sent_by(view(None), Size::new(size.width, 900.0));
         for index in 0..saved.len() {
@@ -2800,9 +2815,9 @@ fn photos() {
     let saved = saved_rooms();
     let renaming = Some((0, "Toca do bando"));
     let view = Home { invite: "", rooms: &saved, renaming, ..home(pt) };
-    photo("inicio-nome-da-sala", true, USUAL, view.view());
+    photo("inicio-nome-da-sala", true, USUAL, asked(view));
     let returning = Home { invite: "", rooms: &saved, forgetting: Some(2), ..home(pt) };
-    photo("inicio-salas", true, USUAL, returning.view());
+    photo("inicio-salas", true, USUAL, asked(returning));
     let recent = Home { invite: "", rooms: &saved[1..], ..home(es) };
     photo("inicio-sem-fixadas", false, USUAL, recent.view());
     let back = Lobby { creating: false, ..lobby(es, &devices) };
@@ -3168,14 +3183,11 @@ fn photos() {
         invite: Invite::new(Vec::new()).unwrap(),
         at: std::time::Instant::now(),
     };
-    let ring =
-        |t, choosing| super::ring::Ring { t, called: &called, index: 1, photo: None, choosing };
+    let ring = |t| super::ring::Ring { t, called: &called, index: 1, photo: None };
     let layers = |t| iced::widget::stack![home(t).view()];
-    photo("chamando", true, USUAL, layers(pt).push(ring(pt, false).over()).into());
-    photo("chamando-silenciar", true, USUAL, layers(pt).push(ring(pt, true).over()).into());
-    photo("chamando-min-es", false, SMALLEST, layers(es).push(ring(es, true).over()).into());
-    photo("chamando-janela", true, super::ring::size(false), ring(pt, false).alone());
-    photo("chamando-janela-es", false, super::ring::size(true), ring(es, true).alone());
+    photo("chamando", true, USUAL, layers(pt).push(ring(pt).over()).into());
+    photo("chamando-min-es", false, SMALLEST, layers(es).push(ring(es).over()).into());
+    photo("chamando-janela", true, super::ring::SIZE, ring(pt).alone());
     // Quem está usando, e o PIN.
     let shown = |id: &str, name: &str, has_pin| crate::app::Shown {
         profile: bandolargo_storage::profiles::Profile {

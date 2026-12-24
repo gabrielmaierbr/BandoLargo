@@ -624,6 +624,45 @@ fn someone_can_be_hushed_for_everyone() {
     until(&leo, "voltar calado", |it| it.phase == Phase::Open && is_hushed(it, voice));
 }
 
+/// Quem cuida das pessoas tira alguém do canal de voz, e ela pode voltar.
+#[test]
+fn someone_can_be_expelled_from_a_voice_channel() {
+    let place = Place::new("expulsar");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
+        .map(|(number, name)| enter(&server, number, name, None));
+    until(&ana, "os três", |it| it.members.len() == 3 && !it.voices.is_empty());
+    until(&leo, "ver o canal", |it| !it.voices.is_empty());
+    let (voice, who) = (ana.with(|it| it.voices[0].id), key(3).public());
+    ana.ask(Ask::Expel(who));
+    assert_eq!(trouble(&ana), Trouble::Gone, "não está em canal nenhum");
+    let ticket = Ticket::random().unwrap().to_string();
+    let come = Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() };
+    leo.ask(come.clone());
+    until(&ana, "Leo entrar", |it| it.voices[0].people.len() == 1);
+    bia.ask(Ask::Expel(who));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::Expel(who));
+    let start = Instant::now();
+    let event = loop {
+        if let Some(event) = leo.poll() {
+            break event;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "ninguém avisou Leo");
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(event, Event::Expelled("Ana".into()));
+    until(&ana, "Leo fora", |it| it.voices[0].people.is_empty());
+    leo.ask(come);
+    until(&ana, "Leo de volta", |it| it.voices[0].people.len() == 1);
+    // Só o dono empresta o repasse a uma sala de fora, e com uma senha de verdade.
+    for (client, pass) in [(&bia, "0a".repeat(12)), (&ana, "0a".into()), (&ana, "zz".repeat(12))] {
+        client.ask(Ask::Lend(pass));
+        assert_eq!(trouble(client), Trouble::NotAllowed);
+    }
+}
+
 /// Quem cuida das pessoas leva alguém a outro canal de voz, e só a um que os dois veem.
 #[test]
 fn people_are_carried_between_voice_channels() {

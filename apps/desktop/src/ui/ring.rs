@@ -7,11 +7,7 @@ use iced::widget::image::Handle;
 use iced::widget::{column, container, opaque, row, text};
 use iced::{Center, Element, Fill, Padding, Size};
 
-use super::button::{button, mark};
 use super::fonts;
-use super::friends::FriendsMessage;
-use super::hint::{self, hint};
-use super::icons::Icon;
 use super::motion::unfold;
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, shorten};
@@ -20,7 +16,6 @@ use crate::app::{Called, Message};
 const WIDTH: f32 = 340.0;
 const PADDING: f32 = 14.0;
 const FACE: f32 = 52.0;
-const ITEM: f32 = 34.0;
 const GAP: f32 = 14.0;
 
 const HOUR: u64 = 3600;
@@ -38,17 +33,13 @@ pub fn times(t: &Texts) -> [(&'static str, u64); 5] {
 }
 
 /// Quanto a janela precisa ter.
-pub fn size(choosing: bool) -> Size {
-    let list = if choosing { 5.0 * ITEM + GAP } else { 0.0 };
-    Size::new(WIDTH, 2.0 * PADDING + FACE + GAP + theme::CONTROL + list)
-}
+pub const SIZE: Size = Size::new(WIDTH, 2.0 * PADDING + FACE + GAP + theme::CONTROL);
 
 pub struct Ring<'a> {
     pub t: &'a Texts,
     pub called: &'a Called,
     pub index: usize,
     pub photo: Option<&'a Handle>,
-    pub choosing: bool,
 }
 
 impl<'a> Ring<'a> {
@@ -59,37 +50,16 @@ impl<'a> Ring<'a> {
             text(shorten(&self.called.name, 22)).size(16).font(fonts::BOLD),
             caption((f.calling_you)(&shorten(&self.called.room, 26))),
         ];
-        let kind = if self.choosing { Kind::Selected } else { Kind::Quiet };
-        let quiet = button(iced::widget::center(mark(Icon::BellOff, 16.0)))
-            .kind(kind)
-            .padding(0)
-            .width(theme::CONTROL_SMALL)
-            .height(theme::CONTROL_SMALL)
-            .on_press(Message::RingOptions);
         let head = row![
             avatar(&self.called.name, self.index, FACE, Voice::Speaking, self.photo),
             words.spacing(3).width(Fill),
-            hint(quiet, f.quiet, hint::Side::Below),
         ];
-        let list = self.choosing.then(|| {
-            let items = times(self.t).map(|(label, time)| {
-                let label = text(label).size(13).font(fonts::SEMIBOLD);
-                button(container(label).center_y(Fill))
-                    .kind(Kind::Quiet)
-                    .padding([0, 10])
-                    .width(Fill)
-                    .height(ITEM)
-                    .on_press(Message::Friends(FriendsMessage::Quiet(key, Some(time))))
-                    .into()
-            });
-            column(items)
-        });
         let answer = |label, kind, yes| {
             action(label, kind, 0.0).width(Fill).on_press(Message::AnswerCall(key, yes))
         };
         let buttons =
             row![answer(f.refuse, Kind::Danger, false), answer(f.answer, Kind::Open, true)];
-        let content = column![head.spacing(12).align_y(Center)].push(list).push(buttons.spacing(8));
+        let content = column![head.spacing(12).align_y(Center), buttons.spacing(8)];
         container(content.spacing(GAP)).padding(PADDING).width(WIDTH).into()
     }
 

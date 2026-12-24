@@ -14,8 +14,9 @@ pub use file::{Block, FileNote};
 pub use greeting::{
     Approach, MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, clean_name, clean_text,
 };
-pub use invite::{Invite, group_letters, is_local, random_secret, same_secret};
+pub use invite::{Invite, Lent, group_letters, is_local, random_secret, same_secret};
 pub use relay::{
-    Number, READY_WORD, Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed,
+    LentPass, Number, READY_WORD, Relayed, Ticket, address_of, number_of, read_relayed,
+    wrap_relayed,
 };
 pub use who::PublicKey;

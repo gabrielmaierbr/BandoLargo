@@ -621,6 +621,9 @@ pub enum Ask {
     },
     /// Se alguém da administração precisa aceitar quem chega. Sem isso, quem espera entra.
     Approval(bool),
+    /// Uma sala minha, fora do servidor, passa por ele: a senha dela, em hexadecimal. Só o dono pode.
+    /// Desde a 0.16.0.
+    Lend(String),
     /// Esconde o IP de cada um dos outros. Desde a 0.16.0, como os de baixo.
     Hide(bool),
     /// Exige a segunda verificação de quem tem algum poder.
