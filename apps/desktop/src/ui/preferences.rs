@@ -24,7 +24,7 @@ use super::widgets::{
     action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
     select, shorten, slide, small, title, volume,
 };
-use crate::app::{Carry, CarryMessage, Message, PhotoMessage, PinForm, PinMessage};
+use crate::app::{Carry, CarryMessage, GameMessage, Message, PhotoMessage, PinForm, PinMessage};
 use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
@@ -476,7 +476,25 @@ impl<'a> Preferences<'a> {
             column![share::quality(self.t, self.video), share::bitrate(self.t, self.video)];
         let picture = card(picture.spacing(16));
         let encoding = column![format, share::encoder(self.t, self.video, self.cards)].spacing(16);
-        let cards = [vec![picture.into(), card(upload).into()], vec![card(encoding).into()]];
+        // No Linux quem escolhe a janela é a pessoa, em uma pergunta do sistema.
+        let games = (!bandolargo_video::SYSTEM_PICKS).then(|| {
+            let send = Message::Game;
+            let suggest = option(t.suggest, t.suggest_hint, self.video.suggest_games, |on| {
+                Message::Game(GameMessage::Suggest(on))
+            });
+            let ignored = self.video.not_games.iter().rev().map(|program| {
+                let name = text(shorten(program, 30)).size(13).width(Fill);
+                let drop = small(self.t.friends.yes_remove, Kind::Quiet, theme::SMALL)
+                    .on_press(send(GameMessage::Allow(program.clone())));
+                row![name, drop].align_y(Center).into()
+            });
+            let ignored: Vec<_> = ignored.collect();
+            let list = (!ignored.is_empty())
+                .then(|| column![caption(t.not_games)].extend(ignored).spacing(4));
+            card(column![suggest].push(list).spacing(14)).width(Fill).into()
+        });
+        let right = std::iter::once(card(encoding).into()).chain(games).collect();
+        let cards = [vec![picture.into(), card(upload).into()], right];
         Self::page(title(t.settings), is_wide, cards)
     }
 

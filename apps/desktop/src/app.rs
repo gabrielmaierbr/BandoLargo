@@ -77,6 +77,7 @@ use crate::ui::widgets::shorten;
 use crate::update::{self, ADOPT, Status};
 use crate::watching::next_picture;
 
+pub use games::GameMessage;
 pub use gate::{Gate, GateMessage, PinForm, PinMessage, Shown, Step};
 #[cfg(test)]
 pub use guide::Guide;
@@ -87,6 +88,7 @@ mod alerts;
 mod carry;
 mod circle;
 mod faces;
+mod games;
 mod gate;
 mod guide;
 mod hosting;
@@ -311,6 +313,7 @@ pub enum Message {
     Settle(Box<Message>),
     Guide(GuideMessage),
     Gate(GateMessage),
+    Game(GameMessage),
     Pin(PinMessage),
     /// Volta à escolha do perfil.
     SwitchProfile,
@@ -595,6 +598,7 @@ pub struct App {
     guide: Option<guide::Guide>,
     /// Falta escolher quem vai usar o programa.
     gate: Option<Gate>,
+    games: games::Games,
     /// Pôr, trocar ou tirar o PIN.
     pin_form: Option<PinForm>,
     /// A janela mudou, e o novo tamanho ainda vai ser salvo.
@@ -691,6 +695,7 @@ impl App {
             language: chosen.unwrap_or_else(Language::detect),
             guide: None,
             gate: None,
+            games: games::Games::default(),
             pin_form: None,
             window_moved: None,
             other_account: None,
@@ -971,6 +976,7 @@ impl App {
             }
             Message::Guide(message) => return self.guide(message),
             Message::Gate(message) => return self.gate(message),
+            Message::Game(message) => return self.game(message),
             Message::Pin(message) => return self.pin(message),
             Message::SwitchProfile => return self.leave_profile(),
             Message::WindowSettled(last) => return self.window_settled(last),
@@ -1664,6 +1670,17 @@ impl App {
                     self.play(if muted { Cue::ScreenAudioOffSelf } else { Cue::ScreenAudioOnSelf });
                 }
             }
+            ShareMessage::Quick(found, id) => {
+                let has_it = found.sources.iter().any(|it| it.source.id == id);
+                if !has_it || !matches!(self.stage, Stage::Call(_)) {
+                    return Task::none();
+                }
+                let mut page = Page::new(self.settings.video.sound, None);
+                page.update(ShareMessage::Found(found));
+                page.update(ShareMessage::Pick(id));
+                self.page = Some(page);
+                return self.share(ShareMessage::Start);
+            }
             message => {
                 if let ShareMessage::Sound(sound) = &message {
                     video.sound = match sound {
@@ -1673,8 +1690,13 @@ impl App {
                         SoundChoice::Nothing | SoundChoice::Programs => SharedSound::Nothing,
                     };
                 }
+                let game = self.game_window();
                 if let Some(page) = &mut self.page {
+                    let is_first = matches!(message, ShareMessage::Found(_));
                     page.update(message);
+                    if let (true, Some(id)) = (is_first, game) {
+                        page.prefer(id);
+                    }
                 }
             }
         }
@@ -3332,7 +3354,12 @@ impl App {
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         self.follow_calls();
         self.follow_hubs();
-        let friends = Task::batch([friends, self.follow_shelves(), self.look_for_cameras()]);
+        let friends = Task::batch([
+            friends,
+            self.follow_shelves(),
+            self.look_for_cameras(),
+            self.follow_game(),
+        ]);
         self.follow_voice();
         self.follow_faces();
         self.talk.journal.stamp(false);

@@ -98,6 +98,8 @@ pub enum ShareMessage {
     Start,
     Stop,
     ToggleSound,
+    /// Compartilha esta janela já, sem passar pela escolha.
+    Quick(Found, SourceId),
 }
 
 /// Lista o que dá para compartilhar, com miniaturas. Leva até alguns segundos.
@@ -232,6 +234,16 @@ impl Page {
                 self.programs.remove(&id);
             }
             _ => {}
+        }
+    }
+
+    /// Escolhe esta janela, se a pessoa ainda não escolheu nenhuma.
+    pub fn prefer(&mut self, id: SourceId) {
+        let found = self.found.as_ref();
+        if self.window.is_none()
+            && found.is_some_and(|found| found.sources.iter().any(|it| it.source.id == id))
+        {
+            self.window = Some(id);
         }
     }
 

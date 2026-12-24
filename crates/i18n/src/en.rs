@@ -419,6 +419,11 @@ pub(crate) static TEXTS: Texts = Texts {
         sound_failed: |a0| format!("The screen is being sent without audio: {a0}"),
         cannot_show: |a0| format!("Could not show this screen: {a0}"),
         settings: "Streaming",
+        game_open: |a0| format!("{a0} is open"),
+        game_not: "Not a game",
+        suggest: "Suggest the open game",
+        suggest_hint: "In a call, shows a button to share its window. The game is only recognized on this computer.",
+        not_games: "Not games",
     },
     camera: CameraTexts {
         button: "Camera",

@@ -3112,6 +3112,15 @@ fn photos() {
     photo("servidor-editando", true, USUAL, old.view(HubPage::Talk(0)));
     let small = hub_view(es, &changed.0, &changed.1);
     photo("servidor-editando-min-es", false, SMALLEST, small.view(HubPage::Talk(0)));
+    // O jogo aberto, durante a chamada.
+    let told = Toast::new(|c| c.accent, (pt.share.game_open)("Counter-Strike 2"))
+        .icon(super::icons::Icon::Screen)
+        .action(pt.share.game_not, super::theme::Kind::Quiet, Message::DismissNotice)
+        .action(pt.share.start, super::theme::Kind::Primary, Message::DismissNotice)
+        .close(Message::DismissNotice);
+    let some_people = room(3);
+    let layers = iced::widget::stack![call(pt, &some_people, &[]).view()];
+    photo("jogo-aviso", true, USUAL, layers.push(toast::view(vec![told])).into());
     // Quem está usando, e o PIN.
     let shown = |id: &str, name: &str, has_pin| crate::app::Shown {
         profile: bandolargo_storage::profiles::Profile {

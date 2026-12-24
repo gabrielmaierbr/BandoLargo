@@ -6,7 +6,7 @@ use bandolargo_network::{Invite, Phase, PublicKey, code};
 use bandolargo_storage::Settings;
 use bandolargo_window::Firewall;
 
-use super::{App, Goal, Message, Stage, Strange};
+use super::{App, GameMessage, Goal, Message, Stage, Strange};
 use crate::people::is_namesake;
 use crate::ui::friends::FriendsMessage;
 use crate::ui::icons::Icon;
@@ -90,6 +90,16 @@ impl App {
                     .icon(Icon::Enter)
                     .action(t.room.refuse, Kind::Secondary, answer(false))
                     .action(t.room.accept, Kind::Primary, answer(true)),
+            );
+        }
+        if let Some(game) = self.suggested_game() {
+            let words = (t.share.game_open)(&shorten(&game.source.name, 30));
+            all.push(
+                Toast::new(|c| c.accent, words)
+                    .icon(Icon::Screen)
+                    .action(t.share.game_not, Kind::Quiet, Message::Game(GameMessage::NotOne))
+                    .action(t.share.start, Kind::Primary, Message::Game(GameMessage::Share))
+                    .close(Message::Game(GameMessage::Dismiss)),
             );
         }
         if let Some(Strange { name, key, .. }) = &self.strange {

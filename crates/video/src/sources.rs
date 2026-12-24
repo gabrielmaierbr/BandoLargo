@@ -66,7 +66,13 @@ fn monitors() -> Vec<Source> {
     monitors
 }
 
-fn windows() -> Vec<Source> {
+/// O tamanho de cada monitor, em pontos.
+pub fn monitor_sizes() -> Vec<(u32, u32)> {
+    let all = Monitor::enumerate().unwrap_or_default().into_iter();
+    all.filter_map(|monitor| Some((monitor.width().ok()?, monitor.height().ok()?))).collect()
+}
+
+pub fn windows() -> Vec<Source> {
     let ours = std::process::id();
     Window::enumerate()
         .unwrap_or_default()

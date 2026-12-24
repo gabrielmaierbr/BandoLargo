@@ -463,6 +463,11 @@ pub struct ShareTexts {
     pub sound_failed: fn(&str) -> String,
     pub cannot_show: fn(&str) -> String,
     pub settings: &'static str,
+    pub game_open: fn(&str) -> String,
+    pub game_not: &'static str,
+    pub suggest: &'static str,
+    pub suggest_hint: &'static str,
+    pub not_games: &'static str,
 }
 
 /// Webcam.

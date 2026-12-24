@@ -273,6 +273,10 @@ pub struct Video {
     pub camera: Option<String>,
     pub camera_height: u32,
     pub camera_fps: u32,
+    /// Oferecer a janela do jogo aberto, durante uma chamada.
+    pub suggest_games: bool,
+    /// Programas que a pessoa disse que não são jogos, sem `.exe`.
+    pub not_games: Vec<String>,
 }
 
 impl Video {
@@ -326,6 +330,8 @@ impl Default for Video {
             camera: None,
             camera_height: 720,
             camera_fps: 30,
+            suggest_games: true,
+            not_games: Vec::new(),
         }
     }
 }
@@ -926,6 +932,8 @@ mod tests {
                 camera: Some("\\\\?\\usb#vid".into()),
                 camera_height: 480,
                 camera_fps: 60,
+                suggest_games: false,
+                not_games: vec!["planilha".into()],
             },
             shortcuts: Shortcuts {
                 push_to_talk: true,
