@@ -48,7 +48,7 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 
 ## Servidores de grupo
 
-Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
+Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro, e as imagens do servidor e dos canais. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
 
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
 - Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera vão direto entre os computadores. Quando duas redes não se ligam, passam pelo servidor, já cifradas, e nada disso fica salvo nele. A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
@@ -75,7 +75,7 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 
 Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.local/share/BandoLargo` no Linux. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
-- **Preferências:** nome, foto, banner, idioma, tema, aparelhos de som e qualidade.
+- **Preferências:** nome, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.

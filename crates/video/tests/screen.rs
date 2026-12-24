@@ -204,6 +204,22 @@ fn processor_time() -> f64 {
     milliseconds / 1000.0
 }
 
+/// Antes, abrir o jogo simulado a 100 ou mais quadros por segundo.
+#[test]
+#[ignore = "precisa de placa de vídeo e do jogo simulado"]
+fn high_rates_in_every_format() {
+    let source = list().into_iter().find(|it| it.name.contains("simulado")).expect("abra o jogo");
+    for codec in [Codec::H264, playable()[0]] {
+        for (height, fps) in [(1080, 75), (1080, 90), (1440, 75), (1440, 90)] {
+            let quality = Quality { height: Some(height), fps };
+            let (size, frames) = watch(&source, None, quality, codec, Device::Automatic);
+            println!("{height}p{fps} {codec:?}: {size:?}, {frames} quadros em 3 s");
+            // Os primeiros instantes são de preparo.
+            assert!(frames > u64::from(fps) * 2, "{height}p{fps} {codec:?}: {frames}");
+        }
+    }
+}
+
 /// Mede resoluções altas e várias telas assistidas ao mesmo tempo. Antes, em outra janela:
 /// `cargo run --release -p ensaios --example jogo_simulado 90 3840 2160`
 ///

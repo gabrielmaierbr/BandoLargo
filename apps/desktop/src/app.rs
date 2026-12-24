@@ -5154,7 +5154,7 @@ pub mod tests {
             let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wgpu.png")));
             assert!(shot.matches_image(path).unwrap());
         };
-        for (height, fps) in [(1080, 60), (720, 30), (1440, 60), (2160, 60)] {
+        for (height, fps) in [(1080, 60), (720, 30), (1440, 90), (1080, 75), (2160, 60)] {
             let _ = ana.update(Message::Share(ShareMessage::Open));
             send(&mut ana, ShareMessage::Found(found.clone()));
             send(&mut ana, ShareMessage::Pick(game.id));

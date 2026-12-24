@@ -19,7 +19,7 @@ bandolargo-hub = { path = "../../crates/hub" }
 bandolargo-protocol = { path = "../../crates/protocol" }
 bandolargo-updater = { path = "../../crates/updater" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde_json = "1"
 
 [lints]
