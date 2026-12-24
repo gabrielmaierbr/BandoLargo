@@ -87,7 +87,7 @@ pub enum Control {
     Sharing(Option<Stream>),
     /// Quem envia quer, ou não quer mais, receber a sua tela.
     Watching(bool),
-    /// Quem está assistindo à tela de quem envia, para todos saberem. Desde a 0.14.3.
+    /// Quem está assistindo à tela de quem envia, para todos saberem. Desde a 0.15.2.
     Watchers(Vec<PeerId>),
     /// A câmera de quem envia está ligada. Nunca tem som.
     Camera(Option<Stream>),

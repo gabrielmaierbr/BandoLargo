@@ -1267,9 +1267,9 @@ fn people_are_dragged_between_voice_channels() {
     let right = Some(ButtonPressed(Button::Right));
     let leo = PublicKey([2; 32]);
     for (role, running, moves) in [
-        (bandolargo_hub::Role::Owner, "0.14.3", true),
+        (bandolargo_hub::Role::Owner, "0.15.2", true),
         (bandolargo_hub::Role::Owner, "0.14.2", false),
-        (bandolargo_hub::Role::Member, "0.14.3", false),
+        (bandolargo_hub::Role::Member, "0.15.2", false),
     ] {
         let (servers, mut hubs) = hub(role);
         hubs.lives[0].state.running = running.into();
@@ -1320,7 +1320,7 @@ fn members_have_options_for_who_runs_the_server() {
     let [gabriel, leo, bia] = [1, 2, 3].map(|key| PublicKey([key; 32]));
     let labels = |role, who| -> Vec<String> {
         let (servers, mut hubs) = hub(role);
-        hubs.lives[0].state.running = "0.14.3".into();
+        hubs.lives[0].state.running = "0.15.2".into();
         let items = hub_view(t, &servers, &hubs).member_options(0, who);
         let name = |item| match item {
             Item::Action(label, _) | Item::Danger(label, _) => Some(label.to_owned()),
@@ -2748,7 +2748,7 @@ fn photos() {
     // A conversa de um canal de voz ao lado da chamada, com o menu de alguém.
     let mut voiced = hub(bandolargo_hub::Role::Owner);
     let live = &mut voiced.1.lives[0];
-    live.state.running = "0.14.3".into();
+    live.state.running = "0.15.2".into();
     live.state.approval = Some(true);
     live.state.members[1].hushed = vec![1];
     let talk = bandolargo_hub::Channel {

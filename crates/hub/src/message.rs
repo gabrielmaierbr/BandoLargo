@@ -24,7 +24,7 @@ pub struct Hello {
     /// Entende os canais de voz. Até a 0.12.1, uma mensagem desconhecida derrubava a ligação.
     #[serde(default)]
     pub voice: bool,
-    /// Entende ser levado a outro canal de voz. Desde a 0.14.3.
+    /// Entende ser levado a outro canal de voz. Desde a 0.15.2.
     #[serde(default)]
     pub moves: bool,
 }
@@ -175,7 +175,7 @@ pub struct VoiceChannel {
     #[serde(default)]
     pub doing: Vec<(PublicKey, Doing)>,
     /// A conversa escrita deste canal. Vem aqui, e não com os canais de texto, para um programa de
-    /// antes da 0.14.3 não a mostrar como um deles.
+    /// antes da 0.15.2 não a mostrar como um deles.
     #[serde(default)]
     pub talk: Option<Channel>,
 }
@@ -369,12 +369,12 @@ pub enum Ask {
         id: i64,
         before: Option<i64>,
     },
-    /// Leva quem está em um canal de voz a outro. Desde a 0.14.3.
+    /// Leva quem está em um canal de voz a outro. Desde a 0.15.2.
     Carry {
         key: PublicKey,
         channel: i64,
     },
-    /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.14.3.
+    /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.15.2.
     Hush {
         key: PublicKey,
         voice: Option<i64>,

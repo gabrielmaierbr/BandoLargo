@@ -105,7 +105,7 @@ const GIVES: [u32; 3] = [0, 12, 1];
 const SPEAKS: [u32; 3] = [0, 12, 2];
 
 /// E desta, levar alguém a outro canal de voz.
-const CARRIES: [u32; 3] = [0, 14, 3];
+const CARRIES: [u32; 3] = [0, 15, 2];
 /// Canais no menu de uma pessoa. Aos outros, arrastando.
 const MOST_CARRY: usize = 6;
 
