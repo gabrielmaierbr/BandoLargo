@@ -55,6 +55,8 @@ pub enum Command {
         data: Vec<u8>,
     },
     Knock(Box<Knock>),
+    /// Comecei ou parei de falar.
+    Speaking(bool),
     /// Voz codificada e quando foi captada.
     Voice(u64, Arc<[u8]>),
     /// Som da tela.
@@ -144,6 +146,8 @@ pub struct Node {
     pub members: Vec<Member>,
     pub peers: Vec<Peer>,
     pub muted: (bool, bool),
+    /// Estou falando agora, como contei aos que não me ouvem.
+    pub speaking: bool,
     /// Quantas conexões já propus.
     pub attempts: u32,
     /// Já recebi a primeira lista de pessoas.
@@ -315,6 +319,7 @@ impl Node {
         let mut notices = Vec::new();
         for peer in &mut self.peers {
             let mut said = Vec::new();
+            peer.is_deaf = self.muted.1;
             wake = wake.min(peer.poll(&mut self.sockets, now, &mut said));
             notices.extend(said.into_iter().map(|notice| (peer.member.id, notice)));
         }
@@ -461,8 +466,18 @@ impl Node {
         }
         match message {
             Control::Muted { mic, all } => {
+                let am_speaking = self.speaking;
                 if let Some(peer) = self.peer(from) {
-                    (peer.mic_muted, peer.deafened) = (mic, all);
+                    let is_new = all && !peer.deafened;
+                    (peer.mic_muted, peer.deafened, peer.told_mute) = (mic, all, true);
+                    if is_new {
+                        peer.send(&Control::Speaking(am_speaking));
+                    }
+                }
+            }
+            Control::Speaking(on) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.speaking = on;
                 }
             }
             Control::Reduced(cut) => {
@@ -669,6 +684,12 @@ impl Node {
                 self.muted = (mic, all);
                 self.broadcast(&Control::Muted { mic, all });
             }
+            Command::Speaking(on) => {
+                self.speaking = on;
+                for peer in self.peers.iter_mut().filter(|peer| peer.deafened) {
+                    peer.send(&Control::Speaking(on));
+                }
+            }
             Command::Sound(at, packet) => self.send_sound(at, &packet),
             Command::Picture(feed, at, codec, data) => self.send_picture(feed, at, codec, &data),
             Command::AskKeyframe(feed, from) => {
@@ -774,6 +795,7 @@ impl Node {
                 returning: self.continuity.is_missing(member.id),
                 mic_muted: peer.is_some_and(|peer| peer.mic_muted),
                 deafened: peer.is_some_and(|peer| peer.deafened),
+                speaking: peer.is_some_and(|peer| peer.speaking),
                 reduced: peer.map_or(0, |peer| peer.reduced),
                 round_trip: peer.map_or(Duration::ZERO, |peer| peer.round_trip),
                 path: peer.and_then(|peer| peer.path),

@@ -47,6 +47,8 @@ pub struct Person {
     pub returning: bool,
     pub mic_muted: bool,
     pub deafened: bool,
+    /// Diz que está falando. Só quem está com o áudio total desligado fica sabendo.
+    pub speaking: bool,
     /// Quanto ela reduziu o próprio áudio, em porcentagem. Zero, nada.
     pub reduced: u8,
     /// Ida e volta até ela.

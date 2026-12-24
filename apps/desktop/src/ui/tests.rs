@@ -456,6 +456,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         reduced: 0,
         round_trip: std::time::Duration::from_millis(14),
         voice_received: 100,
+        speaking: false,
         voice_lost: 0,
         stream: Each::default(),
         watched: Each::default(),

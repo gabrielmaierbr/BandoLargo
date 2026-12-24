@@ -81,6 +81,9 @@ pub enum Control {
         mic: bool,
         all: bool,
     },
+    /// Quem envia começou ou parou de falar. Só vai a quem desligou o áudio total, que não recebe
+    /// som nenhum e assim não teria como saber. Desde a 0.15.4.
+    Speaking(bool),
     /// Formatos de vídeo que o computador de quem envia consegue mostrar.
     Plays(Vec<Codec>),
     /// O que quem envia está compartilhando.
@@ -260,6 +263,7 @@ mod tests {
             Control::WatchingCamera(true),
             Control::Plays(vec![Codec::Av1, Codec::H264]),
             Control::Watchers(vec![PeerId(2), PeerId(5)]),
+            Control::Speaking(true),
             Control::Sharing(Some(Stream { size: (2560, 1440), fps: 60, has_sound: true })),
             Control::NewHost { epoch: 3, addresses: vec!["[::1]:5".parse().unwrap()] },
         ] {

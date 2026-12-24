@@ -27,6 +27,8 @@ pub struct Call {
     room: Room,
     engine: Engine,
     mute: MuteState,
+    /// Se estava falando, na última vez que contei aos que desligaram o áudio total.
+    told_speaking: bool,
     /// A tecla de falar foi solta: a voz sai até aqui, para não cortar o fim da frase.
     talk_until: Option<Instant>,
     voices: Voices,
@@ -141,6 +143,7 @@ impl Call {
             room,
             engine,
             mute,
+            told_speaking: false,
             talk_until: None,
             voices,
             screens,
@@ -157,6 +160,11 @@ impl Call {
     /// Atualiza o retrato e devolve o que aconteceu desde a última vez.
     pub fn refresh(&mut self) -> Vec<Event> {
         self.snapshot = self.room.snapshot();
+        let am_speaking = self.am_speaking();
+        if am_speaking != self.told_speaking {
+            self.told_speaking = am_speaking;
+            self.room.set_speaking(am_speaking);
+        }
         for (feed, person) in self.screens.overdue() {
             self.room.watch_again(feed, person);
         }
@@ -399,6 +407,10 @@ impl Call {
     }
 
     pub fn is_speaking(&self, id: PeerId) -> bool {
+        // Sem receber som nenhum, só sei o que cada um conta.
+        if self.mute.is_deafened() {
+            return self.snapshot.people.iter().any(|person| person.id == id && person.speaking);
+        }
         lock(&self.voices).get(&id).is_some_and(|(level, ..)| level.is_speaking())
     }
 

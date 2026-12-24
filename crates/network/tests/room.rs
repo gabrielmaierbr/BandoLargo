@@ -22,6 +22,92 @@ impl Sink for Ear {
     }
 }
 
+/// Quantos pacotes de voz e de som da tela chegaram.
+type Count = Arc<Mutex<(usize, usize)>>;
+
+struct Counter(Count);
+
+impl Sink for Counter {
+    fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
+        self.0.lock().unwrap().0 += 1;
+        0
+    }
+
+    fn sound(&mut self, _: u64, _: &[u8], _: u64) {
+        self.0.lock().unwrap().1 += 1;
+    }
+}
+
+/// Com o áudio total desligado, nenhum pacote de som chega: nem voz, nem o som de uma tela que a
+/// pessoa continua vendo. Ela só fica sabendo quem fala, e os outros seguem ouvindo.
+#[test]
+fn who_is_deafened_gets_no_sound_at_all() {
+    use bandolargo_network::{Feed, Stream};
+    let counts: [Count; 3] = Default::default();
+    let sinks = |index: usize| -> Sinks {
+        let count = counts[index].clone();
+        Box::new(move |_| Box::new(Counter(count.clone())))
+    };
+    let ana = Room::host("Ana", "Sala", (false, false), network(), sinks(0)).unwrap();
+    let invite = until("convite", || ana.snapshot().invite);
+    // Bia já entra sem ouvir, e Leo ouve.
+    let bia = Room::join(invite.clone(), "Bia", (true, true), network(), sinks(1));
+    let leo = Room::join(invite, "Leo", (false, false), network(), sinks(2));
+    let rooms = [&ana, &bia, &leo];
+    until("todos", || {
+        let met = |room: &&Room| {
+            let people = room.snapshot().people;
+            people.len() == 2 && people.iter().all(|person| person.connected)
+        };
+        rooms.iter().all(met).then_some(())
+    });
+    let ana_as = |room: &Room| {
+        room.snapshot().people.into_iter().find(|person| person.name == "Ana").unwrap()
+    };
+    until("saber que Bia não ouve", || {
+        let people = ana.snapshot().people;
+        people.iter().any(|person| person.name == "Bia" && person.deafened).then_some(())
+    });
+    let stream = Stream { size: (640, 360), fps: 30, has_sound: true };
+    ana.share(Feed::Screen, Some(stream), 1_000_000);
+    for room in [&bia, &leo] {
+        until("a tela", || ana_as(room).stream.screen);
+        room.watch(Feed::Screen, ana_as(room).id, true);
+    }
+    until("assistirem", || {
+        ana.snapshot().people.iter().all(|person| person.watches_me.screen).then_some(())
+    });
+    let talk = |packets: usize| {
+        for _ in 0..packets {
+            ana.media().voice(bandolargo_clock::now(), &[7; 40]);
+            ana.media().sound(bandolargo_clock::now(), &[9; 80]);
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let heard = |index: usize| *counts[index].lock().unwrap();
+    ana.set_speaking(true);
+    talk(60);
+    until("Leo ouvir", || (heard(2).0 >= 55 && heard(2).1 >= 55).then_some(()));
+    assert_eq!(heard(1), (0, 0), "chegou som a quem não ouve");
+    until("Bia saber quem fala", || ana_as(&bia).speaking.then_some(()));
+    assert!(!ana_as(&leo).speaking, "Leo já ouve, e não precisa do aviso");
+    ana.set_speaking(false);
+    until("Bia saber que parou", || (!ana_as(&bia).speaking).then_some(()));
+    // Ao voltar a ouvir, o som vem de novo. Ao desligar, para na hora, mesmo o que já vinha.
+    bia.set_muted(true, false);
+    until("Ana saber", || {
+        ana.snapshot().people.iter().all(|person| !person.deafened).then_some(())
+    });
+    talk(40);
+    until("Bia ouvir", || (heard(1).0 >= 35 && heard(1).1 >= 35).then_some(()));
+    bia.set_muted(true, true);
+    talk(4);
+    let before = heard(1);
+    talk(40);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(heard(1), before, "continuou chegando");
+}
+
 struct Friend {
     room: Room,
     heard: Heard,

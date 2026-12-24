@@ -96,6 +96,15 @@ pub struct Peer {
     pub since: Option<Instant>,
     pub mic_muted: bool,
     pub deafened: bool,
+    /// Já contou se me ouve. Antes disso, nenhum som vai para lá.
+    pub told_mute: bool,
+    /// Está falando, pelo que ela conta. Só vale com o meu áudio total desligado.
+    pub speaking: bool,
+    /// O meu áudio total está desligado: o som que chegar é descartado sem ser aberto.
+    pub is_deaf: bool,
+    /// Quantos pacotes de voz e de som da tela foram descartados assim, para não contarem como
+    /// perdidos no caminho.
+    dropped: (u64, u64),
     pub round_trip: Duration,
     pub voice_received: u32,
     pub voice_lost: u32,
@@ -181,6 +190,10 @@ impl Peer {
             since: None,
             mic_muted: false,
             deafened: false,
+            told_mute: false,
+            speaking: false,
+            is_deaf: false,
+            dropped: (0, 0),
             round_trip: Duration::ZERO,
             voice_received: 0,
             voice_lost: 0,
@@ -437,8 +450,13 @@ impl Peer {
             },
             Event::MediaData(media) if Some(media.mid) == self.audio => self.hear(&media),
             Event::MediaData(media) if Some(media.mid) == self.sound => {
+                if self.is_deaf {
+                    self.dropped.1 += 1;
+                    return;
+                }
                 let at = self.captured_at(&media, VOICE_RATE);
-                self.sink.sound(**media.seq_range.start(), &media.data, at);
+                let sequence = media.seq_range.start().saturating_sub(self.dropped.1);
+                self.sink.sound(sequence, &media.data, at);
             }
             Event::MediaData(media) => {
                 if let Some(feed) = self.feed(media.mid) {
@@ -482,8 +500,14 @@ impl Peer {
     }
 
     fn hear(&mut self, media: &MediaData) {
+        // Um programa até a 0.15.3 ainda manda.
+        if self.is_deaf {
+            self.dropped.0 += 1;
+            return;
+        }
         let at = self.captured_at(media, VOICE_RATE);
-        self.voice_lost += self.sink.voice(**media.seq_range.start(), &media.data, at);
+        let sequence = media.seq_range.start().saturating_sub(self.dropped.0);
+        self.voice_lost += self.sink.voice(sequence, &media.data, at);
         self.voice_received += 1;
     }
 
@@ -606,12 +630,23 @@ impl Peer {
         self.send(&Control::Ping(clock::now()));
     }
 
+    /// Quem desligou o áudio total não recebe som nenhum, nem para jogar fora.
+    const fn hears(&self) -> bool {
+        self.told_mute && !self.deafened
+    }
+
     pub fn speak(&mut self, at: u64, packet: &[u8]) {
+        if !self.hears() {
+            return;
+        }
         let time = MediaTime::new(offset::mark(at, VOICE_RATE), Frequency::FORTY_EIGHT_KHZ);
         self.write(self.audio, None, time, packet);
     }
 
     pub fn play(&mut self, at: u64, packet: &[u8]) {
+        if !self.hears() {
+            return;
+        }
         let time = MediaTime::new(offset::mark(at, VOICE_RATE), Frequency::FORTY_EIGHT_KHZ);
         self.write(self.sound, None, time, packet);
     }
