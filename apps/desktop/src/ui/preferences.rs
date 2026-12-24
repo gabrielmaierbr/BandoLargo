@@ -16,7 +16,7 @@ use super::lobby::{self, Lobby};
 use super::motion::enter;
 use super::safety::{POLICY, Safety};
 use super::share::{self, ShareMessage};
-use super::shell::{GAP, block};
+use super::shell::{GAP, SIDE, block};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
@@ -114,6 +114,8 @@ pub struct Preferences<'a> {
     pub starts: bool,
     /// Buscar a prévia dos links que mando.
     pub previews: bool,
+    /// Nos canais de voz da tela inicial, só quem é amigo.
+    pub only_friends: bool,
     /// O meu ID, e se acabou de ser copiado.
     pub code: Option<&'a str>,
     pub code_copied: bool,
@@ -149,12 +151,13 @@ impl<'a> Preferences<'a> {
                     Tab::About => (Icon::Heart, self.t.about.tab),
                 };
                 super::widgets::tab(icon, label, tab == self.tab, height)
+                    .width(Fill)
                     .on_press(Message::Tab(tab))
                     .into()
             });
             container(column(tabs).spacing(gap)).padding(12).into()
         });
-        let side = container(block(side)).width(232);
+        let side = container(block(side)).width(SIDE);
         let body = responsive(move |size| {
             let is_wide = size.width > TWO_COLUMNS;
             let page = match self.tab {
@@ -590,7 +593,10 @@ impl<'a> Preferences<'a> {
         let starts = option(tray.starts, tray.starts_hint, self.starts, Message::StartWithSystem);
         let to_tray =
             self.to_tray.map(|on| option(tray.option, tray.option_hint, on, Message::CloseToTray));
-        let right = vec![card(column![starts].push(to_tray).spacing(16)).into()];
+        let friends =
+            option(t.only_friends, t.only_friends_hint, self.only_friends, Message::OnlyFriends);
+        let right =
+            vec![card(column![starts].push(to_tray).spacing(16)).into(), card(friends).into()];
         Self::page(title(t.look), is_wide, [vec![card(looks).into()], right])
     }
 }

@@ -30,7 +30,11 @@ impl FromStr for Address {
 
     /// Recusa o que não parece um endereço, para um convite pela metade não virar um.
     fn from_str(text: &str) -> Result<Self, ()> {
-        let text = text.trim().trim_end_matches('/');
+        // Copiado do navegador, vem com o começo de um link.
+        let text = text.trim();
+        let text =
+            ["https://", "http://"].iter().find_map(|it| text.strip_prefix(it)).unwrap_or(text);
+        let text = text.trim_end_matches('/');
         if let Some(rest) = text.strip_prefix('[') {
             let (host, port) = rest.split_once(']').ok_or(())?;
             host.parse::<std::net::Ipv6Addr>().map_err(|_| ())?;
@@ -69,6 +73,7 @@ mod tests {
             ("203.0.113.5", "203.0.113.5", PORT, "203.0.113.5"),
             ("203.0.113.5:25000", "203.0.113.5", 25_000, "203.0.113.5:25000"),
             ("localhost:5", "localhost", 5, "localhost:5"),
+            ("https://bando.exemplo.com/", "bando.exemplo.com", PORT, "bando.exemplo.com"),
             ("2001:DB8::1", "2001:db8::1", PORT, "[2001:db8::1]"),
             ("[2001:db8::1]:7", "2001:db8::1", 7, "[2001:db8::1]:7"),
         ] {
@@ -84,7 +89,7 @@ mod tests {
             "a..b",
             "a.b:porta",
             "a.b:0",
-            "https://a.b",
+            "ftp://a.b",
             "a b.c",
             "[a.b]",
             "[::1]x",

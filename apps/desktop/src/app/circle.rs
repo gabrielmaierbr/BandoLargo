@@ -406,6 +406,13 @@ impl App {
                 (self.circle.draft, self.circle.trouble) = (text, None);
             }
             FriendsMessage::Add => self.circle.trouble = self.add_friend(),
+            FriendsMessage::AddKey(key) => {
+                let draft = std::mem::replace(&mut self.circle.draft, code(key));
+                if self.add_friend().is_none() {
+                    self.news = Some((self.t().friends.asked.to_owned(), Instant::now()));
+                }
+                self.circle.draft = draft;
+            }
             FriendsMessage::CopyId => {
                 if let Some(code) = &self.code {
                     self.circle.copied = Some(Instant::now());
@@ -490,7 +497,7 @@ impl App {
     /// As opções abertas são de um amigo, ou de um arquivo da conversa com ele.
     pub(super) fn is_friend_menu(&self) -> bool {
         self.menu.is_some_and(|menu| match menu.target {
-            Target::Friend(_) | Target::Room(_) => true,
+            Target::Friend(_) | Target::Room(_) | Target::Servers => true,
             Target::File(_) => self.visible_other().is_some(),
             _ => false,
         })
@@ -518,6 +525,7 @@ impl App {
                 Some((shorten(&friend.name, 24), items))
             }
             Target::Room(index) => self.home().room_options(index),
+            Target::Servers => Some(self.home().server_options()),
             Target::File(id) => {
                 let other = self.visible_other()?;
                 let files = self.files_of(other)?;

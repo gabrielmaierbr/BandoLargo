@@ -31,6 +31,8 @@ pub enum FriendsMessage {
     /// O ID que a pessoa está escrevendo.
     Draft(String),
     Add,
+    /// Alguém de um servidor.
+    AddKey(PublicKey),
     CopyId,
     /// Aceita ou recusa o pedido de quem tem este ID.
     Answer(String, bool),
@@ -66,6 +68,18 @@ pub struct FriendsView<'a> {
 }
 
 impl<'a> FriendsView<'a> {
+    /// Já somos amigos.
+    pub fn knows(self, key: PublicKey) -> bool {
+        let key = key.to_string();
+        self.friends.iter().any(|friend| friend.bond == Bond::Friends && friend.key == key)
+    }
+
+    /// Já está na lista, aceito ou não.
+    pub fn has(self, key: PublicKey) -> bool {
+        let code = bandolargo_network::code(key);
+        self.friends.iter().any(|friend| friend.code == code)
+    }
+
     pub fn view(self) -> Element<'a, Message> {
         let open = self.circle.open.and_then(|key| Some((key, self.circle.lives.get(&key)?)));
         let content = match open {

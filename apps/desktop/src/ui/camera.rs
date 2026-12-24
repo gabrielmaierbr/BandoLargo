@@ -69,6 +69,56 @@ pub fn explain(t: &Texts, trouble: &CameraTrouble) -> String {
     }
 }
 
+/// A imagem dela, ou por que ainda não há uma.
+pub fn picture<'a>(
+    t: &'a Texts,
+    page: &CameraPage,
+    preview: Option<Arc<Screen>>,
+    trouble: Option<&CameraTrouble>,
+) -> Element<'a, Message> {
+    let state = match (&page.cameras, trouble, &preview) {
+        (None, ..) => Some(t.camera.searching.to_owned()),
+        (Some(cameras), ..) if cameras.is_empty() => Some(t.camera.none.to_owned()),
+        (_, Some(trouble), _) => Some(explain(t, trouble)),
+        (_, None, Some(preview)) if preview.latest().is_some() => None,
+        _ => Some(t.camera.opening.to_owned()),
+    };
+    let picture = preview.filter(|_| state.is_none());
+    let picture = picture.map(|preview| screen::View::new(preview).mirrored().view());
+    let words = state.map(|state| {
+        container(text(state).size(14).color(Color::WHITE).center()).padding(24).center(Fill)
+    });
+    container(stack![].push(picture).push(words).width(Fill).height(Fill))
+        .clip(true)
+        .style(theme::plain(|_| Color::BLACK))
+        .into()
+}
+
+/// Qual câmera, ou procurar de novo quando não há nenhuma.
+pub fn device<'a>(t: &'a Texts, page: &CameraPage, video: &Video) -> Element<'a, Message> {
+    let cameras = page.cameras.clone().unwrap_or_default();
+    let device: Element<'_, Message> = if cameras.is_empty() {
+        let search = page.cameras.is_some().then_some(Message::Camera(CameraMessage::Search));
+        small(t.camera.search, Kind::Secondary, 0.0).width(Fill).on_press_maybe(search).into()
+    } else {
+        let chosen = page.chosen(video).cloned().map(Choice);
+        let all = cameras.into_iter().map(Choice).collect();
+        select(all, chosen, |choice| Message::Camera(CameraMessage::Pick(choice)))
+    };
+    field(t.camera.device, device).into()
+}
+
+/// Resolução e quadros por segundo.
+pub fn measures<'a>(t: &'a Texts, video: &Video) -> [Element<'a, Message>; 2] {
+    let height = segmented(Video::CAMERA_HEIGHTS, &video.camera_height, |height| {
+        Message::Camera(CameraMessage::Height(height))
+    });
+    let rate = segmented(Video::CAMERA_RATES, &video.camera_fps, |fps| {
+        Message::Camera(CameraMessage::Rate(fps))
+    });
+    [field(t.share.resolution, height).into(), field(t.share.rate, rate).into()]
+}
+
 #[derive(Clone)]
 pub struct CameraView<'a> {
     pub t: &'a Texts,
@@ -95,8 +145,9 @@ impl<'a> CameraView<'a> {
             action(t.start, Kind::Primary, theme::LARGE)
                 .on_press_maybe(is_ready.then_some(send(CameraMessage::Start))),
         );
+        let shown = picture(self.t, self.page, self.preview.clone(), self.trouble.as_ref());
         let middle = row![
-            container(self.clone().picture()).width(FillPortion(3)).height(PREVIEW),
+            container(shown).width(FillPortion(3)).height(PREVIEW),
             container(self.options()).width(FillPortion(2)),
         ];
         let content = column![heading.spacing(10).align_y(Center), middle.spacing(16), buttons];
@@ -107,66 +158,19 @@ impl<'a> CameraView<'a> {
         )
     }
 
-    fn picture(self) -> Element<'a, Message> {
-        let t = &self.t.camera;
-        let state = match (&self.page.cameras, &self.trouble, &self.preview) {
-            (None, ..) => Some(t.searching.to_owned()),
-            (Some(cameras), ..) if cameras.is_empty() => Some(t.none.to_owned()),
-            (_, Some(trouble), _) => Some(explain(self.t, trouble)),
-            (_, None, Some(preview)) if preview.latest().is_some() => None,
-            _ => Some(t.opening.to_owned()),
-        };
-        let words = state.as_ref().map(|state| {
-            container(text(state.clone()).size(14).color(Color::WHITE).center())
-                .padding(24)
-                .center(Fill)
-        });
-        let picture = self.preview.filter(|_| state.is_none());
-        let picture = picture.map(|preview| screen::View::new(preview).mirrored().view());
-        container(stack![].push(picture).push(words).width(Fill).height(Fill))
-            .clip(true)
-            .style(theme::plain(|_| Color::BLACK))
-            .into()
-    }
-
     fn options(self) -> Element<'a, Message> {
-        let t = &self.t.camera;
-        let send = Message::Camera;
-        let search = || small(t.search, Kind::Secondary, 0.0).width(Fill);
-        let cameras = self.page.cameras.clone().unwrap_or_default();
-        let device: Element<'_, Message> = if cameras.is_empty() {
-            search()
-                .on_press_maybe(self.page.cameras.is_some().then_some(send(CameraMessage::Search)))
-                .into()
+        let search = || small(self.t.camera.search, Kind::Secondary, 0.0).width(Fill);
+        let last: Element<'_, Message> = if self.trouble.is_some() {
+            search().on_press(Message::Camera(CameraMessage::Search)).into()
         } else {
-            let chosen = self.page.chosen(self.video).cloned().map(Choice);
-            let all = cameras.into_iter().map(Choice).collect();
-            select(all, chosen, move |choice| send(CameraMessage::Pick(choice)))
+            caption(self.t.camera.private).into()
         };
-
-        column![
-            field(t.device, device),
-            field(
-                self.t.share.resolution,
-                segmented(Video::CAMERA_HEIGHTS, &self.video.camera_height, move |height| {
-                    send(CameraMessage::Height(height))
-                }),
-            ),
-            field(
-                self.t.share.rate,
-                segmented(Video::CAMERA_RATES, &self.video.camera_fps, move |fps| {
-                    send(CameraMessage::Rate(fps))
-                }),
-            ),
-            space::vertical(),
-        ]
-        .push(if self.trouble.is_some() {
-            Element::from(search().on_press(send(CameraMessage::Search)))
-        } else {
-            caption(t.private).into()
-        })
-        .spacing(12)
-        .height(PREVIEW)
-        .into()
+        column![device(self.t, self.page, self.video)]
+            .extend(measures(self.t, self.video))
+            .push(space::vertical())
+            .push(last)
+            .spacing(12)
+            .height(PREVIEW)
+            .into()
     }
 }

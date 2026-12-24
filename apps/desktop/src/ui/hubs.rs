@@ -6,15 +6,17 @@ use bandolargo_hub::{
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, PublicKey, code};
 use bandolargo_storage::SavedServer;
-use iced::widget::{column, container, row, scrollable, space, text};
+use iced::widget::{column, container, mouse_area, opaque, row, scrollable, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
 use super::call::{CallView, hinted};
 use super::chat::ChatView;
 use super::files::size;
+use super::friends::FriendsMessage;
 use super::home::Home;
 use super::icons::Icon;
+use super::reach::behind;
 use super::shell::{GAP, Shell, block, line};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
@@ -37,6 +39,10 @@ const AHEAD: f32 = 300.0;
 const ATTACHED: f32 = 190.0;
 /// Abaixo desta largura, a lista de gente fica só em Gerenciar.
 const ROOMY: f32 = 1104.0;
+/// Em Gerenciar, a coluna sobre o servidor, e o mínimo de cada coluna ao lado dela.
+const ABOUT: f32 = 330.0;
+const NARROW: f32 = 380.0;
+const SAVE: f32 = 84.0;
 /// Acima desta altura, a chamada cabe em cima da conversa.
 const TALL: f32 = 600.0;
 
@@ -178,7 +184,9 @@ impl<'a> HubView<'a> {
     pub fn view(self, page: HubPage) -> Element<'a, Message> {
         let index = match page {
             HubPage::Talk(index) | HubPage::Manage(index) => Some(index),
-            HubPage::Create | HubPage::Enter => None,
+            // Por cima da tela inicial, no meio.
+            HubPage::Create => return self.above(self.create()),
+            HubPage::Enter => return self.above(self.enter()),
         };
         let found = index
             .and_then(|index| Some((index, self.servers.get(index)?, self.hubs.lives.get(index)?)));
@@ -201,11 +209,7 @@ impl<'a> HubView<'a> {
                     shell.around(size, head.align_y(Center), self.manage(index, saved, live))
                 }
                 None => {
-                    let content = match page {
-                        HubPage::Create => self.create(),
-                        HubPage::Enter => self.enter(),
-                        _ => quiet(self.t.hub.connecting).into(),
-                    };
+                    let content = quiet(self.t.hub.connecting);
                     let content = container(card(content).max_width(560).width(Fill));
                     shell.around(size, title(self.t.hub.title), content.padding(24).center(Fill))
                 }
@@ -215,6 +219,13 @@ impl<'a> HubView<'a> {
             Some(call) => call.layered(screen),
             None => screen.into(),
         }
+    }
+
+    fn above(self, content: Element<'a, Message>) -> Element<'a, Message> {
+        let dialog = opaque(card(content).max_width(480).width(Fill));
+        let veil = container(dialog).center(Fill).padding(24).style(theme::veil);
+        let veil = mouse_area(veil).on_press(send(HubMessage::Go(None)));
+        stack![behind(true, self.home.view()), opaque(veil)].into()
     }
 
     fn back(self, to: Option<HubPage>) -> Button<'a, Message> {
@@ -239,14 +250,17 @@ impl<'a> HubView<'a> {
 
     fn enter(self) -> Element<'a, Message> {
         let t = &self.t.hub;
-        let address = self.hubs.address.parse::<Address>().ok();
-        let name = address.map_or_else(|| self.hubs.address.clone(), |it| it.to_string());
-        let ask = send(HubMessage::Enter);
+        let ready = self.hubs.address.parse::<Address>().is_ok();
+        let ready = ready.then_some(send(HubMessage::Enter));
+        let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)))
+            .on_submit_maybe(ready.clone());
         let code = input(t.code, &self.hubs.code, |code| send(HubMessage::Code(code)))
-            .on_submit(ask.clone());
-        let enter = action(t.enter, Kind::Primary, theme::LARGE).on_press(ask);
-        let head = text((t.enter_title)(&shorten(&name, 60))).size(18).font(fonts::BOLD);
-        column![head, quiet(t.enter_warning), code, footer(self.cancel(), enter)].spacing(20).into()
+            .on_submit_maybe(ready.clone());
+        let enter = action(t.enter, Kind::Primary, theme::LARGE).on_press_maybe(ready);
+        let fields = column![field(t.address, address), code].spacing(12);
+        column![title(t.join), fields, caption(t.enter_warning), footer(self.cancel(), enter)]
+            .spacing(20)
+            .into()
     }
 
     fn talk_head(
@@ -350,7 +364,7 @@ impl<'a> HubView<'a> {
         let list = column![head(self.t.hub.channels, 0)]
             .extend(rows)
             .push((!voices.is_empty()).then(|| head(self.t.hub.voices, 12)))
-            .extend(voices.iter().map(|voice| self.voice(index, live, voice)))
+            .extend(voices.iter().map(|it| self.voice(index, it, Home::talking(live, it))))
             .spacing(4);
         container(scroll(container(list).padding(10))).width(Fill).height(Fill).into()
     }
@@ -359,8 +373,8 @@ impl<'a> HubView<'a> {
     pub fn voice(
         self,
         index: usize,
-        live: &'a HubLive,
         voice: &'a VoiceChannel,
+        people: Vec<(usize, &'a Member)>,
     ) -> Element<'a, Message> {
         let is_mine = self.home.mini.is_some_and(|call| call.place == Some((index, voice.id)));
         let color: Pick = if is_mine { |c| c.success } else { |c| c.secondary };
@@ -374,9 +388,8 @@ impl<'a> HubView<'a> {
             .width(Fill)
             .height(theme::CONTROL_SMALL)
             .on_press(send(HubMessage::JoinVoice(index, voice.id)));
-        let members = live.state.members.iter().enumerate();
-        let people = members.filter(|(_, member)| voice.people.contains(&member.key));
-        let people = people.map(|(index, member)| {
+        let has_people = !people.is_empty();
+        let people = people.into_iter().map(|(index, member)| {
             let face = self.face(index, member.key, &member.name, 22.0);
             let name = text(shorten(&member.name, 18)).size(12).wrapping(text::Wrapping::None);
             let doing = voice.doing(member.key);
@@ -390,7 +403,6 @@ impl<'a> HubView<'a> {
                 .into()
         });
         let people = column(people).spacing(4).padding(Padding::ZERO.left(28).bottom(4));
-        let has_people = !voice.people.is_empty();
         column![enter].push(has_people.then_some(people)).spacing(4).into()
     }
 
@@ -601,7 +613,58 @@ impl<'a> HubView<'a> {
         Some(column![head].extend(rows).spacing(8).into())
     }
 
+    /// À esquerda, o servidor e como sair dele. No resto, o que há nele para cuidar e quem é dele.
     fn manage(
+        self,
+        index: usize,
+        saved: &'a SavedServer,
+        live: &'a HubLive,
+    ) -> Element<'a, Message> {
+        iced::widget::responsive(move |size| {
+            let about = self.about(index, saved, live);
+            let leave = self.leave(live);
+            let cards = self.manage_cards(live);
+            let is_open = live.state.phase == Phase::Open;
+            if size.width < ABOUT + NARROW {
+                let about = card(column![about, leave].spacing(20)).width(Fill);
+                let members = card(self.manage_members(live)).width(Fill);
+                let members = is_open.then_some(members);
+                let all = column![about].extend(cards).push(members);
+                return scroll(all.spacing(GAP));
+            }
+            let about = column![scroll(about), leave].spacing(16);
+            let about = container(block(container(about).padding(20))).width(ABOUT);
+            let members = self.manage_members(live);
+            let rest: Element<'a, Message> = if !is_open {
+                let words = status(self.t, saved, Some(live)).map_or("", |(words, _)| words);
+                block(container(quiet(words).center()).padding(24).center(Fill))
+            } else if cards.is_empty() {
+                // Quem só participa vê as pessoas, na altura toda.
+                block(scroll(container(members).padding(20)))
+            } else {
+                let is_wide = size.width >= ABOUT + 2.0 * NARROW + GAP;
+                let members = card(members).width(Fill).into();
+                scroll(super::widgets::columns(is_wide, [cards, vec![members]]))
+            };
+            row![about, rest].spacing(GAP).into()
+        })
+        .into()
+    }
+
+    /// Os cartões de quem cuida do servidor. Vazio para quem só participa.
+    fn manage_cards(self, live: &'a HubLive) -> Vec<Element<'a, Message>> {
+        let running = &live.state.running;
+        let is_open = live.state.phase == Phase::Open;
+        let has_channels = is_open && live.state.can(self.me, Power::Channels);
+        let channels = has_channels.then(|| self.manage_channels(live));
+        let voices = (has_channels && has_faces(running)).then(|| self.manage_voices(live));
+        let has_grades = is_open && live.state.role >= Role::Admin && has_grades(running);
+        let grades = has_grades.then(|| self.manage_grades(live));
+        [channels, voices, grades].into_iter().flatten().collect()
+    }
+
+    /// Imagem, nome, endereço, espaço e versão.
+    fn about(
         self,
         index: usize,
         saved: &'a SavedServer,
@@ -609,17 +672,48 @@ impl<'a> HubView<'a> {
     ) -> Element<'a, Message> {
         let t = &self.t.hub;
         let is_open = live.state.phase == Phase::Open;
-        let role = live.state.role;
-        let ready =
-            self.hubs.address.parse::<Address>().is_ok_and(|it| it.to_string() != saved.address);
+        let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
+        let face = avatar(&saved.name, index + 1, 72.0, Voice::Quiet, photo);
+        let status = match status(self.t, saved, Some(live)) {
+            Some((words, color)) => caption(words).style(theme::tinted(color)),
+            None => {
+                let members = live.state.members.iter().filter(|member| member.online).count();
+                caption((t.online)(&members.to_string()))
+            }
+        };
+        let name = text(shorten(&saved.name, 40)).size(16).font(fonts::BOLD);
+        let head = row![face, column![name, status].spacing(4).width(Fill)];
+        let head = head.spacing(14).align_y(Center);
+
+        // O nome e a imagem são de quem é dono.
+        let is_owner = is_open && live.state.role == Role::Owner;
+        let image = (is_owner && version(&live.state.running) >= [0, 13, 0]).then(|| {
+            let choose = small(self.t.settings.photo_choose, Kind::Secondary, 0.0).width(Fill);
+            let choose = choose.on_press(send(HubMessage::ChooseImage));
+            let remove = live.state.image.as_ref().map(|_| {
+                let remove = small(t.drop_image, Kind::Quiet, 0.0).width(Fill);
+                remove.on_press(send(HubMessage::DropImage))
+            });
+            column![choose].push(remove).spacing(6)
+        });
+        let rename = is_owner.then(|| {
+            let is_new = self.hubs.name.trim() != saved.name && !self.hubs.name.trim().is_empty();
+            let ready = is_new.then(|| send(HubMessage::Rename));
+            let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)));
+            self.saving(t.name, name.on_submit_maybe(ready.clone()), ready)
+        });
+        let address = self.hubs.address.parse::<Address>();
+        let ready = address.is_ok_and(|it| it.to_string() != saved.address);
         let ready = ready.then(|| send(HubMessage::SaveAddress));
-        let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)))
-            .on_submit_maybe(ready.clone());
-        let save = action(t.save, Kind::Primary, theme::SMALL).on_press_maybe(ready);
-        let status = status(self.t, saved, Some(live));
-        let status = status.map(|(words, color)| caption(words).style(theme::tinted(color)));
-        let used = live.state.limits.map(|limits| {
-            caption((t.used)(&size(limits.used, self.t), &size(limits.total, self.t)))
+        let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)));
+        let address = self.saving(t.address, address.on_submit_maybe(ready.clone()), ready);
+
+        let used = live.state.limits.filter(|_| is_open).map(|limits| {
+            #[allow(clippy::cast_precision_loss)]
+            let part = limits.used as f32 / limits.total.max(1) as f32;
+            let words = (t.used)(&size(limits.used, self.t), &size(limits.total, self.t));
+            let bar = iced::widget::progress_bar(0.0..=1.0, part).girth(6).style(theme::meter);
+            column![bar, caption(words)].spacing(6)
         });
         let running = is_open.then(|| {
             let running = live.state.running.as_str();
@@ -629,52 +723,32 @@ impl<'a> HubView<'a> {
                 caption((t.running)(running))
             }
         });
-        let line = row![address, save].spacing(8);
-        let about = column![field(t.address, line)].push(status).push(used).push(running);
-        let address = card(about.spacing(8));
-
         // Quem criou aqui tem a chave: é o único lugar de onde ela sai.
         let kit = (!saved.setup.is_empty()).then(|| {
-            let export = action(t.export, Kind::Secondary, theme::LARGE);
+            let export = small(t.export, Kind::Secondary, 0.0).width(Fill);
             let export = export.on_press(send(HubMessage::Export));
-            let note = quiet(t.export_note);
-            card(column![note, footer(space().width(0), export)].spacing(14)).width(Fill).into()
+            column![line(), caption(t.export_note), export].spacing(12)
         });
-        let name = (is_open && role == Role::Owner).then(|| {
-            let is_new = self.hubs.name.trim() != saved.name && !self.hubs.name.trim().is_empty();
-            let ready = is_new.then(|| send(HubMessage::Rename));
-            let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)))
-                .on_submit_maybe(ready.clone());
-            let save = action(t.save, Kind::Primary, theme::SMALL).on_press_maybe(ready);
-            // A imagem do servidor, com o recorte da foto de perfil.
-            let image = (version(&live.state.running) >= [0, 13, 0]).then(|| {
-                let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
-                let face = avatar(&saved.name, index + 1, 56.0, Voice::Quiet, photo);
-                let choose = small(self.t.settings.photo_choose, Kind::Secondary, theme::LARGE);
-                let choose = choose.on_press(send(HubMessage::ChooseImage));
-                let remove = live.state.image.as_ref().map(|_| {
-                    small(t.drop_image, Kind::Quiet, theme::MEDIUM)
-                        .on_press(send(HubMessage::DropImage))
-                });
-                row![face, choose].push(remove).spacing(12).align_y(Center)
-            });
-            let name = field(t.name, row![name, save].spacing(8));
-            card(column![].push(image).push(name).spacing(16)).width(Fill).into()
-        });
-        let running = &live.state.running;
-        let has_channels = is_open && live.state.can(self.me, Power::Channels);
-        let channels = has_channels.then(|| self.manage_channels(live));
-        let voices = (has_channels && has_faces(running)).then(|| self.manage_voices(live));
-        let has_grades = is_open && role >= Role::Admin && has_grades(running);
-        let grades = has_grades.then(|| self.manage_grades(live));
-        let members = is_open.then(|| self.manage_members(live));
-        let left = [Some(address.width(Fill).into()), name, kit, Some(self.leave(live))];
-        let right = [channels, voices, grades, members];
-        let columns = super::widgets::columns(
-            true,
-            [left.into_iter().flatten().collect(), right.into_iter().flatten().collect()],
-        );
-        scroll(container(container(columns).max_width(1200)).center_x(Fill))
+        column![head]
+            .push(image)
+            .push(rename)
+            .push(address)
+            .push(used)
+            .push(running)
+            .push(kit)
+            .spacing(16)
+            .into()
+    }
+
+    /// Um campo com o botão de salvar, que só acende quando há o que salvar.
+    fn saving(
+        self,
+        label: &'a str,
+        input: iced::widget::TextInput<'a, Message>,
+        ready: Option<Message>,
+    ) -> Element<'a, Message> {
+        let save = action(self.t.hub.save, Kind::Primary, SAVE).on_press_maybe(ready);
+        field(label, row![input, save].spacing(8)).into()
     }
 
     fn manage_channels(self, live: &'a HubLive) -> Element<'a, Message> {
@@ -820,7 +894,14 @@ impl<'a> HubView<'a> {
                     (grade.name.as_str(), is_on, HubMessage::Grant(key, next))
                 }))
             });
+            let is_new = Some(key) != self.me && !self.home.friends.has(key);
+            let befriend = (is_new && self.home.friends.is_on).then(|| {
+                let add = tool(Icon::Plus, Kind::Quiet);
+                let add = add.on_press(Message::Friends(FriendsMessage::AddKey(key)));
+                hinted(add, self.t.friends.befriend)
+            });
             let line = row![self.member(index, live, member)]
+                .push(befriend)
                 .push(change)
                 .push(tag)
                 .push(give)
@@ -831,7 +912,7 @@ impl<'a> HubView<'a> {
         });
         let head = text(t.members).size(14).font(fonts::SEMIBOLD);
         let content = column![].push(self.knocking(live)).push(head).extend(rows);
-        card(content.push(self.banned(live)).spacing(12)).width(Fill).into()
+        content.push(self.banned(live)).spacing(12).into()
     }
 
     /// Quem está bloqueado. Só aparece para quem pode desbloquear.
@@ -978,15 +1059,17 @@ impl<'a> HubView<'a> {
     fn leave(self, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
         let is_inside = live.state.phase == Phase::Open && live.state.role != Role::Owner;
-        let content = if is_inside {
-            let leave = |label, kind, erase| {
-                action(label, kind, theme::LARGE).on_press(send(HubMessage::Leave { erase }))
-            };
-            footer(leave(t.erase, Kind::Danger, true), leave(t.leave, Kind::Secondary, false))
-        } else {
-            let remove = action(t.remove, Kind::Secondary, theme::LARGE);
-            footer(space().width(0), remove.on_press(send(HubMessage::Remove)))
+        let button = |label, kind, message| {
+            action(label, kind, 0.0).width(Fill).on_press(send(message)).into()
         };
-        container(content).padding(Padding::ZERO).width(Fill).into()
+        let buttons = if is_inside {
+            vec![
+                button(t.erase, Kind::Danger, HubMessage::Leave { erase: true }),
+                button(t.leave, Kind::Secondary, HubMessage::Leave { erase: false }),
+            ]
+        } else {
+            vec![button(t.remove, Kind::Secondary, HubMessage::Remove)]
+        };
+        column(buttons).spacing(8).into()
     }
 }

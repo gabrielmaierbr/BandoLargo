@@ -27,7 +27,6 @@ pub struct Texts {
 #[derive(Debug)]
 pub struct HomeTexts {
     pub settings: &'static str,
-    pub nickname: &'static str,
     pub nickname_hint: &'static str,
     pub create: &'static str,
     pub invite_hint: &'static str,
@@ -44,6 +43,7 @@ pub struct HomeTexts {
     pub and_more: fn(&str, &str) -> String,
     pub now: &'static str,
     pub quiet: &'static str,
+    pub room_open: &'static str,
     pub unread: &'static str,
     pub more: &'static str,
     pub start: &'static str,
@@ -76,6 +76,8 @@ pub struct LobbyTexts {
     pub output: &'static str,
     pub system_default: &'static str,
     pub join_muted: &'static str,
+    pub join_camera: &'static str,
+    pub camera_off: &'static str,
     pub keep: &'static str,
     pub guests: &'static str,
     pub enter: &'static str,
@@ -186,6 +188,8 @@ pub struct EndTexts {
 #[derive(Debug)]
 pub struct SettingsTexts {
     pub photo: &'static str,
+    pub only_friends: &'static str,
+    pub only_friends_hint: &'static str,
     pub previews: &'static str,
     pub previews_hint: &'static str,
     pub photo_choose: &'static str,
@@ -475,6 +479,8 @@ pub struct FriendTexts {
     pub copied: &'static str,
     pub add_hint: &'static str,
     pub add: &'static str,
+    pub befriend: &'static str,
+    pub asked: &'static str,
     pub bad_id: &'static str,
     pub own_id: &'static str,
     pub already: &'static str,
@@ -528,7 +534,8 @@ pub struct HubTexts {
     pub outdated: &'static str,
     pub changed: &'static str,
     pub online: fn(&str) -> String,
-    pub enter_title: fn(&str) -> String,
+    pub join: &'static str,
+    pub add: &'static str,
     pub enter_warning: &'static str,
     pub enter: &'static str,
     pub code: &'static str,

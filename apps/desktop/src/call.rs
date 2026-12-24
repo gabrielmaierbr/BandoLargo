@@ -218,6 +218,12 @@ impl Call {
         self.camera = Some(MyCamera::open(id, quality));
     }
 
+    /// Chega com a câmera que já estava na prévia.
+    pub fn bring_camera(&mut self, camera: MyCamera) {
+        self.camera = Some(camera);
+        self.start_camera();
+    }
+
     pub fn start_camera(&mut self) {
         if let Some(camera) = &mut self.camera {
             camera.on_air = true;

@@ -390,6 +390,7 @@ impl App {
                 (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
                 (self.hubs.giving, self.hubs.editing) = (None, None);
                 (self.hubs.name, self.hubs.search) = Default::default();
+                (self.hubs.address, self.hubs.code) = Default::default();
                 if let Some(index) = self.shown() {
                     let saved = &self.settings.servers[index];
                     self.hubs.address.clone_from(&saved.address);
@@ -441,7 +442,6 @@ impl App {
                     servers.push(SavedServer { address, name, ..SavedServer::default() });
                     servers.len() - 1
                 });
-                self.invite.clear();
                 self.persist();
                 // Já na lista, mas agora com o código de dono: precisa se apresentar de novo.
                 if !self.hubs.code.trim().is_empty()
@@ -748,11 +748,14 @@ mod tests {
         hub(&mut ana, HubMessage::SaveAddress);
         hub(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
 
-        // Pelo mesmo campo do convite, e com o aviso antes.
-        let _ = leo.update(Message::Pasted(Some(address)));
-        assert!(!leo.bad_invite);
-        let _ = leo.update(Message::PrepareJoin);
+        // O campo de convite é só para salas. O endereço tem o lugar dele.
+        let _ = leo.update(Message::Pasted(Some(address.clone())));
+        assert!(leo.bad_invite);
+        hub(&mut leo, HubMessage::Go(Some(HubPage::Enter)));
+        hub(&mut leo, HubMessage::Address("isto não".into()));
+        hub(&mut leo, HubMessage::Enter);
         assert!(leo.hubs.page == Some(HubPage::Enter) && leo.settings.servers.is_empty());
+        hub(&mut leo, HubMessage::Address(address));
         hub(&mut leo, HubMessage::Enter);
         until([&mut ana, &mut leo], "Leo esperar", |ana, leo| {
             leo.hubs.lives[0].state.phase == Phase::Waiting
@@ -810,8 +813,8 @@ mod tests {
         let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
         let address = format!("127.0.0.1:{}", server.address.port());
         let enter = |app: &mut App, code: &str| {
-            let _ = app.update(Message::Pasted(Some(address.clone())));
-            let _ = app.update(Message::PrepareJoin);
+            hub(app, HubMessage::Go(Some(HubPage::Enter)));
+            hub(app, HubMessage::Address(address.clone()));
             hub(app, HubMessage::Code(code.into()));
             hub(app, HubMessage::Enter);
         };

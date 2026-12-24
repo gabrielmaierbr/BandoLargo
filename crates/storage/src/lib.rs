@@ -51,6 +51,8 @@ pub struct Interface {
     pub link_previews: bool,
     /// Mostrar aos amigos quando estou online, e receber pedidos e mensagens deles.
     pub friends: bool,
+    /// Nos canais de voz da tela inicial, mostrar só quem é amigo.
+    pub only_friends: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
     pub terms: u32,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
@@ -82,6 +84,7 @@ impl Default for Interface {
             guests_reopen: false,
             link_previews: true,
             friends: true,
+            only_friends: false,
             terms: 0,
             resume: None,
         }
@@ -735,6 +738,7 @@ mod tests {
                 keep_rooms: false,
                 guests_reopen: true,
                 link_previews: false,
+                only_friends: true,
                 friends: false,
                 terms: 1,
                 resume: Some(Resume { room: 2, muted: true, deafened: false }),

@@ -12,7 +12,7 @@ use bandolargo_session::MuteState;
 use bandolargo_storage::{
     Audio, Bond, Friend, SavedRoom, SavedServer, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
 };
-use bandolargo_video::{Region, Source, SourceId};
+use bandolargo_video::{CameraInfo, Region, Source, SourceId};
 use bandolargo_window::Firewall;
 use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
@@ -26,7 +26,7 @@ use super::friends::{FriendsMessage, FriendsView};
 use super::home::Home;
 use super::hubs::HubView;
 use super::lobby::Lobby;
-use super::menu::{Menu, Target};
+use super::menu::{Item, Menu, Target};
 use super::preferences::{NatTest, Preferences, ServersTest, Tab};
 use super::safety::{self, Safety};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
@@ -85,7 +85,9 @@ fn home(t: &'static Texts) -> Home<'static> {
         renaming: None,
         me: Some(PublicKey([1; 32])),
         open: nobody(),
+        here: None,
         friends: friends(t, Box::leak(Box::default())),
+        only_friends: false,
         servers: &[],
         hubs: no_hubs(),
         mini: None,
@@ -330,7 +332,6 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         t,
         nickname: "Gabriel",
         creating: true,
-        portraits: portraits(),
         owns: true,
         keep: true,
         guests: false,
@@ -351,7 +352,19 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         output_volume: 85,
         limit: Audio::USUAL_LIMIT,
         firewall: Firewall::Open,
+        video: video(),
+        cameras: cameras(),
+        camera_on: false,
+        preview: None,
     }
+}
+
+fn cameras() -> &'static CameraPage {
+    static ALL: LazyLock<CameraPage> = LazyLock::new(|| {
+        let camera = |name: &str| CameraInfo { id: name.into(), name: name.into() };
+        CameraPage { cameras: Some(vec![camera("Logitech C920"), camera("OBS")]) }
+    });
+    &ALL
 }
 
 /// Alguém conectado, sem nada de especial.
@@ -742,7 +755,6 @@ fn friends_are_reachable() {
 /// O que dá para fazer com cada sala: só quem criou troca o nome, e só enquanto ninguém está lá.
 #[test]
 fn only_my_rooms_can_be_renamed() {
-    use super::menu::Item;
     let mut saved = saved_rooms();
     saved[0].key = "aberta".into();
     let open = HashSet::from(["aberta".to_owned()]);
@@ -822,8 +834,29 @@ fn a_server_shows_what_each_one_may_do() {
         assert!(matches!(sent[..], [Message::Hub(HubMessage::Give(key))] if key == leo));
         let mut sent = press(HubPage::Manage(0), t.hub.export);
         assert!(matches!(sent.next(), Some(HubMessage::Export)));
-        let mut sent = press(HubPage::Enter, t.hub.enter);
-        assert!(matches!(sent.next(), Some(HubMessage::Enter)));
+        // Só com um endereço dá para entrar. Fora do quadro, um clique desiste.
+        let (servers, hubs) = (Vec::new(), Hubs { address: "bando.com".into(), ..Hubs::default() });
+        let view = |page| hub_view(t, &servers, &hubs).view(page);
+        for size in [SMALLEST, USUAL] {
+            let enters = |view| {
+                let sent = keyboard::sent_by(view, size).into_iter();
+                sent.filter(|it| matches!(it, Message::Hub(HubMessage::Enter))).count()
+            };
+            assert!(enters(view(HubPage::Enter)) > 0);
+            let empty = Hubs::default();
+            assert_eq!(enters(hub_view(t, &servers, &empty).view(HubPage::Enter)), 0);
+            let sent = click(view(HubPage::Enter), size, t.actions.cancel);
+            assert!(matches!(sent[..], [Message::Hub(HubMessage::Go(None))]), "{sent:?}");
+            let (_, items) = Home { servers: &servers, hubs: &hubs, ..home(t) }.server_options();
+            assert!(matches!(
+                items[..],
+                [
+                    Item::Action(_, Message::Hub(HubMessage::Go(Some(HubPage::Enter)))),
+                    Item::Action(_, Message::Hub(HubMessage::Go(Some(HubPage::Create))))
+                ]
+            ));
+        }
+        let (servers, hubs) = hub(Role::Owner);
         // Da tela inicial: abrir, entrar na voz e ir ao canal com algo por ler.
         for size in [SMALLEST, tall] {
             let view = || Home { servers: &servers, hubs: &hubs, ..home(t) }.view();
@@ -834,7 +867,6 @@ fn a_server_shows_what_each_one_may_do() {
             };
             assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Talk(0))))), "{sent:?}");
             assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Manage(1))))));
-            assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Create)))));
             assert!(is_it(&|it| matches!(it, HubMessage::JoinVoice(0, 1))));
             assert!(is_it(&|it| matches!(it, HubMessage::OpenChannel(0, 2))));
         }
@@ -851,6 +883,43 @@ fn a_server_shows_what_each_one_may_do() {
         let sent = click(view(HubPage::Manage(0)), tall, t.hub.leave);
         assert!(matches!(sent[..], [Message::Hub(HubMessage::Leave { erase: false })]), "{sent:?}");
     }
+}
+
+/// Na tela inicial, canal vazio não aparece, e a pessoa pode ver só os amigos.
+#[test]
+fn voices_show_only_who_the_person_wants() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    let has = |hubs: &Hubs, only_friends, me, name: &str| {
+        let view = Home { servers: &servers, hubs, only_friends, me, ..home(t) }.list();
+        simulate(view, USUAL).find(name).is_ok()
+    };
+    let (ana, me) = (Some(PublicKey([9; 32])), Some(PublicKey([1; 32])));
+    assert!(has(&hubs, false, me, "Leo") && has(&hubs, true, me, "Leo"), "é amigo");
+    assert!(!has(&hubs, false, me, "jogos"), "vazio");
+    // Uma lista em que ninguém é amigo.
+    for member in &mut hubs.lives[0].state.members {
+        member.key.0[31] = 77;
+    }
+    for voice in &mut hubs.lives[0].state.voices {
+        voice.people.iter_mut().for_each(|key| key.0[31] = 77);
+    }
+    assert!(has(&hubs, false, ana, "Leo") && has(&hubs, false, ana, "voz"));
+    assert!(!has(&hubs, true, ana, "Leo") && !has(&hubs, true, ana, "voz"));
+}
+
+/// A sala em que já estou não é novidade.
+#[test]
+fn my_own_room_is_not_news() {
+    let t = Language::PortugueseBrazil.texts();
+    let rooms = saved_rooms();
+    let key = rooms[0].key.clone();
+    let open: HashSet<String> = [key.clone()].into();
+    let is_news = |here| {
+        let view = Home { rooms: &rooms, open: &open, here, ..home(t) }.view();
+        simulate(view, USUAL).find(t.home.room_open).is_ok()
+    };
+    assert!(is_news(None) && !is_news(Some(key.as_str())));
 }
 
 /// Levar o perfil para outro computador, passo a passo, nos três idiomas.
@@ -1073,6 +1142,7 @@ fn preferences<'a>(
         in_call: false,
         to_tray: Some(true),
         previews: true,
+        only_friends: false,
         starts: false,
         code: Some("9BE7-N63F-9MHS"),
         code_copied: false,
@@ -1876,6 +1946,16 @@ fn photos() {
     let mut giving = hub(bandolargo_hub::Role::Owner).1;
     (giving.lives[0].state.running, giving.giving) = ("0.12.1".into(), Some(PublicKey([2; 32])));
     photo("servidor-posse", true, USUAL, hub_view(pt, &servers, &giving).view(HubPage::Manage(0)));
+    let (_, mut guest) = hub(bandolargo_hub::Role::Member);
+    guest.address = "bando.exemplo.com".into();
+    let state = &mut guest.lives[0].state;
+    state.members[0].role = bandolargo_hub::Role::Member;
+    (state.waiting, state.banned) = Default::default();
+    let mut joined = servers.clone();
+    joined[0].setup.clear();
+    photo("servidor-membro", true, USUAL, hub_view(pt, &joined, &guest).view(HubPage::Manage(0)));
+    let view_small = hub_view(es, &joined, &guest).view(HubPage::Manage(0));
+    photo("servidor-membro-min-es", false, SMALLEST, view_small);
     photo("servidor-gerenciar-min-en", false, SMALLEST, view(en, HubPage::Manage(0)));
     photo("servidor-entrar", true, USUAL, view(pt, HubPage::Enter));
     photo("servidor-criar", true, USUAL, view(pt, HubPage::Create));
@@ -1921,6 +2001,9 @@ fn photos() {
     photo("lobby-guardar", true, USUAL, usual.view());
     let usual = lobby(es, &devices);
     photo("lobby-guardar-min-es", false, SMALLEST, usual.view());
+    let joining = Lobby { creating: false, owns: false, ..lobby(pt, &devices) };
+    photo("lobby-entrar", true, USUAL, joining.view());
+    photo("lobby-camera", true, USUAL, Lobby { camera_on: true, ..joining }.view());
     let silent = Lobby { has_microphone: false, ..lobby(en, &devices) };
     photo("lobby-min-en", false, SMALLEST, silent.view());
     photo("vazia", true, USUAL, call(pt, &alone, &[]).view());

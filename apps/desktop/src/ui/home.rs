@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use bandolargo_hub::Phase;
+use bandolargo_hub::{Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{SavedRoom, SavedServer};
@@ -55,7 +55,11 @@ pub struct Home<'a> {
     pub me: Option<PublicKey>,
     /// Salas com gente agora, pela chave.
     pub open: &'a HashSet<String>,
+    /// A sala em que estou, pela chave.
+    pub here: Option<&'a str>,
     pub friends: FriendsView<'a>,
+    /// Nos canais de voz, só quem é amigo aparece.
+    pub only_friends: bool,
     pub servers: &'a [SavedServer],
     pub hubs: &'a Hubs,
     /// A chamada em andamento.
@@ -125,6 +129,26 @@ impl<'a> Home<'a> {
         self.hubs.lives.get(index).map_or(0, |live| live.unread(saved))
     }
 
+    /// Quem está neste canal de voz, com o lugar de cada um entre os membros.
+    pub fn talking(live: &'a HubLive, voice: &'a VoiceChannel) -> Vec<(usize, &'a Member)> {
+        let members = live.state.members.iter().enumerate();
+        members.filter(|(_, member)| voice.people.contains(&member.key)).collect()
+    }
+
+    /// Os canais de voz com gente, e quem está neles. Quem escolheu só ver amigos não vê os outros.
+    fn busy(
+        self,
+        live: &'a HubLive,
+    ) -> impl Iterator<Item = (&'a VoiceChannel, Vec<(usize, &'a Member)>)> {
+        let is_shown =
+            move |key| !self.only_friends || Some(key) == self.me || self.friends.knows(key);
+        live.state.voices.iter().filter_map(move |voice| {
+            let mut people = Self::talking(live, voice);
+            people.retain(|(_, member)| is_shown(member.key));
+            (!people.is_empty()).then_some((voice, people))
+        })
+    }
+
     /// Os servidores, e quem está conversando em cada um.
     pub fn list(self) -> Element<'a, Message> {
         let label = text(self.t.hub.title).size(12).font(fonts::BOLD);
@@ -133,16 +157,19 @@ impl<'a> Home<'a> {
         let head = container(head.align_y(Center)).padding(Padding::from([0, 8]).top(2));
         let mut rows = vec![head.into()];
         if self.servers.is_empty() {
-            let create = widgets::small(self.t.hub.create, Kind::Secondary, 0.0).width(Fill);
-            let create = create.on_press(go(Some(HubPage::Create)));
-            rows.push(container(create).padding(8).into());
+            let choices = [(self.t.hub.join, HubPage::Enter), (self.t.hub.create, HubPage::Create)];
+            let choices = choices.map(|(label, page)| {
+                let choice = widgets::small(label, Kind::Secondary, 0.0).width(Fill);
+                choice.on_press(go(Some(page))).into()
+            });
+            rows.push(container(column(choices).spacing(8)).padding(8).into());
         }
         for (index, saved) in self.servers.iter().enumerate() {
             rows.push(self.server(index, saved));
             let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
             let voices = live.into_iter().flat_map(|live| {
-                let busy = live.state.voices.iter().filter(|voice| !voice.people.is_empty());
-                busy.map(move |voice| self.hub(None).voice(index, live, voice))
+                let hub = self.hub(None);
+                self.busy(live).map(move |(voice, people)| hub.voice(index, voice, people))
             });
             let voices: Vec<_> = voices.collect();
             if !voices.is_empty() {
@@ -178,15 +205,31 @@ impl<'a> Home<'a> {
     }
 
     fn add(self, size: f32) -> Element<'a, Message> {
-        let add = button(iced::widget::center(mark(Icon::Plus, 16.0)))
-            .kind(Kind::Quiet)
-            .padding(0)
-            .width(size)
-            .height(size)
-            .on_press_maybe(
-                (self.servers.len() < SavedServer::MOST).then_some(go(Some(HubPage::Create))),
-            );
-        hinted(add, self.t.hub.create)
+        let add =
+            button(iced::widget::center(mark(Icon::Plus, 16.0)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(size)
+                .height(size)
+                .on_press_maybe((self.servers.len() < SavedServer::MOST).then_some(Message::Menu(
+                    Some(menu::Menu { target: Target::Servers, at: None }),
+                )));
+        let add = hinted(add, self.t.hub.add);
+        if self.servers.len() < SavedServer::MOST {
+            menu::opener(add, Target::Servers)
+        } else {
+            add
+        }
+    }
+
+    /// Entrar em um que já existe, ou criar o meu.
+    pub fn server_options(self) -> (String, Vec<Item<'a>>) {
+        let t = &self.t.hub;
+        let items = vec![
+            Item::Action(t.join, go(Some(HubPage::Enter))),
+            Item::Action(t.create, go(Some(HubPage::Create))),
+        ];
+        (t.title.to_owned(), items)
     }
 
     pub fn gear(self) -> Element<'a, Message> {
@@ -408,21 +451,20 @@ impl<'a> Home<'a> {
         for (index, saved, live) in self.lives() {
             // Onde já estou não é novidade.
             let here = self.mini.and_then(|mini| mini.place);
-            let voices = live.state.voices.iter().filter(|voice| !voice.people.is_empty());
-            for voice in voices.filter(|voice| here != Some((index, voice.id))) {
-                let members = live.state.members.iter();
-                let people = members.filter(|member| voice.people.contains(&member.key));
-                let people = names(people.map(|member| member.name.as_str()));
+            let voices = self.busy(live).filter(|(voice, _)| here != Some((index, voice.id)));
+            for (voice, people) in voices {
+                let people = names(people.iter().map(|(_, member)| member.name.as_str()));
                 let name = format!("{} · {}", shorten(&saved.name, 24), shorten(&voice.name, 20));
                 let press = Message::Hub(HubMessage::JoinVoice(index, voice.id));
                 rows.push(self.now(self.server_face(index, saved, LARGE), name, people, press));
             }
         }
         for (index, room) in self.rooms.iter().enumerate() {
-            if self.open.contains(&room.key) {
+            if self.open.contains(&room.key) && self.here != Some(&room.key) {
                 let icon = if room.favorite { Icon::Star } else { Icon::Clock };
                 let face = container(icons::icon(icon, 18.0, |c| c.accent)).center(LARGE);
-                let people = names(room.people.iter().map(String::as_str));
+                // Quem está lá agora só se sabe ao entrar.
+                let people = self.t.home.room_open.to_owned();
                 let name = shorten(&room.name, 40);
                 rows.push(self.now(face.into(), name, people, Message::Reopen(index)));
             }

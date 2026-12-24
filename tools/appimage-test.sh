@@ -15,6 +15,13 @@ fail() { echo "FALHOU: $1"; import -window root "$photos/falha.png" || true; exi
 photo() { import -window root "$photos/$1.png"; }
 # Os lugares são os de uma janela de 1280 por 800 no canto da tela.
 press() { xdotool mousemove "$1" "$2"; sleep 0.3; xdotool click 1; sleep 0.5; }
+# De “Antes de entrar”, o último controle entra na chamada. Pelo teclado, porque a altura da tela
+# muda quando o computador não tem microfone.
+join() {
+    xdotool mousemove 640 400; sleep 0.3
+    xdotool windowfocus --sync "$(xdotool getmouselocation --shell | sed -n 's/^WINDOW=//p')" || true
+    xdotool key shift+Tab; sleep 0.3; xdotool key Return; sleep 0.5
+}
 window() { xdotool search --sync --onlyvisible --name BandoLargo | head -1; }
 
 echo "== abre e traz os dados que estavam ao lado"
@@ -27,9 +34,9 @@ timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma j
 sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
 id=$(window); xdotool windowfocus --sync "$id" || true
-# Sete controles até “Criar nova sala”. Prova também o teclado.
-for _ in 1 2 3 4 5 6 7; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
-press 960 592; sleep 8; photo sala
+# Oito controles até “Criar nova sala”. Prova também o teclado.
+for _ in 1 2 3 4 5 6 7 8; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
+join; sleep 8; photo sala
 own="$home/.local/share/BandoLargo"; ls -la "$own/Settings"
 [ -s "$own/Settings/identity.toml" ] || fail "não guardou a identidade"
 grep -q Teste "$own/Settings/interface.toml" || fail "não trouxe a conta"
@@ -52,7 +59,7 @@ printf 'version = 2\nterms = 2\nnickname = "Amiga"\nauto_update = false\nlanguag
     > "$other/Data/Settings/interface.toml"
 # É outra pessoa, que na vida real estaria em outro computador.
 BANDO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
-sleep 6; press 886 91; press 661 141; sleep 2; photo amiga-antes; press 960 592
+sleep 6; press 886 91; press 661 141; sleep 2; photo amiga-antes; join
 for _ in $(seq 30); do [ -s "$own/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
 grep -q Amiga "$own/Settings/people.toml" || fail "a primeira não viu a segunda"
@@ -94,8 +101,8 @@ printf 'version = 2\nterms = 2\nnickname = "Volta"\n' > "$call/Data/Settings/int
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/BandoLargo-atualizacao/update.json" ] && break; sleep 0.5; done
 [ -e "$call/BandoLargo-atualizacao/update.json" ] || fail "não baixou"
-sleep 4; press 841 141; sleep 2; press 960 592; sleep 8; press 269 759; press 112 420; sleep 1; photo atualizar-na-chamada
-press 853 132
+sleep 4; press 841 141; sleep 2; join; sleep 8; press 269 759; press 112 420; sleep 1; photo atualizar-na-chamada
+press 905 132
 for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
 sleep 14; photo de-volta-na-sala

@@ -483,8 +483,8 @@ impl Output {
     ) -> Result<Self> {
         let target = request.target.unwrap_or_else(|| device.clone());
         let is_plain = request.is_plain;
-        let mirror = request.mirror.filter(|_| !is_plain);
-        let mirror = mirror.and_then(|screen| Mirror::new(&target, request.output, screen));
+        let on_card = (!is_plain).then(|| target.clone());
+        let mirror = request.mirror.map(|screen| Mirror::new(on_card, request.output, screen));
         let pool = if is_plain {
             Pool::in_memory(TEXTURES)
         } else {
@@ -524,14 +524,9 @@ impl Output {
             return Ok(());
         };
         fill(&mut picture)?;
-        let mut mirror = lock(&self.mirror);
-        if let (Some(shown), Picture::Card(texture)) = (mirror.as_mut(), &picture)
-            && shown.show(texture).is_err()
-        {
-            // Sem a prévia, a transmissão continua.
-            *mirror = None;
+        if let Some(mirror) = lock(&self.mirror).as_mut() {
+            mirror.show(&picture);
         }
-        drop(mirror);
         let frame = Frame { picture, arrived };
         let decision = lock(&self.pacer).decide(arrived);
         let _ = self.frames.send(match decision {

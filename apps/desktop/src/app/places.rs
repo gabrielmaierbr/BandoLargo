@@ -48,7 +48,7 @@ pub struct Trail {
 impl App {
     pub(super) fn place(&self) -> Place {
         let lobby = match &self.stage {
-            Stage::Lobby(goal, _) => Some(goal.clone()),
+            Stage::Lobby(waiting) => Some(waiting.goal.clone()),
             _ => None,
         };
         Place {
@@ -228,9 +228,7 @@ mod tests {
         let _ = app.handle(Message::Go(false));
         assert!(matches!(app.stage, Stage::Home));
         let _ = app.handle(Message::Go(true));
-        assert!(
-            matches!(&app.stage, Stage::Lobby(goal, Some(_)) if matches!(**goal, Goal::Create))
-        );
+        assert!(matches!(&app.stage, Stage::Lobby(it) if matches!(*it.goal, Goal::Create)));
         // Da sala não se sai com o mouse.
         let _ = app.handle(Message::Enter);
         let _ = app.handle(Message::ToggleSide(Side::Chat));
@@ -238,6 +236,39 @@ mod tests {
             let _ = app.handle(Message::Go(false));
         }
         assert!(matches!(app.stage, Stage::Call(_)) && app.side.is_none());
+    }
+
+    /// Chegar com a câmera que estava na prévia. Voltar a desliga, e a escolha não fica lembrada.
+    #[test]
+    #[ignore = "usa o microfone deste computador"]
+    fn the_camera_comes_along_only_when_asked() {
+        use crate::ui::camera::CameraMessage;
+        use bandolargo_video::CameraInfo;
+        let mut app = app("Ana");
+        let camera = |app: &mut App, message| drop(app.handle(Message::Camera(message)));
+        let state = |app: &App| match &app.stage {
+            Stage::Lobby(waiting) => (waiting.wants_camera, waiting.camera.is_some()),
+            _ => panic!("fora da tela"),
+        };
+        // Não existe: a câmera de verdade não acende.
+        let info = CameraInfo { id: "de mentira".into(), name: "Câmera".into() };
+        let _ = app.handle(Message::PrepareRoom);
+        camera(&mut app, CameraMessage::Found(vec![info.clone()]));
+        assert_eq!(state(&app), (false, false), "listar não liga");
+        camera(&mut app, CameraMessage::Toggle);
+        assert_eq!(state(&app), (true, true));
+        let _ = app.handle(Message::Back);
+        let _ = app.handle(Message::PrepareRoom);
+        assert_eq!(state(&app), (false, false));
+        // Sem nenhuma no computador, a escolha se desfaz.
+        camera(&mut app, CameraMessage::Toggle);
+        camera(&mut app, CameraMessage::Found(Vec::new()));
+        assert_eq!(state(&app), (false, false));
+        camera(&mut app, CameraMessage::Found(vec![info]));
+        camera(&mut app, CameraMessage::Toggle);
+        let _ = app.handle(Message::Enter);
+        let Stage::Call(call) = &app.stage else { panic!("não entrou") };
+        assert!(call.camera().is_some_and(|camera| camera.on_air));
     }
 
     #[test]

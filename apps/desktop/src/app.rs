@@ -286,6 +286,8 @@ pub enum Message {
     /// Pedido pelo ícone ao lado do relógio, ou por quem tentou abrir outra cópia.
     Tray(TrayEvent),
     CloseToTray(bool),
+    /// Nos canais de voz da tela inicial, só quem é amigo.
+    OnlyFriends(bool),
     StartWithSystem(bool),
     /// Abre no navegador uma das nossas páginas.
     OpenPage(&'static str),
@@ -332,9 +334,20 @@ enum Goal {
     Reopen(RoomKey, About),
 }
 
+/// Antes de entrar. Sair daqui solta o microfone e a câmera.
+struct Waiting {
+    goal: Arc<Goal>,
+    engine: Engine,
+    cameras: CameraPage,
+    has_looked: bool,
+    /// Vai entrar com a câmera. Nunca fica lembrado: ela só liga a pedido.
+    wants_camera: bool,
+    camera: Option<MyCamera>,
+}
+
 enum Stage {
     Home,
-    Lobby(Arc<Goal>, Option<Engine>),
+    Lobby(Box<Waiting>),
     Call(Box<Call>),
 }
 
@@ -704,8 +717,7 @@ impl App {
             Message::Pasted(text) => {
                 if let Some(text) = text {
                     self.invite = text.trim().to_owned();
-                    self.bad_invite = self.invite.parse::<Invite>().is_err()
-                        && self.invite.parse::<bandolargo_hub::Address>().is_err();
+                    self.bad_invite = self.invite.parse::<Invite>().is_err();
                 }
             }
             Message::PrepareRoom => self.prepare(Goal::Create),
@@ -717,15 +729,7 @@ impl App {
                     let goal = self.saved_goal(&invite).unwrap_or(Goal::Join(invite));
                     self.prepare(goal);
                 }
-                // Não é um convite: pode ser o endereço de um servidor.
-                Err(()) => match self.invite.parse::<bandolargo_hub::Address>() {
-                    Ok(address) => {
-                        self.hubs.code.clear();
-                        self.hubs.address = address.to_string();
-                        self.hubs.page = Some(HubPage::Enter);
-                    }
-                    Err(()) => self.bad_invite = true,
-                },
+                Err(()) => self.bad_invite = true,
             },
             Message::Reopen(index) => {
                 let room = self.settings.rooms.get(index);
@@ -813,7 +817,7 @@ impl App {
             Message::GuestsReopen(on) => {
                 self.guests_open = on;
                 // A escolha de uma sala guardada é só dela.
-                if matches!(&self.stage, Stage::Lobby(goal, _) if matches!(**goal, Goal::Create)) {
+                if matches!(&self.stage, Stage::Lobby(it) if matches!(*it.goal, Goal::Create)) {
                     self.settings.interface.guests_reopen = on;
                     self.persist();
                 }
@@ -940,6 +944,10 @@ impl App {
             Message::Ctrl(on) => self.ctrl = on,
             Message::Previews(on) => {
                 self.settings.interface.link_previews = on;
+                self.persist();
+            }
+            Message::OnlyFriends(on) => {
+                self.settings.interface.only_friends = on;
                 self.persist();
             }
             Message::AudioMenu => self.audio_menu = !self.audio_menu,
@@ -1446,7 +1454,49 @@ impl App {
         Task::none()
     }
 
+    /// Uma vez, ao chegar à tela de antes de entrar. Listar não liga nenhuma câmera.
+    fn look_for_cameras(&mut self) -> Task<Message> {
+        match &mut self.stage {
+            Stage::Lobby(waiting) if !waiting.has_looked => {
+                waiting.has_looked = true;
+                find_cameras()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// A câmera, antes de entrar.
+    fn prepare_camera(&mut self, message: CameraMessage) -> Task<Message> {
+        let Stage::Lobby(waiting) = &mut self.stage else { return Task::none() };
+        let video = &mut self.settings.video;
+        match message {
+            CameraMessage::Toggle => waiting.wants_camera = !waiting.wants_camera,
+            CameraMessage::Search => {
+                (waiting.cameras, waiting.camera) = (CameraPage::default(), None);
+                return find_cameras();
+            }
+            CameraMessage::Found(found) => {
+                waiting.wants_camera &= !found.is_empty();
+                waiting.cameras.cameras = Some(found);
+            }
+            CameraMessage::Pick(choice) => video.camera = Some(choice.0.id),
+            CameraMessage::Height(height) => video.camera_height = height,
+            CameraMessage::Rate(fps) => video.camera_fps = fps,
+            CameraMessage::Start | CameraMessage::Cancel => return Task::none(),
+        }
+        // A anterior desliga antes: o aparelho pode ser o mesmo.
+        waiting.camera = None;
+        let chosen = waiting.cameras.chosen(video).filter(|_| waiting.wants_camera);
+        let opened = chosen.map(|chosen| MyCamera::open(chosen.id.clone(), quality(video)));
+        waiting.camera = opened;
+        self.persist();
+        Task::none()
+    }
+
     fn camera(&mut self, message: CameraMessage) -> Task<Message> {
+        if matches!(self.stage, Stage::Lobby(_)) {
+            return self.prepare_camera(message);
+        }
         let Stage::Call(call) = &mut self.stage else { return Task::none() };
         let video = &mut self.settings.video;
         match message {
@@ -1458,8 +1508,7 @@ impl App {
             }
             CameraMessage::Toggle | CameraMessage::Search => {
                 self.camera_page = Some(CameraPage::default());
-                return in_background(bandolargo_video::cameras)
-                    .and_then(|found| Task::done(Message::Camera(CameraMessage::Found(found))));
+                return find_cameras();
             }
             CameraMessage::Cancel => {
                 self.camera_page = None;
@@ -2499,7 +2548,9 @@ impl App {
             renaming: self.renaming.as_ref().map(|(index, name)| (*index, name.as_str())),
             me: self.identity.as_ref().map(|identity| identity.key()),
             open: &self.open_rooms,
+            here: self.saved_as.as_deref().filter(|_| matches!(self.stage, Stage::Call(_))),
             friends: self.friends_view(),
+            only_friends: self.settings.interface.only_friends,
             mini: self.mini(),
         }
     }
@@ -2547,7 +2598,7 @@ impl App {
     const fn engine(&self) -> Option<&Engine> {
         match &self.stage {
             Stage::Home => None,
-            Stage::Lobby(_, engine) => engine.as_ref(),
+            Stage::Lobby(waiting) => Some(&waiting.engine),
             Stage::Call(call) => Some(call.engine()),
         }
     }
@@ -2744,7 +2795,16 @@ impl App {
         };
         let audio = &self.settings.audio;
         match Engine::start(audio.input.clone(), audio.output.clone()) {
-            Ok(engine) => self.stage = Stage::Lobby(Arc::new(goal), Some(engine)),
+            Ok(engine) => {
+                self.stage = Stage::Lobby(Box::new(Waiting {
+                    goal: Arc::new(goal),
+                    engine,
+                    cameras: CameraPage::default(),
+                    has_looked: false,
+                    wants_camera: false,
+                    camera: None,
+                }));
+            }
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
         }
         self.apply_audio();
@@ -2824,10 +2884,10 @@ impl App {
         }
         self.persist();
         self.welcome = false;
-        let Stage::Lobby(goal, Some(engine)) = std::mem::replace(&mut self.stage, Stage::Home)
-        else {
+        let Stage::Lobby(waiting) = std::mem::replace(&mut self.stage, Stage::Home) else {
             return;
         };
+        let Waiting { goal, engine, camera, .. } = *waiting;
         let muted = self.settings.audio.join_muted;
         (self.saved_as, self.invited, self.created) = (None, false, false);
         self.talk.journal.begin();
@@ -2858,6 +2918,9 @@ impl App {
         match call {
             Ok(mut call) => {
                 call.set_push_to_talk(self.settings.shortcuts.push_to_talk);
+                if let Some(camera) = camera {
+                    call.bring_camera(camera);
+                }
                 self.stage = Stage::Call(Box::new(call));
                 self.call_place = CallPlace::Large;
             }
@@ -2911,7 +2974,7 @@ impl App {
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         self.follow_calls();
         self.follow_hubs();
-        let friends = Task::batch([friends, self.follow_shelves()]);
+        let friends = Task::batch([friends, self.follow_shelves(), self.look_for_cameras()]);
         self.follow_voice();
         self.follow_faces();
         self.talk.journal.stamp(false);
@@ -3269,8 +3332,9 @@ impl App {
         } else if self.portraits.is_moving(!self.is_call_large()) {
             all.push(iced::time::every(PORTRAIT).map(|_| Message::Picture));
         }
-        let is_choosing = self.camera_page.is_some();
-        if is_choosing
+        let is_waiting = matches!(&self.stage, Stage::Lobby(it) if it.camera.is_some());
+        if is_waiting
+            || self.camera_page.is_some()
             || self.talk.showing.is_some()
             || self.circle.is_showing()
             || self.hubs.lives.iter().any(|live| live.talk.showing.is_some())
@@ -3288,15 +3352,16 @@ impl App {
     }
 
     fn lobby(&self) -> Lobby<'_> {
-        let goal = match &self.stage {
-            Stage::Lobby(goal, _) => Some(goal.as_ref()),
+        static NO_CAMERAS: CameraPage = CameraPage { cameras: None };
+        let waiting = match &self.stage {
+            Stage::Lobby(waiting) => Some(waiting),
             _ => None,
         };
+        let goal = waiting.map(|waiting| waiting.goal.as_ref());
         Lobby {
             t: self.t(),
             nickname: &self.settings.interface.nickname,
             creating: matches!(goal, Some(Goal::Create)),
-            portraits: &self.portraits,
             owns: match goal {
                 Some(Goal::Reopen(_, about)) => self.is_mine(about.owner),
                 goal => matches!(goal, Some(Goal::Create)),
@@ -3323,6 +3388,10 @@ impl App {
             output_volume: self.settings.audio.output_volume,
             limit: self.settings.audio.limit(),
             firewall: self.firewall,
+            video: &self.settings.video,
+            cameras: waiting.map_or(&NO_CAMERAS, |waiting| &waiting.cameras),
+            camera_on: waiting.is_some_and(|waiting| waiting.wants_camera),
+            preview: waiting.and_then(|waiting| waiting.camera.as_ref()),
         }
     }
 
@@ -3396,6 +3465,7 @@ impl App {
                 update: &self.update,
                 in_call: matches!(self.stage, Stage::Call(_)),
                 previews: self.settings.interface.link_previews,
+                only_friends: self.settings.interface.only_friends,
                 starts: self.starts,
                 code: self.code.as_deref(),
                 code_copied: self.circle.is_copied(),
@@ -3563,6 +3633,11 @@ fn save(from: PathBuf, to: PathBuf) -> Task<Message> {
         is_same || std::fs::copy(from, to).is_ok()
     })
     .map(|done| Message::Chat(ChatMessage::Saved(done == Some(true))))
+}
+
+fn find_cameras() -> Task<Message> {
+    in_background(bandolargo_video::cameras)
+        .and_then(|found| Task::done(Message::Camera(CameraMessage::Found(found))))
 }
 
 fn in_background<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Task<Option<T>> {

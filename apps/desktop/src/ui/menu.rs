@@ -41,6 +41,8 @@ pub enum Target {
     Friend(PublicKey),
     /// Sala da lista, pelo lugar nela.
     Room(usize),
+    /// Um servidor a mais.
+    Servers,
 }
 
 impl Target {
@@ -193,8 +195,8 @@ impl Widget<Message, Theme, Renderer> for Spot<'_> {
         };
         let opens = pressed == Some(mouse::Button::Right)
             || (self.by_left && pressed == Some(mouse::Button::Left));
-        // No botão de opções, a vez é dele antes da do conteúdo.
-        if !(opens && self.by_left) {
+        // No botão de opções, a vez é dele antes da do conteúdo. Fora dele, o clique segue.
+        if !(opens && self.by_left && cursor.is_over(layout.bounds())) {
             let child = self.content.as_widget_mut();
             let tree = &mut tree.children[0];
             child.update(tree, event, inner, cursor, renderer, clipboard, shell, viewport);

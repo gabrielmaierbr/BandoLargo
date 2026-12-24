@@ -26,6 +26,12 @@ pub struct MyCamera {
     keyframes: Keyframes,
 }
 
+impl std::fmt::Debug for MyCamera {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MyCamera").field("on_air", &self.on_air).finish_non_exhaustive()
+    }
+}
+
 impl MyCamera {
     /// Liga a câmera, só para a própria pessoa.
     pub fn open(id: String, quality: Quality) -> Self {
