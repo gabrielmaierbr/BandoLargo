@@ -5,10 +5,10 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
-use bandolargo_protocol::{Block, Codec, Control, Member, PeerId, PublicKey, Stream};
+use bandolargo_protocol::{Block, Codec, Control, Member, PeerId, PublicKey, Stream, number_of};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
-use str0m::channel::ChannelId;
+use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::format::Codec as WireCodec;
 use str0m::media::{
     Direction, Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid,
@@ -32,6 +32,7 @@ use crate::{Look, Photo, Picture, Result, Sink};
 /// Nomes dos canais de dados.
 const CONTROL: &str = "controle";
 const FILES: &str = "arquivos";
+const PACKETS: &str = "pacotes";
 /// Fila de saída dos canais. Bem maior que a dos arquivos, para os avisos sempre caberem.
 const SEND_QUEUE: usize = 2 * 1024 * 1024;
 const VOICE_RATE: u64 = 48_000;
@@ -53,6 +54,8 @@ const SEARCH_LIMIT: Duration = Duration::from_secs(22);
 /// O que as imagens usam da rede de quem hospeda, quando passam por lá. A central corta acima de
 /// 4 Mb/s.
 const RELAYED_VIDEO: u32 = 2_500_000;
+/// O mesmo quando é o único caminho. A central, nesse caso, corta acima de 16 Mb/s.
+const HIDDEN_VIDEO: u32 = 10_000_000;
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
@@ -73,6 +76,21 @@ fn public(sdp: &str) -> Vec<SocketAddr> {
     let count = sdp.lines().find_map(|line| line.trim().strip_prefix(MAIN)?.parse().ok());
     all.truncate(count.unwrap_or(usize::MAX));
     all
+}
+
+/// Só os caminhos pelo repasse. Os outros não podem nem ser tentados: a própria tentativa contaria o
+/// meu endereço.
+fn relayed_only(sdp: &str) -> String {
+    let is_kept = |line: &&str| {
+        let Some(candidate) = line.trim().strip_prefix("a=candidate:") else {
+            return !line.starts_with(MAIN);
+        };
+        let ip = candidate.split_whitespace().nth(4).and_then(|ip| ip.parse().ok());
+        ip.is_some_and(|ip| number_of(SocketAddr::new(ip, 0)).is_some())
+    };
+    sdp.lines()
+        .filter(is_kept)
+        .fold(String::with_capacity(sdp.len()), |all, line| all + line.trim_end() + "\r\n")
 }
 
 /// Tipo e metade do endereço de cada caminho do outro lado, para o registro.
@@ -145,6 +163,10 @@ pub struct Peer {
     /// Como a internet vê cada lado: eu e ela.
     ways: (Vec<SocketAddr>, Vec<SocketAddr>),
     rtc: Rtc,
+    /// Só pelo repasse, sem contar endereços.
+    is_hidden: bool,
+    /// O caminho dos pacotes soltos, em um túnel.
+    packets: Option<ChannelId>,
     offer: Option<SdpPendingOffer>,
     /// Número da proposta que fiz.
     pub attempt: u32,
@@ -175,6 +197,8 @@ pub enum Notice {
     KeyframeWanted(Feed),
     /// Pedaço de um arquivo dela.
     Block(Block),
+    /// Um pacote solto, em um túnel.
+    Packet(Vec<u8>),
     /// Caiu, ou não chegou a se formar.
     Gone,
 }
@@ -232,6 +256,8 @@ impl Peer {
             dig: None,
             ways: Default::default(),
             rtc,
+            is_hidden: sockets.hidden,
+            packets: None,
             offer: None,
             attempt: 0,
             audio: None,
@@ -277,6 +303,8 @@ impl Peer {
         sockets: &Sockets,
         offer: &str,
     ) -> Result<(String, Self)> {
+        let kept = sockets.hidden.then(|| relayed_only(offer));
+        let offer = kept.as_deref().unwrap_or(offer);
         let mut peer = Self::new(member, sink, sockets)?;
         let answer = peer.rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer)?)?;
         let answer = with_count(answer.to_sdp_string(), sockets);
@@ -297,6 +325,8 @@ impl Peer {
         // O anfitrião pode ter demorado a decidir. O prazo da conexão conta daqui.
         self.created = Instant::now();
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
+        let kept = self.is_hidden.then(|| relayed_only(answer));
+        let answer = kept.as_deref().unwrap_or(answer);
         self.prints.theirs = print_of(answer);
         self.ways = (mine.to_vec(), public(answer));
         self.dig = Dig::new(&self.ways.0, &self.ways.1, self.created);
@@ -371,6 +401,9 @@ impl Peer {
 
     /// Por que a conexão não se formou, pelo que se sabe das duas redes.
     pub fn why(&self) -> Why {
+        if self.is_hidden {
+            return Why::NoRelay;
+        }
         let (mine, theirs) = &self.ways;
         match (mine.as_slice(), theirs.as_slice()) {
             ([], _) => Why::MineBlocked,
@@ -443,11 +476,15 @@ impl Peer {
                     self.band.lost(part);
                 }
             }
+            Event::ChannelOpen(id, label) if label == PACKETS => self.packets = Some(id),
             Event::ChannelOpen(id, label) if self.channel.is_none() && label != FILES => {
                 self.channel = Some(id);
                 note(format_args!("{}: PRONTA{}", self.tag(), self.age()));
                 (self.connected, self.since) = (true, Some(Instant::now()));
                 notices.push(Notice::Connected);
+            }
+            Event::ChannelData(data) if Some(data.id) == self.packets => {
+                notices.push(Notice::Packet(data.data));
             }
             Event::ChannelData(data) if Some(data.id) != self.channel => {
                 notices.extend(Block::decode(data.data).map(Notice::Block));
@@ -615,6 +652,33 @@ impl Peer {
         }
     }
 
+    /// Abre um caminho para pacotes soltos, que não esperam uns pelos outros nem são repetidos. Um
+    /// programa até a 0.15.4 não o conhece, e nada passa por ele.
+    pub fn open_packets(&mut self) {
+        if self.packets.is_none() && self.connected {
+            let mut changes = self.rtc.sdp_api();
+            let _ = changes.add_channel_with_config(ChannelConfig {
+                label: PACKETS.into(),
+                ordered: false,
+                reliability: Reliability::MaxRetransmits { retransmits: 0 },
+                ..ChannelConfig::default()
+            });
+            let _ = changes.apply();
+        }
+    }
+
+    /// Um pacote que não couber agora se perde, como na rede. Os de voz são pequenos, e passam na
+    /// frente.
+    pub fn send_packet(&mut self, data: &[u8]) {
+        const SMALL: usize = 400;
+        const MOST_QUEUED: usize = 96 * 1024;
+        if let Some(mut channel) = self.packets.and_then(|id| self.rtc.channel(id))
+            && (data.len() <= SMALL || channel.buffered_amount() < MOST_QUEUED)
+        {
+            let _ = channel.write(true, data);
+        }
+    }
+
     /// Se cabe mais um bloco agora, sem atrasar a voz nem os avisos.
     pub fn has_room(&mut self, now: Instant) -> bool {
         let Some(channel) = self.files.and_then(|id| self.rtc.channel(id)) else { return false };
@@ -705,7 +769,11 @@ impl Peer {
 
     /// Quanto do que elas pedem cabe nesta conexão.
     pub fn video_limit(&self, bitrate: u32) -> u32 {
-        let most = if self.path == Some(Path::Relayed) { RELAYED_VIDEO } else { u32::MAX };
+        let most = match self.path {
+            _ if self.is_hidden => HIDDEN_VIDEO,
+            Some(Path::Relayed) => RELAYED_VIDEO,
+            _ => u32::MAX,
+        };
         self.band.limit(bitrate, Instant::now()).min(most)
     }
 

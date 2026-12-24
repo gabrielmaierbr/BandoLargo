@@ -1,7 +1,7 @@
 //! Um servidor neste computador, visto por outra pessoa sem nenhuma porta aberta.
 
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::thread;
@@ -154,4 +154,55 @@ fn an_impostor_at_the_door_is_noticed() {
     let wrong = Tunnel::open(code(eve.key()), "Ana".into(), network(&ana)).unwrap();
     until("abrir", || wrong.way() == Way::Open);
     assert_ne!(tunnel.way(), Way::Open);
+}
+
+/// A voz de um canal também passa: pacotes soltos, na mesma porta, ida e volta sem demora, mesmo com
+/// um arquivo grande ocupando o túnel.
+#[test]
+fn loose_packets_cross_beside_a_file() {
+    let (server, ana) = (person(), person());
+    let (address, _) = echo();
+    let side = UdpSocket::bind(address).unwrap();
+    thread::spawn(move || {
+        let mut buffer = [0; 2048];
+        while let Ok((len, from)) = side.recv_from(&mut buffer) {
+            let _ = side.send_to(&buffer[..len], from);
+        }
+    });
+    let gate = Gate::open(network(&server), address, |_, _| Admission::In).unwrap();
+    until("porta", || gate.is_open());
+    let tunnel = Tunnel::open(code(server.key()), "Ana".into(), network(&ana)).unwrap();
+    until("caminho", || tunnel.way() == Way::Open);
+    let voice = UdpSocket::bind("127.0.0.1:0").unwrap();
+    voice.connect(tunnel.address).unwrap();
+    voice.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    let mut buffer = [0; 2048];
+    until("primeiro pacote", || {
+        voice.send(&[0; 9]).unwrap();
+        voice.recv(&mut buffer).is_ok()
+    });
+    let place = tunnel.address;
+    let file = thread::spawn(move || round(place, 5, 12_000_000));
+    let (start, mut slowest, mut back) = (Instant::now(), Duration::ZERO, 0);
+    let reader = voice.try_clone().unwrap();
+    let writer = thread::spawn(move || {
+        for _ in 0..400_u32 {
+            let mut packet = vec![1; 170];
+            packet[..8].copy_from_slice(&(start.elapsed().as_micros() as u64).to_le_bytes());
+            voice.send(&packet).unwrap();
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+    while start.elapsed() < Duration::from_secs(4) {
+        let Ok(len) = reader.recv(&mut buffer) else { continue };
+        if len == 170 {
+            let sent = u64::from_le_bytes(buffer[..8].try_into().unwrap());
+            slowest = slowest.max(start.elapsed().saturating_sub(Duration::from_micros(sent)));
+            back += 1;
+        }
+    }
+    writer.join().unwrap();
+    file.join().unwrap();
+    println!("voltaram {back} de 400, o mais lento em {slowest:?}");
+    assert!(back >= 390 && slowest < Duration::from_millis(150), "{back} {slowest:?}");
 }

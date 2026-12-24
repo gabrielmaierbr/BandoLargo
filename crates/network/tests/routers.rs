@@ -112,6 +112,8 @@ fn answer(question: &[u8], seen: SocketAddr) -> Vec<u8> {
 
 /// A internet entre as duas casas.
 struct World {
+    /// Pacotes que foram de uma casa direto à outra, ou perguntaram de fora como são vistas.
+    strays: Arc<AtomicU32>,
     doors: [SocketAddr; 2],
     running: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -128,6 +130,8 @@ impl World {
         let doors = [0, 1].map(|at: usize| homes[at].door.local_addr().unwrap());
         let running = Arc::new(AtomicBool::new(true));
         let is_running = running.clone();
+        let strays = Arc::<AtomicU32>::default();
+        let stray = strays.clone();
         let thread = thread::spawn(move || {
             let servers = OUTSIDE.map(|server| server.parse::<SocketAddr>().unwrap());
             let mut buffer = [0; 4096];
@@ -143,6 +147,9 @@ impl World {
                     let is_mute = matches!(homes[at].kind, Kind::HalfSeen(_)) && to == servers[1];
                     if is_mute {
                         continue;
+                    }
+                    if to != relay {
+                        stray.fetch_add(1, Ordering::Relaxed);
                     }
                     if servers.contains(&to) {
                         homes[at].arrive(from.port(), to, &answer(data, from));
@@ -161,7 +168,7 @@ impl World {
                 }
             }
         });
-        Self { doors, running, thread: Some(thread) }
+        Self { strays, doors, running, thread: Some(thread) }
     }
 }
 
@@ -288,6 +295,55 @@ fn two_shifty_routers_say_why() {
 fn the_group_server_joins_two_shifty_routers() {
     let (first, _) = talk_until([Kind::Shifty(60_000); 2], 19, Some(Path::Relayed)).unwrap();
     assert!(first < Duration::from_secs(4), "{first:?}");
+}
+
+/// Escondidos, tudo passa pelo servidor, mesmo que desse para ir direto. Ninguém conta o próprio
+/// endereço nem tenta o do outro, nem quando o outro, em uma versão antiga, conta o dele.
+#[test]
+fn hidden_people_never_touch_each_other() {
+    let run = |hidden: [bool; 2]| {
+        let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
+        let world = World::start([Kind::Steady; 2], 31, tickets);
+        let meeting = meeting_point::Server::start();
+        let network = |at: usize| Network {
+            meeting: vec![meeting.address.clone()],
+            stun: OUTSIDE.map(str::to_owned).to_vec(),
+            gateway: Some(world.doors[at]),
+            relay: Some(RelayPass { server: RELAY.into(), ticket: tickets[at] }),
+            hidden: hidden[at],
+            ..Network::default()
+        };
+        let heard = Arc::new(AtomicU32::new(0));
+        let sinks = || {
+            let heard = heard.clone();
+            Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn Sink>)
+        };
+        let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
+        let limit = Instant::now() + Duration::from_secs(20);
+        let invite = loop {
+            assert!(Instant::now() < limit, "sem convite");
+            match host.snapshot().invite {
+                Some(invite) => break invite,
+                None => thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
+        // Tempo de sobra para tentarem ir direto.
+        while heard.load(Ordering::Relaxed) < 250 {
+            assert!(Instant::now() < limit, "{:?}", guest.snapshot());
+            guest.media().voice(bandolargo_clock::now(), &[1; 40]);
+            thread::sleep(Duration::from_millis(15));
+        }
+        let paths = [&host, &guest].map(|it| it.snapshot().people[0].path);
+        assert_eq!(paths, [Some(Path::Relayed); 2]);
+        let strays = world.strays.load(Ordering::Relaxed);
+        guest.leave();
+        host.close();
+        strays
+    };
+    assert_eq!(run([true; 2]), 0, "alguém falou direto");
+    // Só quem está na versão antiga pergunta de fora como é visto. Nada chega à outra casa.
+    assert!(run([true, false]) < 40);
 }
 
 /// Com ele a voz começa logo, e passa a ir direto quando dá.

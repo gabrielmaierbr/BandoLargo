@@ -35,6 +35,8 @@ pub struct Sockets {
     /// O mesmo, pelas outras placas de rede. Uma VPN pode ser a principal e não deixar passar nada.
     aside: Vec<(SocketAddr, Traversal)>,
     relay: Option<Relay>,
+    /// Só pelo repasse: nenhum endereço daqui é contado a ninguém.
+    pub hidden: bool,
     /// Portas abertas à espera de que alguém acerte uma. Ver [`crate::holes`].
     holes: Vec<Wire>,
     /// Quando as portas acima foram usadas pela última vez.
@@ -90,7 +92,12 @@ impl Sockets {
         let mut sockets = HashMap::new();
         let mut main = None;
         let mut failure = ErrorKind::AddrNotAvailable.into();
-        let ips = if gateway.is_some() { vec![Ipv4Addr::LOCALHOST.into()] } else { addresses()? };
+        let ips = match &network.relay {
+            _ if gateway.is_some() => vec![Ipv4Addr::LOCALHOST.into()],
+            // Só fala com o servidor: basta a placa que leva a ele.
+            Some(pass) if network.hidden => vec![pass.nearest()?],
+            _ => addresses()?,
+        };
         for ip in ips {
             match Wire::open(ip, gateway).and_then(|wire| Ok((wire.local_addr()?, wire))) {
                 Ok((address, wire)) => {
@@ -107,6 +114,7 @@ impl Sockets {
             outside: Vec::new(),
             aside: Vec::new(),
             relay: None,
+            hidden: network.hidden,
             holes: Vec::new(),
             dug_at: Instant::now(),
             found: HashMap::new(),
@@ -121,8 +129,10 @@ impl Sockets {
     /// antes de [`Sockets::listen`].
     pub fn explore(&mut self, network: &Network) {
         let Some(wire) = self.sockets.get(&self.main) else { return };
+        // Escondido, não há por que perguntar a ninguém como sou visto.
+        let stun = if self.hidden { &[][..] } else { &network.stun[..] };
         self.outside =
-            network.stun.iter().filter_map(|server| Traversal::open(self.main, server)).collect();
+            stun.iter().filter_map(|server| Traversal::open(self.main, server)).collect();
         let pass = network.relay.as_ref();
         self.relay = pass.and_then(|pass| Relay::open(self.main, pass));
         if wire.set_read_timeout(Some(Duration::from_millis(50))).is_err() {
@@ -131,7 +141,7 @@ impl Sockets {
         let others = self.sockets.keys().filter(|address| **address != self.main);
         self.aside = others
             .filter_map(|local| {
-                let server = network.stun.first()?;
+                let server = stun.first()?;
                 Some((*local, Traversal::open(*local, server)?))
             })
             .collect();
@@ -218,7 +228,8 @@ impl Sockets {
     /// Todos os caminhos a oferecer para a outra pessoa.
     pub fn candidates(&self) -> Result<Vec<Candidate>> {
         let mut all = Vec::new();
-        for address in self.sockets.keys().filter(|address| self.is_real(**address)) {
+        let shown = |address: &&SocketAddr| !self.hidden && self.is_real(**address);
+        for address in self.sockets.keys().filter(shown) {
             all.push(Candidate::host(*address, "udp")?);
         }
         for outside in self.public() {

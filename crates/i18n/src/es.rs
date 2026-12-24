@@ -196,6 +196,7 @@ pub(crate) static TEXTS: Texts = Texts {
         path_theirs_blocked: "La sala respondió, pero la red de quien abrió la sala no deja pasar llamadas.",
         path_both_strict: "La sala respondió, pero las dos redes tienen NAT estricto.",
         path_same_address: "La sala respondió, pero ambos salen a internet por la misma dirección, y el router no los conecta.",
+        path_no_relay: "El servidor no respondió para llevar la llamada. Pide a quien lo aloja que abra el puerto 47800 también en UDP.",
         path_server: "En un servidor de grupo, pueden hablar igualmente.",
         failed: |a0| format!("No se pudo continuar: {a0}"),
     },

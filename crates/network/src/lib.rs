@@ -156,4 +156,7 @@ pub struct Network {
     pub only: Option<Vec<PublicKey>>,
     /// O repasse pelo servidor, para quando a ligação direta não se forma.
     pub relay: Option<RelayPass>,
+    /// Tudo passa pelo repasse, e ninguém fica sabendo o endereço de ninguém. Sem repasse, a
+    /// conexão não se forma.
+    pub hidden: bool,
 }

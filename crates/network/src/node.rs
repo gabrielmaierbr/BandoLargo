@@ -50,6 +50,12 @@ const PROOF_LIMIT: Duration = Duration::from_secs(10);
 const FAREWELL: Duration = Duration::from_millis(250);
 
 pub enum Command {
+    /// Um pacote solto chegou à porta de um túnel.
+    Loose {
+        number: u32,
+        from: SocketAddr,
+        data: Vec<u8>,
+    },
     Datagram {
         from: SocketAddr,
         to: SocketAddr,
@@ -347,6 +353,8 @@ impl Node {
                     self.receive_block(from, block);
                     None
                 }
+                // Só existe em um túnel.
+                Notice::Packet(_) => None,
                 Notice::Gone => self.gone(from),
             };
             if end.is_some() {

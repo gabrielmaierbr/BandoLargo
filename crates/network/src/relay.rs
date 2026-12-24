@@ -1,6 +1,7 @@
 //! O caminho pelo servidor do grupo, para quando duas redes não se ligam direto.
 
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 use bandolargo_protocol::{Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed};
@@ -18,6 +19,26 @@ pub struct RelayPass {
     /// `endereço:porta`, em UDP.
     pub server: String,
     pub ticket: Ticket,
+}
+
+impl RelayPass {
+    /// O endereço deste computador que leva ao servidor.
+    pub(crate) fn nearest(&self) -> io::Result<IpAddr> {
+        let mut last = io::ErrorKind::AddrNotAvailable.into();
+        for server in self.server.to_socket_addrs()? {
+            let any: IpAddr = match server {
+                SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+                SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+            };
+            // Conectar um socket UDP só escolhe a rota. Nada é enviado.
+            let route = UdpSocket::bind((any, 0)).and_then(|it| it.connect(server).map(|()| it));
+            match route.and_then(|it| it.local_addr()) {
+                Ok(local) => return Ok(local.ip()),
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
+    }
 }
 
 pub struct Relay {

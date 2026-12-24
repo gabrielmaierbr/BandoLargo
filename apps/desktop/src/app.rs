@@ -3589,6 +3589,7 @@ impl App {
                     Why::TheirsBlocked => t.path_theirs_blocked,
                     Why::BothStrict => t.path_both_strict,
                     Why::SameAddress => t.path_same_address,
+                    Why::NoRelay => t.path_no_relay,
                 };
                 format!("{why} {}", t.path_server)
             }

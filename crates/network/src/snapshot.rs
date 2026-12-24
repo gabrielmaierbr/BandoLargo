@@ -294,6 +294,8 @@ pub enum Why {
     BothStrict,
     /// As duas pessoas saem para a internet pelo mesmo endereço.
     SameAddress,
+    /// O servidor esconde os endereços, e o repasse dele não respondeu.
+    NoRelay,
 }
 
 /// Por que a chamada acabou ou nem começou.

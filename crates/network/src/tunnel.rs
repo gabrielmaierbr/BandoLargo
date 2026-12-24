@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -243,9 +243,57 @@ fn write(
     let _ = socket.shutdown(Shutdown::Write);
 }
 
+/// Uma porta só deste computador, por onde a voz de um canal vai e vem solta, sem corrente.
+struct Side {
+    socket: UdpSocket,
+    /// Com quem ela fala: o servidor, ou o programa daqui.
+    other: Option<SocketAddr>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for Side {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Side {
+    /// O que chega vira [`Command::Loose`], com este número.
+    fn open(
+        socket: UdpSocket,
+        other: Option<SocketAddr>,
+        (number, wake): (u32, &Sender<Command>),
+    ) -> io::Result<Self> {
+        let (reader, wake) = (socket.try_clone()?, wake.clone());
+        reader.set_read_timeout(Some(Duration::from_millis(300)))?;
+        let closed = Arc::<AtomicBool>::default();
+        let is_closed = closed.clone();
+        thread::spawn(move || {
+            let mut buffer = [0; 2048];
+            while !is_closed.load(Ordering::Relaxed) {
+                // Um erro é a pausa para ver se acabou, ou o aviso de que ninguém estava lá.
+                let Ok((len, from)) = reader.recv_from(&mut buffer) else { continue };
+                let data = buffer[..len].to_vec();
+                if wake.send(Command::Loose { number, from, data }).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Self { socket, other, closed })
+    }
+
+    fn send(&self, data: &[u8]) {
+        if let Some(other) = self.other {
+            let _ = self.socket.send_to(data, other);
+        }
+    }
+}
+
 /// Uma conexão direta e as correntes dentro dela.
 struct Pipe {
     peer: Peer,
+    side: Option<Side>,
+    number: u32,
     flows: HashMap<u32, Flow>,
     /// De quem é, do lado do servidor.
     key: Option<PublicKey>,
@@ -263,7 +311,7 @@ struct Turn {
 
 impl Pipe {
     fn new(peer: Peer, key: Option<PublicKey>) -> Self {
-        Self { peer, flows: HashMap::new(), key }
+        Self { peer, side: None, number: 0, flows: HashMap::new(), key }
     }
 
     /// `server` é onde começam as correntes que o outro lado abre. Sem ele, só daqui se abre.
@@ -280,6 +328,9 @@ impl Pipe {
             match notice {
                 Notice::Connected => {
                     self.peer.open_files();
+                    if server.is_some() {
+                        self.peer.open_packets();
+                    }
                     turn.is_connected = true;
                 }
                 Notice::Said(Control::Identity { key, proof }) => {
@@ -290,6 +341,7 @@ impl Pipe {
                     let followed = self.receive(block, server, wake);
                     turn.is_over |= !followed;
                 }
+                Notice::Packet(data) => self.loose(&data, server, wake),
                 Notice::Said(_) | Notice::KeyframeWanted(_) => {}
             }
         }
@@ -298,6 +350,28 @@ impl Pipe {
         }
         turn.wake = Some(next);
         turn
+    }
+
+    /// Entrega um pacote solto. Do lado do servidor, a porta se abre no primeiro.
+    fn loose(&mut self, data: &[u8], server: Option<SocketAddr>, wake: &Sender<Command>) {
+        if let (None, Some(_)) = (&self.side, server) {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
+            let open = |socket| Side::open(socket, server, (self.number, wake));
+            self.side = socket.and_then(open).ok();
+        }
+        if let Some(side) = &self.side {
+            side.send(data);
+        }
+    }
+
+    /// O contrário: chegou à porta daqui.
+    fn heard(&mut self, from: SocketAddr, data: &[u8]) {
+        let Some(side) = &mut self.side else { return };
+        // Só do próprio computador. O programa troca de porta a cada canal em que entra.
+        if from.ip().is_loopback() {
+            side.other = Some(from);
+            self.peer.send_packet(data);
+        }
     }
 
     /// Manda um pedaço de cada corrente por vez. Devolve se ainda há o que mandar.
@@ -468,7 +542,7 @@ impl Keeper {
         sockets.listen(&commands)?;
         let mut meetings = self.meet(&commands);
         let mut status = vec![Status::Connecting; self.network.meeting.len()];
-        let mut guests: Vec<Pipe> = Vec::new();
+        let (mut guests, mut last) = (Vec::<Pipe>::new(), 0_u32);
         let (mut next_tick, mut next_look, mut reopen) = (Instant::now(), Instant::now(), None);
         while !self.is_closed() {
             let now = Instant::now();
@@ -509,7 +583,19 @@ impl Keeper {
                         let peers = guests.iter_mut().map(|guest| &mut guest.peer);
                         deliver(&mut sockets, peers, (from, to), &data);
                     }
-                    Command::Knock(knock) => self.receive(*knock, &sockets, &mut guests),
+                    Command::Loose { number, from, data } => {
+                        // Daquela porta só fala o servidor.
+                        let mut all = guests.iter_mut();
+                        if from == self.server
+                            && let Some(guest) = all.find(|guest| guest.number == number)
+                        {
+                            guest.heard(from, &data);
+                        }
+                    }
+                    Command::Knock(knock) => {
+                        last = last.wrapping_add(1);
+                        self.receive((*knock, last), &sockets, &mut guests);
+                    }
                     Command::Meeting(place, now_is) => {
                         if let Some(known) = status.get_mut(place) {
                             *known = now_is;
@@ -533,7 +619,12 @@ impl Keeper {
         Ok(())
     }
 
-    fn receive(&mut self, knock: Knock, sockets: &Sockets, guests: &mut Vec<Pipe>) {
+    fn receive(
+        &mut self,
+        (knock, number): (Knock, u32),
+        sockets: &Sockets,
+        guests: &mut Vec<Pipe>,
+    ) {
         let refuse = |knock: Knock, why| _ = knock.answer(Err(why));
         let request = &knock.request;
         // Um pedido de amizade para este código não tem quem o leia.
@@ -561,7 +652,7 @@ impl Keeper {
         let member = Member { id, ..nobody() };
         let answer = Peer::answer(member.clone(), Box::new(LateSink), sockets, &request.offer);
         let Ok((answer, peer)) = answer else { return };
-        guests.push(Pipe::new(peer, Some(key)));
+        guests.push(Pipe { number, ..Pipe::new(peer, Some(key)) });
         let _ = knock.answer(Ok(Reply {
             room: String::new(),
             owner: None,
@@ -615,7 +706,7 @@ impl Tunnel {
     /// # Errors
     /// Quando o sistema não dá uma porta.
     pub fn open(code: String, name: String, network: Network) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let (listener, side) = twin_ports()?;
         let address = listener.local_addr()?;
         let (closed, way) = (Arc::<AtomicBool>::default(), Arc::<Mutex<Way>>::default());
         let (arrivals, arrived) = sync_channel(MOST_FLOWS);
@@ -630,7 +721,7 @@ impl Tunnel {
             }
         });
         let digger =
-            Digger { code, name, network, arrived, way: way.clone(), closed: closed.clone() };
+            Digger { code, name, network, arrived, side, way: way.clone(), closed: closed.clone() };
         thread::spawn(move || digger.run());
         Ok(Self { address, way, closed })
     }
@@ -640,11 +731,26 @@ impl Tunnel {
     }
 }
 
+/// A mesma porta para correntes e para pacotes soltos, como no servidor de verdade.
+fn twin_ports() -> io::Result<(TcpListener, UdpSocket)> {
+    let mut last = ErrorKind::AddrInUse.into();
+    for _ in 0..16 {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        match UdpSocket::bind(listener.local_addr()?) {
+            Ok(side) => return Ok((listener, side)),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
 struct Digger {
     code: String,
     name: String,
     network: Network,
     arrived: Receiver<TcpStream>,
+    /// A mesma porta, para os pacotes soltos.
+    side: UdpSocket,
     way: Arc<Mutex<Way>>,
     closed: Arc<AtomicBool>,
 }
@@ -722,6 +828,8 @@ impl Digger {
         (commands, received): (&Sender<Command>, &Receiver<Command>),
     ) -> (Way, bool) {
         let (mut is_open, mut last, mut next_tick) = (false, 0_u32, Instant::now());
+        let side = self.side.try_clone();
+        pipe.side = side.and_then(|side| Side::open(side, None, (0, commands))).ok();
         let mut connected = None;
         while !self.is_closed() {
             let now = Instant::now();
@@ -762,8 +870,12 @@ impl Digger {
             let wait = wake.saturating_duration_since(Instant::now());
             let first = received.recv_timeout(wait.min(Duration::from_millis(50))).ok();
             for command in first.into_iter().chain(received.try_iter().take(256)) {
-                if let Command::Datagram { from, to, data } = command {
-                    deliver(sockets, std::iter::once(&mut pipe.peer), (from, to), &data);
+                match command {
+                    Command::Datagram { from, to, data } => {
+                        deliver(sockets, std::iter::once(&mut pipe.peer), (from, to), &data);
+                    }
+                    Command::Loose { from, data, .. } if is_open => pipe.heard(from, &data),
+                    _ => {}
                 }
             }
         }
