@@ -45,6 +45,8 @@ def main():
 
     commit = git("rev-parse", "HEAD").strip()
     runs = ask(f"/actions/runs?head_sha={commit}&status=success")["workflow_runs"]
+    # O servidor tem a execução dele, no mesmo commit.
+    runs = [run for run in runs if run["name"] == "Linux"]
     if not runs:
         sys.exit(f"Nenhuma execução aprovada no GitHub para o commit {commit[:7]}. Envie-o e espere.")
     found = ask(f"/actions/runs/{runs[0]['id']}/artifacts")["artifacts"]
