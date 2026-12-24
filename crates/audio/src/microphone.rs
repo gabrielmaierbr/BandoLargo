@@ -68,7 +68,7 @@ pub(crate) struct Leveler {
     applied: f32,
 }
 
-fn decibels(samples: &[f32]) -> f32 {
+pub(crate) fn decibels(samples: &[f32]) -> f32 {
     #[allow(clippy::cast_precision_loss)]
     let power = samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32;
     10.0 * power.max(1e-9).log10()

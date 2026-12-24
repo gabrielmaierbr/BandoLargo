@@ -5,6 +5,9 @@
 //!
 //! A rede às vezes deixa passar um chiado constante. Ela também diz a chance de haver voz, e com
 //! isso o que sobra é baixado entre as frases.
+//!
+//! O cancelador confundia a voz de um microfone fraco com eco: com som no fone, um décimo da fala a
+//! 48 dB abaixo do máximo sumia. A voz sobe ao volume que ele espera, e volta ao de antes depois.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +19,7 @@ use sonora::{AudioProcessing, Config, StreamConfig};
 
 use crate::block::Block;
 use crate::engine::FRAME;
+use crate::microphone::decibels;
 
 /// Quanto cada um atrasa a voz, em nanossegundos.
 const ECHO_DELAY: u64 = 9_000_000;
@@ -30,6 +34,55 @@ const CLOSING: f32 = 0.85;
 /// A rede trabalha na escala de 16 bits.
 const SCALE: f32 = 32_768.0;
 
+/// Volume de fala com que o cancelador não erra, em decibéis, e o máximo que a voz sobe até ele.
+const EXPECTED: f32 = -25.0;
+const MOST_LIFT: f32 = 24.0;
+/// Quanto a subida muda por quadro. Devagar para cima, porque ela muda também o eco.
+const LIFT_UP: f32 = 0.05;
+const LIFT_DOWN: f32 = 1.0;
+/// Chance de voz que já ensina o volume da pessoa, e abaixo de quanto nunca é fala.
+const LIKELY: f32 = 0.7;
+const QUIETEST: f32 = -58.0;
+
+/// Quanto subir a voz antes do cancelador, conforme o volume da fala neste microfone.
+#[derive(Default)]
+struct Lift {
+    listener: Option<Box<DenoiseState<'static>>>,
+    speech: Option<f32>,
+    decibels: f32,
+}
+
+impl Lift {
+    /// O multiplicador para este quadro, sem passar do máximo.
+    fn factor(&mut self, samples: &[f32]) -> f32 {
+        let wanted = self.speech.map_or(0.0, |speech| (EXPECTED - speech).clamp(0.0, MOST_LIFT));
+        self.decibels += (wanted - self.decibels).clamp(-LIFT_DOWN, LIFT_UP);
+        let peak = samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        let room = -20.0 * peak.max(1e-4).log10() - 1.0;
+        self.decibels = self.decibels.min(room.max(0.0));
+        10.0_f32.powf(self.decibels / 20.0)
+    }
+
+    /// Aprende com a voz já sem o eco.
+    fn hear(&mut self, samples: &[f32; FRAME]) {
+        let level = decibels(samples);
+        if level > QUIETEST {
+            let (loud, mut clean) = (samples.map(|sample| sample * SCALE), [0.0; FRAME]);
+            let listener = self.listener.get_or_insert_with(DenoiseState::new);
+            let chance = listener.process_frame(&mut clean, &loud);
+            self.learn(level, chance);
+        }
+    }
+
+    fn learn(&mut self, level: f32, chance: f32) {
+        if chance > LIKELY {
+            let speech = self.speech.get_or_insert(level);
+            // Vale o volume das sílabas fortes: as fracas quase não o baixam.
+            *speech += (level - *speech) * if level > *speech { 0.1 } else { 0.004 };
+        }
+    }
+}
+
 /// Ajustes da pessoa, mudados a qualquer momento.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Switches {
@@ -42,6 +95,7 @@ pub(crate) struct Cleaner {
     /// O que sai no fone, e quando.
     played: Consumer<Block>,
     echo: Option<Box<AudioProcessing>>,
+    lift: Lift,
     noise: Option<Box<DenoiseState<'static>>>,
     /// Quadros desde a última fala.
     quiet: u32,
@@ -57,7 +111,15 @@ fn canceller() -> AudioProcessing {
 
 impl Cleaner {
     pub fn new(switches: Switches, played: Consumer<Block>) -> Self {
-        Self { switches, played, echo: None, noise: None, quiet: 0, opened: 1.0 }
+        Self {
+            switches,
+            played,
+            echo: None,
+            lift: Lift::default(),
+            noise: None,
+            quiet: 0,
+            opened: 1.0,
+        }
     }
 
     /// Limpa um quadro de 10 ms do microfone.
@@ -77,12 +139,16 @@ impl Cleaner {
                 let delay = (plays - captured) / 1_000_000;
                 let _ = echo.set_stream_delay_ms(i32::try_from(delay.clamp(0, 500)).unwrap_or(0));
             }
-            if echo.process_capture_f32(&[block.samples()], &mut [&mut clean]).is_ok() {
+            let lift = self.lift.factor(block.samples());
+            let raised = std::array::from_fn::<f32, FRAME, _>(|index| block.samples[index] * lift);
+            if echo.process_capture_f32(&[&raised], &mut [&mut clean]).is_ok() {
+                clean.iter_mut().for_each(|sample| *sample /= lift);
+                self.lift.hear(&clean);
                 block.samples[..FRAME].copy_from_slice(&clean);
                 block.captured_at = block.captured_at.saturating_sub(ECHO_DELAY);
             }
         } else {
-            self.echo = None;
+            (self.echo, self.lift) = (None, Lift::default());
             while self.played.pop().is_ok() {}
         }
         if self.switches.noise.load(Ordering::Relaxed) {
@@ -114,6 +180,24 @@ mod tests {
     use rtrb::RingBuffer;
 
     use super::*;
+
+    /// Só a voz ensina quanto subir. Uma voz normal não sobe, e um grito não passa do máximo.
+    #[test]
+    fn only_a_faint_voice_is_lifted() {
+        let lifted = |level: f32, chance: f32| {
+            let (mut lift, sample) = (Lift::default(), 10.0_f32.powf(level / 20.0));
+            for _ in 0..1000 {
+                lift.learn(level, chance);
+                lift.factor(&[sample; FRAME]);
+            }
+            lift
+        };
+        assert!((lifted(-48.0, 1.0).decibels - 23.0).abs() < 0.5);
+        assert!(lifted(-48.0, 0.3).decibels.abs() < 0.01, "ruído não é voz");
+        assert!(lifted(-25.0, 1.0).decibels < 0.5);
+        let mut faint = lifted(-48.0, 1.0);
+        assert!(faint.factor(&[0.5; FRAME]) * 0.5 <= 1.0);
+    }
 
     /// Chiado que sobe e desce como uma fala.
     struct Speech(u64, f32);
