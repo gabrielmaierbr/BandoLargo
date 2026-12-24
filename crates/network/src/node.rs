@@ -66,6 +66,8 @@ pub enum Command {
     Banner(Look),
     /// Quem não entra nas salas que eu abrir.
     Block(Vec<PublicKey>),
+    /// Quem eu conheço agora.
+    Known(Vec<PublicKey>),
     /// Quem pode estar neste canal, e a senha dele.
     Only(Vec<PublicKey>, String),
     Reduce(u8),
@@ -342,7 +344,27 @@ impl Node {
         (now, None)
     }
 
+    /// Voltei a uma sala, e ainda não sei se quem a abriu é alguém que conheço.
+    fn is_unsure_of(&self, id: PeerId) -> bool {
+        self.network.wary && !self.entered && !self.is_host() && id == self.host
+    }
+
+    /// O anfitrião prova quem é antes de contar quem está na sala. `None` quando é conhecido.
+    fn doubt_host(&mut self) -> Option<End> {
+        let host = self.host;
+        let peer = self.peer(host)?;
+        let (name, key) = (clean_name(&peer.member.name), peer.identity);
+        if key.is_some_and(|key| self.network.known.contains(&key)) {
+            return None;
+        }
+        Some(End::Stranger { name, key })
+    }
+
     fn connected(&mut self, id: PeerId) {
+        if self.is_unsure_of(id) {
+            // Nem foto, nem nada além de quem sou, que já foi no pedido.
+            return self.prove_myself(id);
+        }
         let (mic, all) = self.muted;
         self.send(id, &Control::Muted { mic, all });
         if self.network.reduced > 0 {
@@ -512,6 +534,13 @@ impl Node {
             {
                 self.relay(to, &Control::Answer { from, to, attempt, sdp });
             }
+            Control::Members(members) if trusted && self.is_unsure_of(from) => {
+                if let Some(end) = self.doubt_host() {
+                    return Some(end);
+                }
+                self.update_members(members);
+                self.connected(from);
+            }
             message if trusted => return self.obey(message),
             // Fora de lugar ou de quem não pode mandar.
             _ => {}
@@ -620,6 +649,8 @@ impl Node {
                     None => self.deliver(from, to, &data),
                 }
             }
+            // Até saber com quem falo, nada sai do microfone.
+            Command::Voice(..) if !self.entered => {}
             Command::Voice(at, packet) => {
                 for peer in &mut self.peers {
                     peer.speak(at, &packet);
@@ -665,6 +696,7 @@ impl Node {
                     ids.into_iter().for_each(|id| self.turn_away(id));
                 }
             }
+            Command::Known(known) => self.network.known = known,
             Command::Only(all, secret) => {
                 self.network.only = Some(all);
                 self.use_secret(secret);
@@ -746,6 +778,10 @@ impl Node {
                 watches_me: peer.map_or_else(Each::default, |peer| peer.watches_me),
                 plays: peer.map_or_else(Vec::new, |peer| peer.plays.clone()),
                 identity: peer.and_then(|peer| peer.identity),
+                unproven: peer.is_some_and(|peer| {
+                    peer.identity.is_none()
+                        && peer.since.is_some_and(|since| since.elapsed() > PROOF_LIMIT)
+                }),
                 address: peer.and_then(|peer| peer.address),
                 photo: peer.and_then(|peer| peer.photo.clone()),
                 motion: peer.and_then(|peer| peer.motion.clone()),
@@ -778,6 +814,7 @@ impl Node {
                 let arrival = |(id, knock): (PeerId, &Knock)| Arrival {
                     id,
                     name: knock.request.name.clone(),
+                    key: hosting::proven_key(&knock.request),
                 };
                 snapshot.arrivals = hosting.waiting().map(arrival).collect();
             }

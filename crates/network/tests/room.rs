@@ -816,3 +816,78 @@ fn photos_reach_everyone_and_change_during_the_call() {
     leo.room.set_banner(Look::default());
     shows(&ana, &Look::default());
 }
+
+fn person() -> Arc<Identity> {
+    Arc::new(Identity::from_seed(&Identity::new_seed().unwrap()).unwrap())
+}
+
+/// Com a aprovação ligada, só espera quem o anfitrião não conhece.
+#[test]
+fn known_people_come_in_and_strangers_wait() {
+    let [ana, bia, leo] = [person(), person(), person()];
+    let me = |who: &Arc<Identity>| Network { identity: Some(who.clone()), ..network() };
+    let host = Network { known: vec![bia.key()], approval: true, ..me(&ana) };
+    let mut host =
+        Friend::new(|sinks| Room::host("Ana", "Sala", (false, false), host, sinks).unwrap());
+    let invite = host.invite();
+    assert!(host.room.snapshot().approval);
+    let join = |name: &'static str, network: Network| {
+        let invite = invite.clone();
+        Friend::new(move |sinks| Room::join(invite, name, (false, false), network, sinks))
+    };
+    let mut known = join("Bia", me(&bia));
+    known.event(|event| *event == Event::Entered);
+    host.meets(1);
+    assert!(!host.events.contains(&Event::Arrived));
+
+    let mut stranger = join("Leo", me(&leo));
+    host.event(|event| *event == Event::Arrived);
+    let arrival = host.room.snapshot().arrivals[0].clone();
+    assert_eq!((arrival.name.as_str(), arrival.key), ("Leo", Some(leo.key())));
+    host.room.decide(arrival.id, true);
+    stranger.event(|event| *event == Event::Entered);
+    host.meets(2);
+    assert!(host.room.snapshot().people.iter().all(|person| !person.unproven));
+    // Agora conhecido, volta sem esperar. Sem provar quem é, espera como qualquer um.
+    host.room.set_known(vec![bia.key(), leo.key()]);
+    stranger.room.leave();
+    host.meets(1);
+    join("Leo", me(&leo)).event(|event| *event == Event::Entered);
+    let nobody = join("Leo", network());
+    host.event(|event| *event == Event::Arrived);
+    assert_eq!(host.room.snapshot().arrivals[0].key, None);
+    drop(nobody);
+}
+
+/// Quem tem só o convite pode atender no lugar do anfitrião. Quem volta percebe antes de entrar.
+#[test]
+fn a_saved_room_opened_by_a_stranger_is_not_entered() {
+    let [ana, bia, eve] = [person(), person(), person()];
+    let open = |who: &Arc<Identity>, name: &str| {
+        let network = Network { identity: Some(who.clone()), ..network() };
+        let name = name.to_owned();
+        Friend::new(move |sinks| Room::host(&name, "Sala", (false, false), network, sinks).unwrap())
+    };
+    let back = |key: &Key, known: Vec<PublicKey>| {
+        let network = Network { identity: Some(bia.clone()), known, wary: true, ..network() };
+        let key = key.clone();
+        Friend::new(move |sinks| {
+            Room::reopen(key, "Sala".into(), "Bia", (false, false), network, sinks)
+        })
+    };
+    let host = open(&eve, "Ana");
+    let key = host.key();
+    let mut wary = back(&key, vec![ana.key()]);
+    let end = Event::Over(End::Stranger { name: "Ana".into(), key: Some(eve.key()) });
+    wary.event(|event| *event == end);
+    assert!(!wary.events.contains(&Event::Entered));
+    assert!(wary.room.snapshot().people.iter().all(|person| person.name == "Ana"));
+    until("sair", || host.room.snapshot().people.is_empty().then_some(()));
+
+    // Se é quem se espera, entra como sempre, e a foto e a voz chegam depois.
+    let mut sure = back(&key, vec![eve.key()]);
+    sure.event(|event| *event == Event::Entered);
+    sure.meets(1);
+    host.hears(&[&sure]);
+    sure.hears(&[&host]);
+}

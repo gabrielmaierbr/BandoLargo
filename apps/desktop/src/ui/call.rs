@@ -38,7 +38,7 @@ use crate::app::{CallPlace, Message, Question};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::film::Showing;
-use crate::people::{is_blocked, volume_of};
+use crate::people::{is_blocked, is_checked, volume_of};
 use crate::ping::Pings;
 use crate::portraits::Portraits;
 use crate::shortcuts::{Action as Shortcut, name};
@@ -361,6 +361,11 @@ impl<'a> CallView<'a> {
             }
             items.push(Item::Danger(t.remove, Message::Ask(Question::Remove(person.id))));
         }
+        items.extend(person.identity.map(|key| {
+            let is_checked = is_checked(self.known, key);
+            let label = if is_checked { t.uncheck } else { t.check };
+            Item::Action(label, Message::Checked(key, !is_checked))
+        }));
         items.extend(self.safety_options(person));
         items
     }
@@ -939,6 +944,10 @@ impl<'a> CallView<'a> {
         let blocked = is_blocked(self.known, person)
             .then(|| caption(self.t.safety.is_blocked).style(theme::tinted(|c| c.danger)));
         let code = person.identity.map(|key| caption((t.their_code)(&code(key))));
+        let checked = person.identity.filter(|key| is_checked(self.known, *key));
+        let checked = checked.map(|_| caption(t.checked).style(theme::tinted(|c| c.success)));
+        let unproven =
+            person.unproven.then(|| caption(t.unproven_short).style(theme::tinted(|c| c.warning)));
         let name = row![text(&person.name).size(14).font(fonts::BOLD)]
             .push(self.is_host(person).then(|| caption(t.host)))
             .push(is_owner.then(|| caption(t.owner)))
@@ -953,7 +962,13 @@ impl<'a> CallView<'a> {
         let voice = voice_of(person, self.speaking);
         let who = row![
             avatar(&person.name, index, 36.0, voice, self.portraits.of(Some(person.id))),
-            column![name, caption(state)].push(code).push(doubt).push(blocked).spacing(2)
+            column![name, caption(state)]
+                .push(code)
+                .push(checked)
+                .push(unproven)
+                .push(doubt)
+                .push(blocked)
+                .spacing(2)
         ]
         .spacing(10)
         .align_y(Center);

@@ -4,14 +4,15 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::app::HUB;
 use crate::film::is_film;
 use crate::friends::PAST;
 use crate::past::OLD;
-use crate::pictures::Picture;
+use crate::pictures::{Picture, comes_alone};
 use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
 use bandolargo_network::{
-    FileId, MAX_TEXT_LETTERS, PeerId, Preview, Snapshot, Transfer, clean_text,
+    FileId, MAX_TEXT_LETTERS, PeerId, Preview, Snapshot, Transfer, TransferState, clean_text,
 };
 
 /// Mensagens guardadas. As mais antigas saem.
@@ -108,6 +109,15 @@ impl FileCard {
         self.id.owner == Some(OLD)
     }
 
+    /// Uma imagem que apareceria sozinha, se viesse de alguém conhecido.
+    pub fn is_held(&self, snapshot: &Snapshot) -> bool {
+        let is_offered = |transfer: &Transfer| transfer.state == TransferState::Offered;
+        self.picture.is_none()
+            && self.id.owner != Some(HUB)
+            && comes_alone(&self.name, self.size)
+            && self.arrival(snapshot).is_some_and(is_offered)
+    }
+
     /// O arquivo inteiro, se já está neste computador.
     pub fn here<'a>(&'a self, snapshot: &'a Snapshot) -> Option<&'a Path> {
         self.mine.as_deref().or_else(|| self.arrival(snapshot)?.path.as_deref())
@@ -186,6 +196,8 @@ pub enum ChatMessage {
     Sketched(PathBuf, Option<Picture>),
     /// Tira o anexo nesta posição.
     Detach(usize),
+    /// Mostra as imagens desta mensagem, que esperavam um clique.
+    Show(FileId),
     /// Pergunta onde salvar.
     Accept(FileId),
     SaveTo(FileId, Option<PathBuf>),
@@ -261,6 +273,13 @@ impl Chat {
                 file.passing = on;
             }
         }
+    }
+
+    /// Os arquivos da mensagem em que este está.
+    pub fn beside(&mut self, id: FileId) -> &mut [FileCard] {
+        let mut lines = self.lines.iter_mut();
+        let line = lines.find(|line| line.files.iter().any(|file| file.id == id));
+        line.map_or(&mut [], |line| &mut line.files)
     }
 
     pub fn file_mut(&mut self, id: FileId) -> Option<&mut FileCard> {

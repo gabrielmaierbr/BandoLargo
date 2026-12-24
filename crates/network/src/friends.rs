@@ -161,6 +161,7 @@ fn empty(secret: &str, name: &str) -> Request {
         addresses: Vec::new(),
         offer: String::new(),
         key: None,
+        proof: None,
         approach: None,
     }
 }

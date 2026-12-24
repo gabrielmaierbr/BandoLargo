@@ -1,7 +1,7 @@
 //! Reconhece as pessoas de uma chamada para outra, pela chave que cada uma prova ter.
 
 use bandolargo_network::{Person, PublicKey};
-use bandolargo_storage::{Audio, KnownPerson};
+use bandolargo_storage::{Audio, Bond, Friend, KnownPerson};
 
 /// Quem acabou de provar quem é.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,8 +34,10 @@ pub fn meet(
     };
     // O volume que valia para o apelido passa a ser da pessoa.
     let blocked = old.as_ref().is_some_and(|known| known.blocked);
+    let checked = old.as_ref().is_some_and(|known| known.checked);
     let volume = old.map_or_else(|| audio.volume_of(&person.name), |known| known.volume);
-    people.insert(0, KnownPerson { key, name: person.name.clone(), last: now, volume, blocked });
+    let name = person.name.clone();
+    people.insert(0, KnownPerson { key, name, last: now, volume, blocked, checked });
     // Um bloqueio não some com o tempo, nem conhecendo muita gente.
     let mut room = KnownPerson::MOST;
     people.retain(|known| {
@@ -47,6 +49,44 @@ pub fn meet(
 
 pub fn is_blocked(people: &[KnownPerson], person: &Person) -> bool {
     find(people, person).is_some_and(|known| known.blocked)
+}
+
+pub fn is_checked(people: &[KnownPerson], key: PublicKey) -> bool {
+    let key = key.to_string();
+    people.iter().any(|known| known.checked && known.key == key)
+}
+
+pub fn set_checked(people: &mut [KnownPerson], key: PublicKey, on: bool) {
+    let key = key.to_string();
+    if let Some(known) = people.iter_mut().find(|known| known.key == key) {
+        known.checked = on;
+    }
+}
+
+/// Quem entra nas minhas salas sem esperar: os amigos e quem já esteve comigo em uma chamada.
+pub fn known(people: &[KnownPerson], friends: &[Friend]) -> Vec<PublicKey> {
+    let blocked = blocked(people);
+    let people = people.iter().map(|known| &known.key);
+    let friends = friends.iter().filter(|it| it.bond == Bond::Friends).map(|it| &it.key);
+    let mut all: Vec<PublicKey> =
+        people.chain(friends).filter_map(|key| key.parse().ok()).collect();
+    all.retain(|key| blocked.iter().all(|(blocked, _)| blocked != key));
+    all
+}
+
+/// Usa o nome de alguém que conheço, sem provar que é essa pessoa.
+pub fn is_namesake(
+    people: &[KnownPerson],
+    friends: &[Friend],
+    name: &str,
+    key: Option<PublicKey>,
+) -> bool {
+    let (name, key) = (name.to_lowercase(), key.map(|key| key.to_string()));
+    let people = people.iter().map(|known| (&known.name, &known.key));
+    let friends = friends.iter().map(|friend| (&friend.name, &friend.key));
+    let mut same =
+        people.chain(friends).filter(|(known, _)| known.to_lowercase() == name).peekable();
+    same.peek().is_some() && same.all(|(_, known)| Some(known) != key.as_ref())
 }
 
 /// As chaves de quem está bloqueado, com o último nome.
@@ -111,6 +151,35 @@ mod tests {
         assert!(is_blocked(&people, &eve));
         set_blocked(&mut people, (eve.identity.unwrap(), ""), false, 4);
         assert!(!is_blocked(&people, &eve) && blocked(&people).is_empty());
+    }
+
+    #[test]
+    fn friends_and_people_i_met_are_known_unless_blocked() {
+        let key = |number: u8| PublicKey([number; 32]);
+        let person = |number, name: &str, blocked| KnownPerson {
+            key: key(number).to_string(),
+            name: name.into(),
+            blocked,
+            ..KnownPerson::default()
+        };
+        let friend = |number, name: &str, bond| Friend {
+            key: key(number).to_string(),
+            name: name.into(),
+            bond,
+            ..Friend::default()
+        };
+        let mut people = vec![person(1, "Leo", false), person(2, "Eva", true)];
+        let friends = [friend(3, "Bia", Bond::Friends), friend(4, "Zé", Bond::Wants)];
+        assert_eq!(known(&people, &friends), [key(1), key(3)]);
+        let looks = |name, key| is_namesake(&people, &friends, name, key);
+        assert!(looks("LEO", Some(key(9))) && looks("bia", None));
+        assert!(!looks("Leo", Some(key(1))) && !looks("Ana", None));
+        // A marca de conferido fica com a pessoa quando ela volta com outro nome.
+        set_checked(&mut people, key(1), true);
+        let back =
+            Person { identity: Some(key(1)), ..crate::ui::tests::person(PeerId(1), "Leozinho") };
+        meet(&mut people, &back, &Audio::default(), 5);
+        assert!(is_checked(&people, key(1)) && !is_checked(&people, key(2)));
     }
 
     #[test]

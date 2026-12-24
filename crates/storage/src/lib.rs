@@ -51,6 +51,8 @@ pub struct Interface {
     pub link_previews: bool,
     /// Mostrar aos amigos quando estou online, e receber pedidos e mensagens deles.
     pub friends: bool,
+    /// Nas salas que eu abrir, quem não conheço espera a minha resposta.
+    pub approval: bool,
     /// Nos canais de voz da tela inicial, mostrar só quem é amigo.
     pub only_friends: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
@@ -84,6 +86,7 @@ impl Default for Interface {
             guests_reopen: false,
             link_previews: true,
             friends: true,
+            approval: true,
             only_friends: false,
             terms: 0,
             resume: None,
@@ -340,6 +343,9 @@ pub struct KnownPerson {
     /// Não a ouço, não a leio e não a vejo.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
+    /// Comparei o código com ela por outro meio.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
 }
 
 impl KnownPerson {
@@ -348,7 +354,14 @@ impl KnownPerson {
 
 impl Default for KnownPerson {
     fn default() -> Self {
-        Self { key: String::new(), name: String::new(), last: 0, volume: 100, blocked: false }
+        Self {
+            key: String::new(),
+            name: String::new(),
+            last: 0,
+            volume: 100,
+            blocked: false,
+            checked: false,
+        }
     }
 }
 
@@ -785,6 +798,7 @@ mod tests {
                 keep_rooms: false,
                 guests_reopen: true,
                 link_previews: false,
+                approval: false,
                 only_friends: true,
                 friends: false,
                 terms: 1,
@@ -838,6 +852,7 @@ mod tests {
                 last: 3,
                 volume: 140,
                 blocked: true,
+                checked: true,
             }],
             servers: vec![SavedServer {
                 address: "bando.exemplo.com".into(),

@@ -32,7 +32,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Entre apenas em salas de gente em quem você confia.
+Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
 
 No computador de cada participante ficam salvos, por **6 meses**:
 
@@ -81,7 +81,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.loc
 
 No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê.
 
-Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB do chat, que chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
+Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB que amigos e pessoas já conhecidas mandam no chat. Elas chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
 
 ## Seus direitos
 

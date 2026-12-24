@@ -303,6 +303,7 @@ impl Node {
             addresses: Vec::new(),
             offer,
             key: self.network.identity.as_ref().map(|identity| identity.key()),
+            proof: None,
             approach: None,
         };
         let (commands, network) = (self.commands.clone(), self.network.clone());

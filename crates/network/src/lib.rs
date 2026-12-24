@@ -123,6 +123,12 @@ pub struct Network {
     pub identity: Option<Arc<Identity>>,
     /// Quem não entra nas salas que eu abrir.
     pub blocked: Vec<PublicKey>,
+    /// Quem já conheço: entra nas salas que eu abrir sem esperar, e pode receber [`Self::wary`].
+    pub known: Vec<PublicKey>,
+    /// Nas salas que eu abrir, quem não conheço espera a minha resposta.
+    pub approval: bool,
+    /// Volto a uma sala: só fico se quem a abriu for conhecido. Senão, [`End::Stranger`].
+    pub wary: bool,
     /// A minha foto, já pequena. Veja [`MOST_PHOTO`].
     pub photo: Photo,
     /// A versão animada dela, se houver. Quem a monta e abre é o aplicativo.

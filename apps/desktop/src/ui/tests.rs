@@ -452,6 +452,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         watches_me: Each::default(),
         plays: Vec::new(),
         identity: None,
+        unproven: false,
         photo: None,
         motion: None,
         banner: Look::default(),
@@ -482,6 +483,7 @@ fn room(people: usize) -> Snapshot {
         mic_muted: index >= 2,
         deafened: index == 3,
         identity: (index != 2).then_some(PublicKey([index as u8; 32])),
+        unproven: false,
         ..person(PeerId(u32::try_from(index).unwrap()), name)
     };
     Snapshot {
@@ -1322,7 +1324,7 @@ fn preferences<'a>(
         code: Some("9BE7-N63F-9MHS"),
         code_copied: false,
         servers_test: None,
-        safety: Safety { calls: Some(&[]), blocked: &[], friends: true },
+        safety: Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true },
         show_level: true,
     }
 }
@@ -2058,6 +2060,45 @@ fn photos() {
     let small = Home { dark: false, ..home(es) }.view();
     let view = iced::widget::stack![small].push(toast::view(toasts()));
     photo("toasts-min", false, SMALLEST, view.into());
+    // Quem chega sem ser conhecido, e uma sala salva que outra pessoa abriu.
+    let doubts = |t: &'static Texts| {
+        let id = "K7QW-MRT4-XH2P";
+        let words = format!("{} {}.", (t.room.wants_in)("Leo"), (t.room.their_code)(id));
+        vec![
+            Toast::new(|c| c.warning, format!("{words} {}", t.room.namesake))
+                .icon(super::icons::Icon::Enter)
+                .action(t.room.refuse, Kind::Secondary, Message::DismissNotice)
+                .action(t.room.accept, Kind::Primary, Message::DismissNotice),
+            Toast::new(|c| c.warning, (t.room.strange_host)("Leo", id))
+                .icon(super::icons::Icon::Shield)
+                .action(t.room.stay_out, Kind::Secondary, Message::DismissNotice)
+                .action(t.room.enter_anyway, Kind::Primary, Message::DismissNotice),
+        ]
+    };
+    let view = iced::widget::stack![home(pt).view()].push(toast::view(doubts(pt)));
+    photo("desconhecidos", true, USUAL, view.into());
+    let small = Home { dark: false, ..home(es) }.view();
+    let view = iced::widget::stack![small].push(toast::view(doubts(es)));
+    photo("desconhecidos-min-es", false, SMALLEST, view.into());
+    let mut some_people = room(3);
+    some_people.people[2].unproven = true;
+    let checked = [bandolargo_storage::KnownPerson {
+        key: PublicKey([0; 32]).to_string(),
+        checked: true,
+        ..Default::default()
+    }];
+    let list =
+        CallView { side: Some(Side::People), known: &checked, ..call(pt, &some_people, &[]) };
+    photo("participantes-codigo", true, Size::new(1280.0, 1000.0), list.view());
+    let (mut held, mut offered) = files_chat();
+    held.lines.truncate(1);
+    held.lines[0].files[0].name = "print.png".into();
+    held.lines[0].files[0].size = 2_400_000;
+    offered.truncate(1);
+    offered[0].state = TransferState::Offered;
+    let sharing = Snapshot { transfers: offered, ..room(2) };
+    let view = CallView { side: Some(Side::Chat), chat: &held, ..call(pt, &sharing, &[]) };
+    photo("imagem-de-desconhecido", true, USUAL, view.view());
     let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
@@ -2399,12 +2440,12 @@ fn photos() {
     let (log, about) = threat();
     let logs = [log.clone(), crate::journal::CallLog { room: "Toca".into(), ..log.clone() }];
     let blocked = [(PublicKey([9; 32]), "Eva".to_owned())];
-    let filled = Safety { calls: Some(&logs), blocked: &blocked, friends: true };
+    let filled = Safety { calls: Some(&logs), blocked: &blocked, friends: true, approval: true };
     let page =
         |t, safety| Preferences { safety, ..preferences(t, Tab::Privacy, &sounds, &devices) };
     photo("privacidade", true, Size::new(1280.0, 1000.0), page(pt, filled).view());
     photo("privacidade-larga", true, WIDE, page(pt, filled).view());
-    let nothing = Safety { calls: Some(&[]), blocked: &[], friends: true };
+    let nothing = Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true };
     photo("privacidade-min-es", false, SMALLEST, page(es, nothing).view());
     let draft = safety::Draft { log, about, blocks: true };
     photo("denuncia", true, USUAL, safety::report(pt, &draft, None));

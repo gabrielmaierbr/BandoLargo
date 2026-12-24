@@ -74,8 +74,23 @@ pub(crate) static TEXTS: Texts = Texts {
         wants_in: |a0| format!("{a0} quer entrar."),
         accept: "Aceitar",
         refuse: "Recusar",
-        approval: "Aprovar quem chega",
-        approval_hint: "Quem tem o convite espera a sua resposta.",
+        approval: "Aprovar desconhecidos",
+        approval_hint: "Nas suas salas, amigos e quem você já encontrou entram direto.",
+        namesake: "Usa o nome de alguém que você conhece.",
+        unproven: |a0| {
+            format!(
+                "{a0} não provou quem é. Não conte nada particular antes de confirmar por outro meio."
+            )
+        },
+        unproven_short: "Não provou quem é",
+        checked: "Código conferido",
+        check: "Marcar código como conferido",
+        uncheck: "Desfazer código conferido",
+        strange_host: |a0, a1| {
+            format!("Desta vez, a sala foi aberta por {a0}, que você não conhece. Código: {a1}")
+        },
+        stay_out: "Não entrar",
+        enter_anyway: "Entrar",
         make_host: "Tornar anfitrião",
         remove: "Remover",
         remove_title: |a0| format!("Remover {a0} da sala?"),
@@ -151,6 +166,7 @@ pub(crate) static TEXTS: Texts = Texts {
         full: "A sala está cheia.",
         version: "Os programas são de versões diferentes. Atualize os dois.",
         asleep: "A sala está fechada. Só quem a criou pode abrir de novo.",
+        stranger: |a0| format!("A sala foi aberta por {a0}, que não provou quem é."),
         unreachable: "Ninguém respondeu pelo convite. Confira se a sala está aberta. Um convite só da rede local não funciona de fora dela.",
         no_path: "A sala respondeu, mas a conexão direta não se formou. Um antivírus, uma VPN ou um acelerador de jogos pode estar no caminho.",
         path_mine_blocked: "A sala respondeu, mas a sua rede não deixa passar chamadas.",
@@ -652,6 +668,8 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     files: FileTexts {
         decimal: ",",
+        see: "Mostrar",
+        see_hint: "Você ainda não conhece quem mandou.",
         save: "Salvar",
         copy_picture: "Copiar imagem",
         copy_film: "Copiar vídeo",

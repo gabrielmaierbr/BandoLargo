@@ -2,10 +2,12 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{Invite, Phase, PublicKey};
+use bandolargo_network::{Invite, Phase, PublicKey, code};
+use bandolargo_storage::Settings;
 use bandolargo_window::Firewall;
 
-use super::{App, Goal, Message, Stage};
+use super::{App, Goal, Message, Stage, Strange};
+use crate::people::is_namesake;
 use crate::ui::icons::Icon;
 use crate::ui::theme::Kind;
 use crate::ui::toast::Toast;
@@ -58,11 +60,33 @@ impl App {
         };
         if let Some(arrival) = call.and_then(|call| call.snapshot.arrivals.first()) {
             let answer = |yes| Message::Decide(arrival.id, yes);
+            let Settings { people, friends, .. } = &self.settings;
+            let is_doubtful = is_namesake(people, friends, &arrival.name, arrival.key);
+            let code = arrival.key.map(|key| (t.room.their_code)(&code(key)) + ".");
+            let words = [Some((t.room.wants_in)(&arrival.name)), code]
+                .into_iter()
+                .chain([is_doubtful.then(|| t.room.namesake.to_owned())])
+                .flatten();
+            let words = words.collect::<Vec<_>>().join(" ");
+            let toast = if is_doubtful {
+                Toast::new(|c| c.warning, words)
+            } else {
+                Toast::new(|c| c.info, words)
+            };
             all.push(
-                Toast::new(|c| c.info, (t.room.wants_in)(&arrival.name))
+                toast
                     .icon(Icon::Enter)
                     .action(t.room.refuse, Kind::Secondary, answer(false))
                     .action(t.room.accept, Kind::Primary, answer(true)),
+            );
+        }
+        if let Some(Strange { name, key, .. }) = &self.strange {
+            let words = (t.room.strange_host)(name, &code(*key));
+            all.push(
+                Toast::new(|c| c.warning, words)
+                    .icon(Icon::Shield)
+                    .action(t.room.stay_out, Kind::Secondary, Message::Stranger(false))
+                    .action(t.room.enter_anyway, Kind::Primary, Message::Stranger(true)),
             );
         }
         if let Some(notice) = &self.notice {

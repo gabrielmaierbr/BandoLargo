@@ -5,12 +5,14 @@ use std::time::{Duration, Instant};
 
 use bandolargo_domain::{MAX_PEOPLE, has_majority};
 use bandolargo_protocol::{
-    Control, Invite, Member, PeerId, Refusal, Reply, clean_name, random_secret, same_secret,
+    Control, Invite, Member, PeerId, PublicKey, Refusal, Reply, Request, clean_name, random_secret,
+    same_secret,
 };
 
 use super::{Command, Node};
 use crate::Network;
 use crate::entrance::{DECISION, Knock};
+use crate::identity::is_knock_of;
 use crate::meeting::{Meeting, Status};
 use crate::peer::Peer;
 use crate::snapshot::{About, Event, Reach};
@@ -35,6 +37,12 @@ pub struct Hosting {
     waiting: Vec<(PeerId, Knock, Instant)>,
 }
 
+/// A chave de quem bate, se a prova confere.
+pub fn proven_key(request: &Request) -> Option<PublicKey> {
+    let (key, proof) = (request.key?, request.proof.as_deref()?);
+    is_knock_of(key, proof, &request.secret, &request.offer).then_some(key)
+}
+
 impl Hosting {
     pub fn open(network: &Network, secret: String) -> Self {
         let servers = network.meeting.clone();
@@ -46,7 +54,7 @@ impl Hosting {
             servers,
             met: false,
             conflict: None,
-            approval: false,
+            approval: network.approval,
             waiting: Vec::new(),
         }
     }
@@ -106,6 +114,7 @@ impl Node {
                 if let Some(hosting) = &mut self.hosting {
                     hosting.approval = on;
                 }
+                self.network.approval = on;
                 self.publish();
             }
             Command::Decide(id, yes) => self.decide(id, yes),
@@ -211,6 +220,9 @@ impl Node {
             let _ = knock.answer(Err(Refusal::Denied));
             return;
         }
+        let is_known = proven_key(request).is_some_and(|key| self.network.known.contains(&key));
+        // Em um canal, quem decide é o servidor. A dois, a porta já é só do amigo.
+        let is_open = is_known || self.network.only.is_some() || self.network.pair;
         let Some(hosting) = &mut self.hosting else { return };
         let invited = request.returning.is_none() && hosting.invite.accepts(&request.secret);
         let is_blocked = match request.key {
@@ -223,7 +235,7 @@ impl Node {
             let _ = knock.answer(Err(Refusal::Denied));
         } else if returning.is_none() && self.members.len() + hosting.waiting.len() >= MAX_PEOPLE {
             let _ = knock.answer(Err(Refusal::Full));
-        } else if returning.is_none() && hosting.approval {
+        } else if returning.is_none() && hosting.approval && !is_open {
             if let Ok(id) = PeerId::random()
                 && knock.ask_to_wait().is_ok()
             {

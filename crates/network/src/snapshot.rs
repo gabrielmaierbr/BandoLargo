@@ -64,6 +64,8 @@ pub struct Person {
     pub plays: Vec<Codec>,
     /// A chave que ela provou ter. `None` até provar, ou em versões que não têm.
     pub identity: Option<PublicKey>,
+    /// Já devia ter provado. É de uma versão antiga, ou há alguém no meio da conversa.
+    pub unproven: bool,
     /// De onde ela fala. `None` antes de ligar.
     pub address: Option<SocketAddr>,
     /// O arquivo como veio. Quem mostra confere.
@@ -124,6 +126,8 @@ pub struct Transfer {
 pub struct Arrival {
     pub id: PeerId,
     pub name: String,
+    /// A chave que provou ter. As versões até a 0.14.0 só provam depois de entrar.
+    pub key: Option<PublicKey>,
 }
 
 /// Se alguém consegue entrar com o convite agora.
@@ -195,7 +199,7 @@ pub struct Snapshot {
     /// Para voltar outro dia. Só em salas com ponto de encontro.
     pub key: Option<Key>,
     pub reach: Reach,
-    /// Quem chega precisa ser aceito.
+    /// Quem chega sem ser conhecido precisa ser aceito.
     pub approval: bool,
     pub arrivals: Vec<Arrival>,
     pub people: Vec<Person>,
@@ -306,6 +310,11 @@ pub enum End {
     NoDirectPath(Why),
     /// A sala está fechada, e só quem a criou pode abri-la.
     Asleep,
+    /// Quem a abriu, desta vez, não é ninguém que eu conheça. A chave, se provou ter uma.
+    Stranger {
+        name: String,
+        key: Option<PublicKey>,
+    },
     Failed(String),
 }
 

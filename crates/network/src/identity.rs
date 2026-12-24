@@ -13,6 +13,7 @@ use crate::friends::{hex, unhex};
 use crate::seal::Seal;
 
 const PURPOSE: &[u8] = b"BandoLargo identidade 1\0";
+const KNOCK: &[u8] = b"BandoLargo batida 1\0";
 const FRIENDSHIP: &[u8] = b"BandoLargo amigo 1\0";
 
 /// A chave deste computador, e o que sai do mesmo segredo.
@@ -42,10 +43,28 @@ fn statement(signer: &str, other: &str) -> Vec<u8> {
     [PURPOSE, signer.as_bytes(), b"\0", other.as_bytes()].concat()
 }
 
-/// A impressão digital anunciada em uma proposta ou resposta.
+/// A impressão digital anunciada em uma proposta ou resposta. Duas diferentes não valem: alguém no
+/// meio anunciaria a de outra pessoa ao lado da dele.
 pub fn print_of(sdp: &str) -> Option<String> {
-    let line = sdp.lines().find_map(|line| line.trim().strip_prefix("a=fingerprint:"))?;
-    Some(line.trim().to_ascii_lowercase())
+    let all = sdp.lines().filter_map(|line| {
+        let line = line.trim().to_ascii_lowercase();
+        Some(line.strip_prefix("a=fingerprint:")?.trim().to_owned())
+    });
+    let mut all: Vec<_> = all.collect();
+    all.dedup();
+    if all.len() == 1 { all.pop() } else { None }
+}
+
+/// O que assina quem bate na porta de uma sala. Só serve para esta proposta: repetida por outra
+/// pessoa, a conexão se formaria com quem a assinou.
+fn knock(secret: &str, offer: &str) -> Option<Vec<u8>> {
+    Some([KNOCK, secret.as_bytes(), b"\0", print_of(offer)?.as_bytes()].concat())
+}
+
+/// Quem bateu com esta proposta tem mesmo esta chave.
+pub fn is_knock_of(key: PublicKey, proof: &str, secret: &str, offer: &str) -> bool {
+    let (Some(proof), Some(statement)) = (unhex(proof), knock(secret, offer)) else { return false };
+    UnparsedPublicKey::new(&ED25519, key.0).verify(&statement, &proof).is_ok()
 }
 
 impl Identity {
@@ -85,6 +104,10 @@ impl Identity {
     pub(crate) fn prove(&self, prints: &Prints) -> Option<Vec<u8>> {
         let statement = statement(prints.mine.as_ref()?, prints.theirs.as_ref()?);
         Some(self.sign(&statement))
+    }
+
+    pub(crate) fn knock(&self, secret: &str, offer: &str) -> Option<String> {
+        Some(hex(&self.sign(&knock(secret, offer)?)))
     }
 
     pub(crate) fn door_pass(&self) -> String {
@@ -168,5 +191,23 @@ mod tests {
         let sdp = "v=0\r\na=fingerprint:sha-256 AB:CD\r\na=x\r\n";
         assert_eq!(print_of(sdp).unwrap(), "sha-256 ab:cd");
         assert_eq!(print_of("v=0"), None);
+        let twice = format!("{sdp}m=audio\r\na=fingerprint:sha-256 AB:CD\r\n");
+        assert_eq!(print_of(&twice).unwrap(), "sha-256 ab:cd");
+        let two = format!("{sdp}m=audio\r\nA=Fingerprint:sha-256 EE:EE\r\n");
+        assert_eq!(print_of(&two), None);
+    }
+
+    #[test]
+    fn a_knock_belongs_to_one_person_one_invite_and_one_offer() {
+        let new = || Identity::from_seed(&Identity::new_seed().unwrap()).unwrap();
+        let (ana, eve) = (new(), new());
+        let (offer, other) = ("a=fingerprint:sha-256 AA\r\n", "a=fingerprint:sha-256 BB\r\n");
+        let proof = ana.knock("SENHA", offer).unwrap();
+        assert!(is_knock_of(ana.key(), &proof, "SENHA", offer));
+        assert!(!is_knock_of(eve.key(), &proof, "SENHA", offer));
+        assert!(!is_knock_of(ana.key(), &proof, "OUTRA", offer));
+        assert!(!is_knock_of(ana.key(), &proof, "SENHA", other));
+        assert!(!is_knock_of(ana.key(), &proof, "SENHA", &format!("{offer}{other}")));
+        assert!(!is_knock_of(ana.key(), "zz", "SENHA", offer));
     }
 }

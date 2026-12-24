@@ -31,6 +31,10 @@ pub struct Request {
     /// versões até a 0.8.0.
     #[serde(default)]
     pub key: Option<PublicKey>,
+    /// De `key`, em hexadecimal, sobre este convite e esta proposta: quem bate é mesmo essa pessoa.
+    /// Falta nas versões até a 0.14.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
     /// Só na porta de uma pessoa, e não na de uma sala.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approach: Option<Approach>,
@@ -187,6 +191,7 @@ mod tests {
             addresses: vec!["10.0.0.1:5".parse().unwrap()],
             offer: "o".into(),
             key: Some(PublicKey([7; 32])),
+            proof: Some("ab".into()),
             approach: Some(Approach {
                 key: PublicKey([7; 32]),
                 mailbox: PublicKey([8; 32]),

@@ -108,6 +108,11 @@ pub fn is_picture(name: &str) -> bool {
     kind.is_some_and(|kind| KINDS.contains(&kind.as_str()))
 }
 
+/// Uma imagem que não precisa ser aceita como um arquivo.
+pub fn comes_alone(name: &str, size: u64) -> bool {
+    is_picture(name) && size <= LARGEST_FILE
+}
+
 /// Onde ficam as que chegaram nesta chamada. Descartar apaga todas.
 #[derive(Debug, Default)]
 pub struct Album {
@@ -124,7 +129,7 @@ impl Album {
 
     /// Onde guardar esta, se ela puder chegar sozinha.
     pub fn place_for(&mut self, id: FileId, name: &str, size: u64) -> Option<PathBuf> {
-        if !is_picture(name) || size > LARGEST_FILE || self.used + size > MOST {
+        if !comes_alone(name, size) || self.used + size > MOST {
             return None;
         }
         let place = self.place(id, name)?;

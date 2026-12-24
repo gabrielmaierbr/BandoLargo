@@ -74,8 +74,23 @@ pub(crate) static TEXTS: Texts = Texts {
         wants_in: |a0| format!("{a0} wants to join."),
         accept: "Accept",
         refuse: "Decline",
-        approval: "Approve arrivals",
-        approval_hint: "People with the invite wait for your answer.",
+        approval: "Approve strangers",
+        approval_hint: "In your rooms, friends and people you have met come straight in.",
+        namesake: "Uses the name of someone you know.",
+        unproven: |a0| {
+            format!(
+                "{a0} did not prove who they are. Share nothing private before confirming another way."
+            )
+        },
+        unproven_short: "Did not prove who they are",
+        checked: "Code verified",
+        check: "Mark code as verified",
+        uncheck: "Undo verified code",
+        strange_host: |a0, a1| {
+            format!("This time, the room was opened by {a0}, whom you do not know. Code: {a1}")
+        },
+        stay_out: "Stay out",
+        enter_anyway: "Join",
         make_host: "Make host",
         remove: "Remove",
         remove_title: |a0| format!("Remove {a0} from the room?"),
@@ -151,6 +166,7 @@ pub(crate) static TEXTS: Texts = Texts {
         full: "The room is full.",
         version: "The programs are different versions. Update both.",
         asleep: "The room is closed. Only its creator can open it again.",
+        stranger: |a0| format!("The room was opened by {a0}, who did not prove who they are."),
         unreachable: "No one answered at the invite's address. Check that the room is open. A local-only invite does not work from outside that network.",
         no_path: "The room answered, but the direct connection did not form. An antivirus, a VPN or a game booster may be in the way.",
         path_mine_blocked: "The room answered, but your network does not let calls through.",
@@ -648,6 +664,8 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     files: FileTexts {
         decimal: ".",
+        see: "Show",
+        see_hint: "You do not know the sender yet.",
         save: "Save",
         copy_picture: "Copy image",
         copy_film: "Copy video",

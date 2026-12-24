@@ -17,7 +17,7 @@ Um programa gratuito e de código aberto para conversar por voz, tela, câmera e
 
 ## O que passa pelos servidores do projeto
 
-Dois servidores, hospedados na Cloudflare, apresentam os computadores uns aos outros na entrada de uma sala ou entre amigos. Eles veem o IP de quem se conecta enquanto a conexão existe, e **não o salvam**. Fica salva só uma marca técnica de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha.
+Dois servidores, hospedados na Cloudflare, apresentam os computadores uns aos outros na entrada de uma sala ou entre amigos. Eles veem o IP de quem se conecta enquanto a conexão existe, e **não o salvam**. Fica salva só uma marca técnica de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha. Um pedido de amizade a quem está com o programa fechado espera ali, cifrado, por até um mês. O autor não consegue abri-lo.
 
 A Cloudflare pode ter registros técnicos próprios, aos quais o autor não tem acesso.
 
@@ -25,7 +25,7 @@ O funcionamento pode ser conferido no [código dos servidores](meeting-point/src
 
 ## Onde estão as provas
 
-No computador de **cada participante** da conversa, na pasta do programa, em `Data/Record`. No Linux, se aquela pasta não aceitar escrita, em `~/.local/share/BandoLargo`. Se um deles apagar a própria cópia, a dos outros continua.
+No computador de **cada participante** da conversa, em `%APPDATA%\BandoLargo\Data\Record` no Windows e `~/.local/share/BandoLargo/Record` no Linux. Até a versão 0.12.3, e em cópias com um arquivo `portatil.txt` ao lado do programa, fica em `Data/Record`, junto dele. Se um deles apagar a própria cópia, a dos outros continua.
 
 | | |
 |---|---|
@@ -39,7 +39,7 @@ Em `Data/Settings` ficam também a lista de amigos (`friends.toml`) e a das pess
 ### Cuidados ao preservar
 
 - **Não abra o programa** no computador apreendido: ele apaga o que passou de 6 meses.
-- Preserve a pasta inteira do programa, com `Data`. No Windows, preserve também a conta do usuário, sem trocar a senha por fora dela. No Linux, também `~/.config/BandoLargo`.
+- Preserve a pasta de dados indicada acima e também a pasta do programa. No Windows, preserve também a conta do usuário, sem trocar a senha por fora dela. No Linux, também `~/.config/BandoLargo`.
 - Sem isso, o registro pode não ser mais aberto.
 
 ## O arquivo de denúncia

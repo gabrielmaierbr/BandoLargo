@@ -470,6 +470,17 @@ fn received<'a>(
     match &transfer.state {
         // Uma imagem já está a caminho.
         TransferState::Offered if file.picture.is_some() => caption(f.waiting).into(),
+        // De quem ainda não conheço: aparece quando a pessoa quiser.
+        TransferState::Offered if file.is_held(snapshot) => {
+            let show = small(f.see, Kind::Primary, ACCEPT).on_press(send(ChatMessage::Show(id)));
+            row![
+                small(t.room.refuse, Kind::Secondary, theme::SMALL)
+                    .on_press(send(ChatMessage::Stop(id))),
+                space::horizontal(),
+                hint(show, f.see_hint, hint::Side::Above),
+            ]
+            .into()
+        }
         TransferState::Offered => {
             let warning = is_program(&file.name)
                 .then(|| caption(f.program).style(theme::tinted(|c| c.warning)));

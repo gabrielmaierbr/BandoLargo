@@ -84,13 +84,18 @@ pub struct Safety<'a> {
     pub blocked: &'a [(PublicKey, String)],
     /// A lista de amigos está ligada.
     pub friends: bool,
+    /// Aprovar desconhecidos nas minhas salas.
+    pub approval: bool,
 }
 
 impl<'a> Safety<'a> {
     pub fn cards(self, t: &'a Texts) -> [Vec<Element<'a, Message>>; 2] {
         let enable = |on| Message::Friends(FriendsMessage::Enable(on));
         let friends = option(t.friends.option, t.friends.option_hint, self.friends, enable);
-        let left = vec![self.record(t), card(friends).width(Fill).into()];
+        let approval =
+            option(t.room.approval, t.room.approval_hint, self.approval, Message::Approval);
+        let options = column![friends, approval].spacing(16);
+        let left = vec![self.record(t), card(options).width(Fill).into()];
         [left, vec![self.blocked(t), documents(t), your_data(t)]]
     }
 

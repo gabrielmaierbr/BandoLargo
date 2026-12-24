@@ -250,7 +250,7 @@ impl Room {
         self.command(Command::NewInvite);
     }
 
-    /// Quem chegar daqui em diante precisa ser aceito.
+    /// Quem chegar daqui em diante, e não for conhecido, precisa ser aceito.
     pub fn set_approval(&self, on: bool) {
         self.command(Command::SetApproval(on));
     }
@@ -277,6 +277,11 @@ impl Room {
     /// Quem não entra nas salas que eu abrir. Quem já estiver em uma sai dela.
     pub fn set_blocked(&self, blocked: Vec<PublicKey>) {
         self.command(Command::Block(blocked));
+    }
+
+    /// Quem eu conheço agora. Ver [`Network::known`].
+    pub fn set_known(&self, known: Vec<PublicKey>) {
+        self.command(Command::Known(known));
     }
 
     /// Quem pode estar neste canal de um servidor, e a senha de agora.
@@ -504,13 +509,15 @@ impl Visitor {
         let nobody = Member { id: PeerId(0), name: String::new(), addresses: Vec::new() };
         let (offer, mut peer) =
             Peer::offer(nobody, Box::new(LateSink), &sockets).map_err(|error| failed(&error))?;
+        let identity = self.network.identity.as_ref();
         let request = Request {
+            proof: identity.and_then(|identity| identity.knock(&invite.secret, &offer)),
             secret: invite.secret.clone(),
             returning: None,
             name: self.name.clone(),
             addresses: Vec::new(),
             offer,
-            key: self.network.identity.as_ref().map(|identity| identity.key()),
+            key: identity.map(|identity| identity.key()),
             approach: None,
         };
         let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);

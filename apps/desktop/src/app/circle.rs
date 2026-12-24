@@ -211,6 +211,8 @@ impl App {
         if let Some(desk) = &self.circle.desk {
             desk.set_book(book);
         }
+        let known = self.known();
+        self.with_room(|room| room.set_known(known.clone()));
     }
 
     /// Lê do registro as conversas de antes de agora.

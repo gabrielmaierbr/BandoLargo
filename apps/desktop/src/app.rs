@@ -18,7 +18,9 @@ use bandolargo_network::{
     code, is_open, size_of, trace_to,
 };
 use bandolargo_session::Change;
-use bandolargo_storage::{Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place};
+use bandolargo_storage::{
+    Bond, Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place,
+};
 use bandolargo_video::{Film, PLAYS_FILMS};
 use bandolargo_window::{Awake, Firewall, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
 use iced::advanced::widget::operation::focusable::unfocus;
@@ -37,7 +39,9 @@ use crate::chat::{Attachment, Author, ChatMessage, FileCard, Line, MOST_FILES, V
 use crate::film::Showing;
 use crate::friends::{self, Circle, Other, Talk};
 use crate::journal::{self, CallLog, Journal, What, Who, calls};
-use crate::people::{Meeting, blocked, is_blocked, meet, set_blocked, set_volume_of, volume_of};
+use crate::people::{
+    Meeting, blocked, is_blocked, known, meet, set_blocked, set_checked, set_volume_of, volume_of,
+};
 use crate::pictures::{self, Picture, is_picture, load, load_light, pixels};
 use crate::ping::Pings;
 use crate::portraits::{self, Cut, Draft, Made, Portraits, Shape};
@@ -244,6 +248,10 @@ pub enum Message {
     Dropped(PathBuf),
     Approval(bool),
     Decide(PeerId, bool),
+    /// O código desta pessoa foi conferido com ela, ou deixou de valer.
+    Checked(PublicKey, bool),
+    /// Entrar mesmo sem conhecer quem abriu a sala.
+    Stranger(bool),
     MakeHost(PeerId),
     TestServers,
     /// Se cada um respondeu, na ordem da lista.
@@ -349,6 +357,13 @@ enum Goal {
     Create,
     Join(Invite),
     Reopen(RoomKey, About),
+}
+
+/// Uma sala salva que alguém desconhecido abriu, e se entro nela assim mesmo.
+struct Strange {
+    goal: Goal,
+    name: String,
+    key: PublicKey,
 }
 
 /// Antes de entrar. Sair daqui solta o microfone e a câmera.
@@ -515,6 +530,15 @@ pub struct App {
     pings: Pings,
     /// Destes, os que usam o nome de outra pessoa conhecida.
     doubted: HashSet<PeerId>,
+    /// Conhecidas só nesta chamada, ou que ainda não provaram quem são.
+    newcomers: HashSet<PeerId>,
+    unproven: HashSet<PeerId>,
+    /// A sala salva em que entrei, para tentar de novo.
+    went: Option<Goal>,
+    /// Quem abriu uma sala salva, e que não conheço.
+    strange: Option<Strange>,
+    /// Os que aceitei assim mesmo, desde que o programa abriu.
+    vouched: Vec<PublicKey>,
     /// O convite foi copiado: a sala vale ser guardada mesmo vazia.
     invited: bool,
     /// Fui eu que criei a sala agora, e pedi para guardá-la.
@@ -678,6 +702,11 @@ impl App {
             met: HashSet::new(),
             pings: Pings::default(),
             doubted: HashSet::new(),
+            newcomers: HashSet::new(),
+            unproven: HashSet::new(),
+            went: None,
+            strange: None,
+            vouched: Vec::new(),
             invited: false,
             created: false,
             updating: false,
@@ -1047,7 +1076,22 @@ impl App {
                     None => self.write(picked),
                 };
             }
-            Message::Approval(on) => self.with_room(|room| room.set_approval(on)),
+            Message::Approval(on) => {
+                self.settings.interface.approval = on;
+                self.with_room(|room| room.set_approval(on));
+                self.persist();
+            }
+            Message::Checked(key, on) => {
+                set_checked(&mut self.settings.people, key, on);
+                self.persist();
+            }
+            Message::Stranger(yes) => {
+                if let Some(strange) = self.strange.take().filter(|_| yes) {
+                    self.vouched.push(strange.key);
+                    self.prepare(strange.goal);
+                    self.enter();
+                }
+            }
             Message::Decide(id, yes) => self.with_room(|room| room.decide(id, yes)),
             Message::MakeHost(id) => self.with_room(|room| room.make_host(id)),
             Message::TestServers => {
@@ -1838,6 +1882,20 @@ impl App {
                     self.talk.chat.files.remove(index);
                 }
             }
+            ChatMessage::Show(id) => {
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
+                let Some((Some(room), snapshot)) = line else { return Task::none() };
+                // As que vieram na mesma mensagem aparecem juntas.
+                for file in self.talk.chat.beside(id) {
+                    if file.is_held(snapshot)
+                        && let Some(place) =
+                            self.talk.album.place_for(file.id, &file.name, file.size)
+                    {
+                        room.take_file(file.id, place, false);
+                        (file.picture, file.passing) = (Some(Picture::Waiting), true);
+                    }
+                }
+            }
             ChatMessage::Accept(id) => {
                 let Some(card) = self.talk.chat.file(id) else { return Task::none() };
                 let last = self.settings.interface.download_folder.clone();
@@ -2228,10 +2286,11 @@ impl App {
             return;
         }
         let name = person.map(|person| person.name.clone()).unwrap_or_default();
+        let trusted = person.is_some_and(|person| self.is_trusted(person));
         let sent = file.as_ref().map(|(_, name, _)| (self.t().files.sent_you)(name));
         let file = file.map(|(id, file, size)| {
             // Uma imagem chega sozinha e aparece na conversa. O resto espera a pessoa aceitar.
-            let place = self.talk.album.place_for(id, &file, size);
+            let place = trusted.then(|| self.talk.album.place_for(id, &file, size)).flatten();
             let picture = place.map(|place| {
                 if let Some(room) = room {
                     room.take_file(id, place, false);
@@ -2522,6 +2581,9 @@ impl App {
             identity: self.identity.clone(),
             gateway: None,
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
+            known: self.known(),
+            approval: self.settings.interface.approval,
+            wary: false,
             photo,
             motion,
             banner: self.portraits.my_banner(),
@@ -2533,6 +2595,27 @@ impl App {
             only: None,
             relay: None,
         }
+    }
+
+    /// Quem não é estranho: os amigos, quem já esteve comigo, eu em outro computador, e quem aceitei.
+    fn known(&self) -> Vec<PublicKey> {
+        let mut all = known(&self.settings.people, &self.settings.friends);
+        all.extend(self.identity.as_ref().map(|identity| identity.key()));
+        all.extend(&self.vouched);
+        all
+    }
+
+    /// Imagens de quem não conheço esperam um clique. Entre amigos e nos canais de um servidor, em
+    /// que só entra quem foi aceito, elas aparecem.
+    fn is_trusted(&self, person: &Person) -> bool {
+        if self.talking.is_some() || self.voice.is_some() {
+            return true;
+        }
+        let Some(key) = person.identity else { return false };
+        let hex = key.to_string();
+        let mut friends = self.settings.friends.iter();
+        friends.any(|friend| friend.bond == Bond::Friends && friend.key == hex)
+            || !self.newcomers.contains(&person.id)
     }
 
     /// Estou nesta sala.
@@ -2966,7 +3049,11 @@ impl App {
         self.talk.journal.begin();
         self.met.clear();
         self.pings = Pings::default();
-        self.doubted.clear();
+        for all in [&mut self.doubted, &mut self.newcomers, &mut self.unproven] {
+            all.clear();
+        }
+        self.strange = None;
+        self.went = Some(Goal::clone(&goal)).filter(|goal| matches!(goal, Goal::Reopen(..)));
         let room_name = clean_name(&std::mem::take(&mut self.room_name));
         let call = match Arc::unwrap_or_clone(goal) {
             Goal::Join(invite) => Ok(Call::join(engine, invite, &name, muted, self.network())),
@@ -2976,7 +3063,11 @@ impl App {
                 if self.is_mine(about.owner) && about.keeping != Keeping::Nobody {
                     about.keeping = self.keeping();
                 }
-                Ok(Call::reopen(engine, (key, about), &name, muted, self.call_network()))
+                let mut network = self.call_network();
+                // Em um canal, quem confere é o servidor.
+                network.wary = self.voice.is_none();
+                network.known.extend(about.owner);
+                Ok(Call::reopen(engine, (key, about), &name, muted, network))
             }
             Goal::Create => {
                 let usual = || (self.t().room.name)(&name);
@@ -3130,12 +3221,24 @@ impl App {
         let people = &call.snapshot.people;
         self.talk.journal.follow(&call.snapshot.room, people);
         self.pings.follow(people, Instant::now());
+        let mut has_new = false;
+        for person in people.iter().filter(|person| person.unproven) {
+            if self.unproven.insert(person.id) {
+                let text = (self.language.texts().room.unproven)(&person.name);
+                self.news = Some((text, Instant::now()));
+            }
+        }
         for person in people {
             if person.identity.is_none() || !self.met.insert(person.id) {
                 continue;
             }
             let Settings { people, audio, .. } = &mut self.settings;
-            if meet(people, person, audio, now()) == Some(Meeting::SameName) {
+            let meeting = meet(people, person, audio, now());
+            if meeting != Some(Meeting::Known) {
+                self.newcomers.insert(person.id);
+                has_new = true;
+            }
+            if meeting == Some(Meeting::SameName) {
                 self.doubted.insert(person.id);
                 let text = (self.language.texts().room.doubt)(&person.name);
                 self.news = Some((text, Instant::now()));
@@ -3151,6 +3254,10 @@ impl App {
             call.set_voice_volume(person.id, volume);
         }
         self.speaking.extend(people.iter().map(|p| p.id).filter(|id| call.is_speaking(*id)));
+        if has_new {
+            let known = self.known();
+            self.with_room(|room| room.set_known(known.clone()));
+        }
         if let Some(trouble) = trouble {
             let t = &self.t().share;
             let text = match &trouble {
@@ -3191,6 +3298,13 @@ impl App {
                     }
                     return;
                 }
+                Event::Over(End::Stranger { name, key: Some(key) }) => {
+                    let goal = self.went.take();
+                    self.play(Cue::JoinRequest);
+                    self.close_call(false);
+                    self.strange = goal.map(|goal| Strange { goal, name, key });
+                    return;
+                }
                 Event::Over(end) => {
                     if end == End::Removed {
                         // O que está guardado não abre mais nada.
@@ -3209,7 +3323,10 @@ impl App {
                     self.close_call(false);
                     return;
                 }
-                Event::Arrived => self.play(Cue::JoinRequest),
+                Event::Arrived => {
+                    self.is_calling |= !self.focused;
+                    self.play(Cue::JoinRequest);
+                }
                 // Em um canal, ninguém manda na sala.
                 Event::HostChanged(_) if self.voice.is_some() => {}
                 Event::HostChanged(id) => {
@@ -3237,7 +3354,17 @@ impl App {
                 }
             }
             Event::FileProven { proof, .. } => self.note(What::Proven(proof)),
-            Event::Previewed { from, number, preview } => {
+            Event::Previewed { from, number, mut preview } => {
+                let snapshot = match &self.stage {
+                    Stage::Call(call) => Some(&call.snapshot),
+                    _ => None,
+                };
+                let person =
+                    snapshot.and_then(|it| it.people.iter().find(|person| person.id == from));
+                // De quem não conheço, só o título.
+                if self.talking.is_none() && !person.is_some_and(|it| self.is_trusted(it)) {
+                    preview.picture = None;
+                }
                 self.talk.chat.show_preview(Some(from), number, &preview);
             }
             Event::FileOffered { id, name, size, private, group } => {
@@ -3288,6 +3415,7 @@ impl App {
             End::Closed => t.closed.to_owned(),
             End::Lost => t.lost.to_owned(),
             End::Asleep => t.asleep.to_owned(),
+            End::Stranger { name, .. } => (t.stranger)(name),
             End::Refused(Refusal::WrongInvite) => t.wrong_invite.to_owned(),
             End::Refused(Refusal::Full) => t.full.to_owned(),
             End::Refused(Refusal::Denied) => t.denied.to_owned(),
@@ -3553,6 +3681,7 @@ impl App {
                     calls: self.logs.as_deref(),
                     blocked: &self.blocked,
                     friends: self.settings.interface.friends,
+                    approval: self.settings.interface.approval,
                 },
                 show_level: self.engine().is_some(),
             }
@@ -3749,6 +3878,8 @@ pub mod tests {
         settings.interface.terms = TERMS;
         // Só fica online quem o teste pedir.
         settings.interface.friends = false;
+        // E só espera na porta quem o teste quiser.
+        settings.interface.approval = false;
         let mut app = App::new(settings, None, None);
         // Nada dos testes passa pelos servidores do projeto.
         static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
@@ -4235,6 +4366,88 @@ pub mod tests {
         call(&leo).room().remove(id);
         until([&mut ana, &mut leo], "aviso", |ana, _| ana.notice.is_some());
         assert!(ana.settings.rooms.is_empty() && leo.settings.rooms.len() == 1);
+    }
+
+    /// Um desconhecido espera na porta, a imagem dele espera um clique, e a sala salva que outra
+    /// pessoa abriu só é entrada se eu quiser.
+    #[test]
+    #[ignore = "usa o microfone deste computador"]
+    fn strangers_wait_and_their_pictures_too() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let home = std::env::temp_dir().join(format!("bando-estranho-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let _ = ana.update(Message::Approval(true));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::GuestsReopen(true));
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.key.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let join = |app: &mut App| {
+            let _ = app.update(Message::Pasted(Some(invite.clone())));
+            let _ = app.update(Message::PrepareJoin);
+            let _ = app.update(Message::Enter);
+            let _ = app.update(Message::ToggleDeafen);
+        };
+        let met = |app: &App| call(app).snapshot.people.iter().any(|it| it.identity.is_some());
+        join(&mut leo);
+        until([&mut ana, &mut leo], "espera", |ana, leo| {
+            call(ana).snapshot.arrivals.len() == 1
+                && call(leo).snapshot.phase == bandolargo_network::Phase::Waiting
+        });
+        let key = leo.identity.as_ref().unwrap().key();
+        assert_eq!(call(&ana).snapshot.arrivals[0].key, Some(key));
+        assert!(ana.settings.people.is_empty());
+        let _ = ana.update(Message::Decide(call(&ana).snapshot.arrivals[0].id, true));
+        until([&mut ana, &mut leo], "entrou", |ana, leo| met(ana) && met(leo));
+
+        // A imagem é oferecida, e só vem quando Ana pede.
+        let print = home.join("print.png");
+        image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 90])).save(&print).unwrap();
+        let send = |app: &mut App| {
+            let file = attachment(print.clone()).unwrap();
+            let _ = app.update(Message::Chat(ChatMessage::Attached(vec![file])));
+            let _ = app.update(Message::Chat(ChatMessage::Send));
+        };
+        send(&mut leo);
+        until([&mut ana, &mut leo], "oferta", |ana, _| !ana.talk.chat.lines.is_empty());
+        for _ in 0..40 {
+            let _ = (ana.update(Message::Tick), leo.update(Message::Tick));
+            std::thread::sleep(TICK);
+        }
+        let file = ana.talk.chat.lines[0].files[0].clone();
+        assert!(file.is_held(&call(&ana).snapshot) && file.here(&call(&ana).snapshot).is_none());
+        let _ = ana.update(Message::Chat(ChatMessage::Show(file.id)));
+        until([&mut ana, &mut leo], "imagem", |ana, _| {
+            ana.talk.chat.lines[0].files[0].here(&call(ana).snapshot).is_some()
+        });
+
+        // Da próxima vez, já se conhecem: entra direto, e a imagem aparece.
+        let _ = leo.update(Message::Leave);
+        until([&mut ana, &mut leo], "saiu", |ana, _| call(ana).snapshot.people.is_empty());
+        join(&mut leo);
+        until([&mut ana, &mut leo], "voltou", |ana, leo| met(ana) && met(leo));
+        let before = ana.talk.chat.lines.len();
+        send(&mut leo);
+        until([&mut ana, &mut leo], "sozinha", |ana, _| {
+            let line = ana.talk.chat.lines.get(before);
+            line.is_some_and(|line| line.files[0].here(&call(ana).snapshot).is_some())
+        });
+
+        // Leo volta à sala salva, mas esqueceu quem é Ana, que a abriu, e o dono é outro.
+        let _ = leo.update(Message::Leave);
+        until([&mut ana, &mut leo], "saiu de novo", |ana, _| call(ana).snapshot.people.is_empty());
+        leo.settings.people.clear();
+        leo.settings.rooms[0].owner = None;
+        let _ = leo.update(Message::Reopen(0));
+        let _ = leo.update(Message::Enter);
+        until([&mut leo, &mut ana], "dúvida", |leo, _| leo.strange.is_some());
+        assert!(matches!(leo.stage, Stage::Home) && leo.settings.people.is_empty());
+        assert_eq!(leo.strange.as_ref().unwrap().name, "Ana");
+        let _ = leo.update(Message::Stranger(true));
+        until([&mut ana, &mut leo], "assim mesmo", |ana, leo| met(ana) && met(leo));
+        assert!(leo.strange.is_none() && leo.settings.people.len() == 1);
+        drop((ana, leo));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// A sala fica com quem a criou, salvo se essa pessoa quiser o contrário.

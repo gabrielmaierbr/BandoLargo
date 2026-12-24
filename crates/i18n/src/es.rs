@@ -74,8 +74,23 @@ pub(crate) static TEXTS: Texts = Texts {
         wants_in: |a0| format!("{a0} quiere entrar."),
         accept: "Aceptar",
         refuse: "Rechazar",
-        approval: "Aprobar a quien llega",
-        approval_hint: "Quien tenga la invitación espera tu respuesta.",
+        approval: "Aprobar desconocidos",
+        approval_hint: "En tus salas, tus amigos y quienes ya conoces entran directo.",
+        namesake: "Usa el nombre de alguien que conoces.",
+        unproven: |a0| {
+            format!(
+                "{a0} no demostró quién es. No cuentes nada privado antes de confirmarlo por otro medio."
+            )
+        },
+        unproven_short: "No demostró quién es",
+        checked: "Código verificado",
+        check: "Marcar código como verificado",
+        uncheck: "Deshacer código verificado",
+        strange_host: |a0, a1| {
+            format!("Esta vez, la sala la abrió {a0}, a quien no conoces. Código: {a1}")
+        },
+        stay_out: "No entrar",
+        enter_anyway: "Entrar",
         make_host: "Hacer anfitrión",
         remove: "Quitar",
         remove_title: |a0| format!("¿Quitar a {a0} de la sala?"),
@@ -151,6 +166,7 @@ pub(crate) static TEXTS: Texts = Texts {
         full: "La sala está llena.",
         version: "Los programas son de versiones distintas. Actualiza ambos.",
         asleep: "La sala está cerrada. Solo quien la creó puede abrirla de nuevo.",
+        stranger: |a0| format!("La sala la abrió {a0}, que no demostró quién es."),
         unreachable: "Nadie respondió en la dirección de la invitación. Comprueba que la sala esté abierta. Una invitación solo de la red local no funciona desde fuera.",
         no_path: "La sala respondió, pero la conexión directa no se formó. Un antivirus, una VPN o un acelerador de juegos puede estar en el camino.",
         path_mine_blocked: "La sala respondió, pero tu red no deja pasar llamadas.",
@@ -652,6 +668,8 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     files: FileTexts {
         decimal: ",",
+        see: "Mostrar",
+        see_hint: "Todavía no conoces a quien la envió.",
         save: "Guardar",
         copy_picture: "Copiar imagen",
         copy_film: "Copiar vídeo",
