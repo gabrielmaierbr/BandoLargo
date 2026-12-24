@@ -161,8 +161,11 @@ fn an_impostor_at_the_door_is_noticed() {
 #[test]
 fn loose_packets_cross_beside_a_file() {
     let (server, ana) = (person(), person());
-    let (address, _) = echo();
-    let side = UdpSocket::bind(address).unwrap();
+    // Outro programa pode estar com a mesma porta em UDP: sorteia de novo.
+    let mut twins = (0..16).map(|_| echo().0);
+    let (address, side) = twins
+        .find_map(|address| Some((address, UdpSocket::bind(address).ok()?)))
+        .expect("nenhuma porta livre");
     thread::spawn(move || {
         let mut buffer = [0; 2048];
         while let Ok((len, from)) = side.recv_from(&mut buffer) {
