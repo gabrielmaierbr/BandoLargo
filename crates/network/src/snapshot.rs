@@ -12,7 +12,7 @@ use bandolargo_domain::Role;
 use bandolargo_protocol::{Codec, Invite, Keeping, PeerId, PublicKey, Refusal, Stream, clean_name};
 
 use crate::feed::{Each, Feed};
-use crate::{Photo, Preview, Proof};
+use crate::{Look, Photo, Preview, Proof};
 use bandolargo_transfer::FileTrouble;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -70,6 +70,8 @@ pub struct Person {
     pub photo: Photo,
     /// A versão animada, se houver e já tiver chegado.
     pub motion: Photo,
+    /// A imagem larga do perfil dela.
+    pub banner: Look,
 }
 
 impl Person {

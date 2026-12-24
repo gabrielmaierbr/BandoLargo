@@ -21,7 +21,7 @@ use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outg
 use crate::peer::Peer;
 use crate::snapshot::{self, About, Board, End, Event, FileId, Key, Phase, Snapshot, View};
 use crate::sockets::Sockets;
-use crate::{Network, Photo, Preview, Result, Sink, Sinks};
+use crate::{Look, Network, Photo, Preview, Result, Sink, Sinks};
 
 /// Depois de tantos conflitos seguidos, a sala reabre com outro convite.
 const MAX_CONFLICTS: u8 = 2;
@@ -285,6 +285,11 @@ impl Room {
     }
 
     /// Troca a minha foto para todos, com a versão animada, se houver. `None` a tira.
+    /// A imagem larga do perfil. Vazia, deixa de haver.
+    pub fn set_banner(&self, banner: Look) {
+        self.command(Command::Banner(banner));
+    }
+
     pub fn set_photo(&self, photo: Photo, motion: Photo) {
         self.command(Command::Photo(photo, motion));
     }

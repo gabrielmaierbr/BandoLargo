@@ -60,6 +60,13 @@ pub type Photo = Option<Arc<[u8]>>;
 pub const MOST_PHOTO: usize = 24 * 1024;
 /// A versão animada, com todos os quadros. Vai em partes, sem pressa.
 pub const MOST_MOTION: usize = 256 * 1024;
+/// Uma imagem do perfil, parada e, se for animada, com os quadros. Os mesmos limites da foto.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Look {
+    pub still: Photo,
+    pub motion: Photo,
+}
+
 /// O mesmo para a imagem de um link.
 pub const MOST_PREVIEW: usize = 40 * 1024;
 
@@ -120,6 +127,8 @@ pub struct Network {
     pub photo: Photo,
     /// A versão animada dela, se houver. Quem a monta e abre é o aplicativo.
     pub motion: Photo,
+    /// A imagem larga que fica atrás da foto no perfil.
+    pub banner: Look,
     /// Quanto reduzi o meu áudio total, em porcentagem.
     pub reduced: u8,
     /// `servidor:porta` que contam qual é o nosso endereço público. Com dois se descobre se a

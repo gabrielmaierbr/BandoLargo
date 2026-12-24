@@ -667,8 +667,16 @@ fn faces_go_to_everyone_and_leave_with_their_owner() {
     assert_eq!(get(&face.still, Face::MOST_STILL).unwrap(), still);
     assert_eq!(get(face.motion.as_ref().unwrap(), Face::MOST_MOTION).unwrap(), motion);
     assert!(get(face.motion.as_ref().unwrap(), 1000).is_err());
+    // A imagem larga do perfil é outra coisa: fica quando a foto sai.
+    bia.ask(Ask::Banner(Some(face.clone())));
+    let banner_of = |it: &State| it.members.iter().find(|it| it.name == "Bia")?.banner.clone();
+    until(&ana, "ver o banner", |it| banner_of(it) == Some(face.clone()));
     bia.ask(Ask::Face(None));
     until(&ana, "a foto sair", |it| of_bia(it).is_none());
+    assert_eq!(ana.with(|it| banner_of(it)), Some(face.clone()));
+    assert_eq!(get(&face.still, Face::MOST_STILL).unwrap(), still);
+    bia.ask(Ask::Banner(None));
+    until(&ana, "o banner sair", |it| banner_of(it).is_none());
 
     // A imagem do servidor: só a dona troca, e todos veem, também quem chega depois.
     bia.ask(Ask::Image(Some(face.clone())));

@@ -38,8 +38,6 @@ pub struct Lobby<'a> {
     pub guests: bool,
     /// Nome escolhido para a sala nova. Vazio usa o de sempre.
     pub room_name: &'a str,
-    /// Nome da sala guardada para a qual a pessoa volta.
-    pub back_to: Option<&'a str>,
     pub inputs: &'a [DeviceChoice],
     pub outputs: &'a [DeviceChoice],
     pub input: Option<&'a str>,
@@ -116,17 +114,9 @@ pub fn listening<'a>(lobby: Lobby<'a>, all: bool) -> Element<'a, Message> {
 impl<'a> Lobby<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let t = &self.t.lobby;
-        let subtitle = match self.back_to {
-            Some(room) => (t.saved_room)(room),
-            None if self.creating => t.new_room.to_owned(),
-            None => t.their_room.to_owned(),
-        };
-        let top = row![
-            back(self.t.settings.back).on_press(Message::Back),
-            column![title(t.title), caption(subtitle)].spacing(2),
-        ]
-        .spacing(12)
-        .align_y(Center);
+        let top = row![back(self.t.settings.back).on_press(Message::Back), title(t.title),]
+            .spacing(12)
+            .align_y(Center);
         let body = responsive(move |size| {
             let widest = if size.width > WIDE { WIDEST } else { 880.0 };
             let devices: Element<'_, Message> = if size.width < TWO_COLUMNS {

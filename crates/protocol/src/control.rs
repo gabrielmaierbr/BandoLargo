@@ -155,6 +155,14 @@ pub enum Control {
         of: u8,
         data: String,
     },
+    /// A imagem larga que fica atrás da foto no perfil, como [`Self::Photo`]. As versões até a 0.13.5
+    /// ignoram estas duas.
+    Banner(String),
+    MovingBanner {
+        part: u8,
+        of: u8,
+        data: String,
+    },
     /// Entre amigos: vem para esta sala.
     Call {
         invite: String,
@@ -238,6 +246,8 @@ mod tests {
             },
             Control::Photo("QUJD".into()),
             Control::Motion { part: 0, of: 2, data: "QUJD".into() },
+            Control::Banner("QUJD".into()),
+            Control::MovingBanner { part: 1, of: 2, data: "QUJD".into() },
             Control::Reduced(50),
             Control::Call { invite: "BANDO-X".into(), room: "Sala".into() },
             Control::Ringing,

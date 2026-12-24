@@ -90,6 +90,8 @@ impl App {
         self.menu.is_some()
             || self.report.is_some()
             || self.cropping.is_some()
+            || self.hubs.dialog.is_some()
+            || self.profile.is_some()
             || self.full_screen.is_some()
             || self.camera_page.is_some()
             || self.question.is_some()

@@ -1,0 +1,154 @@
+//! A prévia do perfil de alguém: a imagem larga, a foto, quem é e o que dá para fazer.
+
+use bandolargo_i18n::Texts;
+use bandolargo_network::{PublicKey, code};
+use bandolargo_storage::Bond;
+use iced::widget::image::{Handle, Image};
+use iced::widget::{column, container, row, scrollable, space, stack, text};
+use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
+
+use super::fonts;
+use super::friends::FriendsMessage;
+use super::theme::{self, Kind, Voice};
+use super::widgets::{action, avatar, caption, shorten, small};
+use crate::app::{Message, ProfileMessage};
+use crate::portraits::Shape;
+
+const WIDTH: f32 = 340.0;
+const FACE: f32 = 84.0;
+/// O contorno que separa a foto da imagem de trás.
+const RING: f32 = 4.0;
+/// Quanto da foto fica por cima da imagem larga.
+const RAISED: f32 = 48.0;
+const PADDING: f32 = 18.0;
+
+/// Um servidor em que nós dois estamos.
+#[derive(Debug, Clone)]
+pub struct Place<'a> {
+    pub server: &'a str,
+    pub role: Option<&'a str>,
+    /// Nome e cor.
+    pub grades: Vec<(&'a str, u8)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Profile<'a> {
+    pub t: &'a Texts,
+    pub key: PublicKey,
+    pub name: String,
+    /// A cor das iniciais.
+    pub index: usize,
+    pub photo: Option<&'a Handle>,
+    pub banner: Option<&'a Handle>,
+    pub is_me: bool,
+    pub is_online: bool,
+    pub places: Vec<Place<'a>>,
+    /// O que há entre nós na lista de amigos.
+    pub bond: Option<Bond>,
+    /// A lista de amigos está ligada.
+    pub has_friends: bool,
+    pub copied: bool,
+}
+
+const fn send(message: ProfileMessage) -> Message {
+    Message::Profile(message)
+}
+
+/// A imagem larga ou, sem ela, a cor das iniciais.
+pub fn banner<'a>(
+    picture: Option<&Handle>,
+    index: usize,
+    corners: border::Radius,
+) -> Element<'a, Message> {
+    match picture {
+        Some(picture) => Image::new(picture.clone())
+            .width(Fill)
+            .height(Fill)
+            .content_fit(ContentFit::Cover)
+            .border_radius(corners)
+            .into(),
+        None => {
+            container(space()).width(Fill).height(Fill).style(theme::cover(index, corners)).into()
+        }
+    }
+}
+
+impl<'a> Profile<'a> {
+    pub fn view(self) -> Element<'a, Message> {
+        let top = border::Radius::default().top(theme::RADIUS - 1.0);
+        let wide = container(banner(self.banner, self.index, top));
+        let wide = wide.width(Fill).height(WIDTH / Shape::Wide.ratio());
+        let face = avatar(&self.name, self.index, FACE, Voice::Quiet, self.photo);
+        let dot = container(space()).width(18).height(18).style(theme::dot(self.is_online));
+        let dot = container(dot).align_right(Fill).align_bottom(Fill);
+        let face = container(stack![face, dot]).width(FACE).height(FACE);
+        let face = container(face).padding(RING).style(theme::ring);
+        let above = WIDTH / Shape::Wide.ratio() - RAISED;
+        let face = container(face).padding(Padding::ZERO.top(above).left(PADDING - RING));
+        let rest = FACE + 2.0 * RING - RAISED;
+        let head = stack![column![wide, space().height(rest)], face];
+        let body = container(self.body()).padding(Padding::new(PADDING).top(10));
+        let content = scrollable(column![head, body]).style(theme::scroll).height(Shrink);
+        container(content).width(WIDTH).padding(1).style(theme::panel).into()
+    }
+
+    fn body(self) -> Element<'a, Message> {
+        let f = &self.t.friends;
+        let name = text(shorten(&self.name, 32)).size(20).font(fonts::BOLD);
+        let status = caption(if self.is_online { f.online } else { f.offline });
+        let status =
+            if self.is_online { status.style(theme::tinted(|c| c.success)) } else { status };
+        let label = if self.copied { f.copied } else { f.copy };
+        let copy = small(label, Kind::Secondary, theme::SMALL).on_press(send(ProfileMessage::Copy));
+        let id = column![caption("ID"), text(code(self.key)).size(14).font(fonts::BOLD)];
+        let id = row![id.spacing(2).width(Fill), copy].spacing(8).align_y(Center);
+        let id = container(id).padding(12).width(Fill).style(theme::inset);
+        let places = self.places.iter().map(|place| {
+            let role = place.role.map(caption);
+            let name = text(shorten(place.server, 28)).size(13).font(fonts::SEMIBOLD);
+            let grades: Vec<_> = place
+                .grades
+                .iter()
+                .map(|(name, color)| {
+                    let name = text(shorten(name, 20)).size(12).font(fonts::SEMIBOLD);
+                    name.style(theme::grade(*color)).into()
+                })
+                .collect();
+            let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
+            column![name].push(role).push(grades).spacing(1).into()
+        });
+        let places: Vec<_> = places.collect();
+        let places = (!places.is_empty()).then(|| {
+            let head = text(self.t.hub.title).size(12).font(fonts::BOLD);
+            let head = head.style(theme::tinted(|c| c.secondary));
+            column![head].extend(places).spacing(8)
+        });
+        column![column![name, status].spacing(2), id]
+            .push(places)
+            .push(self.last())
+            .spacing(14)
+            .into()
+    }
+
+    /// O que dá para fazer com esta pessoa.
+    fn last(&self) -> Option<Element<'a, Message>> {
+        let f = &self.t.friends;
+        let wide = |label, message| {
+            Some(action(label, Kind::Primary, 0.0).width(Fill).on_press(message).into())
+        };
+        if self.is_me {
+            return wide(self.t.settings.configure, Message::OpenProfile);
+        }
+        if !self.has_friends {
+            return None;
+        }
+        match self.bond {
+            Some(Bond::Friends) => wide(f.message, send(ProfileMessage::Talk)),
+            Some(Bond::Asked) => Some(caption(f.waiting_answer).into()),
+            Some(Bond::Wants) => wide(f.accept, Message::Friends(FriendsMessage::AddKey(self.key))),
+            Some(Bond::Refused) | None => {
+                wide(f.befriend, Message::Friends(FriendsMessage::AddKey(self.key)))
+            }
+        }
+    }
+}

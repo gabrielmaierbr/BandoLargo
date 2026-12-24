@@ -6,13 +6,14 @@ use std::sync::Arc;
 use bandolargo_i18n::Texts;
 use bandolargo_storage::Video;
 use bandolargo_video::{CameraInfo, CameraTrouble, Quality, Screen};
-use iced::widget::{column, container, mouse_area, opaque, row, space, stack, text};
+use iced::widget::image::Handle;
+use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Color, Element, Fill, FillPortion};
 
 use super::icons::{self, Icon};
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, card, field, footer, segmented, select, small};
-use super::{fonts, screen};
+use super::{dialog, fonts, screen};
 use crate::app::Message;
 
 const PREVIEW: f32 = 248.0;
@@ -126,6 +127,8 @@ pub struct CameraView<'a> {
     pub video: &'a Video,
     pub preview: Option<Arc<Screen>>,
     pub trouble: Option<CameraTrouble>,
+    /// A tela de trás, desfocada.
+    pub frost: Option<&'a Handle>,
 }
 
 impl<'a> CameraView<'a> {
@@ -148,14 +151,11 @@ impl<'a> CameraView<'a> {
         let shown = picture(self.t, self.page, self.preview.clone(), self.trouble.as_ref());
         let middle = row![
             container(shown).width(FillPortion(3)).height(PREVIEW),
-            container(self.options()).width(FillPortion(2)),
+            container(self.clone().options()).width(FillPortion(2)),
         ];
         let content = column![heading.spacing(10).align_y(Center), middle.spacing(16), buttons];
-        let dialog = opaque(card(content.spacing(16)).max_width(760));
-        opaque(
-            mouse_area(container(dialog).center(Fill).padding(16).style(theme::veil))
-                .on_press(send(CameraMessage::Cancel)),
-        )
+        let card = card(content.spacing(16)).max_width(760);
+        dialog::over(self.frost, card, Some(send(CameraMessage::Cancel)))
     }
 
     fn options(self) -> Element<'a, Message> {

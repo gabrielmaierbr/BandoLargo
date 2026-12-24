@@ -16,6 +16,7 @@ use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 use super::button::{Button, Joint, button, mark};
 use super::camera::{CameraMessage, CameraPage, CameraView};
 use super::chat::ChatView;
+use super::dialog;
 use super::files::Files;
 use super::float::FloatMessage;
 use super::friends::{self, FriendsView};
@@ -103,6 +104,8 @@ pub struct CallView<'a> {
     pub has_microphone: bool,
     pub copied: bool,
     pub question: Option<Question>,
+    /// A tela de trás de um quadro, desfocada.
+    pub frost: Option<&'a Handle>,
     pub leave_menu: bool,
     /// Escolhendo quanto reduzir o áudio total.
     pub audio_menu: bool,
@@ -253,6 +256,7 @@ impl<'a> CallView<'a> {
             video: self.video,
             preview: self.camera_preview.map(|camera| camera.screen.clone()),
             trouble: self.camera_preview.and_then(MyCamera::trouble),
+            frost: self.frost,
         };
         screen.push(choosing.view()).into()
     }
@@ -998,11 +1002,7 @@ impl<'a> CallView<'a> {
             ),
         ]
         .spacing(16);
-        let dialog = opaque(card(content).max_width(480));
-        opaque(
-            mouse_area(container(dialog).center(Fill).padding(16).style(theme::veil))
-                .on_press(Message::Never),
-        )
+        dialog::over(self.frost, card(content).max_width(480), Some(Message::Never))
     }
 }
 

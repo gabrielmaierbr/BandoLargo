@@ -37,6 +37,8 @@ const PEEKED: usize = 4;
 pub enum HubMessage {
     /// Vai para esta página, ou de volta ao início.
     Go(Option<HubPage>),
+    /// Abre este quadro, ou fecha o que estiver aberto.
+    Open(Option<HubDialog>),
     Name(String),
     Create,
     Address(String),
@@ -116,11 +118,16 @@ pub enum Editing {
     Member(PublicKey),
 }
 
+/// Um quadro por cima da tela em que a pessoa está.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HubDialog {
+    Create,
+    /// Entrar em um que já existe.
+    Enter,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HubPage {
-    Create,
-    /// Avisa antes de entrar em um servidor.
-    Enter,
     Talk(usize),
     Manage(usize),
 }
@@ -147,6 +154,7 @@ pub struct Hubs {
     /// Na mesma ordem da lista salva.
     pub lives: Vec<Live>,
     pub page: Option<HubPage>,
+    pub dialog: Option<HubDialog>,
     pub name: String,
     pub address: String,
     pub code: String,
@@ -224,7 +232,6 @@ impl App {
             HubPage::Talk(index) | HubPage::Manage(index) => {
                 Some(index).filter(|index| *index < self.hubs.lives.len())
             }
-            HubPage::Create | HubPage::Enter => None,
         }
     }
 
@@ -396,7 +403,13 @@ impl App {
             }
         };
         match message {
+            HubMessage::Open(dialog) => {
+                self.hubs.dialog = dialog;
+                (self.hubs.name, self.hubs.address) = Default::default();
+                self.hubs.code.clear();
+            }
             HubMessage::Go(page) => {
+                self.hubs.dialog = None;
                 // Para ver outra coisa, a chamada dá lugar.
                 if self.call_place == CallPlace::Large {
                     self.call_place = CallPlace::Beside;
@@ -739,7 +752,7 @@ mod tests {
     fn a_server_is_made_here_and_friends_enter_by_its_address() {
         let hub = |app: &mut App, message| drop(app.handle(Message::Hub(message)));
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
-        hub(&mut ana, HubMessage::Go(Some(HubPage::Create)));
+        hub(&mut ana, HubMessage::Open(Some(HubDialog::Create)));
         hub(&mut ana, HubMessage::Name("Toca do bando".into()));
         hub(&mut ana, HubMessage::Create);
         assert_eq!(ana.hubs.page, Some(HubPage::Manage(0)));
@@ -766,10 +779,11 @@ mod tests {
         // O campo de convite é só para salas. O endereço tem o lugar dele.
         let _ = leo.update(Message::Pasted(Some(address.clone())));
         assert!(leo.bad_invite);
-        hub(&mut leo, HubMessage::Go(Some(HubPage::Enter)));
+        hub(&mut leo, HubMessage::Open(Some(HubDialog::Enter)));
         hub(&mut leo, HubMessage::Address("isto não".into()));
         hub(&mut leo, HubMessage::Enter);
-        assert!(leo.hubs.page == Some(HubPage::Enter) && leo.settings.servers.is_empty());
+        assert!(leo.hubs.dialog.is_some() && leo.hubs.page.is_none());
+        assert!(leo.settings.servers.is_empty());
         hub(&mut leo, HubMessage::Address(address));
         hub(&mut leo, HubMessage::Enter);
         until([&mut ana, &mut leo], "Leo esperar", |ana, leo| {
@@ -854,7 +868,7 @@ mod tests {
         let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
         let address = format!("127.0.0.1:{}", server.address.port());
         let enter = |app: &mut App, code: &str| {
-            hub(app, HubMessage::Go(Some(HubPage::Enter)));
+            hub(app, HubMessage::Open(Some(HubDialog::Enter)));
             hub(app, HubMessage::Address(address.clone()));
             hub(app, HubMessage::Code(code.into()));
             hub(app, HubMessage::Enter);

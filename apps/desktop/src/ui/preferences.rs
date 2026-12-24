@@ -14,6 +14,7 @@ use super::friends::FriendsMessage;
 use super::icons::Icon;
 use super::lobby::{self, Lobby};
 use super::motion::enter;
+use super::profile;
 use super::safety::{POLICY, Safety};
 use super::share::{self, ShareMessage};
 use super::shell::{GAP, SIDE, block};
@@ -23,13 +24,15 @@ use super::widgets::{
     select, shorten, slide, small, title,
 };
 use crate::app::{Carry, CarryMessage, Message, PhotoMessage};
-use crate::portraits::Portraits;
+use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
 
 /// A partir destas larguras os cartões ficam lado a lado.
 const TWO_COLUMNS: f32 = 1060.0;
 const THREE_COLUMNS: f32 = 1500.0;
+/// Largura da amostra da imagem larga.
+const BANNER: f32 = 200.0;
 /// Linhas mais compridas que isto cansam a leitura.
 const ONE_COLUMN: f32 = 720.0;
 const WIDEST: f32 = 1760.0;
@@ -210,11 +213,22 @@ impl<'a> Preferences<'a> {
             self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
         let words = column![text(t.photo).size(14).font(super::fonts::SEMIBOLD), buttons];
         let photo = row![face, words.push(trouble).spacing(8)].spacing(16).align_y(Center);
+        let banner = profile::banner(self.portraits.banner(None), 0, theme::RADIUS.into());
+        let banner = container(banner).width(BANNER).height(BANNER / Shape::Wide.ratio());
+        let choose = small(t.photo_choose, Kind::Secondary, theme::LARGE);
+        let remove = self.portraits.my_banner().still.map(|_| {
+            let remove = small(t.banner_remove, Kind::Quiet, theme::MEDIUM);
+            remove.on_press(send(PhotoMessage::RemoveBanner))
+        });
+        let buttons =
+            row![choose.on_press(send(PhotoMessage::ChooseBanner))].push(remove).spacing(8);
+        let words = column![text(t.banner).size(14).font(super::fonts::SEMIBOLD), buttons];
+        let banner = row![banner, words.spacing(8)].spacing(16).align_y(Center);
         let name = input(self.t.home.nickname_hint, self.nickname, Message::Nickname)
             .on_submit(Message::Persist);
         let later = self.in_call.then(|| caption(t.name_later));
         let name = column![field(t.name, name)].push(later).spacing(6);
-        let who = card(column![photo, name].spacing(20)).width(Fill);
+        let who = card(column![photo, banner, name].spacing(20)).width(Fill);
         let f = &self.t.friends;
         let id = self.code.map(|code| {
             let label = if self.code_copied { f.copied } else { f.copy };

@@ -16,7 +16,7 @@ use super::theme::{self, Kind, Voice};
 use super::widgets::{
     action, avatar, caption, footer, input, quiet, scroll, shorten, small, title, with_icon,
 };
-use crate::app::{Message, to_friend};
+use crate::app::{Message, ProfileMessage, to_friend};
 use crate::friends::{Circle, Doubt, Live, Trouble};
 use crate::portraits::Portraits;
 
@@ -106,10 +106,13 @@ impl<'a> FriendsView<'a> {
         self,
         name: &str,
         index: usize,
+        key: Option<PublicKey>,
         live: Option<&Live>,
         is_online: bool,
     ) -> Element<'a, Message> {
         let photo = live.and_then(|live| self.portraits.of(Some(live.peer?)));
+        // Sem ligação com ele agora, vale a de um servidor em que estamos os dois.
+        let photo = photo.or_else(|| self.portraits.of_member(key?));
         let face = avatar(name, index, FACE, Voice::Quiet, photo);
         let dot = container(space()).width(12).height(12).style(theme::dot(is_online));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
@@ -238,9 +241,19 @@ impl<'a> FriendsView<'a> {
                 .style(theme::badge(|c| c.accent))
         });
         let words = column![self.name(&friend.name), status].spacing(1).width(Fill);
-        let face = self.face(&friend.name, index + 1, live.map(|(_, live)| live), is_online);
+        let key = friend.key.parse::<PublicKey>().ok();
+        let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), is_online);
         let content = row![face, words].push(unread).spacing(10).align_y(Center);
-        let open = live.map(|(key, _)| send(FriendsMessage::Open(key)));
+        let open = key.map(|key| Message::Profile(ProfileMessage::Open(key)));
+        let talk = live.map(|(key, _)| {
+            let talk = button(iced::widget::center(mark(Icon::Chat, 15.0)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(theme::CONTROL_SMALL)
+                .height(theme::CONTROL_SMALL)
+                .on_press(send(FriendsMessage::Open(key)));
+            hinted(talk, t.message)
+        });
         let entry = button(container(content).center_y(Fill))
             .kind(Kind::Quiet)
             .padding([0, 8])
@@ -252,7 +265,7 @@ impl<'a> FriendsView<'a> {
             Some((key, _)) => spot(entry, Target::Friend(key)),
             None => entry.into(),
         };
-        row![entry].push(invite).spacing(4).align_y(Center).into()
+        row![entry].push(talk).push(invite).spacing(4).align_y(Center).into()
     }
 
     fn invite(self, key: PublicKey) -> Element<'a, Message> {
@@ -299,7 +312,7 @@ impl<'a> FriendsView<'a> {
             .height(theme::CONTROL_SMALL)
             .on_press(send(FriendsMessage::Close));
         let who = row![
-            self.face(name, index + 1, Some(live), is_online),
+            self.face(name, index + 1, Some(key), Some(live), is_online),
             column![self.name(name), status].spacing(1).width(Fill),
         ];
         let who = with_menu(who.spacing(10).align_y(Center), Target::Friend(key));

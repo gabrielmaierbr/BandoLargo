@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_meeting_point::Server;
 use bandolargo_network::{
-    About, End, Event, Identity, Invite, Keeping, Key, MOST_MOTION, MOST_PHOTO, Network, PeerId,
-    Phase, Photo, Preview, PublicKey, Reach, Refusal, Room, Sink, Sinks, is_open,
+    About, End, Event, Identity, Invite, Keeping, Key, Look, MOST_MOTION, MOST_PHOTO, Network,
+    PeerId, Phase, Photo, Preview, PublicKey, Reach, Refusal, Room, Sink, Sinks, is_open,
 };
 
 type Heard = Arc<Mutex<HashMap<PeerId, Vec<u8>>>>;
@@ -800,6 +800,19 @@ fn photos_reach_everyone_and_change_during_the_call() {
     };
     moves(&ana, &motion);
     moves(&join("Zé", network()), &motion);
+    // A imagem larga do perfil vai do mesmo jeito, e trocar a foto no meio não a corta.
+    let banner = Look { still: photo(7), motion: Some(vec![8; MOST_MOTION].into()) };
+    leo.room.set_banner(banner.clone());
     leo.room.set_photo(photo(4), None);
     moves(&ana, &None);
+    let shows = |friend: &Friend, wanted: &Look| {
+        until("banner", || {
+            let people = friend.room.snapshot().people;
+            people.iter().any(|it| it.name == "Leo" && it.banner == *wanted).then_some(())
+        });
+    };
+    shows(&ana, &banner);
+    shows(&join("Rui", network()), &banner);
+    leo.room.set_banner(Look::default());
+    shows(&ana, &Look::default());
 }

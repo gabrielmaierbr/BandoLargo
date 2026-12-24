@@ -5,12 +5,13 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{FileId, Friends, PeerId, Person, Photo, PublicKey, Room, Snapshot};
+use bandolargo_network::{FileId, Friends, Look, PeerId, Person, PublicKey, Room, Snapshot};
 
 use crate::chat::{Author, Chat};
 use crate::film::Showing;
 use crate::journal::Journal;
 use crate::pictures::{Album, Picture};
+use crate::portraits::Portraits;
 
 /// De quanto em quanto tempo olhar se alguém chegou ou escreveu, fora de uma chamada.
 pub const SLOW: Duration = Duration::from_millis(500);
@@ -189,13 +190,15 @@ impl Circle {
         self.lives.values().map(|live| live.talk.chat.unread).sum()
     }
 
-    pub fn set_me(&mut self, name: &str, (photo, motion): (Photo, Photo)) {
+    pub fn set_me(&mut self, name: &str, portraits: &Portraits) {
         name.clone_into(&mut self.name);
+        let ((still, motion), banner) = (portraits.mine(), portraits.my_banner());
         for (_, room) in self.lives.values().filter_map(|live| live.link.as_ref()) {
-            room.set_photo(photo.clone(), motion.clone());
+            room.set_photo(still.clone(), motion.clone());
+            room.set_banner(banner.clone());
         }
         if let Some(desk) = &self.desk {
-            desk.set_me(name, photo, motion);
+            desk.set_me(name, Look { still, motion }, banner);
         }
     }
 

@@ -1,0 +1,241 @@
+//! A prévia do perfil de alguém, e o desfoque atrás de cada quadro.
+
+use std::time::{Duration, Instant};
+
+use bandolargo_hub::Role;
+use bandolargo_network::{Look, PublicKey, code};
+use iced::widget::image::Handle;
+use iced::{Task, clipboard, window};
+
+use super::{App, HubMessage, Message, Stage, in_background};
+use crate::pictures::frosted;
+use crate::ui::call::Side;
+use crate::ui::friends::FriendsMessage;
+use crate::ui::profile::{Place, Profile};
+
+/// O que estava na tela, como um menu, some antes da foto do fundo.
+const SETTLE: Duration = Duration::from_millis(30);
+/// Sem a foto depois disto, o quadro aparece sem o desfoque.
+const PATIENCE: Duration = Duration::from_millis(250);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileMessage {
+    Open(PublicKey),
+    Close,
+    /// Copia o ID.
+    Copy,
+    /// Abre a conversa.
+    Talk,
+}
+
+async fn pause(time: Duration) {
+    tokio::time::sleep(time).await;
+}
+
+impl App {
+    /// Há um quadro por cima da tela.
+    pub(super) fn has_dialog(&self) -> bool {
+        self.hubs.dialog.is_some()
+            || self.profile.is_some()
+            || self.report.is_some()
+            || self.cropping.is_some()
+            || self.question.is_some()
+            || self.camera_page.is_some()
+    }
+
+    /// Enquanto a foto do fundo não chega, a tela continua como estava.
+    pub(super) const fn is_dialog_ready(&self) -> bool {
+        !self.is_frosting
+    }
+
+    /// Ao abrir um quadro, tira uma foto da tela e a desfoca. `had`: já havia um.
+    pub(super) fn follow_frost(&mut self, had: bool) -> Task<Message> {
+        if !self.has_dialog() {
+            (self.frost, self.is_frosting) = (None, false);
+            return Task::none();
+        }
+        let Some(id) = self.main.filter(|_| !had && !self.away) else { return Task::none() };
+        self.is_frosting = true;
+        self.frosts += 1;
+        let number = self.frosts;
+        let shot = Task::future(pause(SETTLE))
+            .then(move |()| window::screenshot(id))
+            .then(|shot| {
+                let size = (shot.size.width, shot.size.height);
+                in_background(move || frosted(&shot.rgba, size))
+            })
+            .map(move |frost| Message::Frosted(number, frost.flatten()));
+        let late = Task::perform(pause(PATIENCE), move |()| Message::Frosted(number, None));
+        Task::batch([shot, late])
+    }
+
+    pub(super) fn frosted(&mut self, number: u32, frost: Option<Handle>) {
+        if number == self.frosts && self.has_dialog() {
+            // Depois de o quadro aparecer, a tela já o mostra: a foto não serve mais.
+            if self.is_frosting {
+                self.frost = frost;
+            }
+            self.is_frosting = false;
+        }
+    }
+
+    pub(super) fn profile(&mut self, message: ProfileMessage) -> Task<Message> {
+        match message {
+            ProfileMessage::Open(key) => {
+                self.portraits.close_banners();
+                self.profile = Some(key);
+                self.follow_profile();
+                self.follow_faces();
+            }
+            ProfileMessage::Close => self.close_profile(),
+            ProfileMessage::Copy => {
+                if let Some(key) = self.profile {
+                    self.circle.copied = Some(Instant::now());
+                    return clipboard::write(code(key));
+                }
+            }
+            ProfileMessage::Talk => {
+                let Some(key) = self.profile else { return Task::none() };
+                self.close_profile();
+                self.tab = None;
+                let page = if self.is_call_large() {
+                    self.side = Some(Side::Friends);
+                    Task::none()
+                } else {
+                    self.hub(HubMessage::Go(None))
+                };
+                return Task::batch([page, self.friends(FriendsMessage::Open(key))]);
+            }
+        }
+        Task::none()
+    }
+
+    pub(super) fn close_profile(&mut self) {
+        self.profile = None;
+        self.portraits.close_banners();
+    }
+
+    /// Quem está na chamada com esta chave.
+    fn in_call(&self, key: PublicKey) -> Option<&bandolargo_network::Person> {
+        let Stage::Call(call) = &self.stage else { return None };
+        call.snapshot.people.iter().find(|person| person.identity == Some(key))
+    }
+
+    /// A imagem larga pode chegar com o perfil já aberto.
+    pub(super) fn follow_profile(&mut self) {
+        let Some(key) = self.profile else { return };
+        // De quem está bloqueado, nem isso aparece.
+        if self.blocked.iter().any(|(blocked, _)| *blocked == key) {
+            return;
+        }
+        let look = {
+            let friend = self.circle.lives.get(&key);
+            let friend = friend.and_then(|live| live.snapshot.people.first());
+            let near = [friend, self.in_call(key)].into_iter().flatten();
+            let mut all = near.map(|person| &person.banner).chain(self.hub_faces.banner(key));
+            all.find(|look| look.still.is_some()).cloned()
+        };
+        self.portraits.set_banner(Some(key), look.unwrap_or_else(Look::default));
+    }
+
+    pub(super) fn profile_view(&self) -> Option<Profile<'_>> {
+        let key = self.profile?;
+        let t = self.t();
+        let is_me = self.identity.as_ref().is_some_and(|it| it.key() == key);
+        let id = code(key);
+        let friends = &self.settings.friends;
+        let place = friends.iter().position(|friend| friend.code == id);
+        let friend = place.map(|place| &friends[place]);
+        let live = self.circle.lives.get(&key);
+        let person = self.in_call(key);
+        let hubs = self.hubs.lives.iter().zip(&self.settings.servers);
+        let shared: Vec<_> = hubs
+            .filter_map(|(live, saved)| {
+                let mut members = live.state.members.iter();
+                Some((live, saved, members.find(|member| member.key == key)?))
+            })
+            .collect();
+        let named = friend.map(|friend| friend.name.as_str()).filter(|name| !name.is_empty());
+        let name = if is_me { Some(self.settings.interface.nickname.as_str()) } else { named };
+        let name = name
+            .or_else(|| shared.first().map(|(.., member)| member.name.as_str()))
+            .or_else(|| person.map(|person| person.name.as_str()))
+            .map_or_else(|| id.clone(), str::to_owned);
+        let peers = [live.and_then(|live| live.peer), person.map(|person| person.id)];
+        let photo = if is_me {
+            self.portraits.of(None)
+        } else {
+            let mut near = peers.into_iter().flatten();
+            near.find_map(|peer| self.portraits.of(Some(peer)))
+                .or_else(|| self.portraits.of_member(key))
+        };
+        let places = shared.iter().map(|(live, saved, member)| {
+            let role = match member.role {
+                Role::Owner => Some(t.hub.owner),
+                Role::Admin => Some(t.hub.admin),
+                Role::Member => None,
+            };
+            let grades = live.state.grades.iter().filter(|it| member.grades.contains(&it.id));
+            let grades = grades.map(|grade| (grade.name.as_str(), grade.color)).collect();
+            Place { server: &saved.name, role, grades }
+        });
+        Some(Profile {
+            t,
+            key,
+            name,
+            index: place.map_or(usize::from(key.0[0]), |place| place + 1),
+            photo,
+            banner: self.portraits.banner((!is_me).then_some(key)),
+            is_me,
+            is_online: is_me
+                || person.is_some_and(|person| person.connected)
+                || live.is_some_and(crate::friends::Live::is_online)
+                || shared.iter().any(|(.., member)| member.online),
+            places: places.collect(),
+            bond: friend.map(|friend| friend.bond),
+            has_friends: self.settings.interface.friends,
+            copied: self.circle.is_copied(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::HubDialog;
+    use super::super::tests::app;
+    use super::*;
+    use crate::ui::preferences::Tab;
+
+    #[test]
+    fn a_dialog_opens_over_the_same_screen_and_goes_away() {
+        let mut app = app("Ana");
+        let mine = app.identity.as_ref().unwrap().key();
+        let _ = app.handle(Message::Hub(HubMessage::Open(Some(HubDialog::Enter))));
+        // Sem janela, como nos testes, não há foto a esperar.
+        assert!(app.has_dialog() && app.is_dialog_ready() && app.hubs.page.is_none());
+        let _ = app.handle(Message::Go(false));
+        assert!(!app.has_dialog());
+        let _ = app.handle(Message::Profile(ProfileMessage::Open(mine)));
+        let view = app.profile_view().unwrap();
+        assert!(view.is_me && view.name == "Ana" && view.is_online && view.bond.is_none());
+        // Um atraso de outra abertura não troca o fundo desta.
+        app.is_frosting = true;
+        app.frosted(app.frosts + 1, None);
+        assert!(!app.is_dialog_ready());
+        app.frosted(app.frosts, None);
+        assert!(app.is_dialog_ready());
+        let _ = app.handle(Message::OpenProfile);
+        assert!(app.profile.is_none() && app.tab == Some(Tab::Profile));
+    }
+
+    #[test]
+    fn a_stranger_can_become_a_friend_from_the_profile() {
+        let mut app = app("Ana");
+        let bia = PublicKey([5; 32]);
+        let _ = app.handle(Message::Profile(ProfileMessage::Open(bia)));
+        let bond = |app: &App| app.profile_view().unwrap().bond;
+        assert_eq!((bond(&app), app.profile_view().unwrap().name), (None, code(bia)));
+        let _ = app.handle(Message::Friends(FriendsMessage::AddKey(bia)));
+        assert_eq!(bond(&app), Some(bandolargo_storage::Bond::Asked));
+    }
+}

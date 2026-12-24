@@ -35,7 +35,7 @@ use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
 use crate::snapshot::{About, Arrival, Board, End, Event, FileId, Key, Path, Person, Phase};
 use crate::sockets::Sockets;
-use crate::{MOST_PHOTO, Network, Photo, Preview, Sinks, photo};
+use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Sinks, photo};
 
 const TICK: Duration = Duration::from_millis(500);
 const PUMP: Duration = Duration::from_millis(2);
@@ -63,6 +63,7 @@ pub enum Command {
     Plays(Vec<Codec>),
     /// A minha foto, e a versão animada dela.
     Photo(Photo, Photo),
+    Banner(Look),
     /// Quem não entra nas salas que eu abrir.
     Block(Vec<PublicKey>),
     /// Quem pode estar neste canal, e a senha dele.
@@ -351,8 +352,10 @@ impl Node {
             self.send(id, &photo::message(&self.network.photo));
         }
         let parts = photo::parts(&self.network.motion);
+        let has_banner = self.network.banner.still.is_some();
+        let banner = has_banner.then(|| photo::banner(&self.network.banner));
         if let Some(peer) = self.peer(id) {
-            peer.leaving = parts.into();
+            peer.leaving = parts.into_iter().chain(banner.into_iter().flatten()).collect();
         }
         self.prove_myself(id);
         self.introduce_video(id);
@@ -453,6 +456,18 @@ impl Node {
                     && let Some(motion) = peer.arriving.take(part, of, &data)
                 {
                     peer.motion = Some(motion);
+                }
+            }
+            Control::Banner(text) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.banner = Look { still: photo::read(&text, MOST_PHOTO), motion: None };
+                }
+            }
+            Control::MovingBanner { part, of, data } => {
+                if let Some(peer) = self.peer(from)
+                    && let Some(motion) = peer.arriving_banner.take(part, of, &data)
+                {
+                    peer.banner.motion = Some(motion);
                 }
             }
             Control::Plays(codecs) => {
@@ -629,9 +644,16 @@ impl Node {
                 self.broadcast(&photo::message(&photo));
                 let parts = photo::parts(&motion);
                 for peer in &mut self.peers {
-                    peer.leaving = parts.clone().into();
+                    peer.leave_later(parts.clone(), false);
                 }
                 (self.network.photo, self.network.motion) = (photo, motion);
+            }
+            Command::Banner(banner) => {
+                let parts = photo::banner(&banner);
+                for peer in &mut self.peers {
+                    peer.leave_later(parts.clone(), true);
+                }
+                self.network.banner = banner;
             }
             Command::Block(blocked) => {
                 self.network.blocked = blocked;
@@ -727,6 +749,7 @@ impl Node {
                 address: peer.and_then(|peer| peer.address),
                 photo: peer.and_then(|peer| peer.photo.clone()),
                 motion: peer.and_then(|peer| peer.motion.clone()),
+                banner: peer.map_or_else(Look::default, |peer| peer.banner.clone()),
             }
         };
         let others = self.members.iter().filter(|member| member.id != self.me.id);

@@ -45,6 +45,9 @@ pub struct Colors {
     pub muted: Color,
     pub edge: Color,
     pub strong_edge: Color,
+    /// Borda de uma chave desligada, e ligada.
+    pub switch_off: Color,
+    pub switch_on: Color,
     pub accent: Color,
     pub accent_hover: Color,
     pub on_accent: Color,
@@ -77,6 +80,8 @@ static DARK: Colors = Colors {
     muted: hex(0x8A_8A97),
     edge: hex(0x27_2730),
     strong_edge: hex(0x3A_3A47),
+    switch_off: hex(0x58_5865),
+    switch_on: hex(0xC3_2E7C),
     accent: hex(0xFF_389D),
     accent_hover: hex(0xFF_57AD),
     on_accent: hex(0x0D_0D12),
@@ -109,6 +114,8 @@ static LIGHT: Colors = Colors {
     muted: hex(0x76_6B82),
     edge: hex(0xDE_D6E5),
     strong_edge: hex(0xC3_B6CF),
+    switch_off: hex(0x94_869F),
+    switch_on: hex(0xCC_0066),
     accent: hex(0xCC_0066),
     accent_hover: hex(0xAD_0057),
     on_accent: hex(0xFF_FFFF),
@@ -142,6 +149,8 @@ static CONTRAST: Colors = Colors {
     muted: hex(0xC8_C8C8),
     edge: hex(0xA0_A0A0),
     strong_edge: hex(0xFF_FFFF),
+    switch_off: hex(0xFF_FFFF),
+    switch_on: hex(0xFF_7AC0),
     accent: hex(0xFF_7AC0),
     accent_hover: hex(0xFF_A3D4),
     on_accent: hex(0x00_0000),
@@ -491,6 +500,22 @@ pub fn toast(pick: Pick) -> impl Fn(&Theme) -> container::Style {
             ..container::background(c.elevated)
         }
     }
+}
+
+/// No lugar da imagem larga de quem não escolheu uma.
+pub fn cover(index: usize, corners: border::Radius) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let (fill, ink) = c.avatars[index % c.avatars.len()];
+        let border = border::rounded(corners);
+        container::Style { border, ..container::background(mix(fill, ink, 0.18)) }
+    }
+}
+
+/// Contorno da foto por cima da imagem larga, da cor do quadro.
+pub fn ring(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style { border: border::rounded(RADIUS + 4.0), ..container::background(c.surface) }
 }
 
 /// Escurece a tela atrás de um diálogo.

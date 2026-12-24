@@ -12,7 +12,7 @@ use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey,
+    About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
     MEETING_POINTS, Nat, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, STUN_TOO,
     Snapshot, Stream, TransferState, Why, check_meeting, check_nat, clean_file_name, clean_name,
     code, is_open, size_of, trace_to,
@@ -23,6 +23,7 @@ use bandolargo_video::{Film, PLAYS_FILMS};
 use bandolargo_window::{Awake, Firewall, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
+use iced::widget::image::Handle;
 use iced::widget::operation;
 use iced::{
     Element, Point, Size, Subscription, Task, Theme, clipboard, futures, system, theme::Mode,
@@ -39,7 +40,7 @@ use crate::journal::{self, CallLog, Journal, What, Who, calls};
 use crate::people::{Meeting, blocked, is_blocked, meet, set_blocked, set_volume_of, volume_of};
 use crate::pictures::{self, Picture, is_picture, load, load_light, pixels};
 use crate::ping::Pings;
-use crate::portraits::{self, Cut, Draft, Made, Portraits};
+use crate::portraits::{self, Cut, Draft, Made, Portraits, Shape};
 use crate::preview;
 use crate::report;
 use crate::sharing::Trouble;
@@ -76,6 +77,7 @@ mod circle;
 mod faces;
 mod hubs;
 mod places;
+mod profile;
 mod shelf;
 mod voice;
 
@@ -86,7 +88,8 @@ pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 use faces::Faces;
-pub use hubs::{Editing, HubMessage, HubPage, Hubs, Live as HubLive};
+pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
+pub use profile::ProfileMessage;
 pub use shelf::HUB;
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
@@ -178,6 +181,9 @@ pub enum Message {
     NatChecked(Nat),
     Carry(CarryMessage),
     Hub(HubMessage),
+    Profile(ProfileMessage),
+    /// A foto da tela já desfocada, com o número do pedido.
+    Frosted(u32, Option<Handle>),
     Back,
     /// Um botão lateral do mouse: verdadeiro para avançar.
     Go(bool),
@@ -315,6 +321,7 @@ pub enum Question {
 #[derive(Debug, Clone)]
 pub enum PhotoMessage {
     Choose,
+    ChooseBanner,
     Picked(PathBuf),
     /// Aberta, à espera do recorte.
     Opened(Option<Arc<Draft>>),
@@ -325,6 +332,16 @@ pub enum PhotoMessage {
     /// Pronta para mandar, ou não deu.
     Made(Option<Made>),
     Remove,
+    RemoveBanner,
+}
+
+/// De quem é a imagem sendo escolhida e recortada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageFor {
+    Me,
+    /// A larga, atrás da minha foto.
+    Banner,
+    Server(PublicKey),
 }
 
 #[derive(Clone)]
@@ -408,8 +425,15 @@ pub struct App {
     blocked: Vec<(PublicKey, String)>,
     /// Foto escolhida, e a parte dela que vai ficar.
     cropping: Option<(Arc<Draft>, Cut)>,
-    /// O recorte é para a imagem deste servidor, e não para a minha foto.
-    image_of: Option<PublicKey>,
+    /// De quem é o perfil aberto por cima da tela.
+    profile: Option<PublicKey>,
+    /// A tela de trás de um quadro, desfocada.
+    frost: Option<Handle>,
+    /// O quadro espera por ela para aparecer.
+    is_frosting: bool,
+    frosts: u32,
+    /// Para que é a imagem sendo escolhida.
+    image_for: ImageFor,
     /// Os outros vão poder abrir a sala que estou criando ou abrindo.
     guests_open: bool,
     /// Um arquivo está sendo arrastado sobre a janela.
@@ -554,6 +578,9 @@ impl App {
         let mut portraits = Portraits::default();
         let motion = store.as_ref().and_then(Store::motion).map(Into::into);
         portraits.set(None, store.as_ref().and_then(Store::photo).map(Into::into), motion);
+        let (still, motion) = store.as_ref().map(Store::banner).unwrap_or_default();
+        let banner = Look { still: still.map(Into::into), motion: motion.map(Into::into) };
+        portraits.set_banner(None, banner);
         let chosen = settings.interface.language.as_deref().and_then(Language::from_locale);
         Self {
             language: chosen.unwrap_or_else(Language::detect),
@@ -598,7 +625,11 @@ impl App {
             report: None,
             blocked: people_blocked,
             cropping: None,
-            image_of: None,
+            image_for: ImageFor::Me,
+            profile: None,
+            frost: None,
+            is_frosting: false,
+            frosts: 0,
             guests_open: false,
             dropping: false,
             news: None,
@@ -692,7 +723,9 @@ impl App {
         // Voltar e avançar cuidam do próprio caminho.
         let is_step = !matches!(message, Message::Go(_));
         let (place, was_in_call) = (self.place(), matches!(self.stage, Stage::Call(_)));
-        let mut task = self.update(message);
+        let had = self.has_dialog();
+        let task = self.update(message);
+        let mut task = Task::batch([task, self.follow_frost(had)]);
         if is_step {
             self.track(place, was_in_call);
         }
@@ -807,6 +840,8 @@ impl App {
             }
             Message::Carry(message) => return self.carry(message),
             Message::Hub(message) => return self.hub(message),
+            Message::Profile(message) => return self.profile(message),
+            Message::Frosted(number, frost) => self.frosted(number, frost),
             Message::NatChecked(nat) => self.nat = Some(NatTest::Done(nat)),
             Message::Back => self.stage = Stage::Home,
             Message::Go(forward) => return self.go(forward),
@@ -823,8 +858,10 @@ impl App {
                 }
             }
             Message::Photo(message) => {
-                if matches!(message, PhotoMessage::Choose) {
-                    self.image_of = None;
+                match message {
+                    PhotoMessage::Choose => self.image_for = ImageFor::Me,
+                    PhotoMessage::ChooseBanner => self.image_for = ImageFor::Banner,
+                    _ => {}
                 }
                 return self.photo(message);
             }
@@ -1039,7 +1076,10 @@ impl App {
             }
             Message::OpenSettings => self.open_settings(Tab::ALL[0]),
             Message::OpenVoice => self.open_settings(Tab::Voice),
-            Message::OpenProfile => self.open_settings(Tab::Profile),
+            Message::OpenProfile => {
+                self.close_profile();
+                self.open_settings(Tab::Profile);
+            }
             Message::CloseSettings => self.close_settings(),
             Message::Tab(tab) => {
                 self.stop_recording();
@@ -2413,6 +2453,13 @@ impl App {
         if self.report.take().is_some() || self.cropping.take().is_some() {
             return Task::none();
         }
+        if self.hubs.dialog.take().is_some() {
+            return Task::none();
+        }
+        if self.profile.is_some() {
+            self.close_profile();
+            return Task::none();
+        }
         if self.full_screen.is_some() {
             return self.set_full_screen(false);
         }
@@ -2473,6 +2520,7 @@ impl App {
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             photo,
             motion,
+            banner: self.portraits.my_banner(),
             reduced: 0,
             stun: [STUN, STUN_TOO].map(str::to_owned).to_vec(),
             meeting: self.servers.clone(),
@@ -2652,13 +2700,13 @@ impl App {
 
     /// Escolhe a imagem de um servidor, com o mesmo recorte da foto de perfil.
     fn choose_image(&mut self, key: PublicKey) -> Task<Message> {
-        self.image_of = Some(key);
+        self.image_for = ImageFor::Server(key);
         self.photo(PhotoMessage::Choose)
     }
 
     fn photo(&mut self, message: PhotoMessage) -> Task<Message> {
         match message {
-            PhotoMessage::Choose => {
+            PhotoMessage::Choose | PhotoMessage::ChooseBanner => {
                 let chosen = dialog(self.main, |dialog| {
                     dialog.add_filter("PNG, JPEG, WebP, GIF", pictures::KINDS).pick_file()
                 });
@@ -2673,7 +2721,9 @@ impl App {
             }
             PhotoMessage::Opened(Some(draft)) => {
                 self.bad_photo = false;
-                self.cropping = Some((draft, Cut::default()));
+                let is_wide = self.image_for == ImageFor::Banner;
+                let shape = if is_wide { Shape::Wide } else { Shape::Square };
+                self.cropping = Some((draft, Cut::new(shape)));
             }
             PhotoMessage::Cut(cut) => {
                 if let Some((_, now)) = &mut self.cropping {
@@ -2690,11 +2740,13 @@ impl App {
                 self.bad_photo = true;
                 self.news = Some((self.t().settings.photo_bad.to_owned(), Instant::now()));
             }
-            PhotoMessage::Made(Some(made)) => match self.image_of.take() {
-                Some(key) => return self.send_image(key, made),
-                None => self.change_photo(Some(made)),
+            PhotoMessage::Made(Some(made)) => match self.image_for {
+                ImageFor::Server(key) => return self.send_image(key, made),
+                ImageFor::Me => self.change_photo(Some(made)),
+                ImageFor::Banner => self.change_banner(Some(made)),
             },
             PhotoMessage::Remove => self.change_photo(None),
+            PhotoMessage::RemoveBanner => self.change_banner(None),
         }
         Task::none()
     }
@@ -2708,7 +2760,19 @@ impl App {
         self.portraits.set(None, photo.map(Into::into), motion.map(Into::into));
         let (photo, motion) = self.portraits.mine();
         self.with_room(|room| room.set_photo(photo.clone(), motion.clone()));
-        self.circle.set_me(&self.settings.interface.nickname, (photo, motion));
+        self.circle.set_me(&self.settings.interface.nickname, &self.portraits);
+    }
+
+    fn change_banner(&mut self, made: Option<Made>) {
+        self.bad_photo = false;
+        let (still, motion) = made.map_or((None, None), |made| (Some(made.photo), made.motion));
+        let save = |store: &Store| store.save_banner(still.as_deref(), motion.as_deref());
+        let saved = self.store.as_ref().map(save);
+        self.not_saved |= saved.is_some_and(|saved| saved.is_err());
+        let banner = Look { still: still.map(Into::into), motion: motion.map(Into::into) };
+        self.portraits.set_banner(None, banner.clone());
+        self.with_room(|room| room.set_banner(banner.clone()));
+        self.circle.set_me(&self.settings.interface.nickname, &self.portraits);
     }
 
     /// Eu criei esta sala.
@@ -2985,6 +3049,7 @@ impl App {
         self.talk.journal.stamp(false);
         self.circle.lives.values().for_each(|live| live.talk.journal.stamp(false));
         self.follow_portraits();
+        self.follow_profile();
         self.remember_room(false);
         self.refresh_tiles();
         self.follow_awake();
@@ -3334,7 +3399,11 @@ impl App {
         let mut chats = has_chat.then_some(&self.talk).into_iter().chain(other);
         if chats.any(Talk::is_moving) {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
-        } else if self.portraits.is_moving(!self.is_call_large()) {
+        } else if self.portraits.is_moving(!self.is_call_large())
+            || self
+                .portraits
+                .has_moving_banner(self.tab == Some(Tab::Profile) || self.is_mine(self.profile))
+        {
             all.push(iced::time::every(PORTRAIT).map(|_| Message::Picture));
         }
         let is_waiting = matches!(&self.stage, Stage::Lobby(it) if it.camera.is_some());
@@ -3374,10 +3443,6 @@ impl App {
             keep: self.settings.interface.keep_rooms,
             guests: self.guests_open,
             room_name: &self.room_name,
-            back_to: match goal {
-                Some(Goal::Reopen(_, about)) => Some(&about.name),
-                _ => None,
-            },
             inputs: &self.inputs,
             outputs: &self.outputs,
             input: self.settings.audio.input.as_deref(),
@@ -3425,14 +3490,16 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         let needs_terms = self.settings.interface.terms < TERMS;
+        let frost = self.frost.as_ref();
         // Uma de cada vez, da mais urgente à menos.
         let above = if needs_terms {
             Some(safety::terms(self.t(), self.tone().is_dark()))
         } else if let Some(draft) = &self.report {
-            Some(safety::report(self.t(), draft))
+            Some(safety::report(self.t(), draft, frost))
         } else {
-            self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut))
+            self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut, frost))
         };
+        let above = above.filter(|_| needs_terms || self.is_dialog_ready());
         // Em tela cheia, nada tapa o que se assiste.
         let toasts = self.full_screen.is_none().then(|| toast::view(self.toasts())).flatten();
         let toasts = toasts.filter(|_| above.is_none());
@@ -3538,7 +3605,8 @@ impl App {
             am_speaking: call.am_speaking(),
             has_microphone: call.engine().has_microphone(),
             copied: self.copied.is_some(),
-            question: self.question,
+            question: self.question.filter(|_| self.is_dialog_ready()),
+            frost: self.frost.as_ref(),
             leave_menu: self.leave_menu,
             audio_menu: self.audio_menu,
             side: self.side,
@@ -3552,7 +3620,7 @@ impl App {
             tiles: &self.tiles,
             focus: self.focus,
             camera_on: call.camera().is_some_and(|camera| camera.on_air),
-            camera: self.camera_page.as_ref(),
+            camera: self.camera_page.as_ref().filter(|_| self.is_dialog_ready()),
             video: &self.settings.video,
             camera_preview: call.camera(),
             sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),

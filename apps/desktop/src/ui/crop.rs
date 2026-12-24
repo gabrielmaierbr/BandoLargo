@@ -1,28 +1,42 @@
-//! Escolher a parte da foto de perfil: arrastar move, e a roda do mouse ou a barra aproxima.
+//! Escolher a parte da foto ou da imagem larga do perfil: arrastar move, e a roda do mouse ou a barra aproxima.
 
 use bandolargo_i18n::Texts;
 use iced::mouse::{self, Button, Cursor, Interaction};
 use iced::widget::canvas::{self, Action, Event, Frame, Path, Stroke};
-use iced::widget::{column, container, mouse_area, opaque, responsive, stack, text};
+use iced::widget::image::Handle;
+use iced::widget::{column, container, opaque, responsive, stack, text};
 use iced::{Element, Fill, Point, Rectangle, Renderer, Size, Theme, border};
 
+use super::dialog;
 use super::fonts;
 use super::theme::{self, Kind};
 use super::widgets::{action, card, field, footer, slide};
 use crate::app::{Message, PhotoMessage};
-use crate::portraits::{Cut, Draft};
+use crate::portraits::{Cut, Draft, Shape};
 
-/// Lado da imagem na janela, quando há altura.
+/// Lado da foto na janela, quando há altura, e largura da imagem larga.
 const SIDE: f32 = 300.0;
+const WIDE: f32 = 460.0;
 /// Título, barra, botões e espaços em volta dela.
 const REST: f32 = 232.0;
 
-pub fn view<'a>(t: &'a Texts, draft: &'a Draft, cut: Cut) -> Element<'a, Message> {
+pub fn view<'a>(
+    t: &'a Texts,
+    draft: &'a Draft,
+    cut: Cut,
+    frost: Option<&'a Handle>,
+) -> Element<'a, Message> {
     let send = Message::Photo;
     let dialog = responsive(move |space| {
-        let side = SIDE.min(space.height - REST).max(120.0);
-        let picture = canvas::Canvas::new(Cropper { draft, cut }).width(side).height(side);
-        let guides = canvas::Canvas::new(Guides).width(side).height(side);
+        let (most, title, use_it) = match cut.shape {
+            Shape::Square => (SIDE, t.settings.photo_crop, t.settings.photo_use),
+            Shape::Wide => (WIDE, t.settings.banner_crop, t.settings.banner_use),
+        };
+        let ratio = cut.shape.ratio();
+        let width = most.min((space.height - REST) * ratio).max(120.0);
+        let height = width / ratio;
+        let picture = canvas::Canvas::new(Cropper { draft, cut }).width(width).height(height);
+        let guides = canvas::Canvas::new(Guides).width(width).height(height);
         let picture = container(stack![container(picture).clip(true), guides]).center_x(Fill);
         let zoom = slide(Cut::ZOOM, cut.zoom, 5, move |zoom| {
             send(PhotoMessage::Cut(Cut { zoom, ..cut }.inside(draft.size)))
@@ -30,16 +44,14 @@ pub fn view<'a>(t: &'a Texts, draft: &'a Draft, cut: Cut) -> Element<'a, Message
         let buttons = footer(
             action(t.actions.cancel, Kind::Secondary, theme::MEDIUM)
                 .on_press(send(PhotoMessage::Cancel)),
-            action(t.settings.photo_use, Kind::Primary, theme::MEDIUM)
-                .on_press(send(PhotoMessage::Use)),
+            action(use_it, Kind::Primary, theme::MEDIUM).on_press(send(PhotoMessage::Use)),
         );
-        let title = text(t.settings.photo_crop).size(18).font(fonts::BOLD);
+        let title = text(title).size(18).font(fonts::BOLD);
         let content = column![title, picture, field(t.settings.photo_zoom, zoom), buttons];
-        let dialog = opaque(card(content.spacing(16)).width(SIDE + 80.0));
-        container(dialog).center(Fill).into()
+        let card = card(content.spacing(16)).width(most + 80.0);
+        dialog::over(frost, card, Some(send(PhotoMessage::Cancel)))
     });
-    let back = container(dialog).padding(8).style(theme::veil);
-    opaque(mouse_area(back).on_press(send(PhotoMessage::Cancel)))
+    opaque(dialog)
 }
 
 struct Cropper<'a> {
@@ -127,18 +139,19 @@ impl canvas::Program<Message> for Guides {
         _: Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut lines = Frame::new(renderer, bounds.size());
-        let side = bounds.width;
+        let (width, height) = (bounds.width, bounds.height);
         let faint = Stroke::default().with_width(1.0);
         let faint = faint.with_color(iced::Color::WHITE.scale_alpha(0.28));
-        for part in [side / 3.0, side * 2.0 / 3.0] {
-            lines.stroke(&Path::line(Point::new(part, 0.0), Point::new(part, side)), faint);
-            lines.stroke(&Path::line(Point::new(0.0, part), Point::new(side, part)), faint);
+        for part in [1.0 / 3.0, 2.0 / 3.0] {
+            let (x, y) = (width * part, height * part);
+            lines.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, height)), faint);
+            lines.stroke(&Path::line(Point::new(0.0, y), Point::new(width, y)), faint);
         }
         // Os mesmos cantos com que a foto aparece.
         let edge = Path::rounded_rectangle(
             Point::new(1.0, 1.0),
-            Size::new(side - 2.0, side - 2.0),
-            border::Radius::new(theme::RADIUS * side / 96.0),
+            Size::new(width - 2.0, height - 2.0),
+            border::Radius::new(theme::RADIUS * height / 96.0),
         );
         let color = theme::colors(theme).accent;
         lines.stroke(&edge, Stroke::default().with_width(2.0).with_color(color));

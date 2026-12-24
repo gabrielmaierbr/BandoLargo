@@ -24,7 +24,7 @@ use crate::meeting::{self, Meeting, Status};
 use crate::node::Command;
 use crate::room::newest_epoch;
 use crate::seal::Seal;
-use crate::{Identity, Network, Photo, Room};
+use crate::{Identity, Look, Network, Room};
 
 /// Tempo entre as voltas, quando nada acontece.
 const TICK: Duration = Duration::from_millis(500);
@@ -77,7 +77,7 @@ pub struct Book {
 
 enum Ask {
     Book(Book),
-    Me(String, Photo, Photo),
+    Me(String, Look, Look),
     /// A conversa acabou. Verdadeiro quando chegou a existir, e quando a pessoa se despediu.
     Ended {
         key: PublicKey,
@@ -251,9 +251,9 @@ impl Friends {
         let _ = self.asks.send(Ask::Book(book));
     }
 
-    /// Nome e foto para as próximas conversas.
-    pub fn set_me(&self, name: &str, photo: Photo, motion: Photo) {
-        let _ = self.asks.send(Ask::Me(name.to_owned(), photo, motion));
+    /// Nome, foto e a imagem larga do perfil para as próximas conversas.
+    pub fn set_me(&self, name: &str, photo: Look, banner: Look) {
+        let _ = self.asks.send(Ask::Me(name.to_owned(), photo, banner));
     }
 
     /// A conversa `link` acabou. `connected` se ela chegou a existir, e `farewell` se a pessoa se
@@ -330,9 +330,10 @@ impl Desk {
         let now = Instant::now();
         match ask {
             Ask::Book(book) => self.set_book(book),
-            Ask::Me(name, photo, motion) => {
+            Ask::Me(name, photo, banner) => {
                 self.name = name;
-                (self.network.photo, self.network.motion) = (photo, motion);
+                (self.network.photo, self.network.motion) = (photo.still, photo.motion);
+                self.network.banner = banner;
             }
             Ask::Ended { key, link, connected, farewell } => {
                 if self.links.get(&key).is_none_or(|known| known.number != link) {

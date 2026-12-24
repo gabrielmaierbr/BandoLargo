@@ -2,9 +2,11 @@
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
+use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, opaque, responsive, row, scrollable, text};
 use iced::{Center, Element, Fill, Padding};
 
+use super::dialog;
 use super::friends::FriendsMessage;
 use super::icons::{self, Icon};
 use super::reach::toggle;
@@ -183,23 +185,25 @@ const REST_TWICE: f32 = REST + theme::CONTROL_SMALL + 12.0;
 const WIDTH: f32 = 560.0;
 
 /// Janela por cima de tudo. Onde não cabe, o texto rola e os botões continuam à vista.
-fn dialog<'a>(
+fn window<'a>(
+    frost: Option<&Handle>,
     rest: f32,
     content: impl Fn() -> Element<'a, Message> + 'a,
     buttons: impl Fn() -> Element<'a, Message> + 'a,
 ) -> Element<'a, Message> {
+    let frost = frost.cloned();
     let view = responsive(move |space| {
         // O espaço à direita é da barra de rolagem.
         let content = container(content()).padding(Padding::ZERO.right(14));
         let body = scrollable(content).style(theme::scroll);
         let body = container(body).max_height((space.height - rest).max(80.0));
-        let dialog = opaque(card(column![body, buttons()].spacing(16)).max_width(WIDTH));
-        container(dialog).center(Fill).into()
+        let card = card(column![body, buttons()].spacing(16)).max_width(WIDTH);
+        dialog::over(frost.as_ref(), card, None)
     });
-    container(view).padding(8).style(theme::veil).into()
+    view.into()
 }
 
-pub fn report<'a>(t: &'a Texts, draft: &'a Draft) -> Element<'a, Message> {
+pub fn report<'a>(t: &'a Texts, draft: &'a Draft, frost: Option<&Handle>) -> Element<'a, Message> {
     let s = &t.safety;
     let content = move || {
         let people: Vec<_> = draft.log.others().into_iter().map(Choice).collect();
@@ -233,7 +237,7 @@ pub fn report<'a>(t: &'a Texts, draft: &'a Draft) -> Element<'a, Message> {
             action(s.report_save, Kind::Primary, theme::LARGE).on_press(send(SafetyMessage::Save)),
         )
     };
-    let view = dialog(REST, content, buttons);
+    let view = window(frost, REST, content, buttons);
     opaque(mouse_area(view).on_press(send(SafetyMessage::Cancel)))
 }
 
@@ -262,7 +266,7 @@ pub fn terms(t: &Texts, dark: bool) -> Element<'_, Message> {
         let documents = footer(link(s.terms, TERMS), link(s.policy, POLICY));
         column![documents, choices].spacing(12).into()
     };
-    opaque(dialog(REST_TWICE, content, buttons))
+    opaque(window(None, REST_TWICE, content, buttons))
 }
 
 #[cfg(test)]

@@ -256,7 +256,7 @@ fn a_click_hides_the_ring_and_holding_does_not_repeat() {
     let mut keyboard = Keyboard::new(home(Language::English.texts()).view(), USUAL);
     // Voltar do início vai ao fim, e o seguinte recomeça.
     keyboard.run(walk(true));
-    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::Friends(_)]));
+    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::Profile(_)]));
     keyboard.tab();
     assert!(matches!(
         keyboard.press(Named::Enter)[..],

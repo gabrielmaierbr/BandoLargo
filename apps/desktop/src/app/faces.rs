@@ -4,31 +4,42 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Address, Ask, Face, Key, Phase, fetch, sha256, upload_bytes};
-use bandolargo_network::{Photo, PublicKey};
+use bandolargo_hub::{Address, Ask, Face, Key, Member, Phase, fetch, sha256, upload_bytes};
+use bandolargo_network::{Look, Photo, PublicKey};
 use iced::Task;
 
 use super::{App, HubMessage, Message, in_background};
 use crate::portraits::Made;
-use crate::ui::hubs::has_faces;
+use crate::ui::hubs::{has_banners, has_faces};
 
 /// Espera para tentar de novo o que não deu certo.
 const AGAIN: Duration = Duration::from_secs(60);
 
-type Arrived = (PublicKey, Face, Photo, Photo);
+/// As duas imagens de um perfil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Photo,
+    /// A larga. Só vem quando alguém abre o perfil.
+    Banner,
+}
+
+type Of = (Kind, PublicKey);
+type Arrived = (Of, Face, Look);
 
 #[derive(Debug, Default)]
 pub struct Faces {
-    /// A minha, e os resumos dela.
-    mine: Option<(Photo, Photo, Option<Face>)>,
-    /// O que está à vista de cada pessoa.
-    shown: HashMap<PublicKey, Face>,
-    asked: HashMap<PublicKey, (Face, Instant)>,
+    /// As minhas, e os resumos delas.
+    mine: HashMap<Kind, (Look, Option<Face>)>,
+    /// O que já tenho de cada pessoa.
+    shown: HashMap<Of, Face>,
+    asked: HashMap<Of, (Face, Instant)>,
     /// Para cada servidor, quando mandei a minha.
-    sent: HashMap<PublicKey, Instant>,
+    sent: HashMap<Of, Instant>,
     arrived: Arc<Mutex<Vec<Arrived>>>,
     /// A minha já está neste servidor: falta dizer que é ela.
-    ready: Arc<Mutex<Vec<(PublicKey, Face)>>>,
+    ready: Arc<Mutex<Vec<(Of, Face)>>>,
+    /// As largas que já vieram, ainda fechadas.
+    banners: HashMap<PublicKey, Look>,
 }
 
 fn take<T>(list: &Mutex<Vec<T>>) -> Vec<T> {
@@ -43,18 +54,50 @@ fn is_same(one: &Photo, other: &Photo) -> bool {
     }
 }
 
-impl Faces {
-    fn mine(&mut self, (photo, motion): (Photo, Photo)) -> Option<Face> {
-        let known = self.mine.as_ref();
-        if known.is_none_or(|known| !is_same(&known.0, &photo) || !is_same(&known.1, &motion)) {
-            let face = photo.as_ref().map(|photo| Face {
-                still: sha256(photo),
-                motion: motion.as_ref().map(|motion| sha256(motion)),
-            });
-            self.mine = Some((photo, motion, face));
-            self.sent.clear();
+impl Kind {
+    const ALL: [Self; 2] = [Self::Photo, Self::Banner];
+
+    const fn ask(self, face: Option<Face>) -> Ask {
+        match self {
+            Self::Photo => Ask::Face(face),
+            Self::Banner => Ask::Banner(face),
         }
-        self.mine.as_ref()?.2.clone()
+    }
+
+    const fn of(self, member: &Member) -> Option<&Face> {
+        match self {
+            Self::Photo => member.face.as_ref(),
+            Self::Banner => member.banner.as_ref(),
+        }
+    }
+
+    fn is_known_by(self, running: &str) -> bool {
+        match self {
+            Self::Photo => has_faces(running),
+            Self::Banner => has_banners(running),
+        }
+    }
+}
+
+impl Faces {
+    pub fn banner(&self, key: PublicKey) -> Option<&Look> {
+        self.banners.get(&key)
+    }
+
+    fn mine(&mut self, kind: Kind, look: Look) -> Option<Face> {
+        let known = self.mine.get(&kind).map(|(known, _)| known);
+        let is_old = known.is_none_or(|known| {
+            !is_same(&known.still, &look.still) || !is_same(&known.motion, &look.motion)
+        });
+        if is_old {
+            let face = look.still.as_ref().map(|still| Face {
+                still: sha256(still),
+                motion: look.motion.as_ref().map(|motion| sha256(motion)),
+            });
+            self.mine.insert(kind, (look, face));
+            self.sent.retain(|(sent, _), _| *sent != kind);
+        }
+        self.mine.get(&kind)?.1.clone()
     }
 }
 
@@ -73,69 +116,84 @@ impl App {
 
     pub(super) fn follow_faces(&mut self) {
         let Some(seed) = self.seed else { return };
-        for (key, face, photo, motion) in take(&self.hub_faces.arrived) {
-            self.portraits.set_member(key, photo, motion);
-            self.hub_faces.shown.insert(key, face);
+        for ((kind, key), face, look) in take(&self.hub_faces.arrived) {
+            match kind {
+                Kind::Photo => self.portraits.set_member(key, look.still, look.motion),
+                Kind::Banner => _ = self.hub_faces.banners.insert(key, look),
+            }
+            self.hub_faces.shown.insert((kind, key), face);
         }
         let me = self.identity.as_ref().map(|identity| identity.key());
-        let mine = self.hub_faces.mine(self.portraits.mine());
+        let (still, motion) = self.portraits.mine();
+        let mine = [
+            (Kind::Photo, self.hub_faces.mine(Kind::Photo, Look { still, motion })),
+            (Kind::Banner, self.hub_faces.mine(Kind::Banner, self.portraits.my_banner())),
+        ];
         let ready = take(&self.hub_faces.ready);
-        let mut wanted: HashMap<PublicKey, Face> = HashMap::new();
+        let mut wanted: HashMap<Of, Face> = HashMap::new();
         for (live, saved) in self.hubs.lives.iter().zip(&self.settings.servers) {
             let state = &live.state;
             let (Some(server), Ok(address)) = (state.key, saved.address.parse::<Address>()) else {
                 continue;
             };
-            let is_open = state.phase == Phase::Open && has_faces(&state.running);
+            let is_open = state.phase == Phase::Open;
             if is_open {
-                for (_, face) in ready.iter().filter(|(to, _)| *to == server) {
-                    live.ask(Ask::Face(Some(face.clone())));
+                for ((kind, _), face) in ready.iter().filter(|((_, to), _)| *to == server) {
+                    live.ask(kind.ask(Some(face.clone())));
                 }
             }
             let mut missing = Vec::new();
             let mut others = Vec::new();
             // A imagem do servidor vem como a de um membro, pela chave dele.
-            others.extend(state.image.as_ref().map(|image| (server, image)));
+            others.extend(state.image.as_ref().map(|image| ((Kind::Photo, server), image)));
             for member in &state.members {
                 if Some(member.key) == me {
-                    let is_due =
-                        self.hub_faces.sent.get(&server).is_none_or(|at| at.elapsed() > AGAIN);
-                    if is_open && member.face != mine && is_due {
-                        self.hub_faces.sent.insert(server, Instant::now());
-                        let (Some(face), Some((photo, motion, _))) = (&mine, &self.hub_faces.mine)
-                        else {
-                            live.ask(Ask::Face(None));
+                    for (kind, face) in &mine {
+                        let of = (*kind, server);
+                        let sent = self.hub_faces.sent.get(&of);
+                        let is_due = sent.is_none_or(|at| at.elapsed() > AGAIN);
+                        let can_know = is_open && kind.is_known_by(&state.running);
+                        if !can_know || kind.of(member) == face.as_ref() || !is_due {
+                            continue;
+                        }
+                        self.hub_faces.sent.insert(of, Instant::now());
+                        let known = self.hub_faces.mine.get(kind);
+                        let (Some(face), Some((look, _))) = (face, known) else {
+                            live.ask(kind.ask(None));
                             continue;
                         };
-                        let (photo, motion) = (photo.clone(), motion.clone());
-                        let (face, list) = (face.clone(), self.hub_faces.ready.clone());
-                        let address = address.clone();
+                        let (look, face) = (look.clone(), face.clone());
+                        let (list, address) = (self.hub_faces.ready.clone(), address.clone());
                         std::thread::spawn(move || {
                             let me = Key::from_seed(seed)?;
-                            for part in [photo, motion].into_iter().flatten() {
+                            for part in [look.still, look.motion].into_iter().flatten() {
                                 upload_bytes((&address, &me, server), &part).ok()?;
                             }
-                            list.lock().ok()?.push((server, face));
+                            list.lock().ok()?.push((of, face));
                             Some(())
                         });
                     }
                     continue;
                 }
                 // De quem está bloqueado, nem isso aparece.
-                let is_blocked = self.blocked.iter().any(|(key, _)| *key == member.key);
-                let face = member.face.as_ref().filter(|_| !is_blocked);
-                others.extend(face.map(|face| (member.key, face)));
-            }
-            for (key, face) in others {
-                if wanted.contains_key(&key) {
+                if self.blocked.iter().any(|(key, _)| *key == member.key) {
                     continue;
                 }
-                wanted.insert(key, face.clone());
-                let asked = self.hub_faces.asked.get(&key);
+                let all = Kind::ALL.into_iter();
+                others.extend(all.filter_map(|it| Some(((it, member.key), it.of(member)?))));
+            }
+            for (of, face) in others {
+                if wanted.contains_key(&of) {
+                    continue;
+                }
+                wanted.insert(of, face.clone());
+                let is_seen = of.0 == Kind::Photo || self.profile == Some(of.1);
+                let asked = self.hub_faces.asked.get(&of);
                 let is_waiting = asked.is_some_and(|(it, at)| it == face && at.elapsed() < AGAIN);
-                if is_open && self.hub_faces.shown.get(&key) != Some(face) && !is_waiting {
-                    self.hub_faces.asked.insert(key, (face.clone(), Instant::now()));
-                    missing.push((key, face.clone()));
+                let is_known = self.hub_faces.shown.get(&of) == Some(face);
+                if is_open && is_seen && !is_known && !is_waiting {
+                    self.hub_faces.asked.insert(of, (face.clone(), Instant::now()));
+                    missing.push((of, face.clone()));
                 }
             }
             if missing.is_empty() {
@@ -148,15 +206,16 @@ impl App {
                 let get = |hash: &str, most| {
                     fetch((&address, &me, server), hash, most).ok().map(Arc::<[u8]>::from)
                 };
-                for (key, face) in missing {
-                    let Some(photo) = get(&face.still, Face::MOST_STILL) else { continue };
+                for (of, face) in missing {
+                    let Some(still) = get(&face.still, Face::MOST_STILL) else { continue };
                     let motion = face.motion.as_ref().and_then(|it| get(it, Face::MOST_MOTION));
-                    list.lock().ok()?.push((key, face, Some(photo), motion));
+                    list.lock().ok()?.push((of, face, Look { still: Some(still), motion }));
                 }
                 Some(())
             });
         }
-        self.hub_faces.shown.retain(|key, _| wanted.contains_key(key));
-        self.portraits.keep_members(|key| wanted.contains_key(key));
+        self.hub_faces.shown.retain(|of, _| wanted.contains_key(of));
+        self.hub_faces.banners.retain(|key, _| wanted.contains_key(&(Kind::Banner, *key)));
+        self.portraits.keep_members(|key| wanted.contains_key(&(Kind::Photo, *key)));
     }
 }

@@ -32,7 +32,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto e do ID. Entre apenas em salas de gente em quem você confia.
+Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Entre apenas em salas de gente em quem você confia.
 
 No computador de cada participante ficam salvos, por **6 meses**:
 
@@ -46,7 +46,7 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 
 ## Servidores de grupo
 
-Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos e a foto de perfil de cada membro. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
+Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
 
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto. O programa avisa antes de você entrar.
 - Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera vão direto entre os computadores. Quando duas redes não se ligam, passam pelo servidor, já cifradas, e nada disso fica salvo nele.
@@ -70,7 +70,7 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 
 Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.local/share/BandoLargo` no Linux. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
-- **Preferências:** nome, foto, idioma, tema, aparelhos de som e qualidade.
+- **Preferências:** nome, foto, banner, idioma, tema, aparelhos de som e qualidade.
 - **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
@@ -88,8 +88,8 @@ Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você ac
 A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apagar os seus dados. Como eles ficam com você, dá para fazer isso sem pedir a ninguém:
 
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
-- **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
-- **Corrigir:** nome e foto em Preferências, Meu perfil.
+- **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, o banner, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
+- **Corrigir:** nome, foto e banner em Preferências, Meu perfil.
 - **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para isso, para ninguém perder uma prova sem querer.
 - **Apagar tudo:** feche o programa e apague a pasta `BandoLargo` indicada acima.
 

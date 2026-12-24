@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bandolargo_network::{MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
+use bandolargo_network::{Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
 use iced::Rectangle;
 use iced::widget::image::Handle;
 use image::RgbaImage;
@@ -18,13 +18,46 @@ use image::imageops::{self, FilterType};
 
 use crate::pictures::{self, Film};
 
-/// Lado, em pontos. Basta para o maior cartão em uma tela com escala.
-const SIDE: u32 = 224;
 /// O que se aceita de outra pessoa.
 const LARGEST: u32 = 512;
 
-/// Lados de uma foto animada, do preferido ao último recurso.
-const MOTION_SIDES: [u32; 3] = [160, 128, 96];
+/// O feitio do recorte.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Shape {
+    /// A foto.
+    #[default]
+    Square,
+    /// A imagem que fica atrás dela no perfil.
+    Wide,
+}
+
+impl Shape {
+    /// Largura para cada ponto de altura.
+    pub const fn ratio(self) -> f32 {
+        match self {
+            Self::Square => 1.0,
+            Self::Wide => 2.5,
+        }
+    }
+
+    /// Larguras, em pontos, da preferida ao último recurso. A primeira basta para o maior lugar em
+    /// que aparece, em uma tela com escala.
+    const fn stills(self) -> [u32; 3] {
+        match self {
+            Self::Square => [224, 160, 128],
+            Self::Wide => [480, 360, 240],
+        }
+    }
+
+    /// Larguras de uma animada, da preferida ao último recurso.
+    const fn motions(self) -> [u32; 3] {
+        match self {
+            Self::Square => [160, 128, 96],
+            Self::Wide => [400, 280, 160],
+        }
+    }
+}
+
 /// Quadros que vão. De uma animação mais longa, alguns são pulados.
 const MOST_FRAMES: usize = 48;
 /// Quadros que chegam a ser lidos do arquivo escolhido.
@@ -47,6 +80,8 @@ pub struct Portraits {
     all: HashMap<Option<PeerId>, Portrait>,
     /// As dos membros dos servidores.
     members: HashMap<PublicKey, Portrait>,
+    /// As imagens largas: sem chave, a minha. As outras, só enquanto o perfil está aberto.
+    banners: HashMap<Option<PublicKey>, Portrait>,
     /// Com outro programa na frente, as animadas param, para não gastar a placa de vídeo.
     pub is_still: bool,
 }
@@ -65,6 +100,32 @@ impl Portraits {
         film.map(Film::now).or(portrait.shown.as_ref())
     }
 
+    pub fn banner(&self, key: Option<PublicKey>) -> Option<&Handle> {
+        self.show(self.banners.get(&key)?)
+    }
+
+    pub fn my_banner(&self) -> Look {
+        self.banners.get(&None).map_or_else(Look::default, |mine| Look {
+            still: Some(mine.photo.clone()),
+            motion: mine.motion.clone(),
+        })
+    }
+
+    pub fn set_banner(&mut self, key: Option<PublicKey>, banner: Look) {
+        put(&mut self.banners, key, banner.still, banner.motion, Shape::Wide);
+    }
+
+    /// Fica só a minha: cada quadro das outras ocupa memória.
+    pub fn close_banners(&mut self) {
+        self.banners.retain(|key, _| key.is_none());
+    }
+
+    /// Alguma imagem larga à vista se move.
+    pub fn has_moving_banner(&self, is_mine_seen: bool) -> bool {
+        let mut all = self.banners.iter().filter(|(key, _)| key.is_some() || is_mine_seen);
+        !self.is_still && all.any(|(_, it)| it.film.is_some())
+    }
+
     /// Alguma se move agora. As dos membros só contam com um servidor à vista.
     pub fn is_moving(&self, has_members: bool) -> bool {
         let members = self.members.values().filter(|_| has_members);
@@ -78,11 +139,11 @@ impl Portraits {
     }
 
     pub fn set(&mut self, id: Option<PeerId>, photo: Photo, motion: Photo) {
-        put(&mut self.all, id, photo, motion);
+        put(&mut self.all, id, photo, motion, Shape::Square);
     }
 
     pub fn set_member(&mut self, key: PublicKey, photo: Photo, motion: Photo) {
-        put(&mut self.members, key, photo, motion);
+        put(&mut self.members, key, photo, motion, Shape::Square);
     }
 
     pub fn keep_members(&mut self, wants: impl Fn(&PublicKey) -> bool) {
@@ -98,7 +159,13 @@ impl Portraits {
     }
 }
 
-fn put<K: Copy + Eq + Hash>(all: &mut HashMap<K, Portrait>, id: K, photo: Photo, motion: Photo) {
+fn put<K: Copy + Eq + Hash>(
+    all: &mut HashMap<K, Portrait>,
+    id: K,
+    photo: Photo,
+    motion: Photo,
+    shape: Shape,
+) {
     let Some(photo) = photo else {
         all.remove(&id);
         return;
@@ -108,7 +175,7 @@ fn put<K: Copy + Eq + Hash>(all: &mut HashMap<K, Portrait>, id: K, photo: Photo,
         all.insert(id, Portrait { photo, shown, motion: None, film: None });
     }
     if let Some(known) = all.get_mut(&id).filter(|known| known.motion != motion) {
-        known.film = motion.as_deref().and_then(read_frames);
+        known.film = motion.as_deref().and_then(|motion| read_frames(motion, shape));
         known.motion = motion;
     }
 }
@@ -127,7 +194,7 @@ fn write_frames(frames: &[(Vec<u8>, Duration)]) -> Option<Vec<u8>> {
 }
 
 /// O contrário. Vem de outra pessoa, e pode ser qualquer coisa.
-fn read_frames(file: &[u8]) -> Option<Film> {
+fn read_frames(file: &[u8], shape: Shape) -> Option<Film> {
     let (count, mut rest) = file.strip_prefix(MARK)?.split_first()?;
     if usize::from(*count) > MOST_FRAMES || *count < 2 {
         return None;
@@ -138,7 +205,7 @@ fn read_frames(file: &[u8]) -> Option<Film> {
         let pace = u64::from(u16::from_be_bytes([head[0], head[1]]));
         let len = usize::from(u16::from_be_bytes([head[2], head[3]]));
         let (picture, left) = content.split_at_checked(len)?;
-        let (handle, dimensions) = pictures::open_small(picture, MOTION_SIDES[0])?;
+        let (handle, dimensions) = pictures::open_small(picture, shape.motions()[0])?;
         end += Duration::from_millis(pace.max(20));
         frames.push((handle, end));
         (rest, size) = (left, dimensions);
@@ -188,17 +255,18 @@ fn at_most(picture: RgbaImage, most: u32) -> RgbaImage {
     imageops::resize(&picture, part(width), part(height), FilterType::Triangle)
 }
 
-/// O quadrado escolhido: o centro, em parte da imagem, e quanto ela foi aproximada, em porcentagem.
+/// A parte escolhida: o centro, em parte da imagem, e quanto ela foi aproximada, em porcentagem.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cut {
     pub x: f32,
     pub y: f32,
     pub zoom: u16,
+    pub shape: Shape,
 }
 
 impl Default for Cut {
     fn default() -> Self {
-        Self { x: 0.5, y: 0.5, zoom: 100 }
+        Self { x: 0.5, y: 0.5, zoom: 100, shape: Shape::Square }
     }
 }
 
@@ -206,34 +274,42 @@ impl Default for Cut {
 impl Cut {
     pub const ZOOM: RangeInclusive<u16> = 100..=400;
 
-    /// Lado do quadrado, em pontos da imagem.
-    fn side(self, (width, height): (u32, u32)) -> f32 {
-        width.min(height) as f32 * 100.0 / f32::from(self.zoom.max(1))
+    pub fn new(shape: Shape) -> Self {
+        Self { shape, ..Self::default() }
+    }
+
+    /// Largura e altura da parte, em pontos da imagem.
+    fn area(self, (width, height): (u32, u32)) -> (f32, f32) {
+        let ratio = self.shape.ratio();
+        let wide = (width as f32).min(height as f32 * ratio) * 100.0 / f32::from(self.zoom.max(1));
+        (wide, wide / ratio)
     }
 
     /// Sem passar das bordas da imagem.
     pub fn inside(self, size: (u32, u32)) -> Self {
         let zoom = self.zoom.clamp(*Self::ZOOM.start(), *Self::ZOOM.end());
-        let half = Self { zoom, ..self }.side(size) / 2.0;
-        let hold = |center: f32, whole: u32| {
-            let margin = (half / whole as f32).min(0.5);
+        let area = Self { zoom, ..self }.area(size);
+        let hold = |center: f32, part: f32, whole: u32| {
+            let margin = (part / 2.0 / whole as f32).min(0.5);
             center.clamp(margin, 1.0 - margin)
         };
-        Self { x: hold(self.x, size.0), y: hold(self.y, size.1), zoom }
+        let (x, y) = (hold(self.x, area.0, size.0), hold(self.y, area.1, size.1));
+        Self { x, y, zoom, ..self }
     }
 
-    /// Arrastada por esta distância, com o quadrado mostrado em `shown` pontos.
+    /// Arrastada por esta distância, com a parte mostrada em `shown` pontos de largura.
     pub fn moved(self, size: (u32, u32), by: (f32, f32), shown: f32) -> Self {
-        let scale = self.side(size) / shown;
+        let scale = self.area(size).0 / shown;
         let (x, y) = (by.0 * scale / size.0 as f32, by.1 * scale / size.1 as f32);
         Self { x: self.x - x, y: self.y - y, ..self }
     }
 
-    /// Onde desenhar a imagem inteira para o quadrado ocupar `shown` pontos.
+    /// Onde desenhar a imagem inteira para a parte ocupar `shown` pontos de largura.
     pub fn place(self, size: (u32, u32), shown: f32) -> Rectangle {
-        let scale = shown / self.side(size);
+        let scale = shown / self.area(size).0;
         let (width, height) = (size.0 as f32 * scale, size.1 as f32 * scale);
-        let (x, y) = (shown / 2.0 - self.x * width, shown / 2.0 - self.y * height);
+        let tall = shown / self.shape.ratio();
+        let (x, y) = (shown / 2.0 - self.x * width, tall / 2.0 - self.y * height);
         Rectangle { x, y, width, height }
     }
 }
@@ -241,7 +317,10 @@ impl Cut {
 /// O recorte, pequeno, em JPEG, e os quadros dele, se a imagem for animada. Demora um pouco: chame
 /// fora da janela.
 pub fn make(draft: &Draft, cut: Cut) -> Option<Made> {
-    let photo = pictures::jpeg(&square(&draft.whole, cut, SIDE), MOST_PHOTO)?;
+    let photo = cut.shape.stills().into_iter().find_map(|width| {
+        // Uma imagem cheia de detalhes só cabe menor.
+        pictures::jpeg(&part_of(&draft.whole, cut, width), MOST_PHOTO)
+    })?;
     Some(Made { photo, motion: animate(draft, cut) })
 }
 
@@ -256,7 +335,7 @@ pub struct Made {
 fn animate(draft: &Draft, cut: Cut) -> Option<Vec<u8>> {
     let frames = pictures::each_frame(&draft.path).take(MOST_READ);
     let frames: Vec<_> =
-        frames.map(|(frame, pace)| (square(&frame, cut, MOTION_SIDES[0]), pace)).collect();
+        frames.map(|(frame, pace)| (part_of(&frame, cut, cut.shape.motions()[0]), pace)).collect();
     if frames.len() < 2 {
         return None;
     }
@@ -267,7 +346,7 @@ fn animate(draft: &Draft, cut: Cut) -> Option<Vec<u8>> {
         .map(|some| (&some[0].0, some.iter().map(|(_, pace)| *pace).sum::<Duration>()))
         .collect();
     let most = (MOST_MOTION - MARK.len() - 1) / kept.len() - 4;
-    MOTION_SIDES.into_iter().find_map(|side| {
+    cut.shape.motions().into_iter().find_map(|side| {
         let small = |(frame, pace): &(&RgbaImage, Duration)| {
             let frame = at_most((*frame).clone(), side);
             Some((pictures::jpeg(&frame, most)?, *pace))
@@ -276,18 +355,22 @@ fn animate(draft: &Draft, cut: Cut) -> Option<Vec<u8>> {
     })
 }
 
-/// O quadrado escolhido, com `shown` pontos de lado.
+/// A parte escolhida, com `shown` pontos de largura.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn square(whole: &RgbaImage, cut: Cut, shown: u32) -> RgbaImage {
+fn part_of(whole: &RgbaImage, cut: Cut, shown: u32) -> RgbaImage {
     let (width, height) = whole.dimensions();
     let cut = cut.inside((width, height));
-    let side = (cut.side((width, height)).round() as u32).clamp(1, width.min(height));
-    let start = |center: f32, whole: u32| {
-        let start = center.mul_add(whole as f32, -(side as f32 / 2.0));
-        (start.round().max(0.0) as u32).min(whole - side)
+    let (wide, tall) = cut.area((width, height));
+    let within = |part: f32, whole: u32| (part.round() as u32).clamp(1, whole);
+    let (wide, tall) = (within(wide, width), within(tall, height));
+    let start = |center: f32, part: u32, whole: u32| {
+        let start = center.mul_add(whole as f32, -(part as f32 / 2.0));
+        (start.round().max(0.0) as u32).min(whole - part)
     };
-    let part = imageops::crop_imm(whole, start(cut.x, width), start(cut.y, height), side, side);
-    imageops::resize(&*part, shown, shown, FilterType::Lanczos3)
+    let (x, y) = (start(cut.x, wide, width), start(cut.y, tall, height));
+    let part = imageops::crop_imm(whole, x, y, wide, tall);
+    let high = (shown as f32 / cut.shape.ratio()).round() as u32;
+    imageops::resize(&*part, shown, high.max(1), FilterType::Lanczos3)
 }
 
 #[cfg(test)]
@@ -309,7 +392,7 @@ mod tests {
             let [r, g, ..] = image::load_from_memory(&photo).unwrap().to_rgb8()[(112, 112)].0;
             (r > 128, g > 128)
         };
-        let at = |x, y| Cut { x, y, zoom: 200 };
+        let at = |x, y| Cut { x, y, zoom: 200, ..Cut::default() };
         assert_eq!(color(at(0.2, 0.2)), (true, true));
         assert_eq!(color(at(0.9, 0.9)), (false, false));
         // Arrastar a imagem para a direita mostra o que está à esquerda, e nunca passa da borda.
@@ -321,6 +404,14 @@ mod tests {
         // O quadrado escolhido ocupa a área inteira.
         let place = Cut::default().place((400, 200), 300.0);
         assert_eq!((place.x, place.y, place.width, place.height), (-150.0, 0.0, 600.0, 300.0));
+        // A larga pega a largura toda, e corta em cima e embaixo.
+        let wide = Cut::new(Shape::Wide);
+        let place = wide.place((400, 200), 300.0);
+        assert_eq!((place.x, place.y, place.width, place.height), (0.0, -15.0, 300.0, 150.0));
+        let made = make(&draft, wide).unwrap().photo;
+        let made = image::load_from_memory(&made).unwrap();
+        assert_eq!((made.width(), made.height()), (480, 192));
+        assert!((Cut { y: 0.0, ..wide }.inside((400, 200)).y - 0.4).abs() < 0.001);
     }
 
     #[test]
@@ -349,6 +440,17 @@ mod tests {
         assert!(portraits.is_moving(false) && portraits.mine().1.is_some());
         let still = |portraits: &Portraits| portraits.all[&None].shown.as_ref().unwrap().id();
         assert_ne!(portraits.of(None).unwrap().id(), still(&portraits));
+        // A larga também se move, e a dos outros sai da memória ao fechar o perfil.
+        let wide = make(&open(&path).unwrap(), Cut::new(Shape::Wide)).unwrap();
+        assert!(wide.motion.as_ref().is_some_and(|motion| motion.len() <= MOST_MOTION));
+        let look = Look { still: Some(wide.photo.into()), motion: wide.motion.map(Into::into) };
+        let bia = Some(PublicKey([2; 32]));
+        portraits.set_banner(None, look.clone());
+        portraits.set_banner(bia, look.clone());
+        assert!(portraits.my_banner() == look && portraits.banner(bia).is_some());
+        assert!(portraits.has_moving_banner(false));
+        portraits.close_banners();
+        assert!(!portraits.has_moving_banner(false) && portraits.has_moving_banner(true));
         // Com outro programa na frente, fica parada.
         portraits.is_still = true;
         assert!(
@@ -358,7 +460,7 @@ mod tests {
         let mut many = motion.clone();
         many[MARK.len()] = 255;
         for wrong in [&motion[..motion.len() - 1], &motion[..20], &many, b"nada"] {
-            assert!(read_frames(wrong).is_none());
+            assert!(read_frames(wrong, Shape::Square).is_none());
         }
         std::fs::remove_file(path).unwrap();
     }

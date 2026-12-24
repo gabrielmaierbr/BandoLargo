@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS voices (
 CREATE TABLE IF NOT EXISTS faces (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
+CREATE TABLE IF NOT EXISTS banners (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
+    still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS learn AFTER INSERT ON messages BEGIN
@@ -202,7 +205,8 @@ impl Store {
             let (key, grade) = row?;
             granted.entry(key).or_default().push(grade);
         }
-        let query = "SELECT key, name, role, still, motion FROM members LEFT JOIN faces USING (key) \
+        let query = "SELECT key, name, role, faces.still, faces.motion, banners.still, \
+            banners.motion FROM members LEFT JOIN faces USING (key) LEFT JOIN banners USING (key) \
             WHERE state = ? ORDER BY since, key";
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([state], |row| {
@@ -210,9 +214,12 @@ impl Store {
             let grades = granted.get(&key).cloned().unwrap_or_default();
             let key: Option<PublicKey> = key.parse().ok();
             let (name, role) = (row.get(1)?, role_of(row.get(2)?));
-            let (still, motion): (Option<String>, _) = (row.get(3)?, row.get(4)?);
-            let face = still.map(|still| Face { still, motion });
-            Ok(key.map(|key| Member { key, name, role, online: false, face, grades }))
+            let picture = |at: usize| -> Answer<Option<Face>> {
+                let (still, motion): (Option<String>, _) = (row.get(at)?, row.get(at + 1)?);
+                Ok(still.map(|still| Face { still, motion }))
+            };
+            let (face, banner) = (picture(3)?, picture(5)?);
+            Ok(key.map(|key| Member { key, name, role, online: false, face, banner, grades }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()
     }
@@ -283,18 +290,36 @@ impl Store {
     /// De uma pessoa ou do servidor: qualquer membro vê.
     pub fn is_face(&self, sha256: &str) -> Answer<bool> {
         let query = "SELECT EXISTS (SELECT 1 FROM faces WHERE still = ?1 OR motion = ?1 \
+            UNION SELECT 1 FROM banners WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM facts WHERE name IN ('imagem', 'imagem-animada') AND value = ?1)";
         self.0.query_row(query, [sha256], |row| row.get(0))
     }
 
     pub fn set_face(&self, key: PublicKey, face: Option<&Face>) -> Answer<()> {
+        self.set_picture("faces", key, face)
+    }
+
+    pub fn set_banner(&self, key: PublicKey, banner: Option<&Face>) -> Answer<()> {
+        self.set_picture("banners", key, banner)
+    }
+
+    /// `table` é sempre um dos nomes acima.
+    fn set_picture(
+        &self,
+        table: &'static str,
+        key: PublicKey,
+        picture: Option<&Face>,
+    ) -> Answer<()> {
         let key = key.to_string();
-        let Some(face) = face else {
-            return self.0.execute("DELETE FROM faces WHERE key = ?", [key]).map(drop);
+        let Some(Face { still, motion }) = picture else {
+            let query = format!("DELETE FROM {table} WHERE key = ?");
+            return self.0.execute(&query, [key]).map(drop);
         };
-        let query = "INSERT INTO faces VALUES (?1, ?2, ?3) \
-            ON CONFLICT DO UPDATE SET still = ?2, motion = ?3";
-        self.0.execute(query, params![key, face.still, face.motion]).map(drop)
+        let query = format!(
+            "INSERT INTO {table} VALUES (?1, ?2, ?3) \
+            ON CONFLICT DO UPDATE SET still = ?2, motion = ?3"
+        );
+        self.0.execute(&query, params![key, still, motion]).map(drop)
     }
 
     /// Sem ninguém dentro: quem está em cada um não se grava.
@@ -537,6 +562,8 @@ impl Store {
         let query = "DELETE FROM files WHERE arrived <= ? \
             AND sha256 NOT IN (SELECT sha256 FROM attached UNION SELECT still FROM faces \
             UNION SELECT motion FROM faces WHERE motion IS NOT NULL \
+            UNION SELECT still FROM banners \
+            UNION SELECT motion FROM banners WHERE motion IS NOT NULL \
             UNION SELECT picture FROM previews WHERE picture IS NOT NULL \
             UNION SELECT value FROM facts WHERE name IN ('imagem', 'imagem-animada')) \
             RETURNING sha256";

@@ -21,7 +21,7 @@ use super::shell::{GAP, Mini, Shell, line};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, card, footer, input, shorten, title};
 use super::{fonts, hint, widgets};
-use crate::app::{HubLive, HubMessage, HubPage, Hubs, Message};
+use crate::app::{HubDialog, HubLive, HubMessage, HubPage, Hubs, Message};
 use crate::chat::Author;
 use crate::portraits::Portraits;
 
@@ -98,6 +98,10 @@ const fn go(page: Option<HubPage>) -> Message {
     Message::Hub(HubMessage::Go(page))
 }
 
+const fn open(dialog: HubDialog) -> Message {
+    Message::Hub(HubMessage::Open(Some(dialog)))
+}
+
 fn badge<'a>(count: usize) -> Element<'a, Message> {
     let count = if count > 99 { "99+".to_owned() } else { count.to_string() };
     container(text(count).size(11).font(fonts::BOLD))
@@ -128,8 +132,11 @@ impl<'a> Home<'a> {
             let has_friends = center - PANEL - GAP >= NARROWEST;
             let middle = self.center(if has_friends { center - PANEL - GAP } else { center });
             let middle = widgets::scroll(middle);
-            let friends = has_friends.then(|| self.friends.view());
-            shell.around(size, space(), row![enter(1_u64, middle)].push(friends).spacing(GAP))
+            // Sem lugar para os dois, a conversa aberta fica no lugar do centro.
+            let is_talking = !has_friends && self.friends.circle.open.is_some();
+            let friends = (has_friends || is_talking).then(|| self.friends.view());
+            let middle = (!is_talking).then(|| enter(1_u64, middle));
+            shell.around(size, space(), row![].push(middle).push(friends).spacing(GAP))
         });
         body.into()
     }
@@ -185,10 +192,11 @@ impl<'a> Home<'a> {
         let head = container(head.align_y(Center)).padding(Padding::from([0, 8]).top(2));
         let mut rows = vec![head.into()];
         if self.servers.is_empty() {
-            let choices = [(self.t.hub.join, HubPage::Enter), (self.t.hub.create, HubPage::Create)];
+            let choices =
+                [(self.t.hub.join, HubDialog::Enter), (self.t.hub.create, HubDialog::Create)];
             let choices = choices.map(|(label, page)| {
                 let choice = widgets::small(label, Kind::Secondary, 0.0).width(Fill);
-                choice.on_press(go(Some(page))).into()
+                choice.on_press(open(page)).into()
             });
             rows.push(container(column(choices).spacing(8)).padding(8).into());
         }
@@ -254,8 +262,8 @@ impl<'a> Home<'a> {
     pub fn server_options(self) -> (String, Vec<Item<'a>>) {
         let t = &self.t.hub;
         let items = vec![
-            Item::Action(t.join, go(Some(HubPage::Enter))),
-            Item::Action(t.create, go(Some(HubPage::Create))),
+            Item::Action(t.join, open(HubDialog::Enter)),
+            Item::Action(t.create, open(HubDialog::Create)),
         ];
         (t.title.to_owned(), items)
     }

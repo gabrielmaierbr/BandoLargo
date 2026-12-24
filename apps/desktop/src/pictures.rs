@@ -15,8 +15,8 @@ use image::codecs::{
 };
 use image::imageops::{self, FilterType};
 use image::{
-    AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
-    RgbImage, RgbaImage,
+    AnimationDecoder, DynamicImage, Frames, ImageBuffer, ImageDecoder, ImageFormat, ImageReader,
+    Limits, RgbImage, Rgba, RgbaImage,
 };
 
 /// Maior que isto, é preciso aceitar, como qualquer arquivo.
@@ -372,6 +372,23 @@ pub fn jpeg(picture: &RgbaImage, most: usize) -> Option<Vec<u8>> {
         solid.write_with_encoder(JpegEncoder::new_with_quality(&mut file, quality)).ok()?;
         (file.len() <= most).then_some(file)
     })
+}
+
+/// Largura da tela desfocada. O desenho a estica, o que já é parte do desfoque.
+const FROSTED: u32 = 640;
+/// Quanto cada ponto se espalha, em pontos da tela pequena.
+const SPREAD: f32 = 1.3;
+
+/// Uma foto da tela, pequena e desfocada.
+pub fn frosted(rgba: &[u8], (width, height): (u32, u32)) -> Option<Handle> {
+    let whole = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, rgba)?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let high = u32::try_from(u64::from(height) * u64::from(FROSTED) / u64::from(width)).ok()?;
+    let small = imageops::thumbnail(&whole, FROSTED, high.max(1));
+    let soft = imageops::fast_blur(&small, SPREAD);
+    Some(Handle::from_rgba(soft.width(), soft.height(), soft.into_raw()))
 }
 
 /// Um JPEG pequeno, recebido de outra pessoa. Pode ser qualquer coisa.

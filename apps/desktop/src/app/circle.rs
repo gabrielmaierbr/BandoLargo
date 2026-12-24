@@ -12,11 +12,12 @@ use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
 use super::alerts::Called;
-use super::{App, HubMessage, Message, Stage, TERMS, line};
+use super::{App, HubMessage, Message, ProfileMessage, Stage, TERMS, line};
 use crate::chat::{Author, ChatMessage, Recipient};
 use crate::friends::{Doubt, Live, Other, Talk, Trouble};
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
+use crate::ui::dialog;
 use crate::ui::files::{self, Files};
 use crate::ui::friends::{FriendsMessage, FriendsView};
 use crate::ui::menu::{self, Item, Menu, Target};
@@ -191,7 +192,7 @@ impl App {
             self.circle.name.clone_from(&name);
             self.sync_friends();
         } else if self.circle.name != name {
-            self.circle.set_me(&name, self.portraits.mine());
+            self.circle.set_me(&name, &self.portraits);
         }
         while let Some(event) = self.circle.desk.as_ref().and_then(Friends::poll) {
             match event {
@@ -556,8 +557,16 @@ impl App {
                 None => space().into(),
             })
         });
-        let is_busy = enlarged.is_some() || menu.is_some();
-        stack![behind(is_busy, self.screen())].push(enlarged).push(menu).into()
+        let frost = self.frost.as_ref();
+        let dialog = self.hubs.dialog.map(|dialog| self.home().hub(None).dialog(dialog, frost));
+        let profile = self.profile_view();
+        let profile = profile.map(|profile| {
+            dialog::over(frost, profile.view(), Some(Message::Profile(ProfileMessage::Close)))
+        });
+        let dialog = dialog.or(profile).filter(|_| self.is_dialog_ready());
+        // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
+        let is_busy = enlarged.is_some() || menu.is_some() || dialog.is_some();
+        stack![behind(is_busy, self.screen())].push(enlarged).push(menu).push(dialog).into()
     }
 }
 

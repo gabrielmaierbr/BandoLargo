@@ -6,17 +6,20 @@ use bandolargo_hub::{
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, PublicKey, code};
 use bandolargo_storage::SavedServer;
-use iced::widget::{column, container, mouse_area, opaque, row, scrollable, space, stack, text};
+use iced::widget::image::Handle;
+use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
 use super::call::{CallView, hinted};
 use super::chat::ChatView;
+use super::dialog;
 use super::files::size;
 use super::friends::FriendsMessage;
 use super::home::Home;
 use super::icons::Icon;
-use super::reach::behind;
+use super::motion::enter;
+use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
@@ -24,7 +27,9 @@ use super::widgets::{
     title,
 };
 use super::{fonts, hint};
-use crate::app::{Editing, HubLive, HubMessage, HubPage, Hubs, Message, to_other};
+use crate::app::{
+    Editing, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, ProfileMessage, to_other,
+};
 use crate::chat::ChatMessage;
 use crate::friends::Other;
 use crate::portraits::Portraits;
@@ -39,6 +44,8 @@ const AHEAD: f32 = 300.0;
 const ATTACHED: f32 = 190.0;
 /// Abaixo desta largura, a lista de gente fica só em Gerenciar.
 const ROOMY: f32 = 1104.0;
+/// Cada página de cada servidor surge ao ser aberta. As outras telas usam os números menores.
+const PAGES: u64 = 1000;
 /// Em Gerenciar, a coluna sobre o servidor, e o mínimo de cada coluna ao lado dela.
 const ABOUT: f32 = 330.0;
 const NARROW: f32 = 380.0;
@@ -98,6 +105,11 @@ pub fn has_faces(running: &str) -> bool {
     version(running) >= SPEAKS
 }
 
+/// E desta, a imagem larga do perfil.
+pub fn has_banners(running: &str) -> bool {
+    version(running) >= [0, 13, 6]
+}
+
 fn version(text: &str) -> [u32; 3] {
     let mut parts = text.split('.').map(|part| part.parse().unwrap_or(0));
     [(); 3].map(|()| parts.next().unwrap_or(0))
@@ -150,6 +162,15 @@ fn seen<'a>(
     })
 }
 
+const fn profile_of(key: PublicKey) -> Message {
+    Message::Profile(ProfileMessage::Open(key))
+}
+
+/// Clicar abre a prévia do perfil desta pessoa.
+fn known_by<'a>(who: impl Into<Element<'a, Message>>, key: PublicKey) -> Element<'a, Message> {
+    mouse_area(who).on_press(profile_of(key)).interaction(iced::mouse::Interaction::Pointer).into()
+}
+
 pub fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
     button(iced::widget::center(mark(icon, 15.0)))
         .kind(kind)
@@ -184,9 +205,6 @@ impl<'a> HubView<'a> {
     pub fn view(self, page: HubPage) -> Element<'a, Message> {
         let index = match page {
             HubPage::Talk(index) | HubPage::Manage(index) => Some(index),
-            // Por cima da tela inicial, no meio.
-            HubPage::Create => return self.above(self.create()),
-            HubPage::Enter => return self.above(self.enter()),
         };
         let found = index
             .and_then(|index| Some((index, self.servers.get(index)?, self.hubs.lives.get(index)?)));
@@ -201,12 +219,15 @@ impl<'a> HubView<'a> {
             match found {
                 Some((index, saved, live)) if is_talk => {
                     let head = self.talk_head(index, saved, live);
-                    shell.around(size, head, self.talk(live, saved, beside, size.width))
+                    let talk = self.talk(live, saved, beside, size.width);
+                    shell.around(size, head, enter(PAGES + 2 * index as u64, talk))
                 }
                 Some((index, saved, live)) => {
                     let to = (!saved.address.is_empty()).then_some(HubPage::Talk(index));
                     let head = row![self.back(to), title(&saved.name)].spacing(10);
-                    shell.around(size, head.align_y(Center), self.manage(index, saved, live))
+                    let manage = self.manage(index, saved, live);
+                    let manage = enter(PAGES + 1 + 2 * index as u64, manage);
+                    shell.around(size, head.align_y(Center), manage)
                 }
                 None => {
                     let content = quiet(self.t.hub.connecting);
@@ -221,11 +242,13 @@ impl<'a> HubView<'a> {
         }
     }
 
-    fn above(self, content: Element<'a, Message>) -> Element<'a, Message> {
-        let dialog = opaque(card(content).max_width(480).width(Fill));
-        let veil = container(dialog).center(Fill).padding(24).style(theme::veil);
-        let veil = mouse_area(veil).on_press(send(HubMessage::Go(None)));
-        stack![behind(true, self.home.view()), opaque(veil)].into()
+    /// No meio da tela, por cima de onde a pessoa estiver.
+    pub fn dialog(self, dialog: HubDialog, frost: Option<&Handle>) -> Element<'a, Message> {
+        let content = match dialog {
+            HubDialog::Create => self.create(),
+            HubDialog::Enter => self.enter(),
+        };
+        dialog::over(frost, card(content).max_width(480), Some(send(HubMessage::Open(None))))
     }
 
     fn back(self, to: Option<HubPage>) -> Button<'a, Message> {
@@ -234,7 +257,7 @@ impl<'a> HubView<'a> {
 
     fn cancel(self) -> Button<'a, Message> {
         action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
-            .on_press(send(HubMessage::Go(None)))
+            .on_press(send(HubMessage::Open(None)))
     }
 
     fn create(self) -> Element<'a, Message> {
@@ -258,9 +281,7 @@ impl<'a> HubView<'a> {
             .on_submit_maybe(ready.clone());
         let enter = action(t.enter, Kind::Primary, theme::LARGE).on_press_maybe(ready);
         let fields = column![field(t.address, address), code].spacing(12);
-        column![title(t.join), fields, caption(t.enter_warning), footer(self.cancel(), enter)]
-            .spacing(20)
-            .into()
+        column![title(t.join), fields, footer(self.cancel(), enter)].spacing(20).into()
     }
 
     fn talk_head(
@@ -394,7 +415,8 @@ impl<'a> HubView<'a> {
             let name = text(shorten(&member.name, 18)).size(12).wrapping(text::Wrapping::None);
             let doing = voice.doing(member.key);
             let mark = |icon, color| super::icons::icon(icon, 13.0, color);
-            row![face, name, space::horizontal()]
+            let who = row![face, name].spacing(6).align_y(Center);
+            row![known_by(who, member.key), space::horizontal()]
                 .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
                 .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
                 .push(doing.muted.then(|| mark(Icon::MicOff, |c| c.danger)))
@@ -488,6 +510,7 @@ impl<'a> HubView<'a> {
         let line = line.filter(|line| i64::from(line.number) == said.id);
         let is_copied = line.is_some_and(|line| live.talk.chat.is_copied(line));
         let moment = if is_copied { self.t.room.copied.to_owned() } else { when(said.post.at) };
+        let who = known_by(who, said.author);
         let head = row![who, caption(moment)].push(place).push(space::horizontal());
         let head = head.push(delete).spacing(8).align_y(Center);
         let inside = line.zip(live.state.key).map(|(line, key)| {
@@ -509,7 +532,7 @@ impl<'a> HubView<'a> {
         });
         let content = column![head].push(inside).spacing(4).width(Fill);
         let face = self.face(index.unwrap_or(0), said.author, name, FACE);
-        row![face, content].spacing(10).into()
+        row![known_by(face, said.author), content].spacing(10).into()
     }
 
     /// As peças do chat da chamada, com a conversa deste servidor.
@@ -585,10 +608,9 @@ impl<'a> HubView<'a> {
         let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
         let words = column![name].push(role.map(caption)).push(grades).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(member.online));
-        row![self.face(index, member.key, &member.name, FACE), words.width(Fill), dot]
-            .spacing(10)
-            .align_y(Center)
-            .into()
+        let line = row![self.face(index, member.key, &member.name, FACE), words.width(Fill), dot];
+        // Também pelo teclado, porque aqui são poucos.
+        toggle(known_by(line.spacing(10).align_y(Center), member.key), profile_of(member.key))
     }
 
     /// Quem espera para entrar. Só aparece para quem pode aceitar.

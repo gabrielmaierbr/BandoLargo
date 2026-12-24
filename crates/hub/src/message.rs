@@ -58,6 +58,9 @@ pub struct Member {
     pub online: bool,
     #[serde(default)]
     pub face: Option<Face>,
+    /// A imagem larga do perfil.
+    #[serde(default)]
+    pub banner: Option<Face>,
     /// Os cargos que tem.
     #[serde(default)]
     pub grades: Vec<i64>,
@@ -380,6 +383,8 @@ pub enum Ask {
     },
     /// Os arquivos dela já foram mandados.
     Face(Option<Face>),
+    /// O mesmo com a imagem larga do perfil. Só para servidores desde a 0.13.6.
+    Banner(Option<Face>),
     /// Sai do servidor. As mensagens ficam, ou vão junto.
     Leave {
         erase: bool,

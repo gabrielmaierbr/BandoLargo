@@ -10,6 +10,7 @@ use iced::{Task, clipboard};
 use serde::{Deserialize, Serialize};
 
 use super::{App, Message, Stage, blocked, dialog, in_background};
+use crate::portraits::Made;
 
 const FILE: &str = "perfil.bandolargo";
 const KIND: &str = "bandolargo";
@@ -54,6 +55,8 @@ struct Luggage {
     nickname: String,
     photo: Option<Vec<u8>>,
     motion: Option<Vec<u8>>,
+    banner: Option<Vec<u8>>,
+    moving_banner: Option<Vec<u8>>,
     friends: Vec<Friend>,
     people: Vec<KnownPerson>,
     rooms: Vec<SavedRoom>,
@@ -156,11 +159,14 @@ impl App {
     /// O arquivo e o código. `None` quando a identidade não está guardada.
     fn luggage(&self) -> Option<(Vec<u8>, String)> {
         let store = self.store.as_ref()?;
+        let (banner, moving_banner) = store.banner();
         let luggage = Luggage {
             secret: store.secret()?,
             nickname: self.settings.interface.nickname.clone(),
             photo: store.photo(),
             motion: store.motion(),
+            banner,
+            moving_banner,
             friends: self.settings.friends.clone(),
             people: self.settings.people.clone(),
             rooms: self.settings.rooms.clone(),
@@ -192,7 +198,10 @@ impl App {
         unpack_into(&mut self.settings, &mut luggage);
         self.blocked = blocked(&self.settings.people);
         if let Some(photo) = luggage.photo {
-            self.change_photo(Some(crate::portraits::Made { photo, motion: luggage.motion }));
+            self.change_photo(Some(Made { photo, motion: luggage.motion }));
+        }
+        if let Some(photo) = luggage.banner {
+            self.change_banner(Some(Made { photo, motion: luggage.moving_banner }));
         }
         self.persist();
         true

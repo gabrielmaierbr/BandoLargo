@@ -389,6 +389,7 @@ impl Hub {
         }
         let store = lock(&self.store);
         let _ = store.set_face(key, None);
+        let _ = store.set_banner(key, None);
         for voice in store.voices().unwrap_or_default() {
             if let Ok(secret) = random_secret() {
                 let _ = store.set_voice_secret(voice.id, &secret);
@@ -428,6 +429,16 @@ impl Hub {
         let store = lock(&self.store);
         check_face(&store, face)?;
         store.set_face(key, face).map_err(broken)?;
+        drop(store);
+        self.show_members();
+        self.drop_loose();
+        Ok(())
+    }
+
+    fn banner(&self, key: PublicKey, banner: Option<&Face>) -> Answer {
+        let store = lock(&self.store);
+        check_face(&store, banner)?;
+        store.set_banner(key, banner).map_err(broken)?;
         drop(store);
         self.show_members();
         self.drop_loose();
@@ -752,6 +763,7 @@ impl Hub {
                 self.voice((seat, key), channel, &ticket, doing)?;
             }
             Ask::Face(face) => self.face(key, face.as_ref())?,
+            Ask::Banner(banner) => self.banner(key, banner.as_ref())?,
             Ask::Image(image) => {
                 needs(Role::Owner)?;
                 self.image(image.as_ref())?;

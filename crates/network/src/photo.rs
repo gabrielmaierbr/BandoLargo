@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 
 use bandolargo_protocol::Control;
 
-use crate::{MOST_MOTION, MOST_PHOTO, Photo};
+use crate::{Look, MOST_MOTION, MOST_PHOTO, Photo};
 
 /// O que cabe em cada parte de uma foto animada.
 const PART: usize = 32 * 1024;
@@ -19,13 +19,27 @@ pub fn message(photo: &Photo) -> Control {
 
 /// Uma foto animada em partes, na ordem.
 pub fn parts(motion: &Photo) -> Vec<Control> {
+    split(motion, |part, of, data| Control::Motion { part, of, data })
+}
+
+/// A imagem larga do perfil. Até a parada espera a vez: só aparece quando alguém abre o perfil.
+pub fn banner(banner: &Look) -> Vec<Control> {
+    let still = Control::Banner(write(&banner.still, MOST_PHOTO));
+    let motion = split(&banner.motion, |part, of, data| Control::MovingBanner { part, of, data });
+    std::iter::once(still).chain(motion).collect()
+}
+
+pub const fn is_banner(part: &Control) -> bool {
+    matches!(part, Control::Banner(_) | Control::MovingBanner { .. })
+}
+
+fn split(motion: &Photo, make: impl Fn(u8, u8, String) -> Control) -> Vec<Control> {
     let Some(motion) = motion.as_ref().filter(|motion| motion.len() <= MOST_MOTION) else {
         return Vec::new();
     };
     let parts = motion.chunks(PART);
     let Ok(of) = u8::try_from(parts.len()) else { return Vec::new() };
-    let part = |(part, data)| Control::Motion { part, of, data: STANDARD.encode(data) };
-    (0..of).zip(parts).map(part).collect()
+    (0..of).zip(parts).map(|(part, data)| make(part, of, STANDARD.encode(data))).collect()
 }
 
 /// O que já chegou de uma foto animada.

@@ -594,21 +594,35 @@ impl Store {
 
     /// A foto desta pessoa, pequena, em JPEG.
     pub fn photo(&self) -> Option<Vec<u8>> {
-        fs::read(self.path("photo", "jpg")).ok()
+        self.picture("photo", "jpg")
     }
 
     /// A versão animada da foto, se houver.
     pub fn motion(&self) -> Option<Vec<u8>> {
-        fs::read(self.path("photo", "anim")).ok()
+        self.picture("photo", "anim")
+    }
+
+    /// A imagem larga do perfil, e a versão animada dela.
+    pub fn banner(&self) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+        (self.picture("banner", "jpg"), self.picture("banner", "anim"))
+    }
+
+    fn picture(&self, name: &str, kind: &str) -> Option<Vec<u8>> {
+        fs::read(self.path(name, kind)).ok()
     }
 
     pub fn save_photo(&self, photo: Option<&[u8]>, motion: Option<&[u8]>) -> io::Result<()> {
-        self.save_picture("jpg", photo)?;
-        self.save_picture("anim", motion)
+        self.save_picture("photo", "jpg", photo)?;
+        self.save_picture("photo", "anim", motion)
     }
 
-    fn save_picture(&self, kind: &str, picture: Option<&[u8]>) -> io::Result<()> {
-        let path = self.path("photo", kind);
+    pub fn save_banner(&self, still: Option<&[u8]>, motion: Option<&[u8]>) -> io::Result<()> {
+        self.save_picture("banner", "jpg", still)?;
+        self.save_picture("banner", "anim", motion)
+    }
+
+    fn save_picture(&self, name: &str, kind: &str, picture: Option<&[u8]>) -> io::Result<()> {
+        let path = self.path(name, kind);
         match picture {
             Some(photo) => {
                 fs::create_dir_all(&self.0)?;

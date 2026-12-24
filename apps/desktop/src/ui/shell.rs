@@ -14,6 +14,7 @@ use super::frame::bar;
 use super::home::Home;
 use super::hubs::{HubView, tool};
 use super::icons::{self, Icon};
+use super::motion::enter;
 use super::share::ShareMessage;
 use super::theme::{self, Kind};
 use super::widgets::{caption, shorten};
@@ -164,6 +165,7 @@ impl<'a> Shell<'a> {
             let live = self.home.hubs.lives.get(index)?;
             Some((index, self.home.servers.get(index)?, live))
         });
+        let shown = live.as_ref().map_or(1, |(index, ..)| 2 + *index as u64);
         let list = match live {
             Some((index, saved, live)) => {
                 let rail = container(self.home.rail(self.server)).width(RAIL - 2.0);
@@ -172,7 +174,12 @@ impl<'a> Shell<'a> {
             None => self.home.list(),
         };
         let mini = self.mini().map(|mini| self.call(mini));
-        column![block(list)].push(mini).push(self.home.me()).spacing(GAP).width(SIDE).into()
+        column![block(enter(shown, list))]
+            .push(mini)
+            .push(self.home.me())
+            .spacing(GAP)
+            .width(SIDE)
+            .into()
     }
 
     /// A chamada minimizada. Clicar no nome, ou em ampliar, volta a ela.

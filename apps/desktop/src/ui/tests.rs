@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
-    Each, Feed, FileId, Invite, Keeping, Nat, Path, PeerId, Person, Phase, PublicKey, Reach,
+    Each, Feed, FileId, Invite, Keeping, Look, Nat, Path, PeerId, Person, Phase, PublicKey, Reach,
     Snapshot, Stream, Transfer, TransferState, code,
 };
 use bandolargo_session::MuteState;
@@ -28,6 +28,7 @@ use super::hubs::HubView;
 use super::lobby::Lobby;
 use super::menu::{Item, Menu, Target};
 use super::preferences::{NatTest, Preferences, ServersTest, Tab};
+use super::profile::{Place, Profile};
 use super::safety::{self, Safety};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
 use super::shell::Mini;
@@ -36,7 +37,8 @@ use super::theme::{Kind, Tone};
 use super::toast::{self, Toast};
 use super::{fonts, theme};
 use crate::app::{
-    Carry, CarryMessage, DeviceChoice, HubLive, HubMessage, HubPage, Hubs, Message, Question,
+    Carry, CarryMessage, DeviceChoice, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message,
+    ProfileMessage, Question,
 };
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::friends::{Circle, Doubt, Live, Trouble};
@@ -142,6 +144,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         role,
         online,
         face: None,
+        banner: None,
         grades: Vec::new(),
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
@@ -336,7 +339,6 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         keep: true,
         guests: false,
         room_name: "",
-        back_to: None,
         inputs: devices,
         outputs: devices,
         input: None,
@@ -367,6 +369,21 @@ fn cameras() -> &'static CameraPage {
     &ALL
 }
 
+/// Uma tela pronta, como ela fica atrás de um quadro.
+fn blurred(screen: Element<'_, Message>) -> Handle {
+    let mut screen = simulate(screen, USUAL);
+    let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+    let place = std::env::temp_dir().join(format!("bando-desfoque-{}", std::process::id()));
+    let _ = shot.matches_image(&place);
+    let file = std::fs::read_dir(place.parent().unwrap()).unwrap().flatten().find(|it| {
+        it.file_name().to_string_lossy().starts_with(&*place.file_name().unwrap().to_string_lossy())
+    });
+    let file = file.unwrap().path();
+    let picture = image::open(&file).unwrap().to_rgba8();
+    std::fs::remove_file(file).unwrap();
+    crate::pictures::frosted(&picture, picture.dimensions()).unwrap()
+}
+
 /// Alguém conectado, sem nada de especial.
 pub fn person(id: PeerId, name: &str) -> Person {
     Person {
@@ -390,6 +407,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         identity: None,
         photo: None,
         motion: None,
+        banner: Look::default(),
     }
 }
 
@@ -478,6 +496,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         has_microphone: true,
         copied: false,
         question: None,
+        frost: None,
         leave_menu: false,
         audio_menu: false,
         side: None,
@@ -723,8 +742,7 @@ fn friends_are_reachable() {
             }
             for (name, key) in [("Leo", leo), ("Bia Fernandes", bia)] {
                 let sent = click(with_friends(t, &all), tall, name);
-                let is_it =
-                    |it: &Message| matches!(it, Message::Friends(Said::Open(open)) if *open == key);
+                let is_it = |it: &Message| matches!(it, Message::Profile(ProfileMessage::Open(open)) if *open == key);
                 assert!(sent.iter().any(is_it), "{sent:?}");
             }
             for (doubt, label) in [(Doubt::Remove, f.yes_remove), (Doubt::Block, t.safety.block)] {
@@ -836,23 +854,23 @@ fn a_server_shows_what_each_one_may_do() {
         assert!(matches!(sent.next(), Some(HubMessage::Export)));
         // Só com um endereço dá para entrar. Fora do quadro, um clique desiste.
         let (servers, hubs) = (Vec::new(), Hubs { address: "bando.com".into(), ..Hubs::default() });
-        let view = |page| hub_view(t, &servers, &hubs).view(page);
+        let view = |dialog| hub_view(t, &servers, &hubs).dialog(dialog, None);
         for size in [SMALLEST, USUAL] {
             let enters = |view| {
                 let sent = keyboard::sent_by(view, size).into_iter();
                 sent.filter(|it| matches!(it, Message::Hub(HubMessage::Enter))).count()
             };
-            assert!(enters(view(HubPage::Enter)) > 0);
+            assert!(enters(view(HubDialog::Enter)) > 0);
             let empty = Hubs::default();
-            assert_eq!(enters(hub_view(t, &servers, &empty).view(HubPage::Enter)), 0);
-            let sent = click(view(HubPage::Enter), size, t.actions.cancel);
-            assert!(matches!(sent[..], [Message::Hub(HubMessage::Go(None))]), "{sent:?}");
+            assert_eq!(enters(hub_view(t, &servers, &empty).dialog(HubDialog::Enter, None)), 0);
+            let sent = click(view(HubDialog::Enter), size, t.actions.cancel);
+            assert!(matches!(sent[..], [Message::Hub(HubMessage::Open(None))]), "{sent:?}");
             let (_, items) = Home { servers: &servers, hubs: &hubs, ..home(t) }.server_options();
             assert!(matches!(
                 items[..],
                 [
-                    Item::Action(_, Message::Hub(HubMessage::Go(Some(HubPage::Enter)))),
-                    Item::Action(_, Message::Hub(HubMessage::Go(Some(HubPage::Create))))
+                    Item::Action(_, Message::Hub(HubMessage::Open(Some(HubDialog::Enter)))),
+                    Item::Action(_, Message::Hub(HubMessage::Open(Some(HubDialog::Create))))
                 ]
             ));
         }
@@ -906,6 +924,62 @@ fn voices_show_only_who_the_person_wants() {
     }
     assert!(has(&hubs, false, ana, "Leo") && has(&hubs, false, ana, "voz"));
     assert!(!has(&hubs, true, ana, "Leo") && !has(&hubs, true, ana, "voz"));
+}
+
+/// Clicar em um amigo abre o perfil, e o ícone ao lado, a conversa. Com o teclado também.
+#[test]
+fn friends_open_a_profile_or_a_talk() {
+    let t = Language::PortugueseBrazil.texts();
+    let circle = circle();
+    let leo = PublicKey([1; 32]);
+    let view = || Home { friends: friends(t, &circle), ..home(t) }.view();
+    let sent = keyboard::sent_by(view(), USUAL);
+    let opens =
+        |it: &Message| matches!(it, Message::Profile(ProfileMessage::Open(key)) if *key == leo);
+    let talks =
+        |it: &Message| matches!(it, Message::Friends(FriendsMessage::Open(key)) if *key == leo);
+    assert!(sent.iter().any(opens) && sent.iter().any(talks), "{sent:?}");
+    let sent = click(view(), USUAL, "Leo");
+    assert!(matches!(&sent[..], [one] if opens(one)), "{sent:?}");
+}
+
+/// No servidor, o nome abre o perfil: na conversa, entre os membros e no canal de voz.
+#[test]
+fn names_in_a_server_open_the_profile() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, hubs) = hub(bandolargo_hub::Role::Member);
+    let mut screen = simulate(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), USUAL);
+    screen.click("Bia Fernandes").unwrap();
+    let sent: Vec<_> = screen.into_messages().collect();
+    let bia = PublicKey([3; 32]);
+    assert!(
+        matches!(sent[..], [Message::Profile(ProfileMessage::Open(key))] if key == bia),
+        "{sent:?}"
+    );
+}
+
+/// O quadro toma os cliques: dentro dele nada fecha, e fora dele, só ele.
+#[test]
+fn a_dialog_closes_only_from_outside() {
+    use iced::mouse::{Button, Event};
+    let press = |at: (f32, f32)| {
+        let card = super::widgets::card(iced::widget::text("oi")).width(300);
+        let dialog = super::dialog::over(None, card, Some(Message::Never));
+        let mut screen = simulate(iced::widget::stack![home_now(), dialog].into(), USUAL);
+        screen.point_at(iced::Point::new(at.0, at.1));
+        let _ = screen.simulate([
+            iced::Event::Mouse(Event::ButtonPressed(Button::Left)),
+            iced::Event::Mouse(Event::ButtonReleased(Button::Left)),
+        ]);
+        screen.into_messages().collect::<Vec<_>>()
+    };
+    assert!(press((640.0, 400.0)).is_empty());
+    // Por cima do botão de criar uma sala, que fica atrás.
+    assert!(matches!(press((841.0, 141.0))[..], [Message::Never]));
+}
+
+fn home_now() -> Element<'static, Message> {
+    home(Language::PortugueseBrazil.texts()).view()
 }
 
 /// Com uma conversa só, várias linhas dela. Clicar abre o canal.
@@ -1035,9 +1109,9 @@ fn safety_dialogs_are_reachable() {
             assert!(matches!(sent[..], [Message::Safety(Said::AcceptTerms)]), "{sent:?}");
             let sent = click(safety::terms(t, true), size, t.safety.leave);
             assert!(matches!(sent[..], [Message::Safety(Said::RefuseTerms)]), "{sent:?}");
-            let sent = click(safety::report(t, &draft), size, t.safety.report_save);
+            let sent = click(safety::report(t, &draft, None), size, t.safety.report_save);
             assert!(matches!(sent[..], [Message::Safety(Said::Save)]), "{sent:?}");
-            let sent = click(safety::report(t, &draft), size, t.actions.cancel);
+            let sent = click(safety::report(t, &draft, None), size, t.actions.cancel);
             assert!(matches!(sent[..], [Message::Safety(Said::Cancel)]), "{sent:?}");
         }
     }
@@ -1386,7 +1460,7 @@ fn photo_is_cropped_with_the_mouse() {
     let (draft, cut) = (draft(), Cut { zoom: 200, ..Cut::default() });
     let middle = iced::Point::new(640.0, 340.0);
     let play = |steps: &[(iced::Point, iced::mouse::Event)]| {
-        let mut screen = simulate(super::crop::view(t, &draft, cut), USUAL);
+        let mut screen = simulate(super::crop::view(t, &draft, cut, None), USUAL);
         for (at, event) in steps {
             screen.point_at(*at);
             let _ = screen.simulate([iced::Event::Mouse(*event)]);
@@ -1402,7 +1476,7 @@ fn photo_is_cropped_with_the_mouse() {
     let sent = play(&[(middle, WheelScrolled { delta })]);
     assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Cut(Cut { zoom: 210, .. }))]));
     for size in [USUAL, SMALLEST] {
-        let view = || super::crop::view(t, &draft, cut);
+        let view = || super::crop::view(t, &draft, cut, None);
         let sent = click(view(), size, t.settings.photo_use);
         assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Use)]), "{sent:?}");
         let sent = click(view(), size, t.actions.cancel);
@@ -1867,7 +1941,7 @@ fn photos() {
     photo("inicio-salas", true, USUAL, returning.view());
     let recent = Home { invite: "", rooms: &saved[1..], ..home(es) };
     photo("inicio-sem-fixadas", false, USUAL, recent.view());
-    let back = Lobby { creating: false, back_to: Some("Sala de Bia"), ..lobby(es, &devices) };
+    let back = Lobby { creating: false, ..lobby(es, &devices) };
     photo("lobby-volta", false, USUAL, back.view());
     for tab in Tab::ALL {
         let page = preferences(pt, tab, &sounds, &devices);
@@ -1976,8 +2050,41 @@ fn photos() {
     let view_small = hub_view(es, &joined, &guest).view(HubPage::Manage(0));
     photo("servidor-membro-min-es", false, SMALLEST, view_small);
     photo("servidor-gerenciar-min-en", false, SMALLEST, view(en, HubPage::Manage(0)));
-    photo("servidor-entrar", true, USUAL, view(pt, HubPage::Enter));
-    photo("servidor-criar", true, USUAL, view(pt, HubPage::Create));
+    let above = |screen: Element<'static, Message>, dialog| {
+        Element::from(iced::widget::stack![screen, dialog])
+    };
+    let frost = Box::leak(Box::new(blurred(home(pt).view())));
+    for (name, dialog) in [("entrar", HubDialog::Enter), ("criar", HubDialog::Create)] {
+        let dialog = hub_view(pt, &servers, &hubs).dialog(dialog, Some(&*frost));
+        photo(&format!("servidor-{name}"), true, USUAL, above(home(pt).view(), dialog));
+    }
+    let wide = picture((480, 192));
+    let shown = |t: &'static Texts, banner, bond| Profile {
+        t,
+        key: PublicKey([2; 32]),
+        name: "Bia Fernandes".into(),
+        index: 2,
+        photo: portraits().of(None),
+        banner,
+        is_me: false,
+        is_online: true,
+        places: vec![Place {
+            server: "Toca do bando",
+            role: Some(t.hub.admin),
+            grades: vec![("guarda", 2), ("mesa", 4)],
+        }],
+        bond,
+        has_friends: true,
+        copied: false,
+    };
+    for (name, t, dark, size, profile) in [
+        ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),
+        ("perfil-novo", pt, true, USUAL, shown(pt, None, None)),
+        ("perfil-min-es", es, false, SMALLEST, shown(es, Some(&wide), None)),
+    ] {
+        let dialog = super::dialog::over(Some(&*frost), profile.view(), None);
+        photo(name, dark, size, above(home(t).view(), dialog));
+    }
     let with_servers = Home { servers: &servers, hubs: &hubs, rooms: &saved, ..home(pt) };
     let (now, only) = (1_790_000_400, saved_rooms());
     let one = Home { servers: &joined, hubs: &guest, now, ..with_servers };
@@ -2015,9 +2122,11 @@ fn photos() {
         photo(name, true, USUAL, Preferences { update: &status, ..page }.view());
     }
     let draft = draft();
-    let cut = crate::portraits::Cut { x: 0.62, y: 0.4, zoom: 160 };
-    photo("recorte", true, USUAL, super::crop::view(pt, &draft, cut));
-    photo("recorte-min-es", false, SMALLEST, super::crop::view(es, &draft, cut));
+    let cut = crate::portraits::Cut { x: 0.62, y: 0.4, zoom: 160, ..Default::default() };
+    photo("recorte", true, USUAL, super::crop::view(pt, &draft, cut, None));
+    let wide = crate::portraits::Cut::new(crate::portraits::Shape::Wide);
+    photo("recorte-banner", true, USUAL, super::crop::view(pt, &draft, wide, None));
+    photo("recorte-min-es", false, SMALLEST, super::crop::view(es, &draft, cut, None));
     photo(
         "inicio-min-es",
         false,
@@ -2192,8 +2301,8 @@ fn photos() {
     let nothing = Safety { calls: Some(&[]), blocked: &[], friends: true };
     photo("privacidade-min-es", false, SMALLEST, page(es, nothing).view());
     let draft = safety::Draft { log, about, blocks: true };
-    photo("denuncia", true, USUAL, safety::report(pt, &draft));
-    photo("denuncia-min-es", false, SMALLEST, safety::report(es, &draft));
+    photo("denuncia", true, USUAL, safety::report(pt, &draft, None));
+    photo("denuncia-min-es", false, SMALLEST, safety::report(es, &draft, None));
     photo("termos", true, USUAL, safety::terms(pt, true));
     photo("termos-min-es", false, SMALLEST, safety::terms(es, false));
     // Texto e imagens em uma mensagem só, e as que ainda não foram, à vista antes de enviar.

@@ -22,11 +22,11 @@ use crate::holes::Dig;
 use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
 use crate::pace::Pace;
-use crate::photo::Arriving;
+use crate::photo::{self, Arriving};
 use crate::snapshot::{Path, Why};
 use crate::sockets::Sockets;
 use crate::trace::{half, halves, note, note_once};
-use crate::{Photo, Picture, Result, Sink};
+use crate::{Look, Photo, Picture, Result, Sink};
 
 /// Nomes dos canais de dados.
 const CONTROL: &str = "controle";
@@ -110,7 +110,9 @@ pub struct Peer {
     pub photo: Photo,
     pub motion: Photo,
     pub arriving: Arriving,
-    /// Partes da minha foto animada que faltam mandar.
+    pub banner: Look,
+    pub arriving_banner: Arriving,
+    /// Partes das minhas imagens de perfil que faltam mandar.
     pub leaving: VecDeque<Control>,
     pub reduced: u8,
     /// Quem ela provou ser.
@@ -188,6 +190,8 @@ impl Peer {
             photo: None,
             motion: None,
             arriving: Arriving::default(),
+            banner: Look::default(),
+            arriving_banner: Arriving::default(),
             leaving: VecDeque::new(),
             reduced: 0,
             identity: None,
@@ -530,6 +534,12 @@ impl Peer {
         if let Some(mut channel) = self.channel.and_then(|id| self.rtc.channel(id)) {
             let _ = channel.write(true, &message.encode());
         }
+    }
+
+    /// Troca o que falta mandar de uma das imagens, sem mexer no da outra.
+    pub fn leave_later(&mut self, parts: Vec<Control>, is_banner: bool) {
+        self.leaving.retain(|part| photo::is_banner(part) != is_banner);
+        self.leaving.extend(parts);
     }
 
     /// Manda a foto animada aos poucos: os avisos e as mensagens passam na frente.
