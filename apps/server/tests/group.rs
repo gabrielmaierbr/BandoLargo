@@ -336,6 +336,67 @@ fn files_stay_whole_and_within_the_limits() {
     assert_eq!(trouble(&ana), Trouble::NotAllowed, "sobra sempre um");
 }
 
+/// A ordem dos canais e a porta aberta são de quem cuida, e continuam depois de religar.
+#[test]
+fn channels_change_places_and_the_door_can_stay_open() {
+    let place = Place::new("ordem");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open && it.approval == Some(true));
+    for name in ["jogos", "memes"] {
+        ana.ask(Ask::NewChannel { name: name.into() });
+        ana.ask(Ask::NewVoice { name: name.into() });
+    }
+    until(&ana, "criar", |it| it.channels.len() == 3 && it.voices.len() == 3);
+    let channels = |it: &State| it.channels.iter().map(|it| it.id).collect::<Vec<_>>();
+    let voices = |it: &State| it.voices.iter().map(|it| it.id).collect::<Vec<_>>();
+    let ([a, b, c], [x, y, z]) =
+        ana.with(|it| (channels(it).try_into().unwrap(), voices(it).try_into().unwrap()));
+    ana.ask(Ask::MoveChannel { id: c, before: Some(a) });
+    until(&ana, "subir", |it| channels(it) == [c, a, b]);
+    ana.ask(Ask::MoveChannel { id: c, before: None });
+    until(&ana, "ir ao fim", |it| channels(it) == [a, b, c]);
+    ana.ask(Ask::MoveChannel { id: c, before: Some(b) });
+    ana.ask(Ask::MoveVoice { id: x, before: Some(z) });
+    until(&ana, "trocar", |it| channels(it) == [a, c, b] && voices(it) == [y, x, z]);
+    ana.ask(Ask::MoveChannel { id: a, before: Some(99) });
+    assert_eq!(trouble(&ana), Trouble::Gone);
+
+    // Quem já esperava entra quando a porta abre, e os próximos, direto.
+    let bia = enter(&server, 2, "Bia", None);
+    until(&bia, "esperar", |it| it.phase == Phase::Waiting);
+    until(&ana, "ver quem espera", |it| it.waiting.len() == 1);
+    ana.ask(Ask::Approval(false));
+    until(&bia, "entrar", |it| it.phase == Phase::Open && it.voices.len() == 3);
+    until(&ana, "ninguém esperar", |it| it.waiting.is_empty() && it.approval == Some(false));
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "entrar direto", |it| it.phase == Phase::Open && channels(it) == [a, c, b]);
+    for ask in [Ask::Approval(true), Ask::MoveChannel { id: a, before: None }] {
+        leo.ask(ask);
+        assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    }
+    leo.ask(Ask::MoveVoice { id: x, before: None });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    // A porta aberta não vale para quem foi bloqueado.
+    ana.ask(Ask::Ban { key: key(3).public(), on: true });
+    until(&leo, "sair", |it| it.phase == Phase::Refused(Refusal::Banned));
+    drop((ana, bia, leo, server));
+
+    let server = start(&place.0, &setup).unwrap();
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "continuar fora", |it| it.phase == Phase::Refused(Refusal::Banned));
+    let duda = enter(&server, 4, "Duda", None);
+    until(&duda, "entrar direto", |it| it.phase == Phase::Open);
+    until(&duda, "ver a mesma ordem", |it| channels(it) == [a, c, b] && voices(it) == [y, x, z]);
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "voltar", |it| it.approval == Some(false));
+    ana.ask(Ask::Approval(true));
+    until(&ana, "fechar", |it| it.approval == Some(true));
+    let rui = enter(&server, 5, "Rui", None);
+    until(&rui, "esperar de novo", |it| it.phase == Phase::Waiting);
+}
+
 #[test]
 fn who_leaves_can_take_the_words_along() {
     let place = Place::new("saida");

@@ -341,6 +341,17 @@ pub enum Ask {
     DropChannel {
         id: i64,
     },
+    /// Põe um canal antes deste outro, ou no fim. Desde a 0.15.0, como os dois abaixo.
+    MoveChannel {
+        id: i64,
+        before: Option<i64>,
+    },
+    MoveVoice {
+        id: i64,
+        before: Option<i64>,
+    },
+    /// Se alguém da administração precisa aceitar quem chega. Sem isso, quem espera entra.
+    Approval(bool),
     RenameServer {
         name: String,
     },
@@ -432,6 +443,8 @@ pub enum Tell {
     Grades(Vec<Grade>),
     /// A imagem do servidor.
     Image(Option<Face>),
+    /// Se quem chega precisa ser aceito. Só para quem entende.
+    Approval(bool),
     /// Os bloqueados, a quem pode desbloquear.
     Banned(Vec<Member>),
     Renamed {

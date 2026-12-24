@@ -114,6 +114,13 @@ pub enum HubMessage {
     OpenChannel(usize, i64),
     Rename,
     Admit(PublicKey, bool),
+    /// Quem chega precisa ser aceito, ou entra direto.
+    Approval(bool),
+    /// Destrava os canais deste servidor para arrastar, ou trava.
+    Arrange(Option<usize>),
+    /// No servidor à vista, põe este canal antes do outro, ou no fim.
+    MoveChannel(i64, Option<i64>),
+    MoveVoice(i64, Option<i64>),
     SetRole(PublicKey, Role),
     /// Passar a posse não se desfaz sozinho: pergunta antes.
     AskGive(Option<PublicKey>),
@@ -123,6 +130,17 @@ pub enum HubMessage {
         erase: bool,
     },
     Remove,
+}
+
+/// Põe um item antes de outro, ou no fim.
+fn put<T>(all: &mut Vec<T>, id_of: impl Fn(&T) -> i64, id: i64, before: Option<i64>) {
+    if before == Some(id) {
+        return;
+    }
+    let Some(at) = all.iter().position(|it| id_of(it) == id) else { return };
+    let item = all.remove(at);
+    let to = all.iter().position(|it| Some(id_of(it)) == before).unwrap_or(all.len());
+    all.insert(to, item);
 }
 
 /// O que está aberto em Gerenciar.
@@ -192,6 +210,8 @@ pub struct Hubs {
     pub new_voice: String,
     pub dropping_voice: Option<i64>,
     pub editing: Option<Editing>,
+    /// O servidor com os canais destravados.
+    pub arranging: Option<usize>,
     pub new_grade: String,
     pub grade_name: String,
     /// Quem talvez receba a posse do servidor.
@@ -504,6 +524,7 @@ impl App {
                     self.call_place = CallPlace::Beside;
                 }
                 self.hubs.page = page;
+                self.hubs.arranging = self.hubs.arranging.filter(|it| self.shown() == Some(*it));
                 (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
                 (self.hubs.giving, self.hubs.editing) = (None, None);
                 (self.hubs.name, self.hubs.search) = Default::default();
@@ -814,6 +835,26 @@ impl App {
                 self.hubs.giving = None;
                 ask(self, Ask::SetRole { key, role: Role::Owner });
             }
+            HubMessage::Approval(on) => {
+                ask(self, Ask::Approval(on));
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
+                    live.state.approval = Some(on);
+                }
+            }
+            HubMessage::Arrange(index) => (self.hubs.arranging, self.menu) = (index, None),
+            HubMessage::MoveChannel(id, before) => {
+                ask(self, Ask::MoveChannel { id, before });
+                // Já aparece no lugar novo. O que o servidor responder é o que vale.
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
+                    put(&mut live.state.channels, |it| it.id, id, before);
+                }
+            }
+            HubMessage::MoveVoice(id, before) => {
+                ask(self, Ask::MoveVoice { id, before });
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
+                    put(&mut live.state.voices, |it| it.id, id, before);
+                }
+            }
             HubMessage::Ban(key) => ask(self, Ask::Ban { key, on: true }),
             HubMessage::Leave { erase } => {
                 ask(self, Ask::Leave { erase });
@@ -841,7 +882,7 @@ impl App {
                     }
                     self.settings.servers.remove(index);
                     self.hubs.lives.remove(index);
-                    self.hubs.page = None;
+                    (self.hubs.page, self.hubs.arranging) = (None, None);
                     self.persist();
                 }
             }
@@ -1217,6 +1258,44 @@ mod tests {
         assert_eq!(leo.settings.servers[1].address, new);
         assert_eq!(leo.hubs.page, Some(HubPage::Talk(1)));
         assert_eq!((leo.hubs.lives.len(), leo.hubs.lives[1].state.phase), (2, Phase::Open));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A nova ordem aparece na hora para quem mexeu, e chega aos outros.
+    #[test]
+    fn a_new_order_of_channels_reaches_everyone() {
+        let (mut ana, mut leo, server, folder) = toca("ordem");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut ana, HubMessage::NewChannel("jogos".into()));
+        press(&mut ana, HubMessage::AddChannel);
+        press(&mut ana, HubMessage::NewVoice("jogos".into()));
+        press(&mut ana, HubMessage::AddVoice);
+        let order = |app: &App| {
+            let state = &app.hubs.lives[0].state;
+            let voices = state.voices.iter().map(|it| it.name.clone());
+            state.channels.iter().map(|it| it.name.clone()).chain(voices).collect::<Vec<_>>()
+        };
+        until([&mut ana, &mut leo], "criar", |ana, leo| {
+            [ana, leo].iter().all(|it| order(it) == ["geral", "jogos", "voz", "jogos"])
+        });
+        press(&mut ana, HubMessage::Arrange(Some(0)));
+        let state = &ana.hubs.lives[0].state;
+        let (first, second) = (state.channels[0].id, state.channels[1].id);
+        let voice = state.voices[0].id;
+        press(&mut ana, HubMessage::MoveChannel(second, Some(first)));
+        press(&mut ana, HubMessage::MoveVoice(voice, None));
+        let wanted = ["jogos", "geral", "jogos", "voz"];
+        assert_eq!(order(&ana), wanted, "na hora");
+        until([&mut ana, &mut leo], "chegar", |ana, leo| {
+            [ana, leo].iter().all(|it| order(it) == wanted)
+        });
+        // Esc trava, sem sair da página. Ir a outro lugar também.
+        let _ = ana.escape();
+        assert_eq!((ana.hubs.arranging, ana.hubs.page), (None, Some(HubPage::Talk(0))));
+        press(&mut ana, HubMessage::Arrange(Some(0)));
+        press(&mut ana, HubMessage::Go(None));
+        assert_eq!(ana.hubs.arranging, None);
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

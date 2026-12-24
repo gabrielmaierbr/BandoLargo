@@ -29,6 +29,8 @@ const CLOCKS: u64 = 24 * 3600 * 1000;
 
 const NAME: &str = "nome";
 const CODE: &str = "codigo";
+/// "1" quando é preciso aceitar quem chega. Sem isto, vale o que está em `servidor.toml`.
+const APPROVAL: &str = "aprovacao";
 
 const MOST_VOICES: usize = 20;
 const MOST_GRADES: usize = 30;
@@ -151,12 +153,13 @@ impl Hub {
         };
         let right = store.fact(CODE).map_err(broken)?.filter(|code| !code.is_empty());
         let has_code = right.is_some_and(|right| code.is_some_and(|it| plain(it) == plain(&right)));
+        let is_open = !self.approval(&store) && store.has_owner().map_err(broken)?;
         let standing = if has_code {
             Standing::In(Role::Owner)
+        } else if is_open && known.is_none_or(|known| known == Standing::Waiting) {
+            Standing::In(Role::Member)
         } else if let Some(known) = known {
             known
-        } else if !self.approval && store.has_owner().map_err(broken)? {
-            Standing::In(Role::Member)
         } else if store.members(true).map_err(broken)?.len() >= MOST_WAITING {
             return Err(Trouble::Full);
         } else {
@@ -167,6 +170,15 @@ impl Hub {
             store.set_fact(CODE, "").map_err(broken)?;
         }
         Ok(standing)
+    }
+
+    /// Se alguém precisa aceitar quem chega. Na dúvida, sim.
+    fn approval(&self, store: &Store) -> bool {
+        match store.fact(APPROVAL) {
+            Ok(Some(chosen)) => chosen != "0",
+            Ok(None) => self.approval,
+            Err(_) => true,
+        }
     }
 
     pub fn standing(&self, key: PublicKey) -> Option<Standing> {
@@ -185,6 +197,7 @@ impl Hub {
         lock(&self.seats).insert(id, seat);
         self.show_grades(|other| other == key);
         self.show_image(|other| other == key);
+        self.show_approval(|other| other == key);
         self.show_members();
         self.show_voices(|other| other == key);
     }
@@ -210,6 +223,7 @@ impl Hub {
                     | Tell::Grades(_)
                     | Tell::Image(_)
                     | Tell::Banned(_)
+                    | Tell::Approval(_)
             );
             let is_known = seat.knows_voice || !is_new;
             if !is_known || !wants(seat.key) {
@@ -287,6 +301,24 @@ impl Hub {
         let image = lock(&self.store).image().unwrap_or_default();
         let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
         self.tell(&Tell::Image(image), |key| wants(key) && inside.contains(&key));
+    }
+
+    fn show_approval(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let approval = self.approval(&lock(&self.store));
+        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        self.tell(&Tell::Approval(approval), |key| wants(key) && inside.contains(&key));
+    }
+
+    /// Conta a quem acabou de ser aceito tudo o que há aqui.
+    fn receive(&self, key: PublicKey) -> Answer {
+        let welcome = self.welcome(key)?;
+        self.tell(&welcome, |other| other == key);
+        self.show_grades(|other| other == key);
+        self.show_image(|other| other == key);
+        self.show_approval(|other| other == key);
+        self.show_voices(|other| other == key);
+        Ok(())
     }
 
     /// Os canais de texto que esta pessoa vê.
@@ -523,6 +555,20 @@ impl Hub {
         self.files.sweep();
     }
 
+    /// Só entre canais que a pessoa vê.
+    fn arrange(
+        &self,
+        kind: Kind,
+        id: i64,
+        before: Option<i64>,
+        sees: impl Fn(Kind, i64) -> Answer,
+    ) -> Answer {
+        sees(kind, id)?;
+        before.map_or(Ok(()), |before| sees(kind, before))?;
+        let is_done = lock(&self.store).move_channel(kind, id, before).map_err(broken)?;
+        if is_done { Ok(()) } else { Err(Trouble::Gone) }
+    }
+
     /// Atende quem está dentro. `reply` vai só para quem pediu.
     pub fn answer(
         &self,
@@ -585,15 +631,28 @@ impl Hub {
                 }
                 drop(store);
                 if yes {
-                    let welcome = self.welcome(key)?;
-                    self.tell(&welcome, |other| other == key);
-                    self.show_grades(|other| other == key);
-                    self.show_image(|other| other == key);
-                    self.show_voices(|other| other == key);
+                    self.receive(key)?;
                 } else {
                     let no = Tell::Refused(bandolargo_hub::Refusal::No);
                     self.tell(&no, |other| other == key);
                     self.reseat(key);
+                }
+                self.show_members();
+            }
+            Ask::Approval(on) => {
+                needs(Role::Admin)?;
+                let store = lock(&self.store);
+                store.set_fact(APPROVAL, if on { "1" } else { "0" }).map_err(broken)?;
+                // Quem já esperava não fica do lado de fora vendo os outros passarem.
+                let waiting = if on { Vec::new() } else { store.members(true).map_err(broken)? };
+                for member in &waiting {
+                    let inside = Standing::In(Role::Member);
+                    store.place(member.key, "", inside, now()).map_err(broken)?;
+                }
+                drop(store);
+                self.show_approval(|_| true);
+                for member in &waiting {
+                    self.receive(member.key)?;
                 }
                 self.show_members();
             }
@@ -679,6 +738,16 @@ impl Hub {
                 drop(store);
                 self.show_channels()?;
                 self.drop_loose();
+            }
+            Ask::MoveChannel { id, before } => {
+                can(Power::Channels)?;
+                self.arrange(Kind::Text, id, before, sees)?;
+                self.show_channels()?;
+            }
+            Ask::MoveVoice { id, before } => {
+                can(Power::Channels)?;
+                self.arrange(Kind::Voice, id, before, sees)?;
+                self.show_voices(|_| true);
             }
             Ask::RenameServer { name } => {
                 needs(Role::Owner)?;

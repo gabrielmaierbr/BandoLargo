@@ -205,7 +205,7 @@ impl<'a> Home<'a> {
             let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
             let voices = live.into_iter().flat_map(|live| {
                 let hub = self.hub(None);
-                self.busy(live).map(move |(voice, people)| hub.voice(index, voice, people))
+                self.busy(live).map(move |(voice, people)| hub.voice(index, voice, people, false))
             });
             let voices: Vec<_> = voices.collect();
             if !voices.is_empty() {

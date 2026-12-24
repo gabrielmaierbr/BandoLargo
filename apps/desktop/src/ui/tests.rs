@@ -960,6 +960,108 @@ fn a_server_shows_what_each_one_may_do() {
     }
 }
 
+/// O botão direito destrava os canais, e aí arrastar um muda o lugar dele.
+#[test]
+fn channels_are_dragged_to_a_new_place() {
+    use iced::mouse::{Button, Event::*};
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    let place = |hubs: &Hubs, name: &str| {
+        let mut screen = simulate(hub_view(t, &servers, hubs).view(HubPage::Talk(0)), USUAL);
+        let bounds = screen.find(name).unwrap().visible_bounds().unwrap();
+        (bounds.center_x(), bounds.center_y())
+    };
+    let play = |hubs: &Hubs, steps: &[(f32, f32, Option<iced::mouse::Event>)]| {
+        play(hub_view(t, &servers, hubs).view(HubPage::Talk(0)), steps)
+    };
+    let right = Some(ButtonPressed(Button::Right));
+    let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
+    let first = place(&hubs, "# geral");
+    // Um servidor de antes não sabe guardar a ordem.
+    assert!(play(&hubs, &[(first.0, first.1, right)]).is_empty());
+    hubs.lives[0].state.approval = Some(true);
+    let sent = play(&hubs, &[(first.0, first.1, right)]);
+    assert!(
+        matches!(sent[..], [Message::Menu(Some(Menu { target: Target::Channels(0), .. }))]),
+        "{sent:?}"
+    );
+    let (_, items) = hub_view(t, &servers, &hubs).channel_options(0).unwrap();
+    assert!(matches!(items[..], [Item::Action(_, Message::Hub(HubMessage::Arrange(Some(0))))]));
+    drop(items);
+
+    hubs.arranging = Some(0);
+    let (first, last) = (place(&hubs, "# geral"), place(&hubs, "# memes"));
+    // Um clique não abre o canal.
+    assert!(play(&hubs, &[(first.0, first.1, down), (first.0, first.1, up)]).is_empty());
+    let drag = |from: (f32, f32), to: (f32, f32)| {
+        let steps = [(from.0, from.1, down), (to.0, to.1, None), (to.0, to.1, up)];
+        play(&hubs, &steps)
+    };
+    let sent = drag(first, (last.0, last.1 + 40.0));
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(1, None))]), "{sent:?}");
+    let sent = drag(last, (first.0, first.1 - 6.0));
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(3, Some(1)))]), "{sent:?}");
+    // Mesmo com o mouse já fora da lista.
+    let sent = drag(last, (900.0, first.1 - 6.0));
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(3, Some(1)))]), "{sent:?}");
+    assert!(drag(first, (first.0, first.1 + 12.0)).is_empty(), "no mesmo lugar");
+    let voice = place(&hubs, "voz");
+    let sent = drag(voice, (voice.0, voice.1 + 300.0));
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveVoice(1, None))]), "{sent:?}");
+    let view = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+    let sent = click(view, USUAL, t.hub.lock_places);
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::Arrange(None))]), "{sent:?}");
+
+    // Quem só participa não mexe, mesmo que a lista fique destravada por engano.
+    hubs.lives[0].state.role = bandolargo_hub::Role::Member;
+    assert!(play(&hubs, &[(first.0, first.1, right)]).is_empty());
+    assert!(hub_view(t, &servers, &hubs).channel_options(0).is_none());
+}
+
+/// Como `photos`, com um canal na mão.
+#[test]
+#[ignore = "grava imagens em target/telas"]
+fn photo_of_a_channel_in_hand() {
+    use iced::mouse::{Button, Event::*};
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    hubs.lives[0].state.approval = Some(true);
+    hubs.arranging = Some(0);
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    for (name, from, down) in [("canal-na-mao", "# geral", 62.0), ("voz-na-mao", "voz", 120.0)] {
+        let mut screen = simulate(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), USUAL);
+        let mut at = screen.find(from).unwrap().visible_bounds().unwrap().center();
+        screen.point_at(at);
+        let _ = screen.simulate([iced::Event::Mouse(ButtonPressed(Button::Left))]);
+        at.y += down;
+        screen.point_at(at);
+        let _ = screen.simulate([iced::Event::Mouse(CursorMoved { position: at })]);
+        let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+        let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+        assert!(shot.matches_image(folder.join(name)).unwrap());
+    }
+}
+
+/// A chave de aprovar sozinho só aparece para a administração.
+#[test]
+fn only_who_runs_the_server_opens_the_door() {
+    let t = Language::PortugueseBrazil.texts();
+    for (role, shows) in
+        [(bandolargo_hub::Role::Owner, true), (bandolargo_hub::Role::Member, false)]
+    {
+        let (servers, mut hubs) = hub(role);
+        hubs.lives[0].state.approval = Some(true);
+        let view = || hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
+        let size = Size::new(1280.0, 1400.0);
+        assert_eq!(simulate(view(), size).find(t.hub.open_door).is_ok(), shows);
+        if shows {
+            let sent = keyboard::sent_by(view(), size);
+            let is_it = |it: &Message| matches!(it, Message::Hub(HubMessage::Approval(false)));
+            assert!(sent.iter().any(is_it), "{sent:?}");
+        }
+    }
+}
+
 /// Na tela inicial, canal vazio não aparece, e a pessoa pode ver só os amigos.
 #[test]
 fn voices_show_only_who_the_person_wants() {
@@ -2122,6 +2224,10 @@ fn photos() {
             iced::widget::stack![hub.view(HubPage::Manage(0)), ask].into(),
         );
     }
+    at_home.lives[0].state.approval = Some(false);
+    at_home.arranging = Some(0);
+    view(pt, &mine, &at_home, HubPage::Talk(0), "canais-soltos", USUAL);
+    view(es, &mine, &at_home, HubPage::Manage(0), "porta-aberta-min-es", Size::new(840.0, 2400.0));
     view(pt, &mine, &at_home, HubPage::Manage(0), "hospedar-aqui", Size::new(1280.0, 1000.0));
     (mine[1].address, mine[1].seen) = (address, Default::default());
     at_home.lives[1].state.is_silent = true;

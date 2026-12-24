@@ -83,6 +83,8 @@ pub struct State {
     pub image: Option<Face>,
     /// Só a quem pode desbloquear.
     pub banned: Vec<Member>,
+    /// Se quem chega precisa ser aceito. `None` em um servidor de antes da 0.15.0.
+    pub approval: Option<bool>,
     /// O servidor repassa a voz quando a ligação direta não se forma.
     pub relay: bool,
     /// O canal de voz em que estou, e o meu bilhete. Conta de novo quando a ligação volta.
@@ -345,6 +347,7 @@ impl Worker {
             Tell::Grades(grades) => state.grades = grades,
             Tell::Image(image) => state.image = image,
             Tell::Banned(banned) => state.banned = banned,
+            Tell::Approval(on) => state.approval = Some(on),
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,
             Tell::Said { said, ticket } => {

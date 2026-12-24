@@ -688,7 +688,7 @@ impl App {
     /// As opções abertas são de um amigo, ou de um arquivo da conversa com ele.
     pub(super) fn is_friend_menu(&self) -> bool {
         self.menu.is_some_and(|menu| match menu.target {
-            Target::Friend(_) | Target::Room(_) | Target::Servers => true,
+            Target::Friend(_) | Target::Room(_) | Target::Servers | Target::Channels(_) => true,
             Target::File(_) => self.visible_other().is_some(),
             _ => false,
         })
@@ -723,6 +723,7 @@ impl App {
             }
             Target::Room(index) => self.home().room_options(index),
             Target::Servers => Some(self.home().server_options()),
+            Target::Channels(index) => self.home().hub(None).channel_options(index),
             Target::File(id) => {
                 let other = self.visible_other()?;
                 let files = self.files_of(other)?;

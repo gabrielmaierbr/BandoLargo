@@ -339,7 +339,9 @@ impl<'a> CallView<'a> {
                 (person.name.clone(), self.safety_options(person).into())
             }
             // Quem mostra é a lista deles.
-            Target::Friend(_) | Target::Room(_) | Target::Servers => return None,
+            Target::Friend(_) | Target::Room(_) | Target::Servers | Target::Channels(_) => {
+                return None;
+            }
         })
     }
 

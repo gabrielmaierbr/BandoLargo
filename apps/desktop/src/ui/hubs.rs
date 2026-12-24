@@ -20,12 +20,14 @@ use super::friends::FriendsMessage;
 use super::home::Home;
 use super::icons::Icon;
 use super::loader::loader;
+use super::menu::{self, Item, Target};
 use super::motion::enter;
+use super::order::Order;
 use super::shell::{GAP, Shell, block, line};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
-    action, avatar, caption, card, field, footer, input, quiet, scroll, select, shorten, small,
-    title,
+    action, avatar, caption, card, field, footer, input, option, quiet, scroll, select, shorten,
+    small, title,
 };
 use super::{fonts, hint};
 use crate::app::{
@@ -117,6 +119,11 @@ pub fn has_faces(running: &str) -> bool {
 /// E desta, a imagem larga do perfil.
 pub fn has_banners(running: &str) -> bool {
     version(running) >= [0, 13, 6]
+}
+
+/// A marca de que dá para arrastar.
+fn grip<'a>(is_free: bool) -> Option<Element<'a, Message>> {
+    is_free.then(|| super::icons::icon(Icon::Grip, 14.0, |c| c.muted).into())
 }
 
 fn version(text: &str) -> [u32; 3] {
@@ -411,6 +418,8 @@ impl<'a> HubView<'a> {
         saved: &'a SavedServer,
         live: &'a HubLive,
     ) -> Element<'a, Message> {
+        let can_move = self.can_arrange(live);
+        let is_free = can_move && self.hubs.arranging == Some(index);
         let rows = live.state.channels.iter().map(|channel| {
             // Com a chamada ocupando a tela, ou em Gerenciar, a conversa não está à vista.
             let is_covered = self.home.mini.is_some_and(|mini| mini.is_large)
@@ -423,7 +432,8 @@ impl<'a> HubView<'a> {
             let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
             let lock = lock(channel.access.as_ref());
             let dot = is_new.then(|| container(space()).width(8).height(8).style(theme::dot(true)));
-            let line = row![name.wrapping(text::Wrapping::None).width(Fill)];
+            let line = row![].push(grip(is_free));
+            let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
             let line = line.push(lock).push(dot).spacing(6);
             button(container(line.align_y(Center)).center_y(Fill))
                 .kind(if is_shown { Kind::Selected } else { Kind::Quiet })
@@ -438,13 +448,56 @@ impl<'a> HubView<'a> {
             let padding = Padding::from([0, 10]).top(above);
             container(head.style(theme::tinted(|c| c.secondary))).padding(padding)
         };
+        let channels = &live.state.channels;
         let voices = &live.state.voices;
-        let list = column![head(self.t.hub.channels, 0)]
-            .extend(rows)
-            .push((!voices.is_empty()).then(|| head(self.t.hub.voices, 12)))
-            .extend(voices.iter().map(|it| self.voice(index, it, Home::talking(live, it))))
-            .spacing(4);
-        container(scroll(container(list).padding(10))).width(Fill).height(Fill).into()
+        let voice_rows =
+            voices.iter().map(|it| self.voice(index, it, Home::talking(live, it), is_free));
+        let list = column![head(self.t.hub.channels, 0)].spacing(4);
+        let voice_head = (!voices.is_empty()).then(|| head(self.t.hub.voices, 12));
+        let list = if is_free {
+            let text = Order::new(rows.collect(), |from, before| {
+                let before = before.map(|before| channels[before].id);
+                send(HubMessage::MoveChannel(channels[from].id, before))
+            });
+            let voice = Order::new(voice_rows.collect(), |from, before| {
+                let before = before.map(|before| voices[before].id);
+                send(HubMessage::MoveVoice(voices[from].id, before))
+            });
+            list.push(text).push(voice_head).push(voice)
+        } else {
+            list.extend(rows).push(voice_head).extend(voice_rows)
+        };
+        let list = container(scroll(container(list).padding(10))).width(Fill).height(Fill);
+        if !can_move {
+            return list.into();
+        }
+        let list = menu::spot(list, Target::Channels(index));
+        let done = is_free.then(|| {
+            let done = small(self.t.hub.lock_places, Kind::Primary, 0.0).width(Fill);
+            container(done.on_press(send(HubMessage::Arrange(None)))).padding(10)
+        });
+        column![list].push(done).into()
+    }
+
+    /// Só em um servidor que sabe guardar a ordem.
+    fn can_arrange(self, live: &HubLive) -> bool {
+        live.state.approval.is_some()
+            && live.state.phase == Phase::Open
+            && live.state.can(self.me, Power::Channels)
+    }
+
+    /// No botão direito sobre os canais.
+    pub fn channel_options(self, index: usize) -> Option<(String, Vec<Item<'a>>)> {
+        let (saved, live) = (self.servers.get(index)?, self.hubs.lives.get(index)?);
+        if !self.can_arrange(live) {
+            return None;
+        }
+        let is_free = self.hubs.arranging == Some(index);
+        let t = &self.t.hub;
+        let label = if is_free { t.lock_places } else { t.free_places };
+        let next = (!is_free).then_some(index);
+        let item = Item::Action(label, send(HubMessage::Arrange(next)));
+        Some((shorten(&saved.name, 24), vec![item]))
     }
 
     /// Um canal de voz, com quem está nele. Clicar entra, ou volta à chamada.
@@ -453,12 +506,14 @@ impl<'a> HubView<'a> {
         index: usize,
         voice: &'a VoiceChannel,
         people: Vec<(usize, &'a Member)>,
+        is_free: bool,
     ) -> Element<'a, Message> {
         let is_mine = self.home.mini.is_some_and(|call| call.place == Some((index, voice.id)));
         let color: Pick = if is_mine { |c| c.success } else { |c| c.secondary };
         let name = text(shorten(&voice.name, 20)).size(13).font(fonts::MEDIUM);
         let name = name.wrapping(text::Wrapping::None).width(Fill);
-        let line = row![super::icons::icon(Icon::Sound, 14.0, color), name].spacing(6);
+        let line = row![].push(grip(is_free)).spacing(6);
+        let line = line.push(super::icons::icon(Icon::Sound, 14.0, color)).push(name);
         let line = line.push(lock(voice.access.as_ref()));
         let enter = button(container(line.align_y(Center)).center_y(Fill))
             .kind(if is_mine { Kind::Selected } else { Kind::Quiet })
@@ -1075,7 +1130,11 @@ impl<'a> HubView<'a> {
             column![line].push(grades).spacing(8).into()
         });
         let head = text(t.members).size(14).font(fonts::SEMIBOLD);
-        let content = column![].push(self.knocking(live)).push(head).extend(rows);
+        let door = live.state.approval.filter(|_| role >= Role::Admin).map(|approval| {
+            let change = |on: bool| send(HubMessage::Approval(!on));
+            option(t.open_door, t.open_door_hint, !approval, change)
+        });
+        let content = column![].push(door).push(self.knocking(live)).push(head).extend(rows);
         content.push(self.banned(live)).spacing(12).into()
     }
 

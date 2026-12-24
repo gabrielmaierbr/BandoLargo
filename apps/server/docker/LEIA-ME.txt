@@ -47,6 +47,7 @@ DOMÍNIO
 BOM SABER
   Quem hospeda consegue ler os canais e os arquivos, e responde por eles. Se receber um aviso de
   conteúdo ilegal, tire do ar na hora e procure a polícia ou um advogado antes de apagar provas.
-  Em servidor.toml: approval, aceitar cada pessoa nova; file_mb, tamanho de cada arquivo;
+  Em servidor.toml: approval, aceitar cada pessoa nova (o que for escolhido em Gerenciar, no
+  programa, vale mais); file_mb, tamanho de cada arquivo;
   total_gb, espaço para todos eles; relay, repassar a voz de quem não se liga direto.
   Depois de mudar: docker compose restart

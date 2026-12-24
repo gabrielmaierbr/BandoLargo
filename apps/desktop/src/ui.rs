@@ -21,6 +21,7 @@ pub mod lobby;
 pub mod menu;
 pub mod mosaic;
 pub mod motion;
+pub mod order;
 pub mod preferences;
 pub mod profile;
 pub mod reach;

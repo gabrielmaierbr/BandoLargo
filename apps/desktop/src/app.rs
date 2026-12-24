@@ -2520,7 +2520,7 @@ impl App {
         if self.report.take().is_some() || self.cropping.take().is_some() {
             return Task::none();
         }
-        if self.hubs.dialog.take().is_some() {
+        if self.hubs.dialog.take().is_some() || self.hubs.arranging.take().is_some() {
             return Task::none();
         }
         if self.profile.is_some() {

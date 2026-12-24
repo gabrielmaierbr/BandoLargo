@@ -79,7 +79,13 @@ CREATE TRIGGER IF NOT EXISTS unlearn AFTER DELETE ON messages BEGIN
 ";
 
 const IMAGE: &str = "imagem";
+/// A ordem dos canais, em uma lista de números. Os que não estão nela vêm depois, por idade.
+const ORDERS: [&str; 2] = ["ordem-texto", "ordem-voz"];
 const MOVING_IMAGE: &str = "imagem-animada";
+
+fn place_in(order: &[i64], id: i64) -> usize {
+    order.iter().position(|it| *it == id).unwrap_or(order.len())
+}
 
 /// De que lista é um canal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,7 +360,35 @@ impl Store {
         for voice in &mut all {
             voice.access = Some(self.access(Kind::Voice, voice.id)?);
         }
+        let order = self.order(Kind::Voice)?;
+        all.sort_by_key(|voice| place_in(&order, voice.id));
         Ok(all)
+    }
+
+    fn order(&self, kind: Kind) -> Answer<Vec<i64>> {
+        let order = self.fact(ORDERS[kind as usize])?;
+        Ok(order.and_then(|order| serde_json::from_str(&order).ok()).unwrap_or_default())
+    }
+
+    /// Põe um canal antes de `before`, ou no fim. `false` se um dos dois já não existe.
+    pub fn move_channel(&self, kind: Kind, id: i64, before: Option<i64>) -> Answer<bool> {
+        let mut order: Vec<_> = match kind {
+            Kind::Text => self.channels()?.into_iter().map(|it| it.id).collect(),
+            Kind::Voice => self.voices()?.into_iter().map(|it| it.id).collect(),
+        };
+        let is_known = |id| order.contains(&id);
+        if !is_known(id) || !before.is_none_or(is_known) {
+            return Ok(false);
+        }
+        if before != Some(id) {
+            order.retain(|it| *it != id);
+            let end = order.len();
+            let at = order.iter().position(|it| Some(*it) == before).unwrap_or(end);
+            order.insert(at, id);
+            let order = serde_json::to_string(&order).unwrap_or_default();
+            self.set_fact(ORDERS[kind as usize], &order)?;
+        }
+        Ok(true)
     }
 
     pub fn add_voice(&self, name: &str, secret: &str, pass: &str) -> Answer<()> {
@@ -387,6 +421,8 @@ impl Store {
         for channel in &mut all {
             channel.access = Some(self.access(Kind::Text, channel.id)?);
         }
+        let order = self.order(Kind::Text)?;
+        all.sort_by_key(|channel| place_in(&order, channel.id));
         Ok(all)
     }
 

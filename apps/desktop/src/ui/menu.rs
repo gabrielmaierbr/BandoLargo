@@ -43,6 +43,8 @@ pub enum Target {
     Room(usize),
     /// Um servidor a mais.
     Servers,
+    /// Os canais deste servidor da lista.
+    Channels(usize),
 }
 
 impl Target {
