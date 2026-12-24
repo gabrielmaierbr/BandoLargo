@@ -50,6 +50,7 @@ impl Friend {
         })
     }
 
+    #[track_caller]
     fn key(&self) -> Key {
         until("chave", || self.room.snapshot().key)
     }
@@ -58,10 +59,12 @@ impl Friend {
         self.room.snapshot().is_host
     }
 
+    #[track_caller]
     fn invite(&self) -> Invite {
         until("convite", || self.room.snapshot().invite)
     }
 
+    #[track_caller]
     fn event(&mut self, wanted: impl Fn(&Event) -> bool) -> Event {
         until("evento", || {
             self.events.extend(std::iter::from_fn(|| self.room.poll()));
@@ -69,6 +72,7 @@ impl Friend {
         })
     }
 
+    #[track_caller]
     fn hears(&self, others: &[&Self]) {
         self.heard.lock().unwrap().clear();
         until("vozes", || {
@@ -79,6 +83,7 @@ impl Friend {
         });
     }
 
+    #[track_caller]
     fn id_of(&self, name: &str) -> PeerId {
         until("pessoa", || {
             self.room.snapshot().people.iter().find(|p| p.name == name).map(|p| p.id)
@@ -86,6 +91,7 @@ impl Friend {
     }
 
     /// Espera a conexão direta com `count` pessoas.
+    #[track_caller]
     fn meets(&self, count: usize) {
         let limit = Instant::now() + Duration::from_secs(20);
         loop {
@@ -112,6 +118,7 @@ fn through(servers: &[&str]) -> Network {
     Network { meeting, ..Network::default() }
 }
 
+#[track_caller]
 fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
     let limit = Instant::now() + Duration::from_secs(20);
     loop {
