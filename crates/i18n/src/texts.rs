@@ -21,6 +21,7 @@ pub struct Texts {
     pub friends: FriendTexts,
     pub hub: HubTexts,
     pub deeds: DeedTexts,
+    pub crash: CrashTexts,
     pub safety: SafetyTexts,
     pub files: FileTexts,
     pub cues: CueTexts,
@@ -811,6 +812,17 @@ pub struct DeedTexts {
     pub unguarded: fn(&str) -> String,
     pub new_device: &'static str,
     pub unknown: &'static str,
+}
+
+/// Quando o programa cai.
+#[derive(Debug)]
+pub struct CrashTexts {
+    pub title: &'static str,
+    pub copy: &'static str,
+    pub copied: &'static str,
+    pub again: &'static str,
+    pub minor: &'static str,
+    pub see: &'static str,
 }
 
 /// Registro, denúncia, bloqueio e termos de uso.

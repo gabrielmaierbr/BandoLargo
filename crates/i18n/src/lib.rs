@@ -11,7 +11,7 @@ mod texts;
 
 pub use language::Language;
 pub use texts::{
-    AboutTexts, ActionTexts, CameraTexts, ChatTexts, CueTexts, DeedTexts, EndTexts, FileTexts,
-    FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts, RoomTexts,
-    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
+    FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts,
+    RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };

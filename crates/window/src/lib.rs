@@ -32,6 +32,8 @@ pub use linux::{
     copy, downloads, hide_from_capture, local_moment, local_time, open_file, open_link, open_page,
     paste, reveal, wants_animations, wants_contrast,
 };
+mod crash;
+pub use crash::{fail, frames, watch};
 mod firewall;
 pub use firewall::{Firewall, ask_firewall, firewall, open_firewall};
 mod instance;

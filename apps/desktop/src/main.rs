@@ -6,6 +6,7 @@ mod bootstrap;
 mod call;
 mod camera;
 mod chat;
+mod crash;
 mod film;
 mod fit;
 mod friends;
@@ -33,6 +34,11 @@ fn main() -> iced::Result {
         bandolargo_audio::outside::serve();
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some(crash::WORD) {
+        let words: Vec<_> = std::env::args().skip(2).collect();
+        graphics::draw_by_processor();
+        return crash::serve(&words);
+    }
     #[cfg(windows)]
     bandolargo_window::harden();
     graphics::prefer_x11();
@@ -42,6 +48,7 @@ fn main() -> iced::Result {
     }
     // Antes de ler qualquer coisa. Se não der, o que já estava continua valendo.
     let _ = place::settle(std::env::args().skip(1).any(|word| word == update::ADOPT));
+    crash::arm();
     graphics::prefer_direct3d12();
     bandolargo_audio::outside::enable();
     let result = bootstrap::run();

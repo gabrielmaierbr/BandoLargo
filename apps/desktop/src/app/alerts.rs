@@ -111,6 +111,13 @@ impl App {
                     .action(t.room.enter_anyway, Kind::Primary, Message::Stranger(true)),
             );
         }
+        if crate::crash::has_news() {
+            all.push(
+                Toast::new(|c| c.danger, t.crash.minor)
+                    .action(t.crash.see, Kind::Secondary, Message::Fault(true))
+                    .close(Message::Fault(false)),
+            );
+        }
         if let Some(notice) = &self.notice {
             all.push(Toast::new(|c| c.warning, notice).close(Message::DismissNotice));
         }

@@ -1,7 +1,7 @@
 use crate::{
-    AboutTexts, ActionTexts, CameraTexts, ChatTexts, CueTexts, DeedTexts, EndTexts, FileTexts,
-    FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts, RoomTexts,
-    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
+    FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts,
+    RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -763,6 +763,14 @@ pub(crate) static TEXTS: Texts = Texts {
         unguarded: |a0| format!("desactivó la verificación de {a0}"),
         new_device: "entró desde otro ordenador",
         unknown: "hizo algo que esta versión no conoce",
+    },
+    crash: CrashTexts {
+        title: "BandoLargo se cerró por un fallo",
+        copy: "Copiar registro",
+        copied: "Copiado",
+        again: "Abrir de nuevo",
+        minor: "Una parte del programa falló.",
+        see: "Ver",
     },
     safety: SafetyTexts {
         tab: "Privacidad",

@@ -16,6 +16,12 @@ pub fn prefer_direct3d12() {
     }
 }
 
+/// Desenha sem a placa de vídeo, que pode ser justo o problema. Chamar no início de `main`.
+pub fn draw_by_processor() {
+    // SAFETY: chamada no início de `main`, antes de existir outra thread.
+    unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
+}
+
 /// Usa o X11 no Linux, mesmo dentro do Wayland, que o atende pelo XWayland.
 ///
 /// O Wayland não deixa um programa pôr a própria janela por cima das outras nem saber de um atalho

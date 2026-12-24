@@ -55,6 +55,28 @@ pub fn float_settings(place: Option<(Point, Size)>) -> window::Settings {
     settings
 }
 
+/// A que mostra uma falha, no meio da tela.
+pub fn crash_settings(size: Size) -> window::Settings {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut settings = window::Settings {
+        icon: icon(),
+        size,
+        min_size: Some(Size::new(460.0, 320.0)),
+        position: window::Position::Centered,
+        // Nas provas ela existe sem aparecer.
+        visible: std::env::var_os("BANDO_FALHA").is_none(),
+        ..window::Settings::default()
+    };
+    #[cfg(windows)]
+    {
+        use iced::window::settings::platform::CornerPreference;
+        settings.decorations = false;
+        settings.platform_specific.corner_preference = CornerPreference::Round;
+        settings.platform_specific.undecorated_shadow = true;
+    }
+    settings
+}
+
 /// O menu do ícone, ao lado do mouse, sem botão na barra de tarefas.
 #[cfg(windows)]
 pub fn menu_settings(mouse: (i32, i32), size: Size) -> window::Settings {

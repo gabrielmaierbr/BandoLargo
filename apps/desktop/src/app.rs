@@ -37,6 +37,7 @@ use crate::bootstrap::{float_settings, menu_settings, window_settings};
 use crate::call::Call;
 use crate::camera::MyCamera;
 use crate::chat::{Attachment, Author, ChatMessage, FileCard, Line, MOST_FILES, Volume};
+use crate::crash;
 use crate::film::Showing;
 use crate::friends::{self, Circle, Other, Talk};
 use crate::journal::{self, CallLog, Journal, What, Who, calls};
@@ -184,6 +185,8 @@ pub enum Message {
     /// O dono quer ser o anfitrião de novo.
     ClaimRoom,
     DismissNotice,
+    /// Mostra o registro da parte que falhou, ou só fecha o aviso.
+    Fault(bool),
     /// Um aviso que continua valendo: a pessoa já sabe.
     Dismiss(Told),
     /// Usa a conta que está ao lado do programa, ou a esquece.
@@ -658,6 +661,7 @@ impl App {
     /// O que acontece quando alguém entra, no começo ou trocando de perfil.
     fn begin_profile(&mut self) -> Task<Message> {
         self.other_account = self.look_beside();
+        crash::speak(self.language);
         if self.settings.interface.terms >= TERMS {
             self.begin_guide();
         }
@@ -843,6 +847,7 @@ impl App {
             (std::mem::discriminant(&app.stage), app.tab.is_some(), app.page.is_some())
         };
         let before = screen(self);
+        crash::step(&message);
         // Voltar e avançar cuidam do próprio caminho.
         let is_step = !matches!(message, Message::Go(_));
         let (place, was_in_call) = (self.place(), matches!(self.stage, Stage::Call(_)));
@@ -954,6 +959,12 @@ impl App {
             }
             Message::ClaimRoom => self.with_room(bandolargo_network::Room::claim),
             Message::DismissNotice => (self.notice, self.news) = (None, None),
+            Message::Fault(see) => {
+                crash::seen();
+                if see {
+                    crash::show(true);
+                }
+            }
             Message::Dismiss(told) => self.told.push(told),
             Message::AnswerCall(key, yes) => self.answer_call(key, yes),
             Message::RoomsOpen(open) => self.open_rooms = open,
@@ -1353,6 +1364,7 @@ impl App {
                 return iced::advanced::widget::operate(walk(back));
             }
             Message::Language(language) => {
+                crash::speak(language);
                 self.language = language;
                 self.settings.interface.language = Some(language.code().to_owned());
                 self.list_devices();

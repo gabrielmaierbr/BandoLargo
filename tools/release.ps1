@@ -38,7 +38,14 @@ $env:CARGO_ENCODED_RUSTFLAGS = @(
 # Alguns componentes em C são compilados pelo caminho abreviado do Windows.
 $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cargo).ShortPath
 $env:CL = "/d1trimfile:$cargo\ /d1trimfile:$short\ /d1trimfile:$root\"
+# Os nomes e as linhas do código ficam em um arquivo à parte, que só serve aqui: com ele,
+# tools\decifrar.py traduz o registro de falha que alguém mandar. Guardar o de cada versão.
+$env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
 Invoke-Step cargo build --release --locked -p bandolargo -p bandolargo-server
+Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG
+$symbols = Join-Path $root "dist\simbolos\$version"
+New-Item -ItemType Directory -Force $symbols | Out-Null
+Copy-Item (Join-Path $env:CARGO_TARGET_DIR 'release\BandoLargo.pdb') $symbols -Force
 $program = Join-Path $env:CARGO_TARGET_DIR 'release\BandoLargo.exe'
 $server = Join-Path $env:CARGO_TARGET_DIR 'release\bandolargo-servidor.exe'
 $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($program) + [IO.File]::ReadAllBytes($server))

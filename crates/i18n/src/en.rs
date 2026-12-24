@@ -1,7 +1,7 @@
 use crate::{
-    AboutTexts, ActionTexts, CameraTexts, ChatTexts, CueTexts, DeedTexts, EndTexts, FileTexts,
-    FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts, RoomTexts,
-    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
+    FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts,
+    RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -759,6 +759,14 @@ pub(crate) static TEXTS: Texts = Texts {
         unguarded: |a0| format!("turned off {a0}'s verification"),
         new_device: "came in from a new computer",
         unknown: "did something this version does not know",
+    },
+    crash: CrashTexts {
+        title: "BandoLargo closed because of an error",
+        copy: "Copy log",
+        copied: "Copied",
+        again: "Open again",
+        minor: "A part of the app failed.",
+        see: "View",
     },
     safety: SafetyTexts {
         tab: "Privacy",
