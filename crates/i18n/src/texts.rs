@@ -898,6 +898,7 @@ pub struct SafetyTexts {
     pub terms_crime: &'static str,
     pub terms_record: &'static str,
     pub terms_direct: &'static str,
+    pub terms_seen: &'static str,
     pub terms_age: &'static str,
     pub accept: &'static str,
     pub leave: &'static str,

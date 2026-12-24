@@ -841,6 +841,7 @@ pub(crate) static TEXTS: Texts = Texts {
         terms_crime: "Nada de crimes, ameaças, assédio ou conteúdo ilegal. Quem usa responde pelo que faz.",
         terms_record: "As mensagens e o IP de cada participante ficam 6 meses no computador de todos na conversa, e podem servir de prova.",
         terms_direct: "Voz, telas e câmeras vão direto entre os computadores, e o programa não as grava. Quem está na sala e os seus amigos podem ver o seu IP.",
+        terms_seen: "Os seus amigos veem o seu status, o jogo aberto e há quanto tempo você joga. Dá para desligar nas Preferências.",
         terms_age: "Menores de 18 anos só podem usar com autorização de um responsável.",
         accept: "Li e aceito",
         leave: "Sair",

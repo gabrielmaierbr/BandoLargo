@@ -250,7 +250,8 @@ pub fn report<'a>(t: &'a Texts, draft: &'a Draft, frost: Option<&Handle>) -> Ele
 pub fn terms(t: &Texts, dark: bool) -> Element<'_, Message> {
     let s = &t.safety;
     let content = move || {
-        let points = [s.terms_crime, s.terms_record, s.terms_direct, s.terms_age].map(|words| {
+        let points = [s.terms_crime, s.terms_record, s.terms_direct, s.terms_seen, s.terms_age];
+        let points = points.map(|words| {
             let dot = icons::icon(Icon::Check, 16.0, |c| c.accent);
             row![dot, text(words).size(14).width(Fill)].spacing(10).into()
         });

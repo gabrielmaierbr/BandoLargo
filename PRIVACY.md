@@ -67,6 +67,8 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e
 
 Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a lista de amigos ligada:
 
+- **Os seus amigos** veem o seu status (online, ausente ou ocupado), o jogo aberto e há quanto tempo você joga. O status **Ausente** entra sozinho depois de 10 minutos sem ninguém mexer no computador. Dá para não mostrar o jogo em Preferências, Transmissão.
+- **Invisível:** você aparece como offline para os amigos e nos servidores, e continua recebendo mensagens. O programa dos seus amigos sabe que você está ligado, e só não mostra. Quem hospeda um servidor em que você está também pode saber.
 - **Os seus amigos** veem quando você está com o programa aberto, e os computadores de vocês ficam ligados direto. Por isso, **eles podem ver o seu IP mesmo fora de uma sala**.
 - **Um amigo** pode chamar você para conversar. Se você estiver com outro programa na frente, o aviso aparece por cima dele. A chamada vai direto ao seu computador, e quem chama sabe se você recusou.
 - **Quem só tem o seu ID** pode mandar um pedido, e consegue descobrir se o programa está aberto. Não vê o seu IP nem o seu nome.
@@ -79,8 +81,8 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.local/share/BandoLargo` no Linux. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
-- **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você. Isso não é salvo nem enviado a ninguém. Dá para desligar.
-- **Preferências:** nome, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
+- **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
+- **Preferências:** nome, status, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.

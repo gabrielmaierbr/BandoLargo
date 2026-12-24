@@ -150,7 +150,7 @@ fn every_screen_works_without_a_mouse() {
             Message::PrepareRoom,
             Message::PrepareJoin,
             Message::OpenSettings,
-            Message::OpenProfile,
+            Message::Menu(Some(crate::ui::menu::Menu { target: crate::ui::menu::Target::Me, .. })),
             Message::Friends(FriendsMessage::CopyId)
         );
         reaches!(

@@ -835,6 +835,7 @@ pub(crate) static TEXTS: Texts = Texts {
         terms_crime: "No crimes, threats, harassment or illegal content. Users answer for what they do.",
         terms_record: "Messages and each participant's IP stay for 6 months on the computer of everyone in the conversation, and may be used as evidence.",
         terms_direct: "Voice, screens and cameras go directly between computers, and the app does not record them. People in the room and your friends can see your IP.",
+        terms_seen: "Your friends see your status, the open game and how long you have been playing. You can turn this off in Settings.",
         terms_age: "People under 18 may only use it with a guardian's permission.",
         accept: "I read and accept",
         leave: "Quit",
