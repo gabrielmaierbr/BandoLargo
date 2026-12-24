@@ -343,6 +343,9 @@ pub struct SavedRoom {
     pub name: String,
     /// Apelidos de quem já esteve nela, os últimos primeiro.
     pub people: Vec<String>,
+    /// Chaves de quem já esteve nela, os últimos primeiro, para chamar de novo os que são amigos.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
     /// Última vez, em segundos desde 1970.
     pub last: u64,
     /// Convite e senha. Em memória, o texto. No arquivo, cifrado.
@@ -450,11 +453,16 @@ pub struct Friend {
     /// O que escrevi e ainda espera por ela. Cifrado no arquivo.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<String>,
+    /// Até quando as mensagens dela não avisam, em segundos desde 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_until: Option<u64>,
 }
 
 impl Friend {
     /// Mensagens que podem esperar por alguém.
     pub const MOST_WAITING: usize = 20;
+    /// Silenciada até eu mudar de ideia. O arquivo não guarda números maiores.
+    pub const FOREVER: u64 = i64::MAX.cast_unsigned();
 
     /// Contando os pedidos. Cada um custa uma consulta ao servidor ao abrir o programa.
     pub const MOST: usize = 100;
@@ -944,6 +952,7 @@ mod tests {
             rooms: vec![SavedRoom {
                 name: "Sala “X”".into(),
                 people: vec!["Bia".into()],
+                keys: vec!["ab".into()],
                 last: 1_790_000_000,
                 key: "BANDO-SEGREDO SENHA".into(),
                 favorite: true,
@@ -976,6 +985,7 @@ mod tests {
                 name: "Bia".into(),
                 bond: Bond::Wants,
                 waiting: vec!["até “amanhã”".into()],
+                quiet_until: Some(Friend::FOREVER),
             }],
         };
         fs::create_dir_all(&store.0).unwrap();

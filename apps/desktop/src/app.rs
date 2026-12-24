@@ -64,8 +64,10 @@ use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
+use crate::ui::pip::Spot;
 use crate::ui::preferences::{NatTest, Preferences, ServersTest, Tab};
 use crate::ui::reach::{behind, walk};
+use crate::ui::ring::Ring;
 use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::shell::Mini;
@@ -96,13 +98,13 @@ mod hosting;
 mod hubs;
 mod places;
 mod profile;
+mod rings;
 mod shelf;
 mod voice;
 mod window_place;
 
 use voice::Seat;
 
-use alerts::Called;
 pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
@@ -112,6 +114,7 @@ pub use hosting::{Broken, Hosted, read_place};
 pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use profile::ProfileMessage;
+pub use rings::Called;
 pub use shelf::HUB;
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
@@ -193,6 +196,10 @@ pub enum Message {
     OtherAccount(bool),
     /// Aceita ou não o convite deste amigo.
     AnswerCall(PublicKey, bool),
+    /// Por quanto tempo silenciar quem está chamando.
+    RingOptions,
+    /// Chama os amigos online que já estiveram nesta sala.
+    CallAll,
     /// As salas salvas com gente agora.
     RoomsOpen(HashSet<String>),
     CheckNat,
@@ -436,9 +443,7 @@ pub struct App {
     notice: Option<String>,
     /// Avisos que a pessoa já fechou.
     told: Vec<Told>,
-    /// Amigos me chamando, e os que chamei e ainda não receberam.
-    called: Vec<Called>,
-    calling: Vec<(PublicKey, Instant)>,
+    rings: rings::Rings,
     /// Salas salvas com gente, pela chave, e a última vez que olhei.
     open_rooms: HashSet<String>,
     rooms_seen: Option<Instant>,
@@ -546,6 +551,11 @@ pub struct App {
     sizes: HashMap<Owner, f32>,
     /// Volume do som de cada tela, em porcentagem. Só os que mudaram.
     screen_volumes: HashMap<PeerId, u16>,
+    /// As telas que ouço sem som.
+    hushed_screens: HashSet<PeerId>,
+    /// O quadro pequeno: onde está, e de quem é a tela.
+    pip_spot: Spot,
+    pip_shows: Option<Owner>,
     /// A nossa janela está na frente.
     /// Minimizada ou na bandeja.
     away: bool,
@@ -714,8 +724,7 @@ impl App {
             bad_invite: false,
             notice: None,
             told: Vec::new(),
-            called: Vec::new(),
-            calling: Vec::new(),
+            rings: rings::Rings::default(),
             open_rooms: HashSet::new(),
             rooms_seen: None,
             nat: None,
@@ -783,6 +792,9 @@ impl App {
             order: Vec::new(),
             sizes: HashMap::new(),
             screen_volumes: HashMap::new(),
+            hushed_screens: HashSet::new(),
+            pip_spot: Spot::default(),
+            pip_shows: None,
             away: false,
             focused: true,
             is_calling: false,
@@ -966,7 +978,9 @@ impl App {
                 }
             }
             Message::Dismiss(told) => self.told.push(told),
-            Message::AnswerCall(key, yes) => self.answer_call(key, yes),
+            Message::AnswerCall(key, yes) => return self.answer_call(key, yes),
+            Message::RingOptions => return self.choose_quiet(),
+            Message::CallAll => self.call_all(),
             Message::RoomsOpen(open) => self.open_rooms = open,
             Message::ConnectionLog => {
                 if let Some(path) = self.connection_log() {
@@ -1083,7 +1097,9 @@ impl App {
                 if let Stage::Call(call) = &self.stage {
                     for (id, percent) in &mut self.screen_volumes {
                         *percent = (*percent).min(limit);
-                        call.screen_volume(*id).set_percent(*percent);
+                        if !self.hushed_screens.contains(id) {
+                            call.screen_volume(*id).set_percent(*percent);
+                        }
                     }
                 }
                 self.apply_audio();
@@ -1469,6 +1485,10 @@ impl App {
             }
             Message::CloseWindow(id) if self.tray_window == Some(id) => {
                 return self.close_tray_menu();
+            }
+            Message::CloseWindow(id) if self.rings.window == Some(id) => {
+                let first = self.rings.called.first().map(|called| called.key);
+                return first.map_or_else(Task::none, |key| self.answer_call(key, false));
             }
             // Mexeu nela e fechou logo em seguida: antes, salva.
             Message::CloseWindow(id) if self.window_moved.take().is_some() => {
@@ -1863,12 +1883,31 @@ impl App {
                     Feed::Screen => Owner::Peer(id),
                     Feed::Camera => Owner::Camera(Some(id)),
                 };
+                if on && feed == Feed::Screen {
+                    self.pip_shows = Some(owner);
+                }
                 if !on && self.focus == Some(owner) {
                     self.focus = None;
                 }
             }
             StageMessage::FullScreen(on) => return self.set_full_screen(on),
+            StageMessage::Hush(id, on) => {
+                let usual = self.screen_volumes.get(&id).copied().unwrap_or(100);
+                call.screen_volume(id).set_percent(if on { 0 } else { usual });
+                if on {
+                    self.hushed_screens.insert(id);
+                } else {
+                    self.hushed_screens.remove(&id);
+                }
+            }
+            StageMessage::PlacePip(spot) => self.pip_spot = spot,
+            StageMessage::NextPip => {
+                let now = self.pip().map(|(tile, _)| tile.owner);
+                self.pip_shows = float::next(&self.tiles, &[], now);
+            }
             StageMessage::Volume(id, percent) => {
+                // Mexer no volume é querer ouvir.
+                self.hushed_screens.remove(&id);
                 call.screen_volume(id).set_percent(percent);
                 self.screen_volumes.insert(id, percent);
             }
@@ -2510,6 +2549,10 @@ impl App {
         } else {
             self.add_line((from, number), name.clone(), text.clone(), private, file);
         }
+        // De quem eu silenciei, a mensagem só espera na lista.
+        if matches!(self.talking, Some(Other::Friend(key)) if self.is_quiet(key)) {
+            return;
+        }
         if !self.is_chat_open() {
             let words = sent.as_deref().unwrap_or(&text);
             let in_call = matches!(self.stage, Stage::Call(_));
@@ -2630,6 +2673,7 @@ impl App {
             watchers: Vec::new(),
             reduced: false,
             volume: None,
+            hushed: false,
             size: self.sizes.get(&owner).copied().unwrap_or(1.0),
         };
         self.tiles.extend(people.iter().filter_map(|person| {
@@ -2642,6 +2686,7 @@ impl App {
             Some(Tile {
                 screen,
                 volume,
+                hushed: self.hushed_screens.contains(&person.id),
                 watchers,
                 ..usual(Owner::Peer(person.id), &person.name, stream)
             })
@@ -2903,6 +2948,7 @@ impl App {
             open: &self.open_rooms,
             here: self.saved_as.as_deref().filter(|_| matches!(self.stage, Stage::Call(_))),
             friends: self.friends_view(),
+            game: self.suggested_game(),
             only_friends: self.settings.interface.only_friends,
             mini: self.mini(),
             known: &self.settings.people,
@@ -3123,11 +3169,20 @@ impl App {
             people.insert(0, person.name.clone());
         }
         people.truncate(SavedRoom::MOST_PEOPLE);
+        let mut keys = old.keys.clone();
+        for key in snapshot.people.iter().filter_map(|person| person.identity) {
+            let key = key.to_string();
+            if !keys.contains(&key) {
+                keys.insert(0, key);
+            }
+        }
+        keys.truncate(SavedRoom::MOST_PEOPLE);
         let is_first = self.saved_as.is_none();
         let last = if is_first || leaving { now() } else { old.last };
         let room = SavedRoom {
             name: snapshot.room.clone(),
             people,
+            keys,
             last,
             key,
             favorite: old.favorite,
@@ -3298,7 +3353,7 @@ impl App {
             Goal::Create => {
                 let usual = || (self.t().room.name)(&name);
                 let room = if room_name.is_empty() { usual() } else { room_name };
-                let keep = self.settings.interface.keep_rooms;
+                let keep = self.settings.interface.keep_rooms && !self.rings.is_private;
                 self.created = keep;
                 let keeping = if keep { self.keeping() } else { Keeping::Nobody };
                 let about = About { keeping, ..room.as_str().into() };
@@ -3325,6 +3380,7 @@ impl App {
     /// Volta ao início. `for_all` encerra a sala dos outros também.
     fn close_call(&mut self, for_all: bool) {
         self.remember_room(true);
+        self.call_off();
         self.awake = None;
         // Os outros podem ter ficado lá. O servidor leva um instante para saber.
         self.rooms_seen = (Instant::now() + Duration::from_secs(2)).checked_sub(ROOMS);
@@ -3345,6 +3401,8 @@ impl App {
         self.order.clear();
         self.sizes.clear();
         self.screen_volumes.clear();
+        self.hushed_screens.clear();
+        self.pip_shows = None;
         self.page = None;
         self.camera_page = None;
         self.focus = None;
@@ -3364,10 +3422,11 @@ impl App {
         self.follow_call();
         let friends =
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
-        self.follow_calls();
+        let rings = self.follow_calls();
         self.follow_hubs();
         let friends = Task::batch([
             friends,
+            rings,
             self.follow_shelves(),
             self.look_for_cameras(),
             self.follow_game(),
@@ -3432,7 +3491,8 @@ impl App {
         if self.news.as_ref().is_some_and(|(_, at)| at.elapsed() > NEWS) {
             self.news = None;
         }
-        let (is_seen, hushed) = (self.is_call_seen() && !self.away, self.hushed());
+        let has_pip = self.pip().is_some();
+        let (is_seen, hushed) = ((self.is_call_seen() || has_pip) && !self.away, self.hushed());
         let Stage::Call(call) = &mut self.stage else { return };
         call.follow_key();
         // A janelinha flutuante também mostra as imagens.
@@ -3860,6 +3920,9 @@ impl App {
             }
             .view(),
             _ if self.tray_window == Some(id) => ui_tray::view(self.tray_menu.clone()),
+            _ if self.rings.window == Some(id) => {
+                self.ringing().map_or_else(|| iced::widget::space().into(), Ring::alone)
+            }
             // Está fechando.
             _ if self.main != Some(id) => iced::widget::space().into(),
             _ => self.view(),
@@ -3895,15 +3958,51 @@ impl App {
         // Em tela cheia, nada tapa o que se assiste.
         let toasts = self.full_screen.is_none().then(|| toast::view(self.toasts())).flatten();
         let toasts = toasts.filter(|_| above.is_none());
+        let ring = self.ringing().filter(|_| self.rings.window.is_none() && !needs_terms);
         let screen = iced::widget::stack![behind(above.is_some(), self.with_friend_overlay())]
             .push(toasts)
             .push(above)
+            .push(ring.map(Ring::over))
             .into();
         if frame::IS_OURS && self.full_screen.is_none() {
             iced::widget::stack![screen, frame::around(self.maximized)].into()
         } else {
             screen
         }
+    }
+
+    /// A tela do quadro pequeno, e se há outra para trocar. Só com a chamada minimizada.
+    fn pip(&self) -> Option<(&Tile, bool)> {
+        let is_small = matches!(self.stage, Stage::Call(_)) && !self.is_call_large();
+        if !is_small || self.float.is_some() || self.full_screen.is_some() {
+            return None;
+        }
+        let screens = || {
+            self.tiles.iter().filter(|it| matches!(it.owner, Owner::Peer(_)) && it.screen.is_some())
+        };
+        let chosen = [self.pip_shows, self.focus].into_iter().flatten();
+        let chosen = chosen.filter_map(|owner| screens().find(|tile| tile.owner == owner)).next();
+        Some((chosen.or_else(|| screens().next())?, screens().count() > 1))
+    }
+
+    fn pip_view(&self) -> Option<Element<'_, Message>> {
+        let (tile, others) = self.pip()?;
+        crate::ui::pip::view(self.t(), tile, others, tile.hushed, self.pip_spot)
+    }
+
+    /// Quem me chama agora. Um de cada vez.
+    fn ringing(&self) -> Option<Ring<'_>> {
+        let called = self.rings.called.first()?;
+        let hex = called.key.to_string();
+        let index = self.settings.friends.iter().position(|friend| friend.key == hex);
+        let live = self.circle.lives.get(&called.key);
+        Some(Ring {
+            t: self.t(),
+            called,
+            index: index.map_or(0, |index| index + 1),
+            photo: self.friends_view().photo(Some(called.key), live),
+            choosing: self.rings.choosing,
+        })
     }
 
     fn screen(&self) -> Element<'_, Message> {
@@ -4018,6 +4117,7 @@ impl App {
             video: &self.settings.video,
             camera_preview: call.camera(),
             sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),
+            absent: self.absent().len(),
             full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
         })
     }
@@ -4602,24 +4702,23 @@ pub mod tests {
         until([&mut ana, &mut leo], "online", |ana, leo| online(ana, l) && online(leo, a));
         // Fora de uma sala não há para onde chamar.
         let _ = ana.update(Message::Friends(Said::Invite(l)));
-        assert!(ana.calling.is_empty());
+        assert!(ana.rings.calling.is_empty());
         let _ = ana.update(Message::PrepareRoom);
         let _ = ana.update(Message::Enter);
         until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.key.is_some());
         let _ = ana.update(Message::Friends(Said::Invite(l)));
         until([&mut ana, &mut leo], "chamado", |ana, leo| {
-            leo.called.len() == 1 && ana.calling.is_empty() && ana.news.is_some()
+            leo.rings.called.len() == 1 && ana.rings.calling.is_empty() && ana.news.is_some()
         });
         let _ = leo.update(Message::AnswerCall(a, true));
-        assert!(matches!(leo.stage, Stage::Lobby(..)) && leo.called.is_empty());
-        let _ = leo.update(Message::Enter);
+        assert!(matches!(leo.stage, Stage::Call(..)) && leo.rings.called.is_empty());
         until([&mut ana, &mut leo], "juntos", |ana, leo| {
             [ana, leo].iter().all(|app| call(app).snapshot.people.iter().any(|it| it.connected))
         });
         // Quem já está na sala não é incomodado.
         let _ = ana.update(Message::Friends(Said::Invite(l)));
-        until([&mut ana, &mut leo], "respondido", |ana, _| ana.calling.is_empty());
-        assert!(leo.called.is_empty());
+        until([&mut ana, &mut leo], "respondido", |ana, _| ana.rings.calling.is_empty());
+        assert!(leo.rings.called.is_empty());
         // Leo sai, e a sala segue aberta com Ana.
         until([&mut ana, &mut leo], "salva", |_, leo| leo.settings.rooms.len() == 1);
         leo.close_call(false);

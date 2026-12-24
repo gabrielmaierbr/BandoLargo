@@ -1,12 +1,10 @@
 //! O que o programa avisa: o que aconteceu, o que falta e quem está chamando.
 
-use std::time::{Duration, Instant};
-
-use bandolargo_network::{Invite, Phase, PublicKey, code};
+use bandolargo_network::{Phase, code};
 use bandolargo_storage::Settings;
 use bandolargo_window::Firewall;
 
-use super::{App, GameMessage, Goal, Message, Stage, Strange};
+use super::{App, Message, Stage, Strange};
 use crate::people::is_namesake;
 use crate::ui::friends::FriendsMessage;
 use crate::ui::icons::Icon;
@@ -14,21 +12,6 @@ use crate::ui::theme::Kind;
 use crate::ui::toast::Toast;
 use crate::ui::widgets::shorten;
 use crate::update::Status;
-
-/// Quanto tempo um convite de amigo fica à vista.
-const RINGS: Duration = Duration::from_secs(60);
-/// O amigo responde na hora que recebeu. Sem isto, a versão dele não entende.
-const ANSWERS: Duration = Duration::from_secs(4);
-
-/// Um amigo me chamou para uma sala.
-#[derive(Debug, Clone)]
-pub struct Called {
-    pub key: PublicKey,
-    pub name: String,
-    pub room: String,
-    pub invite: Invite,
-    pub at: Instant,
-}
 
 /// Avisos que continuam valendo, e que a pessoa já fechou.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,16 +27,6 @@ impl App {
     pub(super) fn toasts(&self) -> Vec<Toast<'_>> {
         let t = self.t();
         let mut all = Vec::new();
-        for called in &self.called {
-            let f = &t.friends;
-            let answer = |yes| Message::AnswerCall(called.key, yes);
-            all.push(
-                Toast::new(|c| c.success, (f.calls_you)(&called.name, &called.room))
-                    .icon(Icon::Friend)
-                    .action(f.not_now, Kind::Secondary, answer(false))
-                    .action(f.join, Kind::Open, answer(true)),
-            );
-        }
         // Um por vez. Os outros também estão na lista de amigos.
         if let Some((_, friend)) = self.circle.fresh.iter().find_map(|code| self.request(code)) {
             let (code, name) = (friend.code.clone(), shorten(&friend.name, 26));
@@ -90,16 +63,6 @@ impl App {
                     .icon(Icon::Enter)
                     .action(t.room.refuse, Kind::Secondary, answer(false))
                     .action(t.room.accept, Kind::Primary, answer(true)),
-            );
-        }
-        if let Some(game) = self.suggested_game() {
-            let words = (t.share.game_open)(&shorten(&game.source.name, 30));
-            all.push(
-                Toast::new(|c| c.accent, words)
-                    .icon(Icon::Screen)
-                    .action(t.share.game_not, Kind::Quiet, Message::Game(GameMessage::NotOne))
-                    .action(t.share.start, Kind::Primary, Message::Game(GameMessage::Share))
-                    .close(Message::Game(GameMessage::Dismiss)),
             );
         }
         if let Some(Strange { name, key, .. }) = &self.strange {
@@ -207,51 +170,10 @@ impl App {
         }
         all
     }
-
-    /// Esquece os convites velhos, e percebe quem não respondeu ao meu.
-    pub(super) fn follow_calls(&mut self) {
-        self.called.retain(|called| called.at.elapsed() < RINGS);
-        if let Some(index) = self.calling.iter().position(|(_, at)| at.elapsed() > ANSWERS) {
-            let (key, _) = self.calling.remove(index);
-            let words = (self.t().friends.too_old)(&self.name_of(key));
-            self.news = Some((words, Instant::now()));
-        }
-    }
-
-    /// Chama um amigo para a sala em que estou.
-    pub(super) fn call_friend(&mut self, key: PublicKey) {
-        let Stage::Call(call) = &self.stage else { return };
-        let snapshot = &call.snapshot;
-        let Some(invite) = &snapshot.invite else { return };
-        if let Some((Some(room), _)) = self.circle.line(key) {
-            room.call(invite, &snapshot.room);
-            self.invited = true;
-            self.calling.retain(|(other, _)| *other != key);
-            self.calling.push((key, Instant::now()));
-        }
-    }
-
-    pub(super) fn answer_call(&mut self, key: PublicKey, yes: bool) {
-        let Some(index) = self.called.iter().position(|called| called.key == key) else { return };
-        let called = self.called.remove(index);
-        if !yes {
-            return;
-        }
-        if matches!(self.stage, Stage::Call(_)) {
-            self.close_call(false);
-        }
-        if self.tab.is_some() {
-            self.close_settings();
-        }
-        let goal = self.saved_goal(&called.invite).unwrap_or(Goal::Join(called.invite));
-        self.begin(goal);
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_network::PublicKey;
-
     use super::super::tests::app;
     use super::*;
 
@@ -269,35 +191,5 @@ mod tests {
         // A versão seguinte é outra notícia.
         app.update = Status::Ready("9.9.10".into());
         assert_eq!(app.toasts().len(), 2);
-    }
-
-    #[test]
-    fn a_call_from_a_friend_waits_a_minute() {
-        let mut app = app("Ana");
-        let invite = Invite { server: Some("x".into()), ..Invite::new(Vec::new()).unwrap() };
-        let key = PublicKey([1; 32]);
-        let called = |at| Called {
-            key,
-            name: "Leo".into(),
-            room: "Toca".into(),
-            invite: invite.clone(),
-            at,
-        };
-        app.called = vec![called(Instant::now())];
-        app.follow_calls();
-        let toasts = app.toasts();
-        assert!(toasts[0].text.contains("Leo") && toasts[0].text.contains("Toca"));
-        drop(toasts);
-        let _ = app.handle(Message::AnswerCall(key, false));
-        assert!(app.toasts().is_empty() && matches!(app.stage, Stage::Home));
-        let old = Instant::now().checked_sub(RINGS + Duration::from_secs(1));
-        app.called = old.into_iter().map(called).collect();
-        app.follow_calls();
-        assert!(app.called.is_empty());
-        // Quem tem uma versão antiga não responde.
-        app.calling =
-            Instant::now().checked_sub(ANSWERS * 2).map(|at| (key, at)).into_iter().collect();
-        app.follow_calls();
-        assert!(app.calling.is_empty() && app.news.is_some());
     }
 }

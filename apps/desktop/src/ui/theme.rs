@@ -404,6 +404,18 @@ pub fn inset(theme: &Theme) -> container::Style {
 }
 
 /// Aviso com a cor do que aconteceu.
+/// O quadradinho de uma opção de menu.
+pub fn tick(is_on: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let edge = if is_on { c.accent } else { c.secondary };
+        container::Style {
+            border: border::rounded(CHECK_RADIUS).color(edge).width(EDGE),
+            ..container::Style::default()
+        }
+    }
+}
+
 pub fn alert(pick: Pick) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let color = pick(colors(theme));

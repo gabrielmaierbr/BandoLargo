@@ -51,6 +51,11 @@ pub enum StageMessage {
     FullScreen(bool),
     /// Som da tela, em porcentagem.
     Volume(PeerId, u16),
+    /// Silencia o som da tela sem perder o volume escolhido, ou o traz de volta.
+    Hush(PeerId, bool),
+    /// O quadro pequeno, com a chamada minimizada: mudou de lugar, ou mostra a próxima tela.
+    PlacePip(super::pip::Spot),
+    NextPip,
     /// O mouse andou na tela cheia.
     Moved,
     /// Abre o perfil desta pessoa. Sem ela, o meu.
@@ -165,6 +170,8 @@ pub struct Tile {
     pub reduced: bool,
     /// Volume da voz ou do som da tela, em porcentagem. `None` quando não há o que ouvir.
     pub volume: Option<u16>,
+    /// O som da tela está silenciado, só para mim.
+    pub hushed: bool,
     /// Tamanho em relação às outras.
     pub size: f32,
 }
@@ -342,18 +349,19 @@ impl<'a> Stage<'a> {
         let mark = status.marks();
         let sound = tile.volume.map(|percent| {
             let percent = caption(format!("{percent}%")).wrapping(text::Wrapping::None);
-            row![icons::icon(Icon::Sound, 14.0, |c| c.secondary), percent]
-                .spacing(4)
-                .align_y(Center)
+            let icon = if tile.hushed {
+                icons::icon(Icon::SoundOff, 14.0, |c| c.danger)
+            } else {
+                icons::icon(Icon::Sound, 14.0, |c| c.secondary)
+            };
+            row![icon, percent].spacing(4).align_y(Center)
         });
         // Em pouco espaço, quem assiste vale mais que a qualidade e o volume, que estão no menu.
         let is_tight = width < TIGHT && !tile.watchers.is_empty();
         let detail = self.detail(tile, is_focused).filter(|_| !is_tight);
         let sound = sound.filter(|_| !is_tight);
         let most = if is_tight { 3 } else { MOST_WATCHERS };
-        let hint = is_focused.then(|| caption(self.t.share.focus_hint));
         row![container(title).width(Fill).clip(true)]
-            .push(hint)
             .push(self.watchers(tile, most))
             .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))
             .push(mark)
@@ -412,9 +420,21 @@ impl<'a> Stage<'a> {
             }
             (Owner::Me, None) => self.mine(tile),
             (Owner::Peer(id), None) => {
-                let watch = action(t.watch, Kind::Secondary, theme::MEDIUM)
-                    .on_press(Message::Stage(StageMessage::Watch(Feed::Screen, id, true)));
-                container(watch).center(Fill).into()
+                let press = Message::Stage(StageMessage::Watch(Feed::Screen, id, true));
+                responsive(move |size| {
+                    // Em um quadro estreito, só o ícone.
+                    let watch: Element<'a, Message> = if size.width < theme::LARGE + 12.0 {
+                        let small = super::hubs::tool(Icon::Play, Kind::Secondary);
+                        let small = small.on_press(press.clone());
+                        super::hint::hint(small, t.watch, super::hint::Side::Above)
+                    } else {
+                        action(t.watch, Kind::Secondary, theme::LARGE)
+                            .on_press(press.clone())
+                            .into()
+                    };
+                    container(watch).center(Fill).into()
+                })
+                .into()
             }
             (Owner::Camera(_), None) => space().into(),
             (owner, Some(shown)) => {

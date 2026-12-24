@@ -273,6 +273,10 @@ pub enum Event {
     },
     /// O amigo que chamei recebeu o convite.
     Ringing,
+    /// E não quer vir agora.
+    Declined,
+    /// O amigo que me chamou desistiu.
+    CallOff,
     /// Um arquivo que aceitei está guardado.
     FileKept(FileId),
     /// Alguém pediu para entrar.

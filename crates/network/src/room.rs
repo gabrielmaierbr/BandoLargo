@@ -291,6 +291,16 @@ impl Room {
         self.command(Command::Call(invite.to_string(), room.to_owned()));
     }
 
+    /// Não vou à sala para a qual o amigo desta conversa me chamou.
+    pub fn decline(&self) {
+        self.command(Command::Decline);
+    }
+
+    /// Desisto de chamar o amigo desta conversa.
+    pub fn call_off(&self) {
+        self.command(Command::CallOff);
+    }
+
     /// Quem não entra nas salas que eu abrir. Quem já estiver em uma sai dela.
     pub fn set_blocked(&self, blocked: Vec<PublicKey>) {
         self.command(Command::Block(blocked));

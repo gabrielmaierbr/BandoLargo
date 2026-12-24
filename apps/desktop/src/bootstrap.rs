@@ -21,6 +21,17 @@ pub fn run() -> iced::Result {
     application.run()
 }
 
+/// Embaixo, à direita, na área livre da tela.
+#[cfg(windows)]
+fn corner(size: Size) -> window::Position {
+    const MARGIN: f32 = 20.0;
+    bandolargo_window::primary().map_or(window::Position::Default, |area| {
+        let x = area.x + area.size.width - size.width - MARGIN;
+        let y = area.y + area.size.height - size.height - MARGIN;
+        window::Position::Specific(Point::new(x, y))
+    })
+}
+
 /// A janela flutuante, no canto da tela ou onde a pessoa a deixou da última vez.
 pub fn float_settings(place: Option<(Point, Size)>) -> window::Settings {
     let size = place.map_or(float::USUAL, |(_, size)| size);
@@ -38,19 +49,26 @@ pub fn float_settings(place: Option<(Point, Size)>) -> window::Settings {
     {
         use iced::window::settings::platform::CornerPreference;
 
-        const MARGIN: f32 = 20.0;
         settings.platform_specific.corner_preference = CornerPreference::Round;
         settings.platform_specific.undecorated_shadow = true;
         settings.platform_specific.skip_taskbar = true;
         settings.platform_specific.drag_and_drop = false;
-        let corner = || {
-            let area = bandolargo_window::primary().ok()?;
-            let x = area.x + area.size.width - size.width - MARGIN;
-            Some(Point::new(x, area.y + area.size.height - size.height - MARGIN))
-        };
-        if let Some(point) = place.map(|(point, _)| point).or_else(corner) {
-            settings.position = window::Position::Specific(point);
-        }
+        settings.position =
+            place.map_or_else(|| corner(size), |(point, _)| window::Position::Specific(point));
+    }
+    settings
+}
+
+/// Um amigo chamando, no canto da tela. No Windows, quem a mostra é [`bandolargo_window::show_quietly`]:
+/// aberta do jeito comum, ela tiraria o jogo da frente.
+pub fn ring_settings(size: Size) -> window::Settings {
+    let mut settings = float_settings(Some((Point::ORIGIN, size)));
+    settings.min_size = None;
+    settings.resizable = false;
+    #[cfg(windows)]
+    {
+        settings.visible = false;
+        settings.position = corner(size);
     }
     settings
 }

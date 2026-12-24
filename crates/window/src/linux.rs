@@ -137,5 +137,8 @@ pub const fn wants_contrast() -> bool {
     false
 }
 
+/// Aqui a janela já se abriu do jeito comum.
+pub const fn show_quietly(_: u64) {}
+
 /// No Linux é a pessoa que escolhe o que mostrar, em uma janela do sistema.
 pub const fn hide_from_capture(_: u64) {}

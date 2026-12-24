@@ -22,7 +22,7 @@ mod desktop;
 #[cfg(windows)]
 pub use desktop::{
     beside_mouse, downloads, harden, hide_from_capture, local_moment, local_time, open_file,
-    open_link, open_page, primary, reopen, reveal, wants_animations, wants_contrast,
+    open_link, open_page, primary, reopen, reveal, show_quietly, wants_animations, wants_contrast,
 };
 
 #[cfg(not(windows))]
@@ -30,7 +30,7 @@ mod linux;
 #[cfg(not(windows))]
 pub use linux::{
     copy, downloads, hide_from_capture, local_moment, local_time, open_file, open_link, open_page,
-    paste, reveal, wants_animations, wants_contrast,
+    paste, reveal, show_quietly, wants_animations, wants_contrast,
 };
 mod crash;
 pub use crash::{fail, frames, watch};

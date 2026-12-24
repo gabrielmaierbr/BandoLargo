@@ -175,6 +175,10 @@ pub enum Control {
     },
     /// O convite do amigo chegou, e a pessoa está sendo avisada.
     Ringing,
+    /// A pessoa chamada não quer vir agora. Desde a 0.16.0, como a de baixo.
+    Declined,
+    /// Quem chamou desistiu, ou já saiu da sala.
+    CallOff,
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
@@ -256,6 +260,8 @@ mod tests {
             Control::Reduced(50),
             Control::Call { invite: "BANDO-X".into(), room: "Sala".into() },
             Control::Ringing,
+            Control::Declined,
+            Control::CallOff,
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),

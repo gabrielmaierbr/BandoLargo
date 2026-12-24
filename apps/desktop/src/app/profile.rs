@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use bandolargo_hub::Role;
-use bandolargo_network::{Look, PublicKey, code};
+use bandolargo_network::{Feed, Look, PeerId, PublicKey, code};
 use iced::widget::image::Handle;
 use iced::{Task, clipboard, window};
 
@@ -11,6 +11,7 @@ use super::{App, HubMessage, Message, Stage, in_background};
 use crate::pictures::frosted;
 use crate::ui::call::Side;
 use crate::ui::profile::{Place, Profile};
+use crate::ui::stage::StageMessage;
 
 /// O que estava na tela, como um menu, some antes da foto do fundo.
 const SETTLE: Duration = Duration::from_millis(30);
@@ -25,6 +26,8 @@ pub enum ProfileMessage {
     Copy,
     /// Abre a conversa.
     Talk,
+    /// Assiste à transmissão desta pessoa, ou para de assistir.
+    Watch(PeerId, bool),
 }
 
 async fn pause(time: Duration) {
@@ -94,6 +97,10 @@ impl App {
                     self.circle.copied = Some(Instant::now());
                     return clipboard::write(code(key));
                 }
+            }
+            ProfileMessage::Watch(id, on) => {
+                self.close_profile();
+                return self.stage(StageMessage::Watch(Feed::Screen, id, on));
             }
             ProfileMessage::Talk => {
                 let Some(key) = self.profile else { return Task::none() };
@@ -195,6 +202,9 @@ impl App {
             photo,
             banner: self.portraits.banner((!is_me).then_some(key)),
             is_me,
+            screen: person
+                .filter(|person| person.stream.screen.is_some())
+                .map(|person| (person.id, person.watched.screen)),
             is_online: is_me
                 || person.is_some_and(|person| person.connected)
                 || live.is_some_and(crate::friends::Live::is_online)

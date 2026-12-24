@@ -165,6 +165,8 @@ pub struct Circle {
     pub considering: Option<String>,
     /// Pelo ID.
     pub asking: Option<(String, Doubt)>,
+    /// Amigos cujas mensagens não avisam agora.
+    pub quiet: HashSet<PublicKey>,
     /// O nome com que me apresento.
     pub name: String,
 }
@@ -198,9 +200,10 @@ impl Circle {
         self.lives.values().flat_map(|live| &live.snapshot.people)
     }
 
-    /// Mensagens por ler, de todos.
+    /// Mensagens por ler, de todos os que não silenciei.
     pub fn unread(&self) -> usize {
-        self.lives.values().map(|live| live.talk.chat.unread).sum()
+        let loud = self.lives.iter().filter(|(key, _)| !self.quiet.contains(key));
+        loud.map(|(_, live)| live.talk.chat.unread).sum()
     }
 
     pub fn set_me(&mut self, name: &str, portraits: &Portraits) {

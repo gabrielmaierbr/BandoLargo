@@ -88,6 +88,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         me: Some(PublicKey([1; 32])),
         open: nobody(),
         here: None,
+        game: None,
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
         servers: &[],
@@ -313,6 +314,7 @@ fn circle() -> Circle {
 
 fn saved_rooms() -> Vec<SavedRoom> {
     let room = |name: &str, people: &[&str], hours: u64| SavedRoom {
+        keys: Vec::new(),
         name: name.to_owned(),
         people: people.iter().map(|name| (*name).to_owned()).collect(),
         last: 1_800_000_000 - hours * 3600,
@@ -583,6 +585,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         video: video(),
         camera_preview: None,
         sharing: None,
+        absent: 0,
         full_screen: None,
     }
 }
@@ -860,7 +863,11 @@ fn only_my_rooms_can_be_renamed() {
                 Item::Action(label, message) | Item::Danger(label, message) => {
                     Some((label.to_owned(), message))
                 }
-                Item::Slider(_) | Item::Profile(_) | Item::Named(..) | Item::More(..) => None,
+                Item::Slider(_)
+                | Item::Profile(_)
+                | Item::Named(..)
+                | Item::Check(..)
+                | Item::More(..) => None,
             });
             all.collect::<Vec<_>>()
         };
@@ -1726,6 +1733,7 @@ fn anyone_can_be_written_to_from_the_profile() {
             photo: None,
             banner: None,
             is_me: false,
+            screen: None,
             is_online: false,
             places: Vec::new(),
             bond,
@@ -2143,6 +2151,7 @@ fn tiles() -> Vec<Tile> {
         watchers: Vec::new(),
         reduced: false,
         volume: screen_volume(owner),
+        hushed: false,
         size: 1.0,
     };
     vec![
@@ -2663,7 +2672,7 @@ fn every_label_fits_its_fixed_button() {
         labels.extend([x.start, x.update, x.stop].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend([x.mosaic, x.leave_full].map(|l| (l, theme::LARGE, 12.0, BOLD, 0.0)));
         labels.extend([x.unwatch, x.full, x.refresh].map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)));
-        labels.push((x.watch, theme::MEDIUM, 14.0, BOLD, 0.0));
+        labels.push((x.watch, theme::LARGE, 14.0, BOLD, 0.0));
         labels
             .extend([x.button, x.sharing].map(|l| (l, theme::SHARE_NARROW, 13.0, SEMIBOLD, 25.0)));
         labels.push((x.settings, 206.0, 13.0, SEMIBOLD, 25.0));
@@ -2703,7 +2712,7 @@ fn every_label_fits_its_fixed_button() {
         labels.extend([s.carry_in, s.carry_out].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend([s.firewall_open, s.check].map(|l| (l, theme::LARGE, 14.0, BOLD, 0.0)));
         labels.extend(
-            [f.not_now, f.join, t.update.install, t.update.get, r.accept, r.refuse]
+            [t.update.install, t.update.get, r.accept, r.refuse]
                 .map(|l| (l, theme::MEDIUM, 12.0, BOLD, 0.0)),
         );
         labels.push((s.firewall_open, theme::MEDIUM, 12.0, BOLD, 0.0));
@@ -2813,9 +2822,9 @@ fn photos() {
     // Avisos por cima da tela, e uma sala com gente.
     let toasts = || {
         vec![
-            Toast::new(|c| c.success, (pt.friends.calls_you)("Leo", "Toca do bando"))
-                .action(pt.friends.not_now, Kind::Secondary, Message::DismissNotice)
-                .action(pt.friends.join, Kind::Open, Message::DismissNotice),
+            Toast::new(|c| c.info, (pt.room.wants_in)("Leo"))
+                .action(pt.room.refuse, Kind::Secondary, Message::DismissNotice)
+                .action(pt.room.accept, Kind::Primary, Message::DismissNotice),
             Toast::new(|c| c.warning, pt.end.no_path).close(Message::DismissNotice),
             Toast::new(|c| c.info, (pt.update.ready)("0.11.0"))
                 .action(pt.update.install, Kind::Primary, Message::InstallUpdate)
@@ -3112,15 +3121,61 @@ fn photos() {
     photo("servidor-editando", true, USUAL, old.view(HubPage::Talk(0)));
     let small = hub_view(es, &changed.0, &changed.1);
     photo("servidor-editando-min-es", false, SMALLEST, small.view(HubPage::Talk(0)));
-    // O jogo aberto, durante a chamada.
-    let told = Toast::new(|c| c.accent, (pt.share.game_open)("Counter-Strike 2"))
-        .icon(super::icons::Icon::Screen)
-        .action(pt.share.game_not, super::theme::Kind::Quiet, Message::DismissNotice)
-        .action(pt.share.start, super::theme::Kind::Primary, Message::DismissNotice)
-        .close(Message::DismissNotice);
-    let some_people = room(3);
-    let layers = iced::widget::stack![call(pt, &some_people, &[]).view()];
-    photo("jogo-aviso", true, USUAL, layers.push(toast::view(vec![told])).into());
+    // O jogo aberto, em cima da chamada e do meu perfil. No cartão da sala, quem chamar de novo.
+    let game: &'static bandolargo_video::Game = Box::leak(Box::new(bandolargo_video::Game {
+        source: Source {
+            id: SourceId::Window(7),
+            name: "Counter-Strike 2".into(),
+            size: (1920, 1080),
+            hertz: 0,
+            process: None,
+            is_primary: false,
+        },
+        program: "cs2".into(),
+    }));
+    photo("jogo-inicio", true, USUAL, Home { game: Some(game), ..home(pt) }.view());
+    let with_game = |t, mini| Home { game: Some(game), mini, ..home(t) };
+    photo("jogo-chamada", true, USUAL, with_game(pt, Some(mini(false))).view());
+    photo("jogo-min-es", false, SMALLEST, with_game(es, None).view());
+    let again =
+        CallView { absent: 3, home: with_game(pt, Some(mini(true))), ..call(pt, &alone, &[]) };
+    photo("chamar-todos", true, USUAL, again.view());
+    let again = CallView { absent: 3, ..call(es, &alone, &[]) };
+    photo("chamar-todos-min-es", false, SMALLEST, again.view());
+    // A tela que assisto, com a chamada minimizada, e as opções dela.
+    let mut shown = tiles();
+    shown[0].hushed = true;
+    let people = room(4);
+    let spot = super::pip::Spot::default();
+    let layers = iced::widget::stack![with_game(pt, Some(mini(false))).view()];
+    let small = super::pip::view(pt, &shown[0], true, true, spot).unwrap();
+    photo("miniatura", true, USUAL, layers.push(small).into());
+    let layers = iced::widget::stack![Home { mini: Some(mini(false)), ..home(es) }.view()];
+    let small = super::pip::view(es, &shown[0], true, true, spot).unwrap();
+    photo("miniatura-min-es", false, SMALLEST, layers.push(small).into());
+    let target = super::menu::Target::Tile(Owner::Peer(PeerId(0)));
+    let menu = Some(super::menu::Menu { target, at: Some(iced::Point::new(520.0, 260.0)) });
+    let options = CallView { tiles: &shown, menu, ..call(pt, &people, &[]) };
+    photo("transmissao-opcoes", true, USUAL, options.view());
+    let focus = Some(Owner::Peer(PeerId(0)));
+    let large = CallView { tiles: &shown, focus, ..call(pt, &people, &[]) };
+    photo("transmissao-ampliada", true, USUAL, large.view());
+    // Um amigo chamando.
+    let called = crate::app::Called {
+        key: PublicKey([1; 32]),
+        name: "Leo".into(),
+        room: "Leo e Gabriel".into(),
+        invite: Invite::new(Vec::new()).unwrap(),
+        at: std::time::Instant::now(),
+    };
+    let ring =
+        |t, choosing| super::ring::Ring { t, called: &called, index: 1, photo: None, choosing };
+    let layers = |t| iced::widget::stack![home(t).view()];
+    photo("chamando", true, USUAL, layers(pt).push(ring(pt, false).over()).into());
+    photo("chamando-silenciar", true, USUAL, layers(pt).push(ring(pt, true).over()).into());
+    photo("chamando-min-es", false, SMALLEST, layers(es).push(ring(es, true).over()).into());
+    photo("chamando-janela", true, super::ring::size(false), ring(pt, false).alone());
+    photo("chamando-janela-es", false, super::ring::size(true), ring(es, true).alone());
     // Quem está usando, e o PIN.
     let shown = |id: &str, name: &str, has_pin| crate::app::Shown {
         profile: bandolargo_storage::profiles::Profile {
@@ -3290,6 +3345,7 @@ fn photos() {
         photo: portraits().of(None),
         banner,
         is_me: false,
+        screen: None,
         is_online: true,
         places: vec![Place {
             server: "Toca do bando",
@@ -3304,6 +3360,13 @@ fn photos() {
     for (name, t, dark, size, profile) in [
         ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),
         ("perfil-novo", pt, true, USUAL, shown(pt, None, None)),
+        (
+            "perfil-transmitindo",
+            pt,
+            true,
+            USUAL,
+            Profile { screen: Some((PeerId(1), false)), ..shown(pt, None, Some(Bond::Friends)) },
+        ),
         ("perfil-min-es", es, false, SMALLEST, shown(es, Some(&wide), None)),
     ] {
         let dialog = super::dialog::over(Some(&*frost), profile.view(), None);

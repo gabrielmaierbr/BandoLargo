@@ -802,6 +802,30 @@ impl Hub {
         Ok(())
     }
 
+    /// Tira alguém do canal de voz em que está. Devolve o canal.
+    fn expel(&self, mine: &Rights, other: PublicKey) -> std::result::Result<i64, Trouble> {
+        let theirs = self.rights_of(other).ok_or(Trouble::Gone)?;
+        if other == mine.key || !mine.is_above(&theirs) {
+            return Err(Trouble::NotAllowed);
+        }
+        let by = self.named(mine.key).name;
+        let mut seats = lock(&self.seats);
+        let mut inside: Vec<_> =
+            seats.values_mut().filter(|it| it.key == other && it.voice.is_some()).collect();
+        let channel = inside.first().and_then(|seat| seat.voice).ok_or(Trouble::Gone)?;
+        // Um programa antigo não entende, e continuaria na conversa.
+        inside.retain(|seat| seat.level > 0);
+        if inside.is_empty() {
+            return Err(Trouble::Old);
+        }
+        for seat in inside {
+            (seat.voice, seat.doing) = (None, Doing::default());
+            let _ = seat.out.try_send(Tell::Expelled { by: by.clone() });
+            seat.bell.ring();
+        }
+        Ok(channel)
+    }
+
     /// Só entre canais que a pessoa vê.
     fn arrange(
         &self,
@@ -935,6 +959,13 @@ impl Hub {
                 self.carry(&rights, other, channel, keep)?;
                 let (who, place) = (self.named(other), self.voice_name(channel));
                 self.note(key, &Deed::Carried { who, place });
+            }
+            Ask::Expel(other) => {
+                can(Power::People)?;
+                let channel = self.expel(&rights, other)?;
+                let (who, place) = (self.named(other), self.voice_name(channel));
+                self.note(key, &Deed::Expelled { who, place });
+                self.show_voices(|_| true);
             }
             Ask::Approval(on) => {
                 needs(Role::Admin)?;

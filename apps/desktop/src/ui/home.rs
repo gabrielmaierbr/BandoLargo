@@ -65,6 +65,8 @@ pub struct Home<'a> {
     /// A sala em que estou, pela chave.
     pub here: Option<&'a str>,
     pub friends: FriendsView<'a>,
+    /// O jogo aberto agora.
+    pub game: Option<&'a bandolargo_video::Game>,
     /// Nos canais de voz, só quem é amigo aparece.
     pub only_friends: bool,
     pub servers: &'a [SavedServer],

@@ -1,6 +1,6 @@
 //! Sons do programa, tocados só no fone de quem usa. Nunca entram na voz enviada.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -32,7 +32,7 @@ cues! {
     CallLeaveSelf => "call_leave_self",
     CallLeavePeer => "call_leave_peer",
     CallEnded => "call_ended",
-    FriendCall => "friend_call",
+    FriendCall => "ringing",
     JoinRequest => "join_request",
     FriendRequest => "friend_request",
     MicOn => "mic_on",
@@ -99,16 +99,47 @@ struct Mixer {
     requests: Consumer<Cue>,
     playing: [Option<(&'static [f32], usize)>; VOICES],
     next: usize,
+    /// O toque de chamada, que se repete até alguém responder.
+    ringing: Arc<AtomicBool>,
+    ring: Option<usize>,
+    /// De 0 a 1: parar no meio do toque faria um estalo.
+    ring_volume: f32,
 }
 
+/// Silêncio entre um toque e outro, e quanto o som desce por amostra ao parar.
+const REST: usize = 38_400;
+const FADE: f32 = 1.0 / 4_800.0;
+
 impl Mixer {
+    fn new(requests: Consumer<Cue>, ringing: Arc<AtomicBool>) -> Self {
+        let playing = [None; VOICES];
+        Self { requests, playing, next: 0, ringing, ring: None, ring_volume: 0.0 }
+    }
+
+    fn ring(&mut self) -> f32 {
+        let Some(at) = &mut self.ring else { return 0.0 };
+        let samples = Cue::FriendCall.samples();
+        let sample = samples.get(*at).copied().unwrap_or(0.0) * self.ring_volume;
+        *at = if *at + 1 >= samples.len() + REST { 0 } else { *at + 1 };
+        if !self.ringing.load(Ordering::Relaxed) {
+            self.ring_volume -= FADE;
+            if self.ring_volume <= 0.0 {
+                self.ring = None;
+            }
+        }
+        sample
+    }
+
     fn fill(&mut self, output: &mut [f32], channels: usize, volume: f32) {
+        if self.ringing.load(Ordering::Relaxed) && self.ring.is_none() {
+            (self.ring, self.ring_volume) = (Some(0), 1.0);
+        }
         while let Ok(cue) = self.requests.pop() {
             self.playing[self.next] = Some((cue.samples(), 0));
             self.next = (self.next + 1) % VOICES;
         }
         for frame in output.chunks_exact_mut(channels) {
-            let mut sum = 0.0;
+            let mut sum = self.ring();
             for slot in &mut self.playing {
                 let Some((samples, position)) = slot else { continue };
                 if let Some(sample) = samples.get(*position) {
@@ -127,6 +158,7 @@ impl Mixer {
 pub struct Cues {
     requests: Producer<Cue>,
     volume: Arc<AtomicU8>,
+    ringing: Arc<AtomicBool>,
     output: Keeper,
 }
 
@@ -136,7 +168,8 @@ impl Cues {
         let (requests, received) = RingBuffer::new(16);
         // Preparar os sons aqui evita trabalho na thread de áudio.
         let _ = Cue::ALL[0].samples();
-        let mixer = Mixer { requests: received, playing: [None; VOICES], next: 0 };
+        let ringing = Arc::new(AtomicBool::new(false));
+        let mixer = Mixer::new(received, ringing.clone());
         let mixer = Arc::new(Mutex::new(mixer));
         let volume = Arc::new(AtomicU8::new(volume));
         let loudness = volume.clone();
@@ -152,12 +185,17 @@ impl Cues {
                 }),
             )
         });
-        Self { requests, volume, output }
+        Self { requests, volume, ringing, output }
     }
 
     pub fn play(&mut self, cue: Cue) {
         // Fila cheia: melhor perder um aviso que acumular.
         let _ = self.requests.push(cue);
+    }
+
+    /// O toque de chamada, até ser desligado.
+    pub fn ring(&self, on: bool) {
+        self.ringing.store(on, Ordering::Relaxed);
     }
 
     pub fn set_volume(&self, volume: u8) {
@@ -178,7 +216,9 @@ mod tests {
         assert_eq!(Cue::ALL.len(), 25);
         for cue in Cue::ALL {
             let samples = parse(cue.file()).unwrap_or_else(|| panic!("{cue:?} fora do formato"));
-            assert!((4_800..=48_000).contains(&samples.len()), "{cue:?}: {}", samples.len());
+            // O toque de chamada é o único comprido.
+            let most = if *cue == Cue::FriendCall { 240_000 } else { 48_000 };
+            assert!((4_800..=most).contains(&samples.len()), "{cue:?}: {}", samples.len());
             let peak = samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
             assert!((0.05..1.0).contains(&peak), "{cue:?}: {peak}");
         }
@@ -204,10 +244,26 @@ mod tests {
         assert!(parse(&stereo).is_none());
     }
 
+    /// O toque se repete até alguém responder, e para sem estalo.
+    #[test]
+    fn a_call_rings_until_it_is_answered() {
+        let (_requests, received) = RingBuffer::new(16);
+        let ringing = Arc::new(AtomicBool::new(true));
+        let mut mixer = Mixer::new(received, ringing.clone());
+        let turn = Cue::FriendCall.samples().len() + REST;
+        let mut output = vec![0.0; turn * 2];
+        mixer.fill(&mut output, 1, 1.0);
+        assert!(output[..turn] == output[turn..] && output[..turn] != vec![0.0; turn]);
+        ringing.store(false, Ordering::Relaxed);
+        let mut output = vec![0.0; 9_600];
+        mixer.fill(&mut output, 1, 1.0);
+        assert!(mixer.ring.is_none() && output[4_900..].iter().all(|it| *it == 0.0));
+    }
+
     #[test]
     fn mixes_overlapping_sounds_then_goes_silent() {
         let (mut requests, received) = RingBuffer::new(16);
-        let mut mixer = Mixer { requests: received, playing: [None; VOICES], next: 0 };
+        let mut mixer = Mixer::new(received, Arc::default());
         requests.push(Cue::MicOn).unwrap();
         requests.push(Cue::MicOff).unwrap();
         let mut output = vec![0.0; 960];

@@ -83,6 +83,10 @@ pub enum FriendsMessage {
     Recalled(PublicKey, HashMap<PublicKey, Past>),
     /// Chama para a sala em que estou.
     Invite(PublicKey),
+    /// Chama para falar agora, em uma sala nova se eu não estiver em uma.
+    Call(PublicKey),
+    /// Silencia as mensagens por tantos segundos, ou as traz de volta.
+    Quiet(PublicKey, Option<u64>),
     /// Liga ou desliga a lista.
     Enable(bool),
 }
@@ -289,7 +293,9 @@ impl<'a> FriendsView<'a> {
         let words = column![self.name(&friend.name), status].spacing(1).width(Fill);
         let key = friend.key.parse::<PublicKey>().ok();
         let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), is_online);
-        let content = row![face, words].push(unread).spacing(10).align_y(Center);
+        let quiet = key.filter(|key| self.circle.quiet.contains(key));
+        let quiet = quiet.map(|_| super::icons::icon(Icon::BellOff, 14.0, |c| c.secondary));
+        let content = row![face, words].push(quiet).push(unread).spacing(10).align_y(Center);
         let open = key.map(|key| Message::Profile(ProfileMessage::Open(key)));
         let talk = live.map(|(key, _)| self.talk_with(key));
         let entry = button(container(content).center_y(Fill))

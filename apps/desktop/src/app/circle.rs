@@ -4,14 +4,13 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_network::{
-    Book, Contact, End, Event, FriendEvent, Friends, Invite, Online, Person, PublicKey, Room,
-    clean_name, code, read_code,
+    Book, Contact, End, Event, FriendEvent, Friends, Online, Person, PublicKey, Room, clean_name,
+    code, read_code,
 };
 use bandolargo_storage::{Bond, Friend};
 use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
-use super::alerts::Called;
 use super::{App, HubMessage, HubPage, Message, ProfileMessage, Stage, TERMS, in_background, line};
 use crate::chat::{Author, ChatMessage, Line, Recipient};
 use crate::friends::{Doubt, Live, Other, Talk, Trouble};
@@ -345,13 +344,20 @@ impl App {
                     self.ring(key, invite.clone(), room.clone());
                     continue;
                 }
-                Event::Ringing if self.calling.iter().any(|(called, _)| *called == key) => {
-                    self.calling.retain(|(called, _)| *called != key);
-                    let words = (self.t().friends.invite_sent)(&name);
-                    self.news = Some((words, Instant::now()));
+                Event::Ringing => {
+                    self.rang(key);
+                    continue;
+                }
+                Event::Declined => {
+                    self.declined(key);
+                    continue;
+                }
+                Event::CallOff => {
+                    self.missed(key);
                     continue;
                 }
                 Event::Over(end) => {
+                    self.missed(key);
                     if let Some(desk) = &self.circle.desk {
                         desk.ended(key, link, peer.is_some(), *end == End::Closed);
                     }
@@ -379,27 +385,6 @@ impl App {
                     app.hear(event);
                 });
             }
-        }
-    }
-
-    /// Este amigo me chamou para uma sala.
-    fn ring(&mut self, key: PublicKey, invite: Invite, room: String) {
-        let here = match &self.stage {
-            Stage::Call(call) => call.snapshot.invite.as_ref(),
-            _ => None,
-        };
-        // Já estou lá.
-        if here.is_some_and(|here| here.secret == invite.secret) {
-            return;
-        }
-        let (name, at) = (self.name_of(key), Instant::now());
-        let is_new = self.called.iter().all(|called| called.key != key);
-        self.called.retain(|called| called.key != key);
-        self.called.push(Called { key, name, room, invite, at });
-        // Insistir não toca de novo.
-        if is_new {
-            self.is_calling |= !self.focused;
-            self.play(Cue::FriendCall);
         }
     }
 
@@ -522,7 +507,7 @@ impl App {
             mailbox: contact.mailbox.to_string(),
             name: contact.name.clone(),
             bond: Bond::Wants,
-            waiting: Vec::new(),
+            ..Friend::default()
         });
         self.persist();
         self.is_calling |= !self.focused;
@@ -688,6 +673,8 @@ impl App {
                 }
             }
             FriendsMessage::Invite(key) => self.call_friend(key),
+            FriendsMessage::Call(key) => self.ring_friend(key),
+            FriendsMessage::Quiet(key, time) => self.quiet(key, time),
             FriendsMessage::Report(key) => {
                 let call = self.circle.talk(key).map_or(0, |talk| talk.journal.call);
                 // Sem nada escrito hoje, vale a última conversa.
@@ -733,12 +720,14 @@ impl App {
     pub(super) fn is_friend_menu(&self) -> bool {
         self.menu.is_some_and(|menu| match menu.target {
             Target::Friend(_)
+            | Target::Quiet(_)
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)
             | Target::Channel(..)
             | Target::Member(..)
             | Target::Carry(..)
+            | Target::Game
             | Target::Sharing => true,
             Target::File(_) => self.visible_other().is_some(),
             _ => false,
@@ -762,6 +751,19 @@ impl App {
                 let has_lines =
                     self.circle.talk(key).is_some_and(|talk| !talk.chat.lines.is_empty());
                 let mut items = Vec::new();
+                let live = self.circle.lives.get(&key);
+                let is_here = matches!(&self.stage, Stage::Call(call)
+                    if call.snapshot.people.iter().any(|it| it.identity == Some(key)));
+                if !is_here && live.is_some_and(Live::is_online) {
+                    items.push(Item::Action(t.friends.call, send(FriendsMessage::Call(key))));
+                }
+                if friend.bond == Bond::Friends {
+                    items.push(if self.is_quiet(key) {
+                        Item::Action(t.friends.unquiet, send(FriendsMessage::Quiet(key, None)))
+                    } else {
+                        Item::More(t.friends.quiet, Target::Quiet(key))
+                    });
+                }
                 if has_lines {
                     items.push(Item::Danger(t.friends.erase, ask(Doubt::Erase)));
                 }
@@ -772,12 +774,29 @@ impl App {
                 ]);
                 Some((shorten(&friend.name, 24), items))
             }
+            Target::Quiet(key) => {
+                let items = crate::ui::ring::times(t).map(|(label, time)| {
+                    Item::Action(label, Message::Friends(FriendsMessage::Quiet(key, Some(time))))
+                });
+                Some(((t.friends.quiet_who)(&shorten(&self.name_of(key), 14)), items.into()))
+            }
             Target::Room(index) => self.home().room_options(index),
             Target::Servers => Some(self.home().server_options()),
             Target::Channels(index) => self.home().hub().channel_options(index),
             Target::Channel(index, of) => self.home().hub().sign_options(index, of),
             Target::Member(index, key) => self.member_options(index, key),
             Target::Carry(index, key) => self.home().hub().carry_list(index, key),
+            Target::Game => {
+                let game = self.suggested_game()?;
+                let send = Message::Game;
+                let share = matches!(self.stage, Stage::Call(_))
+                    .then(|| Item::Action(t.share.start, send(super::GameMessage::Share)));
+                let rest = [
+                    Item::Action(t.share.game_not, send(super::GameMessage::NotOne)),
+                    Item::Action(t.share.game_hide, send(super::GameMessage::Dismiss)),
+                ];
+                Some((shorten(&game.source.name, 24), share.into_iter().chain(rest).collect()))
+            }
             Target::Sharing => {
                 let t = &self.t().share;
                 let change = Item::Action(t.change, Message::Share(ShareMessage::Open));
@@ -792,6 +811,9 @@ impl App {
                 let items = files.options(file).into_iter().map(|item| match item {
                     Item::Action(label, message) => Item::Action(label, to_other(other, message)),
                     Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
+                    Item::Check(label, on, message) => {
+                        Item::Check(label, on, to_other(other, message))
+                    }
                     Item::Named(label, message) => Item::Named(label, to_other(other, message)),
                     Item::Profile(key) => Item::Profile(key),
                     Item::More(label, target) => Item::More(label, target),
@@ -850,7 +872,12 @@ impl App {
         let dialog = dialog.or(profile).filter(|_| self.is_dialog_ready());
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
         let is_busy = enlarged.is_some() || menu.is_some() || dialog.is_some();
-        stack![behind(is_busy, self.screen())].push(enlarged).push(menu).push(dialog).into()
+        stack![behind(is_busy, self.screen())]
+            .push(self.pip_view())
+            .push(enlarged)
+            .push(menu)
+            .push(dialog)
+            .into()
     }
 }
 

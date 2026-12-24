@@ -15,14 +15,14 @@ use super::frame::bar;
 use super::home::Home;
 use super::hubs::{HubView, tool};
 use super::icons::{self, Icon};
-use super::menu::{Menu, Target, opener};
+use super::menu::{Menu, Target, opener, spot, with_menu};
 use super::motion::enter;
 use super::share::ShareMessage;
 use super::stage::Heard;
 use super::theme::{self, Kind};
 use super::widgets::{caption, shorten};
 use super::{fonts, hint};
-use crate::app::{CallPlace, HubMessage, Message};
+use crate::app::{CallPlace, GameMessage, HubMessage, Message};
 
 /// Entre os cartões, e em volta deles.
 pub const GAP: f32 = 10.0;
@@ -31,6 +31,9 @@ const START: f32 = 40.0;
 /// A coluna da esquerda, inteira e só com os ícones.
 pub const SIDE: f32 = 284.0;
 pub const RAIL: f32 = 66.0;
+
+/// Altura da linha do jogo aberto.
+const GAME: f32 = 42.0;
 
 /// A chamada em andamento, enquanto se olha outra coisa.
 #[derive(Clone, Copy)]
@@ -177,7 +180,9 @@ impl<'a> Shell<'a> {
 
     fn left(self, width: f32) -> Element<'a, Message> {
         if !self.is_whole(width) {
-            let me = column![self.home.my_tile(), self.home.gear()].spacing(6).align_x(Center);
+            let game = self.home.game.map(|game| self.game_tile(&game.source.name));
+            let me = column![].push(game).push(self.home.my_tile()).push(self.home.gear());
+            let me = me.spacing(6).align_x(Center);
             let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
             return column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL).into();
         }
@@ -196,11 +201,43 @@ impl<'a> Shell<'a> {
         };
         let mini = self.mini().map(|mini| self.call(mini));
         column![block(enter(shown, list))]
+            .push(self.home.game.map(|game| self.game(&game.source.name)))
             .push(mini)
             .push(self.home.me())
             .spacing(GAP)
             .width(SIDE)
             .into()
+    }
+
+    /// Posso mostrar o jogo a alguém: estou em uma chamada, e ainda não transmito.
+    fn can_share_game(self) -> bool {
+        self.home.mini.is_some_and(|mini| !mini.is_sharing)
+    }
+
+    /// O jogo aberto, discreto, em cima da chamada ou do meu perfil.
+    fn game(self, name: &str) -> Element<'a, Message> {
+        let name = text(shorten(name, 26)).size(13).font(fonts::SEMIBOLD);
+        let name = name.wrapping(text::Wrapping::None).style(theme::tinted(|c| c.secondary));
+        let share = self.can_share_game().then(|| {
+            let share = super::button::mark(Icon::Screen, 15.0);
+            let share = button(iced::widget::center(share)).kind(Kind::Quiet).padding(0);
+            let share = share.width(theme::CONTROL_SMALL).height(theme::CONTROL_SMALL);
+            hinted(share.on_press(Message::Game(GameMessage::Share)), self.home.t.share.button)
+        });
+        let line = row![
+            icons::icon(Icon::Game, 16.0, |c| c.secondary),
+            container(name).width(Fill).clip(true)
+        ];
+        let line = line.push(share).spacing(10).align_y(Center);
+        let line = container(line).padding(Padding::from([0, 9]).left(15)).center_y(GAME);
+        with_menu(line.width(Fill).style(theme::block), Target::Game)
+    }
+
+    /// O mesmo, onde só cabe o ícone.
+    fn game_tile(self, name: &str) -> Element<'a, Message> {
+        let share = self.can_share_game().then_some(Message::Game(GameMessage::Share));
+        let tile = tool(Icon::Game, Kind::Quiet).on_press_maybe(share);
+        spot(hint::hint(tile, name.to_owned(), hint::Side::Above), Target::Game)
     }
 
     /// A chamada minimizada. Clicar no nome, ou em ampliar, volta a ela.

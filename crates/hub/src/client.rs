@@ -159,6 +159,8 @@ pub enum Event {
     Knocked(String),
     /// Levado a este canal de voz, por esta pessoa, e se o que mostro continua no ar.
     Carried(i64, String, bool),
+    /// Tirado do canal de voz, por esta pessoa.
+    Expelled(String),
     Trouble(Trouble),
 }
 
@@ -417,6 +419,9 @@ impl Worker {
             }
             Tell::Carried { channel, by, keep } => {
                 let _ = self.tells.send(Event::Carried(channel, by, keep));
+            }
+            Tell::Expelled { by } => {
+                let _ = self.tells.send(Event::Expelled(by));
             }
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,

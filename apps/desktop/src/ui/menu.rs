@@ -41,6 +41,8 @@ pub enum Target {
     Said(PeerId),
     /// Alguém da lista de amigos.
     Friend(PublicKey),
+    /// Por quanto tempo silenciar as mensagens dele.
+    Quiet(PublicKey),
     /// Sala da lista, pelo lugar nela.
     Room(usize),
     /// Um servidor a mais.
@@ -53,6 +55,8 @@ pub enum Target {
     Member(usize, PublicKey),
     /// Para que canal de voz levar esta pessoa.
     Carry(usize, PublicKey),
+    /// O jogo aberto.
+    Game,
     /// A minha transmissão, na chamada minimizada.
     Sharing,
 }
@@ -81,6 +85,8 @@ pub enum Item<'a> {
     Action(&'a str, Message),
     /// Abre outra lista, no mesmo lugar.
     More(&'a str, Target),
+    /// Algo que fica ligado ou desligado.
+    Check(&'a str, bool, Message),
     /// Encerra algo.
     Danger(&'a str, Message),
     Slider(Element<'a, Message>),
@@ -116,6 +122,14 @@ pub fn view<'a>(
             Item::Named(label, message) => (action(label, message, false), ITEM),
             Item::Action(label, message) => (action(label, message, false), ITEM),
             Item::Danger(label, message) => (action(label, message, true), ITEM),
+            Item::Check(label, on, message) => {
+                let label = text(label).size(13).font(fonts::SEMIBOLD);
+                let label = label.wrapping(text::Wrapping::None);
+                let tick = on.then(|| icon(Icon::Check, 11.0, |c| c.accent));
+                let tick = container(column![].push(tick)).center(18).style(theme::tick(on));
+                let line = row![container(label).width(Fill).clip(true), tick];
+                (chosen(line.spacing(8).align_y(Center), message), ITEM)
+            }
             Item::More(label, target) => {
                 let label = text(label).size(13).font(fonts::SEMIBOLD);
                 let line =

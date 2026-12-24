@@ -460,6 +460,11 @@ pub enum Deed {
         who: Named,
         place: String,
     },
+    /// Tirado de um canal de voz.
+    Expelled {
+        who: Named,
+        place: String,
+    },
     /// A mensagem de outra pessoa.
     Deleted {
         who: Named,
@@ -606,6 +611,8 @@ pub enum Ask {
         #[serde(default)]
         keep: bool,
     },
+    /// Tira alguém do canal de voz em que está. Ela pode voltar. Desde a 0.16.0.
+    Expel(PublicKey),
     /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.15.2.
     Hush {
         key: PublicKey,
@@ -753,6 +760,10 @@ pub enum Tell {
         by: String,
         #[serde(default)]
         keep: bool,
+    },
+    /// Esta pessoa me tirou do canal de voz.
+    Expelled {
+        by: String,
     },
     /// Os bloqueados, a quem pode desbloquear.
     Banned(Vec<Member>),

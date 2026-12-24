@@ -104,6 +104,8 @@ const SPEAKS: [u32; 3] = [0, 12, 2];
 
 /// E desta, levar alguém a outro canal de voz.
 const CARRIES: [u32; 3] = [0, 15, 2];
+/// E desta, tirar alguém do canal de voz.
+const EXPELS: [u32; 3] = [0, 16, 0];
 /// E desta, mudar uma mensagem já escrita.
 const EDITS: [u32; 3] = [0, 15, 3];
 /// E desta, as imagens largas, e a administração também muda a do servidor.
@@ -740,6 +742,10 @@ impl<'a> HubView<'a> {
             }
             let label = if is_everywhere { t.unhush_all } else { t.hush_all };
             items.push(Item::Action(label, hush(None, !is_everywhere)));
+        }
+        let is_in_voice = live.state.voices.iter().any(|voice| voice.people.contains(&key));
+        if is_in_voice && version(&live.state.running) >= EXPELS {
+            items.push(Item::Danger(t.expel, send(HubMessage::Expel(index, key))));
         }
         let ban = HubMessage::Open(Some(HubDialog::Ban(index, key)));
         items.push(Item::Danger(t.ban_here, send(ban)));

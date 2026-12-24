@@ -141,6 +141,8 @@ pub enum HubMessage {
     CarryWith(usize, PublicKey, i64, bool),
     /// Cala alguém para todos, neste canal de voz ou em todos, ou desfaz.
     Hush(usize, PublicKey, Option<i64>, bool),
+    /// Tira esta pessoa do canal de voz em que está.
+    Expel(usize, PublicKey),
     BanFrom(usize, PublicKey),
     /// Abre a conversa escrita deste canal de voz.
     OpenVoiceChat(usize, i64),
@@ -574,6 +576,13 @@ impl App {
                 let words = (t.knocked)(name, &live.state.server);
                 self.news = Some((words, Instant::now()));
                 self.play(Cue::JoinRequest);
+            }
+            Event::Expelled(by) => {
+                let words = (t.expelled)(by);
+                if self.voice_place().is_some_and(|(at, _)| at == index) {
+                    self.close_call(false);
+                    self.news = Some((words, Instant::now()));
+                }
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
             Event::Trouble(trouble) => {
@@ -1069,6 +1078,11 @@ impl App {
                     }
                 } else if let Some(live) = self.hubs.lives.get(index) {
                     live.ask(Ask::Carry { key, channel, keep });
+                }
+            }
+            HubMessage::Expel(index, key) => {
+                if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::Expel(key));
                 }
             }
             HubMessage::Hush(index, key, voice, on) => {

@@ -193,6 +193,8 @@ pub struct CallView<'a> {
     pub camera_preview: Option<&'a MyCamera>,
     /// Minha tela está sendo compartilhada. Dentro, se o som dela está mudo, quando há som.
     pub sharing: Option<Option<bool>>,
+    /// Amigos online que já estiveram nesta sala e não estão nela.
+    pub absent: usize,
     /// Só a tela em destaque. Dentro, se os controles aparecem.
     pub full_screen: Option<bool>,
 }
@@ -383,12 +385,14 @@ impl<'a> CallView<'a> {
             }
             // Quem mostra é a lista deles.
             Target::Friend(_)
+            | Target::Quiet(_)
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)
             | Target::Channel(..)
             | Target::Member(..)
             | Target::Carry(..)
+            | Target::Game
             | Target::Sharing => return None,
         })
     }
@@ -457,7 +461,12 @@ impl<'a> CallView<'a> {
             let label = if watched.camera { c.hide } else { c.show };
             Item::Action(label, watch(Feed::Camera, !watched.camera))
         });
-        screen.into_iter().chain(camera)
+        let tile = self.tiles.iter().find(|tile| tile.owner == Owner::Peer(id));
+        let hush = tile.filter(|tile| tile.volume.is_some()).map(|tile| {
+            let hush = Message::Stage(StageMessage::Hush(id, !tile.hushed));
+            Item::Check(s.hush, tile.hushed, hush)
+        });
+        screen.into_iter().chain(hush).chain(camera)
     }
 
     fn tile_options(self, tile: &'a stage::Tile) -> Vec<Item<'a>> {
@@ -477,6 +486,8 @@ impl<'a> CallView<'a> {
                 self.audio.limit(),
                 move |percent| Message::Stage(StageMessage::Volume(id, percent)),
             )));
+            let hush = Message::Stage(StageMessage::Hush(id, !tile.hushed));
+            items.push(Item::Check(t.hush, tile.hushed, hush));
         }
         let is_full = self.full_screen.is_some();
         if is_full {
@@ -643,6 +654,7 @@ impl<'a> CallView<'a> {
         // Com vários endereços o convite é longo.
         let size_of_code = if code.len() > 48 { 13 } else { 16 };
         let warning = self.unreachable();
+        let again = self.absent;
         let content = move || {
             let mut content = column![].spacing(14).align_x(Center);
             if size.height > LOW {
@@ -670,6 +682,7 @@ impl<'a> CallView<'a> {
                     )
                     .on_press_maybe(invite.is_some().then_some(Message::CopyInvite)),
                 ))
+                .push((again > 0).then(|| self.call_all()))
                 .push(warning.map(|it| caption(it).style(theme::tinted(|c| c.warning)).center()));
             card(content).padding(24).max_width(560)
         };
@@ -682,6 +695,16 @@ impl<'a> CallView<'a> {
             }
         })
         .into()
+    }
+
+    /// Chama de novo quem já esteve nesta sala.
+    fn call_all(self) -> Element<'a, Message> {
+        let words = (self.t.friends.call_all)(&self.absent.to_string());
+        let size = (0.0, theme::CONTROL);
+        with_icon(Icon::Bell, words, (14.0, 8.0), Kind::Open, size)
+            .width(Fill)
+            .on_press(Message::CallAll)
+            .into()
     }
 
     fn people(self) -> Element<'a, Message> {
@@ -969,6 +992,7 @@ impl<'a> CallView<'a> {
             .spacing(4)
             .push(space::vertical().height(8))
             .push(column(people).spacing(8))
+            .push((self.absent > 0).then(|| below(self.call_all())))
             .push(name.map(|field| below(field.into())))
             .push(claim.map(|claim| below(claim.into())))
             .push(approval.map(below))

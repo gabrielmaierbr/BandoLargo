@@ -126,6 +126,9 @@ pub enum Command {
     Leave,
     /// Chama o amigo desta conversa para uma sala, com o convite e o nome dela.
     Call(String, String),
+    /// Recusa a chamada dele, ou desiste da minha.
+    Decline,
+    CallOff,
     /// Encerra para todos.
     Close,
     /// Só acorda a thread.
@@ -471,6 +474,14 @@ impl Node {
                     self.board.tell(Event::Ringing);
                     return None;
                 }
+                Control::Declined => {
+                    self.board.tell(Event::Declined);
+                    return None;
+                }
+                Control::CallOff => {
+                    self.board.tell(Event::CallOff);
+                    return None;
+                }
                 // A dois, ninguém troca de papel nem traz mais gente.
                 Control::Claim
                 | Control::HostLost { .. }
@@ -768,6 +779,8 @@ impl Node {
             Command::Call(invite, room) if self.network.pair => {
                 self.broadcast(&Control::Call { invite, room });
             }
+            Command::Decline if self.network.pair => self.broadcast(&Control::Declined),
+            Command::CallOff if self.network.pair => self.broadcast(&Control::CallOff),
             Command::Unplug(out) => self.sockets.unplugged = out,
             Command::Knock(_) if self.sockets.unplugged => {}
             Command::Claim if !self.is_host() => self.send(self.host, &Control::Claim),

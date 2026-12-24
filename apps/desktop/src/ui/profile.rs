@@ -1,7 +1,7 @@
 //! A prévia do perfil de alguém: a imagem larga, a foto, quem é e o que dá para fazer.
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::{PublicKey, code};
+use bandolargo_network::{PeerId, PublicKey, code};
 use bandolargo_storage::Bond;
 use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, scrollable, space, stack, text};
@@ -41,6 +41,8 @@ pub struct Profile<'a> {
     pub photo: Option<&'a Handle>,
     pub banner: Option<&'a Handle>,
     pub is_me: bool,
+    /// Está transmitindo na chamada em que estou, e se já assisto.
+    pub screen: Option<(PeerId, bool)>,
     pub is_online: bool,
     pub places: Vec<Place<'a>>,
     /// O que há entre nós na lista de amigos.
@@ -139,8 +141,13 @@ impl<'a> Profile<'a> {
             let configure = self.t.settings.configure;
             return Some(wide(configure, Kind::Primary, Message::OpenProfile).into());
         }
+        let watch = self.screen.map(|(id, on)| {
+            let label = if on { self.t.share.unwatch } else { self.t.share.watch };
+            let kind = if on { Kind::Secondary } else { Kind::Primary };
+            wide(label, kind, send(ProfileMessage::Watch(id, !on)))
+        });
         if !self.has_friends {
-            return None;
+            return watch.map(Into::into);
         }
         let add = |label| {
             let add = Message::Friends(FriendsMessage::AddKey(self.key));
@@ -152,8 +159,11 @@ impl<'a> Profile<'a> {
             Some(Bond::Wants) => Some(add(f.accept)),
             Some(Bond::Refused) | None => Some(add(f.befriend)),
         };
-        let talk = wide(f.message, Kind::Primary, send(ProfileMessage::Talk));
+        // Uma ação principal só.
+        let is_live = self.screen.is_some_and(|(_, on)| !on);
+        let kind = if is_live { Kind::Secondary } else { Kind::Primary };
+        let talk = wide(f.message, kind, send(ProfileMessage::Talk));
         let talk = (!self.is_blocked).then_some(talk);
-        Some(column![].push(bond).push(talk).spacing(8).into())
+        Some(column![].push(bond).push(talk).push(watch).spacing(8).into())
     }
 }

@@ -264,6 +264,18 @@ pub fn hide_from_capture(window: u64) {
     let _ = unsafe { SetWindowDisplayAffinity(HWND(handle as *mut _), WDA_EXCLUDEFROMCAPTURE) };
 }
 
+/// Mostra esta janela por cima das outras, sem tirar a vez de quem está na frente: um jogo em tela
+/// cheia seria minimizado.
+pub fn show_quietly(window: u64) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+    };
+    let Ok(handle) = usize::try_from(window) else { return };
+    let how = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+    // SAFETY: só mostra uma janela nossa. Se ela já não existir, devolve erro.
+    let _ = unsafe { SetWindowPos(HWND(handle as *mut _), Some(HWND_TOPMOST), 0, 0, 0, 0, how) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

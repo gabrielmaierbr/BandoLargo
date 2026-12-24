@@ -38,15 +38,10 @@ pub enum GameMessage {
 }
 
 impl App {
-    fn is_sharing(&self) -> bool {
-        matches!(&self.stage, Stage::Call(call) if call.sharing().is_some())
-    }
-
-    /// Só em uma chamada, e enquanto não se compartilha nada.
+    /// Com a janela à vista ou em uma chamada. Sem ninguém para ver, não se procura.
     pub(super) fn follow_game(&mut self) -> Task<Message> {
         let video = &self.settings.video;
-        let is_wanted =
-            video.suggest_games && matches!(self.stage, Stage::Call(_)) && !self.is_sharing();
+        let is_wanted = video.suggest_games && (matches!(self.stage, Stage::Call(_)) || !self.away);
         if !is_wanted {
             self.games.open = None;
             return Task::none();
@@ -61,11 +56,11 @@ impl App {
             .map(|found| Message::Game(GameMessage::Found(found.flatten())))
     }
 
-    /// O que oferecer agora, e o nome dele.
+    /// O jogo aberto, para mostrar em cima da chamada ou do meu perfil.
     pub(super) fn suggested_game(&self) -> Option<&Game> {
         let game = self.games.open.as_ref()?;
         let is_new = game.source.process != self.games.dismissed;
-        (is_new && !self.is_sharing() && self.page.is_none()).then_some(game)
+        is_new.then_some(game)
     }
 
     pub(super) fn game(&mut self, message: GameMessage) -> Task<Message> {
@@ -77,7 +72,6 @@ impl App {
                 let Some(id) = self.games.open.as_ref().map(|game| game.source.id) else {
                     return Task::none();
                 };
-                self.games.dismissed = self.games.open.as_ref().and_then(|it| it.source.process);
                 // As miniaturas demoram um pouco: roda fora da tela.
                 return in_background(share::find).and_then(move |found| {
                     Task::done(Message::Share(ShareMessage::Quick(found, id)))
@@ -143,9 +137,7 @@ mod tests {
         ana.games.is_looking = true;
         let offered = |app: &App| app.suggested_game().is_some();
         say(&mut ana, GameMessage::Found(Some(game(1))));
-        assert!(
-            offered(&ana) && ana.toasts().iter().any(|it| it.text.contains("Counter-Strike 2"))
-        );
+        assert!(offered(&ana) && ana.toasts().is_empty(), "só o nome dele, sem interromper");
         say(&mut ana, GameMessage::Dismiss);
         say(&mut ana, GameMessage::Found(Some(game(1))));
         assert!(!offered(&ana), "já dispensado");
@@ -156,8 +148,9 @@ mod tests {
         assert!(!offered(&ana) && ana.settings.video.not_games == ["cs2"]);
         say(&mut ana, GameMessage::Allow("cs2".into()));
         assert!(ana.settings.video.not_games.is_empty());
-        // Fora de uma chamada, nem se procura.
+        // Com a janela escondida e fora de uma chamada, nem se procura.
         let _ = ana.update(Message::Leave);
+        ana.away = true;
         ana.games.is_looking = false;
         let _ = ana.follow_game();
         assert!(!ana.games.is_looking && ana.games.open.is_none());

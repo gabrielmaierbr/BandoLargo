@@ -53,6 +53,7 @@ fn deed(t: &Texts, deed: &Deed) -> String {
             if *on { (d.hushed)(&name(who), place) } else { (d.unhushed)(&name(who), place) }
         }
         Deed::Carried { who, place } => (d.carried)(&name(who), place),
+        Deed::Expelled { who, place } => (d.expelled)(&name(who), place),
         Deed::Deleted { who, place } => (d.deleted)(&name(who), place),
         Deed::ChannelNew { place } => (d.channel_new)(place),
         Deed::ChannelRenamed { from, to } => (d.channel_renamed)(from, to),
