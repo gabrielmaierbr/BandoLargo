@@ -262,7 +262,9 @@ pub fn footer<'a, Message: 'a>(
 }
 
 pub fn scroll<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    iced::widget::scrollable(content).style(theme::scroll).width(Fill).height(Fill).into()
+    // A barra fica ao lado do conteúdo, e só quando há o que rolar.
+    let bar = iced::widget::scrollable(content).spacing(4).style(theme::scroll);
+    bar.width(Fill).height(Fill).into()
 }
 
 /// Até duas iniciais do nome.

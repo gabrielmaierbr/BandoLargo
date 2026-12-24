@@ -1,0 +1,217 @@
+//! O que fica em volta de cada tela: a barra do topo, os servidores à esquerda e, embaixo deles, a
+//! chamada minimizada e o meu perfil. Nada disso sai do lugar ao trocar de tela.
+
+use std::time::Duration;
+
+use bandolargo_i18n::Texts;
+use bandolargo_session::MuteState;
+use iced::widget::{column, container, row, space, text};
+use iced::{Center, Element, Fill, Padding, Size};
+
+use super::button::{Button, button};
+use super::call::hinted;
+use super::frame::bar;
+use super::home::Home;
+use super::hubs::{HubView, tool};
+use super::icons::{self, Icon};
+use super::share::ShareMessage;
+use super::theme::{self, Kind};
+use super::widgets::{caption, shorten};
+use super::{fonts, hint};
+use crate::app::{CallPlace, HubMessage, Message};
+
+/// Entre os cartões, e em volta deles.
+pub const GAP: f32 = 10.0;
+/// A coluna da esquerda, inteira e só com os ícones.
+pub const SIDE: f32 = 284.0;
+pub const RAIL: f32 = 66.0;
+
+/// A chamada em andamento, enquanto se olha outra coisa.
+#[derive(Clone, Copy)]
+pub struct Mini<'a> {
+    pub room: &'a str,
+    pub mute: MuteState,
+    /// Comigo.
+    pub people: usize,
+    pub lasted: Duration,
+    pub is_sharing: bool,
+    /// O servidor na lista e o canal de voz, quando ela é de um.
+    pub place: Option<(usize, i64)>,
+    /// Maximizada: não aparece aqui de novo.
+    pub is_large: bool,
+}
+
+/// Há quanto tempo, como em um relógio.
+pub fn clock(lasted: Duration) -> String {
+    let seconds = lasted.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+/// Quantas pessoas, e há quanto tempo.
+pub fn summary(t: &Texts, people: usize, lasted: Duration) -> String {
+    let people = match people {
+        0 | 1 => t.room.only_you.to_owned(),
+        people => (t.room.people)(&people.to_string()),
+    };
+    format!("{people} · {}", clock(lasted))
+}
+
+/// Uma linha fina, deitada.
+pub fn line<'a>() -> Element<'a, Message> {
+    container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge)).into()
+}
+
+fn upright<'a>() -> Element<'a, Message> {
+    container(space()).width(1).height(Fill).style(theme::plain(|c| c.edge)).into()
+}
+
+/// Um cartão do tamanho da área.
+pub fn block<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content).width(Fill).height(Fill).clip(true).style(theme::block).into()
+}
+
+/// Microfone e áudio total, só com o ícone.
+pub fn voice_tools<'a>(t: &'a Texts, mute: MuteState) -> [(Button<'a, Message>, &'a str); 2] {
+    let r = &t.room;
+    let (icon, kind, label) = if mute.is_deafened() {
+        (Icon::MicOff, Kind::Locked, r.mic_locked)
+    } else if mute.is_mic_muted() {
+        (Icon::MicOff, Kind::Muted, r.mic_muted)
+    } else {
+        (Icon::Mic, Kind::Secondary, r.mic)
+    };
+    let press = (!mute.is_deafened()).then_some(Message::ToggleMic);
+    let mic = (tool(icon, kind).on_press_maybe(press), label);
+    let (icon, kind, label) = if mute.is_deafened() {
+        (Icon::HeadphonesOff, Kind::Muted, r.all_muted)
+    } else {
+        (Icon::Headphones, Kind::Secondary, r.all)
+    };
+    [mic, (tool(icon, kind).on_press(Message::ToggleDeafen), label)]
+}
+
+pub fn share_tool<'a>(t: &'a Texts, is_sharing: bool) -> (Button<'a, Message>, &'a str) {
+    let (kind, label) = if is_sharing {
+        (Kind::Selected, t.share.sharing)
+    } else {
+        (Kind::Secondary, t.share.button)
+    };
+    (tool(Icon::Screen, kind).on_press(Message::Share(ShareMessage::Open)), label)
+}
+
+#[derive(Clone, Copy)]
+pub struct Shell<'a> {
+    pub home: Home<'a>,
+    /// O servidor à vista, ou o da chamada: os canais dele ficam ao lado dos servidores.
+    pub server: Option<usize>,
+    /// A coluna inteira só a partir desta largura da janela. Sem espaço, ficam os ícones.
+    pub roomy: f32,
+    /// Já é a tela inicial. Nas outras, a marca no alto leva a ela.
+    pub is_start: bool,
+}
+
+impl<'a> Shell<'a> {
+    fn mini(self) -> Option<Mini<'a>> {
+        self.home.mini.filter(|mini| !mini.is_large)
+    }
+
+    /// A chamada minimizada precisa de lugar: com ela, a coluna fica sempre inteira.
+    pub fn is_whole(self, width: f32) -> bool {
+        width >= self.roomy || self.mini().is_some()
+    }
+
+    /// O que sobra para o conteúdo.
+    pub fn center(self, size: Size) -> f32 {
+        let side = if self.is_whole(size.width) { SIDE } else { RAIL };
+        size.width - side - 3.0 * GAP
+    }
+
+    /// `head` vai na barra do topo, e `center` ocupa o resto.
+    pub fn around(
+        self,
+        size: Size,
+        head: impl Into<Element<'a, Message>>,
+        center: impl Into<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let start: Element<'a, Message> = if self.is_start && size.width >= self.roomy {
+            icons::logo(self.home.dark, 28.0).into()
+        } else {
+            let start = button(iced::widget::center(icons::symbol(self.home.dark, 30.0)));
+            let start = start.kind(Kind::Quiet).padding(0).width(40).height(40);
+            let start = start.on_press(Message::Hub(HubMessage::Go(None)));
+            hint::hint(start, self.home.t.home.start, hint::Side::Below)
+        };
+        let top = row![start, head.into()].spacing(14).align_y(Center);
+        let center = container(center).width(Fill).height(Fill);
+        let body = row![self.left(size.width), center].spacing(GAP);
+        let body = container(body).padding(Padding::new(GAP).top(0)).height(Fill);
+        column![bar(top), body].into()
+    }
+
+    fn left(self, width: f32) -> Element<'a, Message> {
+        if !self.is_whole(width) {
+            let me = column![self.home.my_tile(), self.home.gear()].spacing(6).align_x(Center);
+            let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
+            return column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL).into();
+        }
+        let hub = self.home.hub(None);
+        let live = self.server.and_then(|index| {
+            let live = self.home.hubs.lives.get(index)?;
+            Some((index, self.home.servers.get(index)?, live))
+        });
+        let list = match live {
+            Some((index, saved, live)) => {
+                let rail = container(self.home.rail(self.server)).width(RAIL - 2.0);
+                row![rail, upright(), HubView::channels(hub, index, saved, live)].into()
+            }
+            None => self.home.list(),
+        };
+        let mini = self.mini().map(|mini| self.call(mini));
+        column![block(list)].push(mini).push(self.home.me()).spacing(GAP).width(SIDE).into()
+    }
+
+    /// A chamada minimizada. Clicar no nome, ou em ampliar, volta a ela.
+    fn call(self, mini: Mini<'a>) -> Element<'a, Message> {
+        let t = self.home.t;
+        let large = || Message::PlaceCall(CallPlace::Large);
+        let name = text(shorten(mini.room, 22)).size(13).font(fonts::BOLD);
+        let detail = caption(summary(t, mini.people, mini.lasted));
+        let words = column![name, detail].spacing(1);
+        let words = words.push(space().width(Fill));
+        let words =
+            row![icons::icon(Icon::Sound, 16.0, |c| c.success), words].spacing(10).align_y(Center);
+        let words = button(container(words).center_y(Fill))
+            .kind(Kind::Quiet)
+            .padding([0, 6])
+            .width(Fill)
+            .height(theme::CONTROL_LARGE)
+            .on_press(large());
+        let expand = tool(Icon::Expand, Kind::Secondary).on_press(large());
+        let head = row![words, hinted(expand, t.hub.back_to_call)].spacing(6).align_y(Center);
+        let [mic, all] = voice_tools(t, mini.mute);
+        let leave = tool(Icon::Exit, Kind::Danger).on_press(Message::Leave);
+        let tools = [mic, all, share_tool(t, mini.is_sharing), (leave, t.room.leave)];
+        let tools = tools.map(|(tool, label)| {
+            // Todos do mesmo tamanho, do começo ao fim da linha.
+            container(hinted(tool.width(Fill), label)).width(Fill).into()
+        });
+        let content = column![head, row(tools).spacing(6)].spacing(8);
+        container(content).padding(9).width(Fill).style(theme::block).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_grows_only_when_needed() {
+        let at = |seconds| clock(Duration::from_secs(seconds));
+        assert_eq!([at(5), at(1452), at(3661)], ["00:05", "24:12", "1:01:01"]);
+    }
+}

@@ -17,6 +17,7 @@ use super::frame::bar;
 use super::icons::{self, Icon};
 use super::motion::enter;
 use super::reach::toggle;
+use super::shell::GAP;
 use super::theme::{self, Kind};
 use super::widgets::{
     action, alert, caption, card, field, footer, good, quiet, scroll, segmented, select, shorten,
@@ -647,10 +648,8 @@ impl<'a> Share<'a> {
         let main = action(label, Kind::Primary, theme::LARGE)
             .on_press_maybe(ready.then_some(send(ShareMessage::Start)));
         let content = column![self.capacity(), footer(others, main)].spacing(10).max_width(WIDEST);
-        container(container(content).center_x(Fill))
-            .padding([12, 24])
-            .style(theme::plain(|c| c.subtle))
-            .into()
+        let dock = container(container(content).center_x(Fill)).padding([12, 14]);
+        container(dock.style(theme::block)).padding(GAP).into()
     }
 }
 

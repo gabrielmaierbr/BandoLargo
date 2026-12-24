@@ -1,5 +1,5 @@
-//! Tela inicial: à esquerda, os servidores e as salas. No centro, entrar ou criar, e o que está
-//! acontecendo agora. À direita, os amigos.
+//! Tela inicial: à esquerda, os servidores e quem está em cada canal de voz. No centro, entrar ou
+//! criar, o que está acontecendo agora e as salas. À direita, os amigos.
 
 use std::collections::HashSet;
 
@@ -7,17 +7,17 @@ use bandolargo_hub::Phase;
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{SavedRoom, SavedServer};
-use iced::widget::{column, container, responsive, row, scrollable, space, text};
+use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
-use super::call::hinted;
-use super::frame::{BAR, bar};
-use super::friends::FriendsView;
-use super::hubs::{status, tool};
+use super::call::{CallView, hinted};
+use super::friends::{FriendsView, PANEL};
+use super::hubs::{HubView, status, tool};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Target};
 use super::motion::enter;
+use super::shell::{GAP, Mini, Shell, line};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, card, footer, input, shorten, title};
 use super::{fonts, hint, widgets};
@@ -26,9 +26,11 @@ use crate::portraits::Portraits;
 
 /// Abaixo desta largura, a lista da esquerda vira uma faixa só de ícones.
 const ROOMY: f32 = 1080.0;
-const SIDE: f32 = 256.0;
-const RAIL: f32 = 64.0;
 const CENTER: f32 = 880.0;
+/// Salas lado a lado, a partir desta largura do centro.
+const PAIR: f32 = 560.0;
+/// Sem isto no centro, a lista de amigos dá lugar.
+const NARROWEST: f32 = 400.0;
 /// De cada servidor na faixa, e na lista.
 const LARGE: f32 = 40.0;
 const SMALL: f32 = 32.0;
@@ -56,14 +58,12 @@ pub struct Home<'a> {
     pub friends: FriendsView<'a>,
     pub servers: &'a [SavedServer],
     pub hubs: &'a Hubs,
+    /// A chamada em andamento.
+    pub mini: Option<Mini<'a>>,
 }
 
 const fn go(page: Option<HubPage>) -> Message {
     Message::Hub(HubMessage::Go(page))
-}
-
-fn divider<'a>() -> Element<'a, Message> {
-    container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge)).into()
 }
 
 fn badge<'a>(count: usize) -> Element<'a, Message> {
@@ -90,13 +90,22 @@ fn names<'a>(all: impl Iterator<Item = &'a str>) -> String {
 
 impl<'a> Home<'a> {
     pub fn view(self) -> Element<'a, Message> {
+        let shell = Shell { home: self, server: None, roomy: ROOMY, is_start: true };
         let body = responsive(move |size| {
-            let is_roomy = size.width >= ROOMY;
-            let side = if is_roomy { self.side() } else { self.rail(None) };
-            let center = scrollable(self.center()).style(theme::scroll).width(Fill).height(Fill);
-            row![side, enter(1_u64, center), self.friends.view()].into()
+            let center = shell.center(size);
+            let has_friends = center - PANEL - GAP >= NARROWEST;
+            let middle = self.center(if has_friends { center - PANEL - GAP } else { center });
+            let middle = widgets::scroll(middle);
+            let friends = has_friends.then(|| self.friends.view());
+            shell.around(size, space(), row![enter(1_u64, middle)].push(friends).spacing(GAP))
         });
-        column![bar(row![icons::logo(self.dark, 28.0)].align_y(Center)), body].into()
+        body.into()
+    }
+
+    /// As páginas de servidor, com o que esta tela já sabe.
+    pub fn hub(self, beside: Option<CallView<'a>>) -> HubView<'a> {
+        let Self { t, hubs, servers, me, portraits, .. } = self;
+        HubView { t, hubs, servers, me, portraits, home: self, beside }
     }
 
     // ---------- à esquerda
@@ -116,26 +125,35 @@ impl<'a> Home<'a> {
         self.hubs.lives.get(index).map_or(0, |live| live.unread(saved))
     }
 
-    fn side(self) -> Element<'a, Message> {
-        let head = |label, add: Option<Element<'a, Message>>| {
-            let label = text(label).size(12).font(fonts::BOLD);
-            let label = label.style(theme::tinted(|c| c.secondary));
-            container(row![label, space::horizontal()].push(add).align_y(Center))
-                .padding(Padding::from([0, 8]).top(6))
-                .into()
-        };
-        let mut rows: Vec<Element<'a, Message>> = Vec::new();
-        rows.push(head(self.t.hub.title, Some(self.add(theme::CONTROL_SMALL))));
-        rows.extend(self.servers.iter().enumerate().map(|(at, saved)| self.server(at, saved)));
-        for (favorite, label) in [(true, self.t.home.fixed), (false, self.t.home.recent)] {
-            let some = self.rooms.iter().enumerate().filter(|(_, room)| room.favorite == favorite);
-            let some: Vec<_> = some.map(|(index, room)| self.room(index, room)).collect();
-            if !some.is_empty() {
-                rows.push(head(label, None));
-                rows.extend(some);
+    /// Os servidores, e quem está conversando em cada um.
+    pub fn list(self) -> Element<'a, Message> {
+        let label = text(self.t.hub.title).size(12).font(fonts::BOLD);
+        let label = label.style(theme::tinted(|c| c.secondary));
+        let head = row![label, space::horizontal(), self.add(theme::CONTROL_SMALL)];
+        let head = container(head.align_y(Center)).padding(Padding::from([0, 8]).top(2));
+        let mut rows = vec![head.into()];
+        if self.servers.is_empty() {
+            let create = widgets::small(self.t.hub.create, Kind::Secondary, 0.0).width(Fill);
+            let create = create.on_press(go(Some(HubPage::Create)));
+            rows.push(container(create).padding(8).into());
+        }
+        for (index, saved) in self.servers.iter().enumerate() {
+            rows.push(self.server(index, saved));
+            let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
+            let voices = live.into_iter().flat_map(|live| {
+                let busy = live.state.voices.iter().filter(|voice| !voice.people.is_empty());
+                busy.map(move |voice| self.hub(None).voice(index, live, voice))
+            });
+            let voices: Vec<_> = voices.collect();
+            if !voices.is_empty() {
+                rows.push(container(column(voices)).padding(Padding::ZERO.left(26)).into());
             }
         }
-        let list = widgets::scroll(container(column(rows).spacing(4)).padding(10));
+        widgets::scroll(container(column(rows).spacing(4)).padding(10))
+    }
+
+    /// Embaixo de tudo, do começo ao fim da coluna.
+    pub fn me(self) -> Element<'a, Message> {
         let who = row![self.my_face(36.0), self.my_name()].spacing(10).align_y(Center);
         let who = button(container(who).center_y(Fill))
             .kind(Kind::Quiet)
@@ -144,12 +162,19 @@ impl<'a> Home<'a> {
             .height(theme::CONTROL_LARGE)
             .on_press(Message::OpenProfile);
         let who = hint::hint(who, self.t.settings.configure, hint::Side::Above);
-        let me = row![who, self.gear()].spacing(6).align_y(Center).padding(10);
-        container(column![list, divider(), me])
-            .width(SIDE)
-            .height(Fill)
-            .style(theme::plain(|c| c.subtle))
-            .into()
+        let me = row![who, self.gear()].spacing(6).align_y(Center).padding(9);
+        container(me).width(Fill).style(theme::block).into()
+    }
+
+    /// Só a foto, onde não há lugar para o nome.
+    pub fn my_tile(self) -> Element<'a, Message> {
+        let me = button(iced::widget::center(self.my_face(LARGE)))
+            .kind(Kind::Quiet)
+            .padding(0)
+            .width(LARGE + 8.0)
+            .height(LARGE + 8.0)
+            .on_press(Message::OpenProfile);
+        hint::hint(me, self.t.settings.configure, hint::Side::Above)
     }
 
     fn add(self, size: f32) -> Element<'a, Message> {
@@ -164,7 +189,7 @@ impl<'a> Home<'a> {
         hinted(add, self.t.hub.create)
     }
 
-    fn gear(self) -> Element<'a, Message> {
+    pub fn gear(self) -> Element<'a, Message> {
         let gear = tool(Icon::Gear, Kind::Quiet).on_press(Message::OpenSettings);
         hinted(gear, self.t.home.settings)
     }
@@ -232,10 +257,11 @@ impl<'a> Home<'a> {
         let more = tool(Icon::More, Kind::Quiet)
             .on_press(Message::Menu(Some(menu::Menu { target, at: None })));
         let more = menu::opener(hinted(more, self.t.home.more), target);
-        menu::spot(row![line, more].align_y(Center), target)
+        let room = container(row![line, more].spacing(4).align_y(Center));
+        menu::spot(room.padding(4).style(theme::inset), target)
     }
 
-    /// Só os ícones: na janela estreita, e ao lado de um servidor aberto.
+    /// Só os ícones: na janela estreita, e ao lado dos canais.
     pub fn rail(self, shown: Option<usize>) -> Element<'a, Message> {
         let center = |content: Element<'a, Message>| container(content).center_x(Fill).into();
         let tile = |face: Element<'a, Message>, is_shown, name: String, press: Option<Message>| {
@@ -259,48 +285,12 @@ impl<'a> Home<'a> {
             rows.push(center(iced::widget::stack![view].push(badge).into()));
         }
         rows.push(center(self.add(LARGE)));
-        // Ao lado de um servidor, só os outros servidores.
-        if shown.is_none() && !self.rooms.is_empty() {
-            rows.push(container(divider()).padding([4, 12]).into());
-            for (index, room) in self.rooms.iter().enumerate() {
-                let icon = if room.favorite { Icon::Star } else { Icon::Clock };
-                let color: theme::Pick = if room.favorite { |c| c.accent } else { |c| c.secondary };
-                let face = icons::icon(icon, 18.0, color).into();
-                let press = self.has_name().then_some(Message::Reopen(index));
-                let view = tile(face, false, shorten(&room.name, 40), press);
-                let dot = self.open.contains(&room.key).then(|| {
-                    container(live_dot()).align_right(LARGE).align_bottom(LARGE).padding(2)
-                });
-                let view = iced::widget::stack![view].push(dot);
-                rows.push(center(menu::spot(view, Target::Room(index))));
-            }
-        }
-        let list = widgets::scroll(container(column(rows).spacing(6)).padding([10, 0]));
-        let me = button(iced::widget::center(self.my_face(LARGE)))
-            .kind(Kind::Quiet)
-            .padding(0)
-            .width(LARGE + 8.0)
-            .height(LARGE + 8.0)
-            .on_press(Message::OpenProfile);
-        let me = hint::hint(me, self.t.settings.configure, hint::Side::Above);
-        let foot = column![center(me), center(self.gear())].spacing(6).padding([10, 0]);
-        // Dentro de um servidor, a marca no alto volta ao início.
-        let home = shown.map(|_| {
-            let home = button(iced::widget::center(icons::symbol(self.dark, 30.0)));
-            let home = home.kind(Kind::Quiet).padding(0).width(LARGE).height(LARGE);
-            let home = hinted(home.on_press(go(None)), self.t.home.start);
-            container(home).center_x(Fill).center_y(BAR)
-        });
-        container(column![].push(home).push(list).push(divider()).push(foot))
-            .width(RAIL)
-            .height(Fill)
-            .style(theme::plain(|c| c.subtle))
-            .into()
+        widgets::scroll(container(column(rows).spacing(6)).padding([9, 0]))
     }
 
     // ---------- no centro
 
-    fn center(self) -> Element<'a, Message> {
+    fn center(self, width: f32) -> Element<'a, Message> {
         let content = column![]
             .push(self.welcome.then(|| self.greeting()))
             .push((!self.has_name() && !self.welcome).then(|| self.nameless()))
@@ -308,10 +298,27 @@ impl<'a> Home<'a> {
             .push(self.renaming.map(|(index, name)| self.rename(index, name)))
             .push(self.forgetting.and_then(|index| self.forget(index)))
             .push(self.happening())
+            .extend(self.saved(if width >= PAIR { 2 } else { 1 }))
             .push(self.news())
-            .spacing(16)
+            .spacing(GAP)
             .max_width(CENTER);
-        container(content).padding(24).center_x(Fill).into()
+        container(content).center_x(Fill).into()
+    }
+
+    /// As salas fixadas e as recentes.
+    fn saved(self, columns: usize) -> impl Iterator<Item = Element<'a, Message>> {
+        let groups = [(true, self.t.home.fixed), (false, self.t.home.recent)];
+        groups.into_iter().filter_map(move |(favorite, label)| {
+            let some = self.rooms.iter().enumerate().filter(|(_, room)| room.favorite == favorite);
+            let some: Vec<_> = some.map(|(index, room)| self.room(index, room)).collect();
+            let grid = iced::widget::grid(some)
+                .columns(columns)
+                .spacing(8)
+                .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink));
+            let is_empty = self.rooms.iter().all(|room| room.favorite != favorite);
+            let rooms = card(column![title(label), grid].spacing(10)).width(Fill);
+            (!is_empty).then(|| rooms.into())
+        })
     }
 
     fn configure(self) -> Element<'a, Message> {
@@ -399,7 +406,10 @@ impl<'a> Home<'a> {
     fn happening(self) -> Element<'a, Message> {
         let mut rows: Vec<Element<'a, Message>> = Vec::new();
         for (index, saved, live) in self.lives() {
-            for voice in live.state.voices.iter().filter(|voice| !voice.people.is_empty()) {
+            // Onde já estou não é novidade.
+            let here = self.mini.and_then(|mini| mini.place);
+            let voices = live.state.voices.iter().filter(|voice| !voice.people.is_empty());
+            for voice in voices.filter(|voice| here != Some((index, voice.id))) {
                 let members = live.state.members.iter();
                 let people = members.filter(|member| voice.people.contains(&member.key));
                 let people = names(people.map(|member| member.name.as_str()));
@@ -425,7 +435,7 @@ impl<'a> Home<'a> {
         }
         let list = rows
             .into_iter()
-            .fold(column![head].spacing(12), |list, row| list.push(divider()).push(row));
+            .fold(column![head].spacing(12), |list, row| list.push(line()).push(row));
         card(list).width(Fill).into()
     }
 

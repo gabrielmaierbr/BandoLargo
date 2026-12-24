@@ -73,7 +73,7 @@ impl<'a> FriendsView<'a> {
             Some((key, live)) => self.talk(key, live),
             None => self.list(),
         };
-        container(content).width(PANEL).height(Fill).style(theme::plain(|c| c.subtle)).into()
+        container(content).width(PANEL).height(Fill).clip(true).style(theme::block).into()
     }
 
     fn off(self) -> Element<'a, Message> {

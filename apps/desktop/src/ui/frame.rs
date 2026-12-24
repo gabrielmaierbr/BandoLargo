@@ -47,7 +47,7 @@ pub fn bar<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message>
         .center_y(BAR)
         .width(Fill)
         .padding(iced::Padding::ZERO.left(16).right(16.0 + CONTROLS))
-        .style(theme::plain(|c| c.subtle));
+        .style(theme::plain(|c| c.background));
     if !IS_OURS {
         return content.into();
     }

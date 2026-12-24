@@ -10,11 +10,12 @@ use iced::widget::{column, container, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
-use super::call::hinted;
+use super::call::{CallView, hinted};
 use super::chat::ChatView;
 use super::files::size;
-use super::frame::bar;
+use super::home::Home;
 use super::icons::Icon;
+use super::shell::{GAP, Shell, block, line};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, avatar, caption, card, field, footer, input, quiet, scroll, select, shorten, small,
@@ -26,8 +27,7 @@ use crate::chat::ChatMessage;
 use crate::friends::Other;
 use crate::portraits::Portraits;
 
-const SIDE: f32 = 220.0;
-const PEOPLE: f32 = 296.0;
+const PEOPLE: f32 = 280.0;
 const FACE: f32 = 34.0;
 /// O máximo que uma imagem ocupa da conversa.
 const WIDE: f32 = 400.0;
@@ -36,7 +36,9 @@ const AHEAD: f32 = 300.0;
 /// Altura que os anexos ocupam antes de enviar.
 const ATTACHED: f32 = 190.0;
 /// Abaixo desta largura, a lista de gente fica só em Gerenciar.
-const ROOMY: f32 = 1040.0;
+const ROOMY: f32 = 1104.0;
+/// Acima desta altura, a chamada cabe em cima da conversa.
+const TALL: f32 = 600.0;
 
 #[derive(Clone, Copy)]
 pub struct HubView<'a> {
@@ -45,16 +47,9 @@ pub struct HubView<'a> {
     pub servers: &'a [SavedServer],
     pub me: Option<PublicKey>,
     pub portraits: &'a Portraits,
-    /// A chamada em andamento, em um canal daqui ou não.
-    pub call: Option<HubCall<'a>>,
-}
-
-#[derive(Clone, Copy)]
-pub struct HubCall<'a> {
-    pub room: &'a str,
-    pub is_muted: bool,
-    /// O servidor na lista e o canal de voz, quando ela é de um.
-    pub place: Option<(usize, i64)>,
+    pub home: Home<'a>,
+    /// A chamada de um canal deste servidor, para aparecer em cima da conversa.
+    pub beside: Option<CallView<'a>>,
 }
 
 const fn send(message: HubMessage) -> Message {
@@ -157,10 +152,6 @@ pub fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
         .height(theme::CONTROL_SMALL)
 }
 
-fn edge<'a>() -> Element<'a, Message> {
-    container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge)).into()
-}
-
 /// Como está a ligação. `None` quando está tudo bem.
 pub fn status<'a>(
     t: &'a Texts,
@@ -185,29 +176,49 @@ pub fn status<'a>(
 
 impl<'a> HubView<'a> {
     pub fn view(self, page: HubPage) -> Element<'a, Message> {
-        match page {
-            HubPage::Create => self.dialog(self.create()),
-            HubPage::Enter => self.dialog(self.enter()),
-            HubPage::Talk(index) | HubPage::Manage(index) => {
-                match (self.servers.get(index), self.hubs.lives.get(index)) {
-                    (Some(saved), Some(live)) if matches!(page, HubPage::Talk(_)) => {
-                        self.talk(index, saved, live)
-                    }
-                    (Some(saved), Some(live)) => self.manage(index, saved, live),
-                    _ => self.dialog(quiet(self.t.hub.connecting)),
+        let index = match page {
+            HubPage::Talk(index) | HubPage::Manage(index) => Some(index),
+            HubPage::Create | HubPage::Enter => None,
+        };
+        let found = index
+            .and_then(|index| Some((index, self.servers.get(index)?, self.hubs.lives.get(index)?)));
+        let screen = iced::widget::responsive(move |size| {
+            let is_talk = matches!(page, HubPage::Talk(_));
+            let beside = self.beside.filter(|_| is_talk && size.height >= TALL);
+            // Em cima da conversa, a chamada não aparece também no canto.
+            let mini = self.home.mini.filter(|_| beside.is_none());
+            let home = Home { mini, ..self.home };
+            let roomy = if is_talk { 0.0 } else { ROOMY };
+            let shell = Shell { home, server: index, roomy, is_start: false };
+            match found {
+                Some((index, saved, live)) if is_talk => {
+                    let head = self.talk_head(index, saved, live);
+                    shell.around(size, head, self.talk(live, saved, beside, size.width))
+                }
+                Some((index, saved, live)) => {
+                    let to = (!saved.address.is_empty()).then_some(HubPage::Talk(index));
+                    let head = row![self.back(to), title(&saved.name)].spacing(10);
+                    shell.around(size, head.align_y(Center), self.manage(index, saved, live))
+                }
+                None => {
+                    let content = match page {
+                        HubPage::Create => self.create(),
+                        HubPage::Enter => self.enter(),
+                        _ => quiet(self.t.hub.connecting).into(),
+                    };
+                    let content = container(card(content).max_width(560).width(Fill));
+                    shell.around(size, title(self.t.hub.title), content.padding(24).center(Fill))
                 }
             }
+        });
+        match self.beside {
+            Some(call) => call.layered(screen),
+            None => screen.into(),
         }
     }
 
     fn back(self, to: Option<HubPage>) -> Button<'a, Message> {
         tool(Icon::Back, Kind::Quiet).on_press(send(HubMessage::Go(to)))
-    }
-
-    fn dialog(self, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-        let top = bar(row![self.back(None), title(self.t.hub.title)].spacing(10).align_y(Center));
-        let content = card(content).max_width(560).width(Fill);
-        column![top, container(content).padding(24).center(Fill)].into()
     }
 
     fn cancel(self) -> Button<'a, Message> {
@@ -238,7 +249,12 @@ impl<'a> HubView<'a> {
         column![head, quiet(t.enter_warning), code, footer(self.cancel(), enter)].spacing(20).into()
     }
 
-    fn talk(self, index: usize, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
+    fn talk_head(
+        self,
+        index: usize,
+        saved: &'a SavedServer,
+        live: &'a HubLive,
+    ) -> Element<'a, Message> {
         let t = &self.t.hub;
         let members = live.state.members.iter().filter(|member| member.online).count();
         let below = match status(self.t, saved, Some(live)) {
@@ -246,8 +262,7 @@ impl<'a> HubView<'a> {
             None => caption((t.online)(&members.to_string())),
         };
         let name = text(shorten(&saved.name, 30)).size(14).font(fonts::BOLD);
-        let is_open = !live.state.channels.is_empty();
-        let search = is_open.then(|| {
+        let search = (!live.state.channels.is_empty()).then(|| {
             input(t.search, &self.hubs.search, |text| send(HubMessage::Search(text)))
                 .on_submit(send(HubMessage::Find))
                 .size(13)
@@ -263,32 +278,53 @@ impl<'a> HubView<'a> {
         );
         let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
         let face = avatar(&saved.name, index + 1, 32.0, Voice::Quiet, photo);
-        let top = row![self.back(None), face, column![name, below], space::horizontal()]
+        row![face, column![name, below], space::horizontal()]
             .push(search)
             .push(manage.on_press(send(HubMessage::Go(Some(HubPage::Manage(index))))))
             .spacing(10)
-            .align_y(Center);
-        let body = iced::widget::responsive(move |space| {
-            if !is_open {
-                let words =
-                    status(self.t, saved, Some(live)).map_or(t.connecting, |(words, _)| words);
-                return container(quiet(words).center()).padding(24).center(Fill).into();
-            }
-            let people = (space.width >= ROOMY).then(|| self.people(live));
-            let talk = column![self.messages(live), edge(), self.compose(live)].width(Fill);
-            row![self.channels(index, saved, live), talk].push(people).into()
-        });
-        column![bar(top), body].into()
+            .align_y(Center)
+            .into()
     }
 
-    fn channels(
+    /// A conversa, a chamada em cima dela, e quem é do servidor.
+    fn talk(
+        self,
+        live: &'a HubLive,
+        saved: &'a SavedServer,
+        beside: Option<CallView<'a>>,
+        width: f32,
+    ) -> Element<'a, Message> {
+        if live.state.channels.is_empty() {
+            let connecting = self.t.hub.connecting;
+            let words = status(self.t, saved, Some(live)).map_or(connecting, |(words, _)| words);
+            return block(container(quiet(words).center()).padding(24).center(Fill));
+        }
+        let name = live.state.channels.iter().find(|channel| Some(channel.id) == live.channel);
+        let name = name.map(|channel| {
+            let name = text(format!("# {}", shorten(&channel.name, 40))).size(14).font(fonts::BOLD);
+            column![container(name).padding([12, 16]), line()]
+        });
+        let words = column![].push(name).push(self.messages(live)).push(line());
+        let words = container(block(words.push(self.compose(live))));
+        let call = beside.map(|call| container(call.beside()).height(iced::FillPortion(4)));
+        let words = words.height(iced::FillPortion(5));
+        let people = (width >= ROOMY).then(|| self.people(live));
+        let talk = column![].push(call).push(words).spacing(GAP).width(Fill);
+        row![talk].push(people).spacing(GAP).into()
+    }
+
+    pub fn channels(
         self,
         index: usize,
         saved: &'a SavedServer,
         live: &'a HubLive,
     ) -> Element<'a, Message> {
         let rows = live.state.channels.iter().map(|channel| {
-            let is_shown = live.channel == Some(channel.id) && live.state.found.is_none();
+            // Com a chamada ocupando a tela, ou em Gerenciar, a conversa não está à vista.
+            let is_covered = self.home.mini.is_some_and(|mini| mini.is_large)
+                || matches!(self.hubs.page, Some(HubPage::Manage(_)));
+            let is_shown =
+                live.channel == Some(channel.id) && live.state.found.is_none() && !is_covered;
             let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
             let is_new = channel.last > seen && !is_shown;
             let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
@@ -302,7 +338,7 @@ impl<'a> HubView<'a> {
                 .padding([0, 10])
                 .width(Fill)
                 .height(theme::CONTROL_SMALL)
-                .on_press(send(HubMessage::Channel(channel.id)))
+                .on_press(send(HubMessage::OpenChannel(index, channel.id)))
                 .into()
         });
         let head = |words, above| {
@@ -316,22 +352,17 @@ impl<'a> HubView<'a> {
             .push((!voices.is_empty()).then(|| head(self.t.hub.voices, 12)))
             .extend(voices.iter().map(|voice| self.voice(index, live, voice)))
             .spacing(4);
-        let call = self.call.map(|call| self.in_call(call));
-        container(column![scroll(container(list).padding(12))].push(call))
-            .width(SIDE)
-            .height(Fill)
-            .style(theme::plain(|c| c.subtle))
-            .into()
+        container(scroll(container(list).padding(10))).width(Fill).height(Fill).into()
     }
 
     /// Um canal de voz, com quem está nele. Clicar entra, ou volta à chamada.
-    fn voice(
+    pub fn voice(
         self,
         index: usize,
         live: &'a HubLive,
         voice: &'a VoiceChannel,
     ) -> Element<'a, Message> {
-        let is_mine = self.call.is_some_and(|call| call.place == Some((index, voice.id)));
+        let is_mine = self.home.mini.is_some_and(|call| call.place == Some((index, voice.id)));
         let color: Pick = if is_mine { |c| c.success } else { |c| c.secondary };
         let name = text(shorten(&voice.name, 20)).size(13).font(fonts::MEDIUM);
         let name = name.wrapping(text::Wrapping::None).width(Fill);
@@ -342,7 +373,7 @@ impl<'a> HubView<'a> {
             .padding([0, 10])
             .width(Fill)
             .height(theme::CONTROL_SMALL)
-            .on_press(send(HubMessage::EnterVoice(voice.id)));
+            .on_press(send(HubMessage::JoinVoice(index, voice.id)));
         let members = live.state.members.iter().enumerate();
         let people = members.filter(|(_, member)| voice.people.contains(&member.key));
         let people = people.map(|(index, member)| {
@@ -361,25 +392,6 @@ impl<'a> HubView<'a> {
         let people = column(people).spacing(4).padding(Padding::ZERO.left(28).bottom(4));
         let has_people = !voice.people.is_empty();
         column![enter].push(has_people.then_some(people)).spacing(4).into()
-    }
-
-    /// A chamada em andamento, enquanto se olha o servidor.
-    fn in_call(self, call: HubCall<'a>) -> Element<'a, Message> {
-        let r = &self.t.room;
-        let (icon, kind, label) = if call.is_muted {
-            (Icon::MicOff, Kind::Muted, r.mic_muted)
-        } else {
-            (Icon::Mic, Kind::Secondary, r.mic)
-        };
-        let mic = tool(icon, kind).on_press(Message::ToggleMic);
-        let leave = tool(Icon::Exit, Kind::Secondary).on_press(Message::Leave);
-        let back = small(self.t.hub.back_to_call, Kind::Primary, 0.0).width(Fill);
-        let back = back.on_press(send(HubMessage::Go(None)));
-        let name = text(shorten(call.room, 14)).size(13).font(fonts::SEMIBOLD);
-        let name = name.wrapping(text::Wrapping::None).width(Fill);
-        let line = row![name, hinted(mic, label), hinted(leave, r.leave)];
-        let content = column![line.spacing(6).align_y(Center), back].spacing(8);
-        column![edge(), container(content).padding(12)].into()
     }
 
     fn face(self, index: usize, key: PublicKey, name: &str, size: f32) -> Element<'a, Message> {
@@ -538,7 +550,8 @@ impl<'a> HubView<'a> {
         container(scroll(container(list).padding(16)))
             .width(PEOPLE)
             .height(Fill)
-            .style(theme::plain(|c| c.subtle))
+            .clip(true)
+            .style(theme::block)
             .into()
     }
 
@@ -597,9 +610,6 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         let is_open = live.state.phase == Phase::Open;
         let role = live.state.role;
-        let to = (!saved.address.is_empty()).then_some(HubPage::Talk(index));
-        let top = row![self.back(to), title(&saved.name)].spacing(10).align_y(Center);
-
         let ready =
             self.hubs.address.parse::<Address>().is_ok_and(|it| it.to_string() != saved.address);
         let ready = ready.then(|| send(HubMessage::SaveAddress));
@@ -664,8 +674,7 @@ impl<'a> HubView<'a> {
             true,
             [left.into_iter().flatten().collect(), right.into_iter().flatten().collect()],
         );
-        let page = container(columns).max_width(1200).padding(24);
-        column![bar(top), scroll(container(page).center_x(Fill))].into()
+        scroll(container(container(columns).max_width(1200)).center_x(Fill))
     }
 
     fn manage_channels(self, live: &'a HubLive) -> Element<'a, Message> {
@@ -839,7 +848,7 @@ impl<'a> HubView<'a> {
             row![words, free].spacing(8).align_y(Center).into()
         });
         let head = text(t.banned_people).size(14).font(fonts::SEMIBOLD);
-        Some(column![edge(), head].extend(rows).spacing(12).into())
+        Some(column![line(), head].extend(rows).spacing(12).into())
     }
 
     /// Quem vê um canal: o botão que abre a escolha e, aberta, as opções.

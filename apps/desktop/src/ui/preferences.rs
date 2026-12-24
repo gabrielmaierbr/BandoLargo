@@ -16,6 +16,7 @@ use super::lobby::{self, Lobby};
 use super::motion::enter;
 use super::safety::{POLICY, Safety};
 use super::share::{self, ShareMessage};
+use super::shell::{GAP, block};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
@@ -153,7 +154,7 @@ impl<'a> Preferences<'a> {
             });
             container(column(tabs).spacing(gap)).padding(12).into()
         });
-        let side = container(side).width(230).height(Fill).style(theme::plain(|c| c.subtle));
+        let side = container(block(side)).width(232);
         let body = responsive(move |size| {
             let is_wide = size.width > TWO_COLUMNS;
             let page = match self.tab {
@@ -175,9 +176,11 @@ impl<'a> Preferences<'a> {
             } else {
                 ONE_COLUMN
             });
-            scroll(container(page).padding(24))
+            scroll(page)
         });
-        column![bar(top), row![side, enter(10 + self.tab as u64, body)]].into()
+        let body = row![side, enter(10 + self.tab as u64, body)].spacing(GAP);
+        let body = container(body).padding(iced::Padding::new(GAP).top(0));
+        column![bar(top), body].into()
     }
 
     /// Título e cartões.

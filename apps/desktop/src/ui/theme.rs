@@ -65,18 +65,18 @@ const fn hex(rgb: u32) -> Color {
 }
 
 static DARK: Colors = Colors {
-    background: hex(0x0D_0D12),
-    subtle: hex(0x13_1119),
-    surface: hex(0x1B_1922),
-    elevated: hex(0x23_202D),
-    hover: hex(0x2A_2736),
-    pressed: hex(0x32_2E40),
-    inset: hex(0x11_0F17),
+    background: hex(0x0A_0A0D),
+    subtle: hex(0x12_1216),
+    surface: hex(0x19_191F),
+    elevated: hex(0x20_2027),
+    hover: hex(0x28_2831),
+    pressed: hex(0x31_313C),
+    inset: hex(0x0D_0D11),
     text: hex(0xFF_FFFF),
-    secondary: hex(0xC9_C3CF),
-    muted: hex(0x8E_8699),
-    edge: hex(0x2C_2937),
-    strong_edge: hex(0x3E_3A4D),
+    secondary: hex(0xC4_C4CE),
+    muted: hex(0x8A_8A97),
+    edge: hex(0x27_2730),
+    strong_edge: hex(0x3A_3A47),
     accent: hex(0xFF_389D),
     accent_hover: hex(0xFF_57AD),
     on_accent: hex(0x0D_0D12),
@@ -371,6 +371,13 @@ pub fn plain(pick: Pick) -> impl Fn(&Theme) -> container::Style {
 pub fn panel(theme: &Theme) -> container::Style {
     let c = colors(theme);
     container::Style { border: frame(c.edge), ..container::background(c.surface) }
+}
+
+/// As partes da tela, separadas por um respiro.
+pub fn block(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let border = border::rounded(RADIUS).width(1).color(c.edge);
+    container::Style { border, ..container::background(c.subtle) }
 }
 
 /// Texto para copiar e área funda.

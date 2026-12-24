@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use super::{App, Goal, HubMessage, HubPage, Message, Stage, TERMS};
+use super::{App, CallPlace, Goal, HubMessage, HubPage, Message, Stage, TERMS};
 use crate::shortcuts::active;
 use crate::ui::call::Side;
 use crate::ui::friends::FriendsMessage;
@@ -23,6 +23,7 @@ pub struct Place {
     side: Option<Side>,
     friend: Option<PublicKey>,
     hub: Option<HubPage>,
+    call: CallPlace,
 }
 
 impl PartialEq for Place {
@@ -33,8 +34,8 @@ impl PartialEq for Place {
             _ => false,
         };
         same_lobby
-            && (self.tab, self.side, self.friend, self.hub)
-                == (other.tab, other.side, other.friend, other.hub)
+            && (self.tab, self.side, self.friend, self.hub, self.call)
+                == (other.tab, other.side, other.friend, other.hub, other.call)
     }
 }
 
@@ -56,6 +57,7 @@ impl App {
             side: self.side,
             friend: self.circle.open,
             hub: self.hubs.page,
+            call: self.call_place,
         }
     }
 
@@ -162,6 +164,7 @@ impl App {
         if self.hubs.page != place.hub {
             tasks.push(self.hub(HubMessage::Go(place.hub)));
         }
+        self.call_place = place.call;
         self.side = place.side;
         if self.side == Some(Side::Chat) {
             self.talk.chat.read();

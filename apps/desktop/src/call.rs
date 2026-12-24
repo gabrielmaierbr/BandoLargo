@@ -36,6 +36,7 @@ pub struct Call {
     /// Câmeras que a pessoa preferiu não ver.
     hidden: HashSet<PeerId>,
     pub snapshot: Snapshot,
+    pub since: Instant,
 }
 
 /// O que chega de uma pessoa. Sem alto-falante quando o som não pôde ser aberto.
@@ -147,6 +148,7 @@ impl Call {
             camera: None,
             hidden: HashSet::new(),
             snapshot,
+            since: Instant::now(),
         };
         call.apply();
         call

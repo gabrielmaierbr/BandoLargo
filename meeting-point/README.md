@@ -19,6 +19,10 @@ npx.cmd wrangler deploy --config wrangler.principal.jsonc
 
 Quem distribuir uma versão própria precisa publicar os seus e trocar a lista. O domínio precisa estar ativo na conta da Cloudflare: veja `routes`.
 
+## Pedidos de amizade à espera
+
+Com o cabeçalho `X-Bando-Letter: <64 letras hexadecimais>`, quem bate em uma porta sem anfitrião deixa o pedido, lacrado, de até 4 KB. O anfitrião o recebe ao se ligar, e a resposta o apaga. Cabem 32 por porta, um por remetente, por 30 dias. Uma mensagem vazia desiste dele.
+
 ## Carimbo de horário
 
 `/v1/stamp/<sha256>` devolve a hora e uma assinatura Ed25519, nos cabeçalhos, e não guarda nada. Só funciona com a chave privada, em formato JWK, no segredo `STAMP_KEY` de cada servidor. A pública fica em `crates/network/src/stamp.rs`. Sem a chave, o resto funciona igual.

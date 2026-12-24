@@ -30,6 +30,7 @@ use super::menu::{Menu, Target};
 use super::preferences::{NatTest, Preferences, ServersTest, Tab};
 use super::safety::{self, Safety};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
+use super::shell::Mini;
 use super::stage::{Owner, StageMessage, Tile};
 use super::theme::{Kind, Tone};
 use super::toast::{self, Toast};
@@ -87,6 +88,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         friends: friends(t, Box::leak(Box::default())),
         servers: &[],
         hubs: no_hubs(),
+        mini: None,
     }
 }
 
@@ -129,7 +131,8 @@ fn no_hubs() -> &'static Hubs {
 /// Uma conversa em um servidor, com quem manda e quem espera.
 fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     use bandolargo_hub::{
-        Attached, Channel, Doing, Limits, Member, Pages, Phase, Post, Role, Said, State, VoiceChannel,
+        Attached, Channel, Doing, Limits, Member, Pages, Phase, Post, Role, Said, State,
+        VoiceChannel,
     };
     let member = |key: u8, name: &str, role, online| Member {
         key: PublicKey([key; 32]),
@@ -271,9 +274,8 @@ fn hub_with_pictures() -> (Vec<SavedServer>, Hubs) {
     (servers, hubs)
 }
 
-fn hub_view<'a>(t: &'a Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> HubView<'a> {
-    let me = Some(PublicKey([1; 32]));
-    HubView { t, hubs, servers, me, portraits: portraits(), call: None }
+fn hub_view<'a>(t: &'static Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> HubView<'a> {
+    Home { servers, hubs, ..home(t) }.hub(None)
 }
 
 fn nobody() -> &'static HashSet<String> {
@@ -426,9 +428,25 @@ fn room(people: usize) -> Snapshot {
     }
 }
 
+/// A chamada, ocupando a tela ou no canto.
+fn mini(is_large: bool) -> Mini<'static> {
+    Mini {
+        room: "voz",
+        mute: MuteState::default(),
+        people: 3,
+        lasted: std::time::Duration::from_secs(1452),
+        is_sharing: false,
+        place: Some((0, 1)),
+        is_large,
+    }
+}
+
 fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -> CallView<'a> {
+    let shown = mini(true);
     CallView {
         t,
+        home: Home { mini: Some(shown), ..home(t) },
+        lasted: shown.lasted,
         dark: true,
         nickname: "Gabriel",
         snapshot,
@@ -780,7 +798,7 @@ fn a_server_shows_what_each_one_may_do() {
             })
         };
         let mut sent = press(HubPage::Talk(0), "# jogos");
-        assert!(matches!(sent.next(), Some(HubMessage::Channel(2))));
+        assert!(matches!(sent.next(), Some(HubMessage::OpenChannel(0, 2))));
         let mut sent = press(HubPage::Talk(0), t.hub.older);
         assert!(matches!(sent.next(), Some(HubMessage::Older)));
         let mut sent = press(HubPage::Talk(0), t.friends.accept);
@@ -1189,22 +1207,22 @@ fn stage_is_arranged_with_the_mouse() {
     let tiles = tiles();
     let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
     // Leo à esquerda, Bia à direita e a minha embaixo, como na foto “palco”.
-    let (leo, mine) = ((420.0, 120.0), (640.0, 480.0));
+    let (leo, mine) = ((550.0, 150.0), (780.0, 480.0));
     let sent = mouse(&tiles, &[(leo.0, leo.1, down), (leo.0 + 2.0, leo.1, up)]);
     let first = Owner::Peer(PeerId(0));
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Focus(Some(owner)))] if owner == first),
         "{sent:?}"
     );
-    let sent = mouse(&tiles, &[(leo.0, leo.1, down), (500.0, 300.0, None), (mine.0, mine.1, up)]);
+    let sent = mouse(&tiles, &[(leo.0, leo.1, down), (650.0, 300.0, None), (mine.0, mine.1, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Swap(one, Owner::Me))] if one == first),
         "{sent:?}"
     );
     // Soltar fora de todas não muda nada, e nem conta como clique.
-    assert!(mouse(&tiles, &[(leo.0, leo.1, down), (20.0, 400.0, up)]).is_empty());
+    assert!(mouse(&tiles, &[(leo.0, leo.1, down), (420.0, 500.0, up)]).is_empty());
     // Pelo canto, ela cresce.
-    let corner = (626.0, 338.0);
+    let corner = (768.0, 338.0);
     let sent = mouse(&tiles, &[(corner.0, corner.1, down), (corner.0 + 200.0, corner.1, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
@@ -1212,7 +1230,7 @@ fn stage_is_arranged_with_the_mouse() {
         "{sent:?}"
     );
     // Sozinha, também muda de tamanho. Aqui, pela borda de baixo.
-    let low = (640.0, 636.0);
+    let low = (780.0, 630.0);
     let sent = mouse(&tiles[..1], &[(low.0, low.1, down), (low.0, low.1 - 120.0, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
@@ -1227,7 +1245,7 @@ fn stage_is_arranged_with_the_mouse() {
         "{sent:?}"
     );
     // “Assistir” não amplia nem arrasta.
-    let sent = mouse(&tiles, &[(865.0, 192.0, down), (865.0, 192.0, up)]);
+    let sent = mouse(&tiles, &[(1003.0, 189.0, down), (1003.0, 189.0, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
         "{sent:?}"
@@ -1514,7 +1532,7 @@ fn main_buttons_are_reachable(language: Language) {
             assert!(matches!(sent[..], [Message::Leave]), "{sent:?}");
             let mut labels = vec![t.room.mic, t.room.all, t.room.invite];
             if size == USUAL {
-                labels.extend([t.room.settings, t.camera.button]);
+                labels.extend([t.camera.button]);
             }
             for label in labels {
                 assert_eq!(click(view(), size, label).len(), 1, "{label}");
@@ -1817,8 +1835,6 @@ fn photos() {
         state.version += 1;
     }
     let beside = Home { servers: &servers, hubs: &graded, rooms: &saved, ..home(pt) };
-    let page = hub_view(pt, &servers, &graded).view(HubPage::Talk(0));
-    photo("servidor-faixa", true, USUAL, iced::widget::row![beside.rail(Some(0)), page].into());
     photo("inicio-faixa-min", false, SMALLEST, Home { dark: false, ..beside }.view());
     photo("servidor-cargos", true, USUAL, hub_view(pt, &servers, &graded).view(HubPage::Talk(0)));
     graded.editing = Some(crate::app::Editing::Channel(2));
@@ -1834,27 +1850,24 @@ fn photos() {
         tall,
         hub_view(en, &servers, &graded).view(HubPage::Manage(0)),
     );
-    let place = Some((0, 1));
-    let talking = super::hubs::HubCall { room: "voz", is_muted: false, place };
-    let in_call = HubView { call: Some(talking), ..hub_view(pt, &servers, &hubs) };
+    let there = |t| Home { servers: &servers, hubs: &hubs, mini: Some(mini(false)), ..home(t) };
+    let in_call = there(pt).hub(None);
     photo("servidor-chamada", true, USUAL, in_call.view(HubPage::Talk(0)));
     photo("servidor-chamada-min", false, SMALLEST, in_call.view(HubPage::Talk(0)));
     let channel = room(4);
-    let voices = CallView { server: Some(0), side: Some(Side::People), ..call(pt, &channel, &[]) };
+    photo("inicio-chamada", true, USUAL, there(pt).view());
+    photo("inicio-chamada-min-es", false, SMALLEST, there(es).view());
+    let base = |snapshot| {
+        let home = Home { mini: Some(mini(true)), ..there(pt) };
+        CallView { server: Some(0), home, ..call(pt, snapshot, &[]) }
+    };
+    photo("servidor-junto", true, WIDE, there(pt).hub(Some(base(&channel))).view(HubPage::Talk(0)));
+    photo("canal-voz-larga", true, WIDE, base(&channel).view());
+    let voices = CallView { side: Some(Side::People), ..base(&channel) };
     photo("canal-voz", true, USUAL, voices.view());
-    photo(
-        "canal-voz-so",
-        true,
-        USUAL,
-        CallView { server: Some(0), ..call(pt, &alone, &[]) }.view(),
-    );
+    photo("canal-voz-so", true, USUAL, base(&alone).view());
     let telas = tiles();
-    photo(
-        "canal-voz-telas",
-        true,
-        USUAL,
-        CallView { server: Some(0), tiles: &telas, ..call(pt, &channel, &[]) }.view(),
-    );
+    photo("canal-voz-telas", true, USUAL, CallView { tiles: &telas, ..base(&channel) }.view());
     let (with_pictures, pictures) = hub_with_pictures();
     let pictures = |t| hub_view(t, &with_pictures, &pictures).view(HubPage::Talk(0));
     photo("servidor-imagens", true, iced::Size::new(1264.0, 1100.0), pictures(pt));

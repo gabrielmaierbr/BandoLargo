@@ -758,6 +758,7 @@ mod tests {
                 fps: 15,
                 format: VideoFormat::H264,
                 encoder: Encoder::Card("Placa “X”".into()),
+                bitrate: 12,
                 upload: 5,
                 sound: SharedSound::Computer,
                 camera: Some("\\\\?\\usb#vid".into()),

@@ -68,7 +68,7 @@ impl App {
         let has_panel = match self.stage {
             Stage::Home => true,
             Stage::Lobby(..) => false,
-            Stage::Call(_) => self.side == Some(Side::Friends),
+            Stage::Call(_) => !self.is_call_large() || self.side == Some(Side::Friends),
         };
         let is_covered = self.tab.is_some() || self.page.is_some() || self.is_hub_shown();
         self.circle.open.filter(|_| has_panel && !is_covered)
@@ -91,7 +91,7 @@ impl App {
     pub(super) fn is_chat_open(&self) -> bool {
         match self.talking {
             Some(other) => self.visible_other() == Some(other),
-            None => self.side == Some(Side::Chat),
+            None => self.side == Some(Side::Chat) && self.is_call_large(),
         }
     }
 
@@ -550,5 +550,46 @@ impl App {
         });
         let is_busy = enlarged.is_some() || menu.is_some();
         stack![behind(is_busy, self.screen())].push(enlarged).push(menu).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::TERMS;
+    use super::*;
+    use bandolargo_storage::{Settings, Store};
+
+    /// O pedido fica na lista até a resposta, mesmo fechando o programa, e nunca aparece dobrado.
+    #[test]
+    fn a_request_stays_until_answered_and_never_doubles() {
+        let folder = std::env::temp_dir().join(format!("bando-pedido-{}", std::process::id()));
+        let open = || {
+            let mut settings = Store::at(&folder).load();
+            settings.interface.nickname = "Leo".into();
+            settings.interface.terms = TERMS;
+            App::new(settings, Some(Store::at(&folder)), None)
+        };
+        let contact = Contact {
+            key: PublicKey([7; 32]),
+            mailbox: PublicKey([8; 32]),
+            name: "Ana".to_owned(),
+        };
+        let bonds = |settings: &Settings| -> Vec<_> {
+            settings.friends.iter().map(|friend| friend.bond).collect()
+        };
+        let mut leo = open();
+        leo.wanted_by(&contact);
+        assert!(leo.news.is_some() && bonds(&leo.settings) == [Bond::Wants]);
+        drop(leo);
+        // Aberto de novo mais tarde, ele continua lá, e o mesmo pedido chegando outra vez não conta.
+        let mut leo = open();
+        assert_eq!(bonds(&leo.settings), [Bond::Wants]);
+        leo.wanted_by(&contact);
+        assert!(leo.news.is_none() && bonds(&leo.settings) == [Bond::Wants]);
+        let answer = FriendsMessage::Answer(code(contact.key), false);
+        let _ = leo.friends(answer);
+        leo.wanted_by(&contact);
+        assert_eq!(bonds(&open().settings), [Bond::Refused]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

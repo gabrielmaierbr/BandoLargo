@@ -7,7 +7,7 @@ use bandolargo_network::{
     About, Invite, Keeping, Key as RoomKey, Network, PublicKey, RelayPass, Ticket,
 };
 
-use super::{App, Goal, HubPage, Stage};
+use super::{App, CallPlace, Goal, HubPage, Stage};
 
 /// O canal em que estou.
 #[derive(Debug)]
@@ -51,8 +51,7 @@ impl App {
     /// Entra com um clique, e sai de onde estava.
     pub(super) fn enter_voice(&mut self, index: usize, channel: i64) {
         if self.voice_place() == Some((index, channel)) {
-            self.hubs.page = None;
-            return;
+            return self.place_call(CallPlace::Large);
         }
         let Some(live) = self.hubs.lives.get(index) else { return };
         let state = &live.state;

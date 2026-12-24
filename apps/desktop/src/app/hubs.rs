@@ -17,7 +17,7 @@ use bandolargo_storage::SavedServer;
 use iced::Task;
 
 use super::shelf::Shelf;
-use super::{App, Message, dialog, in_background};
+use super::{App, CallPlace, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
 use crate::friends::{Other, Talk};
 use crate::journal;
@@ -382,6 +382,10 @@ impl App {
         };
         match message {
             HubMessage::Go(page) => {
+                // Para ver outra coisa, a chamada dá lugar.
+                if self.call_place == CallPlace::Large {
+                    self.call_place = CallPlace::Beside;
+                }
                 self.hubs.page = page;
                 (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
                 (self.hubs.giving, self.hubs.editing) = (None, None);
@@ -1058,8 +1062,21 @@ mod tests {
         hub(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
         say(&mut leo, "da chamada");
         until([&mut ana, &mut leo], "a mensagem", |_, leo| texts(leo) == ["da chamada"]);
+        // Ela fica em cima da conversa, no canto, ou some atrás de outra tela, sem nunca acabar.
+        assert!(leo.is_call_seen() && !leo.is_call_large());
+        let place = |app: &mut App, place| drop(app.update(Message::PlaceCall(place)));
+        place(&mut leo, CallPlace::Small);
+        assert!(!leo.is_call_seen() && leo.hubs.page == Some(HubPage::Talk(0)));
+        hub(&mut leo, HubMessage::Go(None));
+        assert!(leo.hubs.page.is_none() && !leo.is_call_large() && leo.mini().is_some());
+        place(&mut leo, CallPlace::Large);
+        assert!(leo.is_call_large() && leo.is_call_seen());
+        hub(&mut leo, HubMessage::Go(None));
+        assert!(!leo.is_call_large() && matches!(leo.stage, Stage::Call(_)));
+        place(&mut leo, CallPlace::Small);
+        assert_eq!(leo.hubs.page, Some(HubPage::Talk(0)), "minimizada, mostra o servidor dela");
         hub(&mut leo, HubMessage::EnterVoice(channel));
-        assert!(leo.hubs.page.is_none() && matches!(leo.stage, Stage::Call(_)));
+        assert!(leo.hubs.page.is_none() && leo.is_call_large());
         // Não vira uma sala salva, e a senha não vai para a lista.
         assert!(ana.settings.rooms.is_empty() && leo.settings.rooms.is_empty());
 

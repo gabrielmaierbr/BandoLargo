@@ -53,7 +53,6 @@ use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::friends::FriendsMessage;
 use crate::ui::home::Home;
-use crate::ui::hubs::{HubCall, HubView};
 use crate::ui::lobby::Lobby;
 use crate::ui::menu::Menu;
 use crate::ui::mosaic::SIZES;
@@ -61,6 +60,7 @@ use crate::ui::preferences::{NatTest, Preferences, ServersTest, Tab};
 use crate::ui::reach::{behind, walk};
 use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
+use crate::ui::shell::Mini;
 use crate::ui::stage::{Face, Owner, StageMessage, Tile};
 use crate::ui::theme::{self, Tone};
 use crate::ui::toast;
@@ -123,6 +123,18 @@ impl fmt::Display for DeviceChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.name)
     }
+}
+
+/// Onde a chamada em andamento aparece.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CallPlace {
+    /// Ocupa a tela.
+    #[default]
+    Large,
+    /// Em cima da conversa do servidor dela. Em outra tela, no canto.
+    Beside,
+    /// Sempre no canto, em cima do meu perfil.
+    Small,
 }
 
 #[derive(Debug, Clone)]
@@ -264,6 +276,7 @@ pub enum Message {
     TryCue(Cue),
     Persist,
     Escape,
+    PlaceCall(CallPlace),
     Tick,
     CloseWindow(window::Id),
     Share(ShareMessage),
@@ -355,6 +368,8 @@ pub struct App {
     copied: Option<Instant>,
     question: Option<Question>,
     leave_menu: bool,
+    /// Onde a chamada aparece.
+    call_place: CallPlace,
     audio_menu: bool,
     ctrl: bool,
     /// Painel à vista ao lado do palco.
@@ -554,6 +569,7 @@ impl App {
             copied: None,
             question: None,
             leave_menu: false,
+            call_place: CallPlace::Large,
             audio_menu: false,
             ctrl: false,
             side: None,
@@ -693,7 +709,9 @@ impl App {
                 }
             }
             Message::PrepareRoom => self.prepare(Goal::Create),
+            Message::PlaceCall(place) => self.place_call(place),
             Message::PrepareJoin => match self.invite.parse() {
+                Ok(invite) if self.is_here(&invite) => self.place_call(CallPlace::Large),
                 Ok(invite) => {
                     // De uma sala guardada, o mesmo convite serve também para abri-la.
                     let goal = self.saved_goal(&invite).unwrap_or(Goal::Join(invite));
@@ -710,7 +728,11 @@ impl App {
                 },
             },
             Message::Reopen(index) => {
-                if let Some(goal) = self.settings.rooms.get(index).and_then(reopening) {
+                let room = self.settings.rooms.get(index);
+                let invite = room.and_then(|room| room.key.split_whitespace().next()?.parse().ok());
+                if invite.is_some_and(|invite: Invite| self.is_here(&invite)) {
+                    self.place_call(CallPlace::Large);
+                } else if let Some(goal) = self.settings.rooms.get(index).and_then(reopening) {
                     self.prepare(goal);
                 }
             }
@@ -975,7 +997,7 @@ impl App {
                 let picked = ChatMessage::Picked(vec![path]);
                 return match self.visible_other() {
                     Some(other) => self.write_to(other, picked),
-                    None if self.is_hub_shown() => Task::none(),
+                    None if !self.is_call_large() => Task::none(),
                     None => self.write(picked),
                 };
             }
@@ -1660,8 +1682,8 @@ impl App {
                     .and_then(|files| Task::done(Message::Chat(ChatMessage::Attached(files))));
             }
             ChatMessage::Paste => {
-                // A página do servidor pode estar por cima da chamada.
-                let is_covered = self.talking.is_none() && self.is_hub_shown();
+                // A chamada pode estar minimizada.
+                let is_covered = self.talking.is_none() && !self.is_call_large();
                 let is_busy = self.tab.is_some()
                     || self.page.is_some()
                     || self.cropping.is_some()
@@ -2357,9 +2379,6 @@ impl App {
         {
             return Task::none();
         }
-        if self.is_hub_shown() && matches!(self.stage, Stage::Call(_)) {
-            return self.hub(HubMessage::Go(None));
-        }
         if self.talk.chat.enlarged.take().is_some()
             || self.question.take().is_some()
             || std::mem::take(&mut self.leave_menu)
@@ -2374,7 +2393,7 @@ impl App {
             // Já voltou um passo.
         } else if matches!(self.stage, Stage::Lobby(..)) {
             self.stage = Stage::Home;
-        } else if matches!(self.stage, Stage::Home) && self.hubs.page.is_some() {
+        } else if self.is_hub_shown() {
             return self.hub(HubMessage::Go(None));
         }
         Task::none()
@@ -2415,7 +2434,50 @@ impl App {
         }
     }
 
-    /// Um servidor está à vista, também por cima da chamada.
+    /// Estou nesta sala.
+    fn is_here(&self, invite: &Invite) -> bool {
+        let Stage::Call(call) = &self.stage else { return false };
+        call.snapshot.invite.as_ref().is_some_and(|here| here.secret == invite.secret)
+    }
+
+    /// A chamada ocupa a tela, em vez de estar no canto ou ao lado de uma conversa.
+    fn is_call_large(&self) -> bool {
+        matches!(self.stage, Stage::Call(_)) && self.call_place == CallPlace::Large
+    }
+
+    /// As imagens da chamada estão à vista nesta janela.
+    fn is_call_seen(&self) -> bool {
+        let server = self.voice_place().map(|(index, _)| index);
+        let is_beside = self.call_place == CallPlace::Beside
+            && matches!(self.hubs.page, Some(HubPage::Talk(index)) if Some(index) == server);
+        self.tab.is_none() && (self.is_call_large() || is_beside)
+    }
+
+    /// Amplia, põe em cima da conversa do servidor ou minimiza a chamada.
+    fn place_call(&mut self, place: CallPlace) {
+        self.call_place = place;
+        (self.leave_menu, self.audio_menu, self.side) = (false, false, None);
+        self.hubs.page = match (place, self.voice_place()) {
+            (CallPlace::Large, _) => None,
+            (_, Some((index, _))) if self.hubs.page.is_none() => Some(HubPage::Talk(index)),
+            _ => self.hubs.page,
+        };
+    }
+
+    fn mini(&self) -> Option<Mini<'_>> {
+        let Stage::Call(call) = &self.stage else { return None };
+        Some(Mini {
+            room: &call.snapshot.room,
+            mute: call.mute(),
+            people: call.snapshot.people.len() + 1,
+            lasted: call.since.elapsed(),
+            is_sharing: call.sharing().is_some(),
+            place: self.voice_place(),
+            is_large: self.call_place == CallPlace::Large,
+        })
+    }
+
+    /// Um servidor está à vista, também com a chamada minimizada.
     fn is_hub_shown(&self) -> bool {
         self.hubs.page.is_some() && self.tab.is_none() && !matches!(self.stage, Stage::Lobby(..))
     }
@@ -2438,6 +2500,7 @@ impl App {
             me: self.identity.as_ref().map(|identity| identity.key()),
             open: &self.open_rooms,
             friends: self.friends_view(),
+            mini: self.mini(),
         }
     }
 
@@ -2666,6 +2729,11 @@ impl App {
         if self.settings.interface.nickname.is_empty() {
             return;
         }
+        // Uma chamada de cada vez.
+        if matches!(self.stage, Stage::Call(_)) {
+            self.close_call(false);
+        }
+        self.hubs.page = None;
         self.persist();
         self.notice = None;
         (self.forgetting, self.renaming) = (None, None);
@@ -2685,7 +2753,8 @@ impl App {
 
     /// Vê em quais das salas salvas há gente, enquanto a pessoa olha para elas.
     fn follow_rooms(&mut self) -> Task<Message> {
-        let is_seen = matches!(self.stage, Stage::Home) && self.tab.is_none() && self.focused;
+        let is_home = !self.is_call_large() && !matches!(self.stage, Stage::Lobby(..));
+        let is_seen = is_home && self.hubs.page.is_none() && self.tab.is_none() && self.focused;
         if !is_seen || self.rooms_seen.is_some_and(|at| at.elapsed() < ROOMS) {
             return Task::none();
         }
@@ -2790,6 +2859,7 @@ impl App {
             Ok(mut call) => {
                 call.set_push_to_talk(self.settings.shortcuts.push_to_talk);
                 self.stage = Stage::Call(Box::new(call));
+                self.call_place = CallPlace::Large;
             }
             Err(error) => self.notice = Some((self.t().end.failed)(&error)),
         }
@@ -2901,10 +2971,11 @@ impl App {
         if self.news.as_ref().is_some_and(|(_, at)| at.elapsed() > NEWS) {
             self.news = None;
         }
+        let is_seen = self.is_call_seen() && !self.away;
         let Stage::Call(call) = &mut self.stage else { return };
         call.follow_key();
         // A janelinha flutuante também mostra as imagens.
-        call.set_away(self.away && self.float.is_none());
+        call.set_away(!is_seen && self.float.is_none());
         let events = call.refresh();
         let known = &self.settings.people;
         let hidden = call.snapshot.people.iter().filter(|person| is_blocked(known, person));
@@ -3195,7 +3266,7 @@ impl App {
         let mut chats = has_chat.then_some(&self.talk).into_iter().chain(other);
         if chats.any(Talk::is_moving) {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
-        } else if self.portraits.is_moving(self.is_hub_shown()) {
+        } else if self.portraits.is_moving(!self.is_call_large()) {
             all.push(iced::time::every(PORTRAIT).map(|_| Message::Picture));
         }
         let is_choosing = self.camera_page.is_some();
@@ -3352,69 +3423,66 @@ impl App {
             }
             .view();
         }
+        if self.is_call_large()
+            && let Some(call) = self.call_view()
+        {
+            return call.view();
+        }
         if let Some(page) = self.hubs.page.filter(|_| self.is_hub_shown()) {
-            let call = match &self.stage {
-                Stage::Call(call) => Some(HubCall {
-                    room: &call.snapshot.room,
-                    is_muted: !call.mute().sends_voice(),
-                    place: self.voice_place(),
-                }),
-                _ => None,
-            };
-            let me = self.identity.as_ref().map(|identity| identity.key());
-            let (servers, portraits) = (&self.settings.servers, &self.portraits);
-            let view = HubView { t, hubs: &self.hubs, servers, me, portraits, call }.view(page);
-            let shown = match page {
-                HubPage::Talk(index) | HubPage::Manage(index) => index,
-                HubPage::Create | HubPage::Enter => usize::MAX,
-            };
-            return iced::widget::row![self.home().rail(Some(shown)), view].into();
+            let is_beside = self.call_place == CallPlace::Beside && self.is_call_seen();
+            let beside = self.call_view().filter(|_| is_beside);
+            return self.home().hub(beside).view(page);
         }
         match &self.stage {
-            Stage::Home => self.home().view(),
+            Stage::Home | Stage::Call(_) => self.home().view(),
             Stage::Lobby(..) => self.lobby().view(),
-            Stage::Call(call) => CallView {
-                t,
-                dark: self.tone().is_dark(),
-                nickname: &self.settings.interface.nickname,
-                snapshot: &call.snapshot,
-                server: self.voice_place().map(|(index, _)| index),
-                floating: self.float.is_some(),
-                known: &self.settings.people,
-                doubted: &self.doubted,
-                pings: &self.pings,
-                code: self.code.as_deref(),
-                is_owner: call.snapshot.owner.is_some()
-                    && call.snapshot.owner == self.identity.as_ref().map(|it| it.key()),
-                room_name: &self.room_name,
-                mute: call.mute(),
-                shortcuts: &self.settings.shortcuts,
-                speaking: &self.speaking,
-                am_speaking: call.am_speaking(),
-                has_microphone: call.engine().has_microphone(),
-                copied: self.copied.is_some(),
-                question: self.question,
-                leave_menu: self.leave_menu,
-                audio_menu: self.audio_menu,
-                side: self.side,
-                friends: self.friends_view(),
-                chat: &self.talk.chat,
-                showing: self.talk.showing.as_ref(),
-                portraits: &self.portraits,
-                dropping: self.dropping,
-                audio: &self.settings.audio,
-                menu: self.menu.filter(|_| !self.is_friend_menu()),
-                tiles: &self.tiles,
-                focus: self.focus,
-                camera_on: call.camera().is_some_and(|camera| camera.on_air),
-                camera: self.camera_page.as_ref(),
-                video: &self.settings.video,
-                camera_preview: call.camera(),
-                sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),
-                full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
-            }
-            .view(),
         }
+    }
+
+    fn call_view(&self) -> Option<CallView<'_>> {
+        let Stage::Call(call) = &self.stage else { return None };
+        Some(CallView {
+            home: self.home(),
+            lasted: call.since.elapsed(),
+            t: self.t(),
+            dark: self.tone().is_dark(),
+            nickname: &self.settings.interface.nickname,
+            snapshot: &call.snapshot,
+            server: self.voice_place().map(|(index, _)| index),
+            floating: self.float.is_some(),
+            known: &self.settings.people,
+            doubted: &self.doubted,
+            pings: &self.pings,
+            code: self.code.as_deref(),
+            is_owner: call.snapshot.owner.is_some()
+                && call.snapshot.owner == self.identity.as_ref().map(|it| it.key()),
+            room_name: &self.room_name,
+            mute: call.mute(),
+            shortcuts: &self.settings.shortcuts,
+            speaking: &self.speaking,
+            am_speaking: call.am_speaking(),
+            has_microphone: call.engine().has_microphone(),
+            copied: self.copied.is_some(),
+            question: self.question,
+            leave_menu: self.leave_menu,
+            audio_menu: self.audio_menu,
+            side: self.side,
+            friends: self.friends_view(),
+            chat: &self.talk.chat,
+            showing: self.talk.showing.as_ref(),
+            portraits: &self.portraits,
+            dropping: self.dropping,
+            audio: &self.settings.audio,
+            menu: self.menu.filter(|_| !self.is_friend_menu()),
+            tiles: &self.tiles,
+            focus: self.focus,
+            camera_on: call.camera().is_some_and(|camera| camera.on_air),
+            camera: self.camera_page.as_ref(),
+            video: &self.settings.video,
+            camera_preview: call.camera(),
+            sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),
+            full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
+        })
     }
 }
 
