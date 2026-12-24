@@ -16,7 +16,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
-use bandolargo_protocol::number_of;
 use bandolargo_protocol::{
     Codec, Control, Invite, Member, PeerId, PublicKey, Stream, clean_name, number_of,
 };
