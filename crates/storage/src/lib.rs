@@ -2,7 +2,9 @@
 //!
 //! Das chamadas, guarda só o que é preciso para voltar às salas, com as senhas cifradas.
 
+pub mod pin;
 pub mod place;
+pub mod profiles;
 mod record;
 mod secret;
 
@@ -636,6 +638,10 @@ impl Store {
         if let Some(known) = known.find(|secret| !secret.is_empty()) {
             return Some(known);
         }
+        // Há uma, atrás de um PIN: outra por cima a perderia.
+        if file.secrets.iter().any(|hidden| secret::is_locked(hidden)) {
+            return None;
+        }
         let hidden = secret::protect(new);
         if hidden.is_empty() {
             return None;
@@ -661,6 +667,9 @@ impl Store {
         if !known.is_empty() {
             return Some(known);
         }
+        if secret::is_locked(&file.hidden) {
+            return None;
+        }
         let mut bytes = [0_u8; 32];
         aws_lc_rs::rand::fill(&mut bytes).ok()?;
         let new: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -684,6 +693,11 @@ impl Store {
         file.secrets.insert(0, hidden);
         fs::create_dir_all(&self.0)?;
         self.write("identity", &file)
+    }
+
+    /// O nome desta pessoa, sem ler o resto.
+    pub fn nickname(&self) -> String {
+        self.read::<Interface>("interface").nickname
     }
 
     /// A foto desta pessoa, pequena, em JPEG.

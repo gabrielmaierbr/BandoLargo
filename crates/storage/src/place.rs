@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use std::{fs, thread};
 
@@ -177,8 +178,22 @@ fn remove_copied(from: &Path, to: &Path) {
 /// A mudança não deu certo: por ora, os dados continuam ao lado do programa.
 static STAYED: AtomicBool = AtomicBool::new(false);
 
-/// A pasta dos dados. Não mexe em nada.
+/// A do perfil aberto, quando não é o primeiro.
+static CHOSEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Passa a usar a pasta deste perfil. Ver [`crate::profiles`].
+pub fn choose(id: &str) {
+    let folder = root().map(|root| crate::profiles::folder(&root, id));
+    *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner) = folder;
+}
+
+/// A pasta dos dados do perfil em uso. Não mexe em nada.
 pub fn data() -> Option<PathBuf> {
+    CHOSEN.lock().unwrap_or_else(PoisonError::into_inner).clone().or_else(root)
+}
+
+/// A do primeiro perfil, onde estão também os outros.
+pub fn root() -> Option<PathBuf> {
     let places = places()?;
     let stayed = STAYED.load(Ordering::Relaxed);
     Some(if stayed { places.beside } else { places.data().to_owned() })
