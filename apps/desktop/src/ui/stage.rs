@@ -366,7 +366,8 @@ impl<'a> Stage<'a> {
                 container(words.color(iced::Color::WHITE)).padding(16).center(Fill).into()
             })
         });
-        stack![].push(picture).push(idle).width(Fill).height(Fill).into()
+        let first = screen::View::nothing().view();
+        stack![first].push(picture).push(idle).width(Fill).height(Fill).into()
     }
 
     /// Quem está na sala, em uma linha.

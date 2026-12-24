@@ -36,6 +36,13 @@ impl View {
         Self { screen, look: Look::default() }
     }
 
+    /// Nada à vista. Mas a janela só sabe em que placa é desenhada depois de preparar uma destas, e a
+    /// prévia da própria tela precisa saber para começar.
+    pub fn nothing() -> Self {
+        static NOTHING: std::sync::LazyLock<Arc<Screen>> = std::sync::LazyLock::new(Arc::default);
+        Self::new(NOTHING.clone())
+    }
+
     pub const fn filling(mut self) -> Self {
         self.look.fills = true;
         self

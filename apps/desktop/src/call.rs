@@ -275,10 +275,10 @@ impl Call {
 
     /// Começa a compartilhar, ou troca o que já estava compartilhando.
     pub fn share(&mut self, choice: Choice) {
-        let muted = self.sharing.as_ref().is_some_and(|sharing| sharing.muted);
-        let mut sharing = Sharing::new(choice);
-        sharing.set_muted(muted);
-        self.sharing = Some(sharing);
+        match &mut self.sharing {
+            Some(sharing) => sharing.change(choice),
+            None => self.sharing = Some(Sharing::new(choice)),
+        }
         self.follow_share();
     }
 

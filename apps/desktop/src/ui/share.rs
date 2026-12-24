@@ -93,7 +93,7 @@ pub enum ShareMessage {
     Encoder(Encoder),
     Format(VideoFormat),
     Upload(u32),
-    /// Em Mbps. Zero é automática.
+    /// Em kbps.
     Bitrate(u32),
     Start,
     Stop,

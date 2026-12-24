@@ -153,6 +153,25 @@ impl Sharing {
         }
     }
 
+    /// Continua com outra escolha. Só recomeça o que mudou, e a prévia segue com a última imagem até a
+    /// próxima chegar.
+    pub fn change(&mut self, choice: Choice) {
+        let old = std::mem::replace(&mut self.choice, choice);
+        let new = &self.choice;
+        if old.sound != new.sound {
+            self.playing = Playing::Off;
+        }
+        let looks = |it: &Choice| (it.source.id, it.source.size, it.region, it.quality);
+        let is_same = looks(&old) == looks(new);
+        if !is_same {
+            self.fit = Fit::default();
+            self.measured = (Instant::now(), new.source.size);
+        }
+        if !is_same || (&old.format, &old.device) != (&new.format, &new.device) {
+            self.publisher = None;
+        }
+    }
+
     /// O que os outros sabem dela.
     pub fn stream(&self) -> Option<Stream> {
         self.announced.map(|(stream, _)| stream)

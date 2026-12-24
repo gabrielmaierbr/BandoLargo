@@ -3900,7 +3900,7 @@ pub mod tests {
     }
 
     /// Anda com os dois até acontecer.
-    pub fn until(apps: [&mut App; 2], what: &str, done: impl Fn(&App, &App) -> bool) {
+    pub fn until(apps: [&mut App; 2], what: &str, mut done: impl FnMut(&App, &App) -> bool) {
         let limit = Instant::now() + Duration::from_secs(14);
         let [a, b] = apps;
         while !done(a, b) {
@@ -4767,6 +4767,100 @@ pub mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(film.exists());
+    }
+
+    /// Mudar a transmissão no meio dela não para a prévia de quem transmite. Precisa do jogo simulado,
+    /// como o teste abaixo.
+    #[test]
+    #[ignore = "usa a tela, a placa de vídeo e o microfone deste computador"]
+    fn my_preview_goes_on_after_every_change() {
+        crate::graphics::prefer_direct3d12();
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap().to_string();
+        let _ = leo.update(Message::Pasted(Some(invite)));
+        let _ = leo.update(Message::PrepareJoin);
+        let _ = leo.update(Message::Enter);
+        let _ = leo.update(Message::ToggleDeafen);
+        until([&mut ana, &mut leo], "conexão", |ana, leo| {
+            let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
+            met(ana) && met(leo)
+        });
+        let found = share::find();
+        let game = found.sources.iter().find(|it| it.source.name.contains("simulado"));
+        let game = game.expect("abra o jogo simulado antes").source.clone();
+        let monitor = found
+            .sources
+            .iter()
+            .find(|it| matches!(it.source.id, bandolargo_video::SourceId::Monitor(_)));
+        let monitor = monitor.map(|it| it.source.id);
+        let card = ana.cards.first().map_or(bandolargo_storage::Encoder::Automatic, |name| {
+            bandolargo_storage::Encoder::Card(name.clone())
+        });
+        let send = |app: &mut App, message| drop(app.update(Message::Share(message)));
+        let seen = |ana: &App| {
+            let mine = ana.tiles.iter().find(|tile| tile.owner == crate::ui::stage::Owner::Me);
+            mine.and_then(|tile| Some(tile.screen.as_ref()?.latest()?.captured_at))
+        };
+        let changes: Vec<(&str, Vec<ShareMessage>)> = vec![
+            ("começo", vec![ShareMessage::Height(1440), ShareMessage::Rate(60)]),
+            ("nada", vec![]),
+            ("nada", vec![]),
+            ("taxa", vec![ShareMessage::Bitrate(5000)]),
+            ("placa", vec![ShareMessage::Encoder(card.clone())]),
+            ("nada, na placa", vec![]),
+            ("h264", vec![ShareMessage::Format(bandolargo_storage::VideoFormat::H264)]),
+            ("quadros", vec![ShareMessage::Rate(30)]),
+            ("tamanho", vec![ShareMessage::Height(1080)]),
+            ("processador", vec![ShareMessage::Encoder(bandolargo_storage::Encoder::Processor)]),
+            ("automático", vec![ShareMessage::Encoder(bandolargo_storage::Encoder::Automatic)]),
+        ];
+        let sources = [Some(game.id), monitor].into_iter().flatten();
+        for source in sources {
+            for (name, changes) in &changes {
+                let _ = ana.update(Message::Share(ShareMessage::Open));
+                send(&mut ana, ShareMessage::Found(found.clone()));
+                send(&mut ana, ShareMessage::Pick(source));
+                for change in changes {
+                    send(&mut ana, change.clone());
+                }
+                let before = seen(&ana);
+                send(&mut ana, ShareMessage::Start);
+                until([&mut ana, &mut leo], "a minha tela", |ana, _| !ana.tiles.is_empty());
+                if before.is_none() {
+                    // Só a própria janela, sem nunca ter visto a tela de ninguém.
+                    let size = iced::Size::new(1264.0, 761.0);
+                    let view = ana.view();
+                    let mut screen =
+                        iced_test::Simulator::with_size(iced::Settings::default(), size, view);
+                    let _ = screen.snapshot(&ana.theme(window::Id::unique())).unwrap();
+                }
+                let start = Instant::now();
+                let (mut last, mut count, mut gap, mut at) = (before, 0, Duration::ZERO, start);
+                let mut first = None;
+                until([&mut ana, &mut leo], "tempo", |ana, _| {
+                    let now = seen(ana);
+                    if now.is_some() && now != last {
+                        if first.is_some() {
+                            gap = gap.max(at.elapsed());
+                        }
+                        first.get_or_insert_with(|| start.elapsed());
+                        (last, count, at) = (now, count + 1, Instant::now());
+                    }
+                    start.elapsed() > Duration::from_millis(2600)
+                });
+                println!(
+                    "{source:?} {name}: primeira {first:?}, {count} trocas, maior espera {gap:?}, parada há {:?}, {:?}",
+                    at.elapsed(),
+                    call(&ana).sharing().and_then(|it| it.stats()).map(|it| (it.codec, it.fps))
+                );
+                let limit = if *name == "começo" { 2500 } else { 400 };
+                assert!(first.is_some_and(|it| it < Duration::from_millis(limit)), "{name}");
+                assert!(at.elapsed() < Duration::from_millis(500), "{name}: parou");
+            }
+        }
     }
 
     /// Dois programas completos: um compartilha uma janela com som, o outro a vê desenhada.
