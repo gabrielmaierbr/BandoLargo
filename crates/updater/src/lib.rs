@@ -154,7 +154,7 @@ pub struct Manifest {
     /// O servidor de grupo para Windows, a partir da 0.12.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Release>,
-    /// E para Linux sem Docker, a partir da 0.15.0.
+    /// E para Linux sem Docker, a partir da 0.14.2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linux_server: Option<Release>,
 }

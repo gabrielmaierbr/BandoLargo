@@ -83,7 +83,7 @@ pub struct State {
     pub image: Option<Face>,
     /// Só a quem pode desbloquear.
     pub banned: Vec<Member>,
-    /// Se quem chega precisa ser aceito. `None` em um servidor de antes da 0.15.0.
+    /// Se quem chega precisa ser aceito. `None` em um servidor de antes da 0.14.2.
     pub approval: Option<bool>,
     /// O servidor repassa a voz quando a ligação direta não se forma.
     pub relay: bool,
