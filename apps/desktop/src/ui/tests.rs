@@ -2041,6 +2041,8 @@ fn preferences<'a>(
     devices: &'a [DeviceChoice],
 ) -> Preferences<'a> {
     Preferences {
+        pin_form: None,
+        has_pin: false,
         t,
         dark: true,
         tab,
@@ -3110,7 +3112,34 @@ fn photos() {
     photo("servidor-editando", true, USUAL, old.view(HubPage::Talk(0)));
     let small = hub_view(es, &changed.0, &changed.1);
     photo("servidor-editando-min-es", false, SMALLEST, small.view(HubPage::Talk(0)));
-    // Os primeiros passos e o pedido de amizade.
+    // Quem está usando, e o PIN.
+    let shown = |id: &str, name: &str, has_pin| crate::app::Shown {
+        profile: bandolargo_storage::profiles::Profile {
+            id: id.into(),
+            name: name.into(),
+            photo: None,
+            has_pin,
+        },
+        photo: None,
+    };
+    let mut gate = crate::app::Gate {
+        all: vec![shown("", "Gabriel", true), shown("2", "Bia Fernandes", false)],
+        ..Default::default()
+    };
+    photo("perfis", true, USUAL, super::gate::view(pt, true, &gate));
+    gate.all.push(shown("3", "Trabalho", false));
+    gate.managing = true;
+    photo("perfis-min-es", false, SMALLEST, super::gate::view(es, false, &gate));
+    gate.typed = "4321".into();
+    gate.trouble = Some(bandolargo_storage::pin::Trouble::Wrong);
+    gate.step = crate::app::Step::Pin { id: String::new(), removes: false };
+    photo("perfis-pin", true, USUAL, super::gate::view(pt, true, &gate));
+    let form = crate::app::PinForm { new: "4321".into(), ..Default::default() };
+    let quiet = bandolargo_storage::Sounds::default();
+    let usual = || preferences(pt, Tab::Profile, &quiet, &[]);
+    let asking = Preferences { pin_form: Some(&form), has_pin: true, ..usual() };
+    photo("perfis-trocar-pin", true, USUAL, asking.view());
+    photo("perfis-meu-perfil", true, USUAL, usual().view());
     let guide = crate::app::Guide::default();
     let layers = iced::widget::stack![home(pt).view(), guide.view(pt, true, None)];
     photo("guia-nome", true, USUAL, layers.into());

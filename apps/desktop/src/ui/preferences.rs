@@ -24,7 +24,7 @@ use super::widgets::{
     action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
     select, shorten, slide, small, title, volume,
 };
-use crate::app::{Carry, CarryMessage, Message, PhotoMessage};
+use crate::app::{Carry, CarryMessage, Message, PhotoMessage, PinForm, PinMessage};
 use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
@@ -127,6 +127,8 @@ pub struct Preferences<'a> {
     pub servers_test: Option<&'a ServersTest>,
     pub nat: Option<NatTest>,
     pub carrying: &'a Carry,
+    pub pin_form: Option<&'a PinForm>,
+    pub has_pin: bool,
     pub safety: Safety<'a>,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
@@ -239,8 +241,48 @@ impl<'a> Preferences<'a> {
             let words = column![caption(f.your_id), code, caption(f.id_hint)].spacing(4);
             card(row![words.width(Fill), copy].spacing(16).align_y(Center)).width(Fill).into()
         });
-        let right = id.into_iter().chain([self.carry()]).collect();
+        let right = id.into_iter().chain([self.others(), self.carry()]).collect();
         Self::page(title(t.profile), is_wide, [vec![who.into()], right])
+    }
+
+    /// Os outros perfis deste computador, e o PIN deste.
+    fn others(self) -> Element<'a, Message> {
+        let (p, send) = (&self.t.profiles, Message::Pin);
+        let head = text(p.head).size(14).font(super::fonts::SEMIBOLD);
+        let Some(form) = self.pin_form else {
+            let label = if self.has_pin { p.pin_change } else { p.pin_put };
+            let switch = (!self.in_call).then_some(Message::SwitchProfile);
+            let buttons = footer(
+                action(label, Kind::Secondary, theme::LARGE).on_press(send(PinMessage::Open)),
+                action(p.switch, Kind::Secondary, theme::LARGE).on_press_maybe(switch),
+            );
+            return card(column![head, buttons].spacing(12)).width(Fill).into();
+        };
+        let is_ready = !form.new.is_empty()
+            && form.new == form.again
+            && (!self.has_pin || !form.old.is_empty());
+        let save = is_ready.then(|| send(PinMessage::Save));
+        let old = self.has_pin.then(|| {
+            input(p.pin_old, &form.old, move |old| send(PinMessage::Old(old))).secure(true)
+        });
+        let new = input(p.pin_new, &form.new, move |new| send(PinMessage::New(new))).secure(true);
+        let again = input(p.pin_again, &form.again, move |new| send(PinMessage::Again(new)));
+        let again = again.secure(true).on_submit_maybe(save.clone());
+        let trouble = form.trouble.map(|trouble| {
+            caption(super::gate::trouble(self.t, trouble)).style(theme::tinted(|c| c.danger))
+        });
+        let drop = self.has_pin.then(|| {
+            let ready = (!form.old.is_empty()).then(|| send(PinMessage::Remove));
+            small(p.pin_drop, Kind::Quiet, theme::LARGE).on_press_maybe(ready)
+        });
+        let buttons = footer(
+            action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
+                .on_press(send(PinMessage::Close)),
+            action(self.t.hub.save, Kind::Primary, theme::MEDIUM).on_press_maybe(save),
+        );
+        let note = caption(p.pin_note).style(theme::tinted(|c| c.warning));
+        let content = column![head].push(old).push(new).push(again).push(trouble).push(note);
+        card(content.push(drop).push(buttons).spacing(12)).width(Fill).into()
     }
 
     /// Sair deste computador com o perfil, ou chegar com ele.

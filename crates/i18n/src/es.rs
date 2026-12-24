@@ -1,7 +1,7 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CueTexts, DeedTexts, EndTexts, FileTexts,
-    FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, RoomTexts, SafetyTexts,
-    SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts, RoomTexts,
+    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -37,6 +37,32 @@ pub(crate) static TEXTS: Texts = Texts {
         days_ago: |a0| format!("hace {a0} días"),
         bad_invite: "Esto no es una invitación de sala. Código de servidor: usa el + en Servidores. ID de un amigo: usa Añadir, en Amigos.",
         welcome: "Te damos la bienvenida a BandoLargo",
+    },
+    profiles: ProfileTexts {
+        who: "¿Quién lo está usando?",
+        new: "Nuevo perfil",
+        import: "Importar perfil",
+        manage: "Administrar perfiles",
+        done: "Listo",
+        remove: "Borrar",
+        remove_ask: |a0| format!("¿Borrar el perfil {a0}?"),
+        remove_text: "Los amigos, conversaciones y servidores guardados en este ordenador se van con él. No se puede deshacer.",
+        switch: "Cambiar de perfil",
+        head: "Perfiles en este ordenador",
+        pin: "PIN",
+        pin_put: "Bloquear con PIN",
+        pin_change: "Cambiar el PIN",
+        pin_drop: "Quitar el PIN",
+        pin_old: "PIN actual",
+        pin_new: "PIN nuevo",
+        pin_again: "Repite el PIN nuevo",
+        pin_note: "También cierra lo guardado en este perfil. Si lo olvidas, solo se recupera con un archivo exportado.",
+        pin_wrong: "PIN incorrecto.",
+        pin_wait: |a0| format!("Demasiados intentos. Espera {a0}."),
+        pin_size: "Usa de 4 a 32 letras o números.",
+        pin_saved: "PIN guardado.",
+        pin_removed: "PIN quitado.",
+        broken: "No se pudieron cambiar los archivos del perfil.",
     },
     guide: GuideTexts {
         step: |a0| format!("{a0} de 2"),

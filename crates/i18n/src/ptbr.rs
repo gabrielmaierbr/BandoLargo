@@ -1,7 +1,7 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CueTexts, DeedTexts, EndTexts, FileTexts,
-    FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, RoomTexts, SafetyTexts,
-    SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, ProfileTexts, RoomTexts,
+    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -37,6 +37,32 @@ pub(crate) static TEXTS: Texts = Texts {
         days_ago: |a0| format!("há {a0} dias"),
         bad_invite: "Isto não é um convite de sala. Código de servidor: use o + em Servidores. ID de amigo: use Adicionar, em Amigos.",
         welcome: "Bem-vindo ao BandoLargo",
+    },
+    profiles: ProfileTexts {
+        who: "Quem está usando?",
+        new: "Novo perfil",
+        import: "Importar perfil",
+        manage: "Gerenciar perfis",
+        done: "Pronto",
+        remove: "Apagar",
+        remove_ask: |a0| format!("Apagar o perfil {a0}?"),
+        remove_text: "Amigos, conversas e servidores salvos neste computador somem com ele. Não dá para desfazer.",
+        switch: "Trocar de perfil",
+        head: "Perfis neste computador",
+        pin: "PIN",
+        pin_put: "Bloquear com PIN",
+        pin_change: "Trocar o PIN",
+        pin_drop: "Tirar o PIN",
+        pin_old: "PIN de agora",
+        pin_new: "PIN novo",
+        pin_again: "Repita o PIN novo",
+        pin_note: "Fecha também o que está salvo neste perfil. Se você esquecer, só dá para voltar com um arquivo exportado.",
+        pin_wrong: "PIN errado.",
+        pin_wait: |a0| format!("Muitas tentativas. Espere {a0}."),
+        pin_size: "Use de 4 a 32 letras ou números.",
+        pin_saved: "PIN salvo.",
+        pin_removed: "PIN removido.",
+        broken: "Não foi possível mexer nos arquivos do perfil.",
     },
     guide: GuideTexts {
         step: |a0| format!("{a0} de 2"),

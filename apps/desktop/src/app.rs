@@ -77,6 +77,7 @@ use crate::ui::widgets::shorten;
 use crate::update::{self, ADOPT, Status};
 use crate::watching::next_picture;
 
+pub use gate::{Gate, GateMessage, PinForm, PinMessage, Shown, Step};
 #[cfg(test)]
 pub use guide::Guide;
 pub use guide::GuideMessage;
@@ -86,6 +87,7 @@ mod alerts;
 mod carry;
 mod circle;
 mod faces;
+mod gate;
 mod guide;
 mod hosting;
 mod hubs;
@@ -308,6 +310,10 @@ pub enum Message {
     /// Muda e já grava, sem esperar soltar nada.
     Settle(Box<Message>),
     Guide(GuideMessage),
+    Gate(GateMessage),
+    Pin(PinMessage),
+    /// Volta à escolha do perfil.
+    SwitchProfile,
     /// A janela parou de mudar. `None`: hora de conferir.
     WindowSettled(Option<Seen>),
     Escape,
@@ -587,6 +593,10 @@ pub struct App {
     /// Ainda sem apelido gravado.
     /// Os primeiros passos, ou a pergunta do nome antes de entrar em algum lugar.
     guide: Option<guide::Guide>,
+    /// Falta escolher quem vai usar o programa.
+    gate: Option<Gate>,
+    /// Pôr, trocar ou tirar o PIN.
+    pin_form: Option<PinForm>,
     /// A janela mudou, e o novo tamanho ainda vai ser salvo.
     window_moved: Option<Instant>,
     /// O nome de outra conta, ao lado deste programa.
@@ -606,13 +616,12 @@ fn watching(person: &Person, by_me: bool) -> Vec<Option<PeerId>> {
 impl App {
     pub fn open() -> (Self, Task<Message>) {
         bandolargo_window::follow_folder();
-        let store = Store::open().ok();
-        let settings = store.as_ref().map(Store::load).unwrap_or_default();
+        // Aberto pelo sistema, só o ícone aparece. Sem lugar para ele, a janela é a única porta.
+        let is_hidden = std::env::args().skip(1).any(|word| word == bandolargo_window::HIDDEN);
+        let (settings, store, gate) = gate::arrive(is_hidden);
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
         let language = settings.interface.language.as_deref().and_then(Language::from_locale);
         let tray = tray::open(language.unwrap_or_else(Language::detect).texts());
-        // Aberto pelo sistema, só o ícone aparece. Sem lugar para ele, a janela é a única porta.
-        let is_hidden = std::env::args().skip(1).any(|word| word == bandolargo_window::HIDDEN);
         let visible = !(is_hidden && tray.is_some());
         let (main, opening) = window::open(window::Settings {
             visible,
@@ -621,33 +630,44 @@ impl App {
         let start = [
             opening.map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme().map(Message::SystemTheme),
-            if settings.interface.auto_update {
+            if settings.interface.auto_update && gate.is_none() {
                 Task::done(Message::FollowUpdates)
             } else {
                 Task::none()
             },
         ];
         let mut app = Self::new(settings, store, Some(cues));
-        app.other_account = app.look_beside();
+        app.gate = gate;
         app.main = Some(main);
         app.tray = tray;
         app.focused = visible;
         app.away = !visible;
         app.portraits.is_still = !visible;
-        if app.settings.interface.terms >= TERMS {
-            app.begin_guide();
+        let start = Task::batch(start);
+        if app.gate.is_some() {
+            return (app, start);
         }
-        app.talk.journal = Journal::open(app.servers.clone());
-        if let Some(path) = app.connection_log() {
+        let begun = app.begin_profile();
+        (app, Task::batch([start, begun]))
+    }
+
+    /// O que acontece quando alguém entra, no começo ou trocando de perfil.
+    fn begin_profile(&mut self) -> Task<Message> {
+        self.other_account = self.look_beside();
+        if self.settings.interface.terms >= TERMS {
+            self.begin_guide();
+        }
+        self.talk.journal = Journal::open(self.servers.clone());
+        if let Some(path) = self.connection_log() {
             let when = bandolargo_window::local_moment(now()).map_or_else(String::new, |it| {
                 format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
             });
             trace_to(&path, &format!("BandoLargo {} aberto em {when}", update::version()));
         }
-        let back = app.resume();
-        let past = app.recall();
-        let name = app.focus_name();
-        (app, Task::batch([Task::batch(start).chain(back).chain(name), past]))
+        let back = self.resume();
+        let past = self.recall();
+        let name = self.focus_name();
+        Task::batch([back.chain(name), past])
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
@@ -670,6 +690,8 @@ impl App {
         Self {
             language: chosen.unwrap_or_else(Language::detect),
             guide: None,
+            gate: None,
+            pin_form: None,
             window_moved: None,
             other_account: None,
             settings,
@@ -839,6 +861,9 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if self.gate.is_some() && !Self::passes_gate(&message) {
+            return Task::none();
+        }
         if self.needs_name(&message) {
             return self.ask_name(message);
         }
@@ -945,6 +970,9 @@ impl App {
                 return self.focus_name();
             }
             Message::Guide(message) => return self.guide(message),
+            Message::Gate(message) => return self.gate(message),
+            Message::Pin(message) => return self.pin(message),
+            Message::SwitchProfile => return self.leave_profile(),
             Message::WindowSettled(last) => return self.window_settled(last),
             Message::NatChecked(nat) => self.nat = Some(NatTest::Done(nat)),
             Message::Back => self.stage = Stage::Home,
@@ -2709,6 +2737,7 @@ impl App {
         self.tab = None;
         self.servers_test = None;
         self.carrying = Carry::Idle;
+        self.pin_form = None;
         self.logs = None;
         self.persist();
     }
@@ -3799,6 +3828,14 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(gate) = &self.gate {
+            let screen = crate::ui::gate::view(self.t(), self.tone().is_dark(), gate);
+            return if frame::IS_OURS {
+                iced::widget::stack![screen, frame::around(self.maximized)].into()
+            } else {
+                screen
+            };
+        }
         let needs_terms = self.settings.interface.terms < TERMS;
         let frost = self.frost.as_ref();
         // Uma de cada vez, da mais urgente à menos.
@@ -3861,6 +3898,8 @@ impl App {
                 servers_test: self.servers_test.as_ref(),
                 nat: self.nat,
                 carrying: &self.carrying,
+                pin_form: self.pin_form.as_ref(),
+                has_pin: self.has_pin(),
                 safety: Safety {
                     calls: self.logs.as_deref(),
                     blocked: &self.blocked,

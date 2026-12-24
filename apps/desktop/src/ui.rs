@@ -13,6 +13,7 @@ pub mod float;
 pub mod fonts;
 pub mod frame;
 pub mod friends;
+pub mod gate;
 pub mod hint;
 pub mod home;
 pub mod hubs;

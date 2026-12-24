@@ -49,7 +49,7 @@ pub enum Carry {
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Luggage {
+pub struct Luggage {
     /// O segredo da identidade, em hexadecimal.
     secret: String,
     nickname: String,
@@ -61,6 +61,26 @@ struct Luggage {
     people: Vec<KnownPerson>,
     rooms: Vec<SavedRoom>,
     servers: Vec<SavedServer>,
+}
+
+impl Luggage {
+    /// `None` com o código errado, ou um arquivo que não é um perfil.
+    pub fn open(file: &[u8], code: &str) -> Option<Self> {
+        serde_json::from_slice(&unpack(file, code)?).ok()
+    }
+}
+
+/// Pergunta qual é o arquivo, e o lê. `None` se não deu. Desistir não responde nada.
+pub fn choose(main: Option<iced::window::Id>) -> Task<Option<Arc<Vec<u8>>>> {
+    let chosen = dialog(main, |dialog| dialog.add_filter("BandoLargo", &[KIND]).pick_file());
+    chosen.and_then(|chosen| {
+        let path = PathBuf::from(chosen.path());
+        in_background(move || {
+            let is_small = std::fs::metadata(&path).ok()?.len() <= MOST;
+            is_small.then(|| std::fs::read(path).ok()).flatten().map(Arc::new)
+        })
+        .map(Option::flatten)
+    })
 }
 
 /// Junta o que veio ao que já havia aqui. Repetido, vale o que veio.
@@ -120,17 +140,7 @@ impl App {
                 }
             }
             CarryMessage::Import => {
-                let chosen = dialog(self.main, |dialog| {
-                    dialog.add_filter("BandoLargo", &[KIND]).pick_file()
-                });
-                return chosen.and_then(|chosen| {
-                    let path = PathBuf::from(chosen.path());
-                    in_background(move || {
-                        let is_small = std::fs::metadata(&path).ok()?.len() <= MOST;
-                        is_small.then(|| std::fs::read(path).ok()).flatten().map(Arc::new)
-                    })
-                    .map(|file| Message::Carry(CarryMessage::Read(file.flatten())))
-                });
+                return choose(self.main).map(|file| Message::Carry(CarryMessage::Read(file)));
             }
             CarryMessage::Read(Some(file)) => {
                 self.carrying = Carry::Opening { file, code: String::new(), is_wrong: false };
@@ -144,8 +154,7 @@ impl App {
                 let Carry::Opening { file, code, .. } = &self.carrying else {
                     return Task::none();
                 };
-                let content = unpack(file, code);
-                let luggage = content.and_then(|content| serde_json::from_slice(&content).ok());
+                let luggage = Luggage::open(file, code);
                 let done = luggage.is_some_and(|luggage| self.adopt(luggage));
                 if let Carry::Opening { is_wrong, .. } = &mut self.carrying {
                     *is_wrong = !done;
@@ -163,7 +172,7 @@ impl App {
     }
 
     /// O arquivo e o código. `None` quando a identidade não está guardada.
-    fn luggage(&self) -> Option<(Vec<u8>, String)> {
+    pub(super) fn luggage(&self) -> Option<(Vec<u8>, String)> {
         let store = self.store.as_ref()?;
         let (banner, moving_banner) = store.banner();
         let luggage = Luggage {
@@ -183,7 +192,7 @@ impl App {
     }
 
     /// Este computador passa a ser quem veio no arquivo. Falso, e nada muda, se ele não servir.
-    fn adopt(&mut self, mut luggage: Luggage) -> bool {
+    pub(super) fn adopt(&mut self, mut luggage: Luggage) -> bool {
         // Em uma chamada, os outros me conhecem por quem eu era.
         if matches!(self.stage, Stage::Call(_)) {
             return false;

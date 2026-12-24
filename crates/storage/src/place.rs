@@ -192,8 +192,20 @@ pub fn data() -> Option<PathBuf> {
     CHOSEN.lock().unwrap_or_else(PoisonError::into_inner).clone().or_else(root)
 }
 
+/// Para testes: outra pasta no lugar da verdadeira.
+static PRETENDED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[doc(hidden)]
+pub fn pretend(root: PathBuf) {
+    *PRETENDED.lock().unwrap_or_else(PoisonError::into_inner) = Some(root);
+}
+
 /// A do primeiro perfil, onde estão também os outros.
 pub fn root() -> Option<PathBuf> {
+    let pretended = PRETENDED.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if pretended.is_some() {
+        return pretended;
+    }
     let places = places()?;
     let stayed = STAYED.load(Ordering::Relaxed);
     Some(if stayed { places.beside } else { places.data().to_owned() })

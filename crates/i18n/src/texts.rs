@@ -4,6 +4,7 @@
 #[derive(Debug)]
 pub struct Texts {
     pub home: HomeTexts,
+    pub profiles: ProfileTexts,
     pub guide: GuideTexts,
     pub lobby: LobbyTexts,
     pub room: RoomTexts,
@@ -58,6 +59,35 @@ pub struct HomeTexts {
     pub days_ago: fn(&str) -> String,
     pub bad_invite: &'static str,
     pub welcome: &'static str,
+}
+
+/// Perfis deste computador, e o PIN.
+#[derive(Debug)]
+pub struct ProfileTexts {
+    pub who: &'static str,
+    pub new: &'static str,
+    pub import: &'static str,
+    pub manage: &'static str,
+    pub done: &'static str,
+    pub remove: &'static str,
+    pub remove_ask: fn(&str) -> String,
+    pub remove_text: &'static str,
+    pub switch: &'static str,
+    pub head: &'static str,
+    pub pin: &'static str,
+    pub pin_put: &'static str,
+    pub pin_change: &'static str,
+    pub pin_drop: &'static str,
+    pub pin_old: &'static str,
+    pub pin_new: &'static str,
+    pub pin_again: &'static str,
+    pub pin_note: &'static str,
+    pub pin_wrong: &'static str,
+    pub pin_wait: fn(&str) -> String,
+    pub pin_size: &'static str,
+    pub pin_saved: &'static str,
+    pub pin_removed: &'static str,
+    pub broken: &'static str,
 }
 
 /// Primeiros passos.

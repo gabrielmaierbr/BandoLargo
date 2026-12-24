@@ -228,6 +228,7 @@ fn take_off(data: &Path, _: Lock) -> io::Result<()> {
 
 /// Passa cada segredo já gravado para o jeito novo, um arquivo por vez.
 fn rewrite(data: &Path, layered: bool) -> io::Result<()> {
+    let _turn = crate::record::hold();
     for (folder, kind) in [("Settings", "toml"), ("Record", "log")] {
         let all = match fs::read_dir(data.join(folder)) {
             Ok(all) => all,

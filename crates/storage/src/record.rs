@@ -31,6 +31,13 @@ type Key = [u8; 32];
 /// também a chave do arquivo em que se escreveu por último.
 static TURN: Mutex<Option<(PathBuf, Key)>> = Mutex::new(None);
 
+/// Enquanto existir, ninguém escreve no registro, e a chave da vez é esquecida.
+pub fn hold() -> impl Drop {
+    let mut turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    *turn = None;
+    turn
+}
+
 /// Pasta do registro.
 #[derive(Debug, Clone)]
 pub struct Record(PathBuf);

@@ -1,0 +1,470 @@
+//! Quem vai usar o programa: a escolha do perfil ao abrir, o PIN dele, e a troca sem fechar.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use bandolargo_audio::Cues;
+use bandolargo_storage::pin::{self, Trouble};
+use bandolargo_storage::profiles::{self, Profile};
+use bandolargo_storage::{Interface, Settings, Store, place};
+use iced::widget::image::Handle;
+use iced::widget::{Id, operation};
+use iced::{Task, window};
+
+use super::carry::{self, Luggage};
+use super::{App, Message, Stage};
+use crate::ui::gate::PIN_FIELD;
+
+/// Um perfil na tela de escolha.
+#[derive(Debug, Clone)]
+pub struct Shown {
+    pub profile: Profile,
+    pub photo: Option<Handle>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub enum Step {
+    #[default]
+    Choose,
+    /// Falta o PIN deste, para entrar ou para apagar.
+    Pin { id: String, removes: bool },
+    /// Apagar este, que não tem PIN?
+    Remove(String),
+    /// Um arquivo escolhido, que precisa do código dele.
+    Import(Arc<Vec<u8>>),
+}
+
+/// Ninguém entrou ainda.
+#[derive(Debug, Clone, Default)]
+pub struct Gate {
+    pub all: Vec<Shown>,
+    pub step: Step,
+    pub typed: String,
+    pub trouble: Option<Trouble>,
+    /// O código do arquivo não abriu.
+    pub is_wrong: bool,
+    /// Os botões de apagar estão à vista.
+    pub managing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum GateMessage {
+    Pick(String),
+    Typed(String),
+    /// Confirma o que está escrito.
+    Enter,
+    Back,
+    New,
+    Import,
+    Read(Option<Arc<Vec<u8>>>),
+    Manage,
+    AskRemove(String),
+    Remove,
+}
+
+/// Pôr, trocar ou tirar o PIN do perfil aberto.
+#[derive(Debug, Clone, Default)]
+pub struct PinForm {
+    pub old: String,
+    pub new: String,
+    pub again: String,
+    pub trouble: Option<Trouble>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PinMessage {
+    Open,
+    Old(String),
+    New(String),
+    Again(String),
+    Save,
+    Remove,
+    Close,
+}
+
+fn show(root: &std::path::Path) -> Vec<Shown> {
+    let all = profiles::all(root).into_iter().map(|profile| {
+        let photo = profile.photo.clone().map(Handle::from_bytes);
+        Shown { profile, photo }
+    });
+    all.collect()
+}
+
+/// O que se sabe antes de alguém entrar: só a aparência, a do primeiro perfil.
+fn plain_settings(root: Option<PathBuf>) -> Settings {
+    let known = root.map(|root| Store::at(&root).load().interface).unwrap_or_default();
+    let Interface { language, theme, window, .. } = known;
+    let interface = Interface { language, theme, window, friends: false, ..Interface::default() };
+    Settings { interface, ..Settings::default() }
+}
+
+/// O que abrir: as preferências, a pasta delas e, se for preciso escolher, a porta. `hidden`: o
+/// sistema abriu o programa, e ninguém está olhando.
+pub fn arrive(hidden: bool) -> (Settings, Option<Store>, Option<Gate>) {
+    let root = place::root();
+    let all = root.as_deref().map(show).unwrap_or_default();
+    let last = root.as_deref().map(profiles::last).unwrap_or_default();
+    let has_choice = all.len() > 1 || all.iter().any(|it| it.profile.has_pin);
+    let open = |id: &str| {
+        place::choose(id);
+        let store = Store::open().ok();
+        (store.as_ref().map(Store::load).unwrap_or_default(), store)
+    };
+    if !has_choice {
+        let (settings, store) = open("");
+        return (settings, store, None);
+    }
+    let is_free = all.iter().any(|it| it.profile.id == last && !it.profile.has_pin);
+    if is_free {
+        // Sem ninguém para escolher, ou voltando de uma troca de versão no meio da chamada.
+        let (settings, store) = open(&last);
+        if hidden || settings.interface.resume.is_some() {
+            return (settings, store, None);
+        }
+        place::choose("");
+    }
+    (plain_settings(root), None, Some(Gate { all, ..Gate::default() }))
+}
+
+impl App {
+    /// O que passa com a porta fechada: ela, a janela e o ícone.
+    pub(super) const fn passes_gate(message: &Message) -> bool {
+        matches!(
+            message,
+            Message::Gate(_)
+                | Message::Frame(_)
+                | Message::SystemTheme(_)
+                | Message::Focused(..)
+                | Message::Moved(..)
+                | Message::Resized(..)
+                | Message::WindowSettled(_)
+                | Message::CloseWindow(_)
+                | Message::Away(_)
+                | Message::Tray(_)
+                | Message::Walk { .. }
+        )
+    }
+
+    pub(super) fn gate(&mut self, message: GateMessage) -> Task<Message> {
+        let Some(gate) = &mut self.gate else { return Task::none() };
+        let Some(root) = place::root() else { return Task::none() };
+        let find = |gate: &Gate, id: &str| {
+            gate.all.iter().any(|it| it.profile.id == id && it.profile.has_pin)
+        };
+        match message {
+            GateMessage::Pick(id) if find(gate, &id) => {
+                (gate.typed, gate.trouble) = Default::default();
+                gate.trouble = pin::wait(&profiles::folder(&root, &id)).map(Trouble::Wait);
+                gate.step = Step::Pin { id, removes: false };
+                return operation::focus(Id::new(PIN_FIELD));
+            }
+            GateMessage::Pick(id) => return self.enter_profile(&id),
+            GateMessage::Typed(typed) => {
+                (gate.typed, gate.trouble, gate.is_wrong) = (typed, None, false);
+            }
+            GateMessage::Enter => return self.confirm(),
+            GateMessage::Back => {
+                *gate = Gate { managing: gate.managing, all: show(&root), ..Gate::default() };
+            }
+            GateMessage::New => match profiles::create(&root) {
+                Ok(id) => return self.enter_profile(&id),
+                Err(_) => gate.trouble = Some(Trouble::Broken),
+            },
+            GateMessage::Import => {
+                return carry::choose(self.main).map(|file| Message::Gate(GateMessage::Read(file)));
+            }
+            GateMessage::Read(Some(file)) => {
+                (gate.step, gate.typed, gate.is_wrong) = (Step::Import(file), String::new(), false);
+                return operation::focus(Id::new(PIN_FIELD));
+            }
+            GateMessage::Read(None) => gate.trouble = Some(Trouble::Broken),
+            GateMessage::Manage => gate.managing = !gate.managing,
+            GateMessage::AskRemove(id) => {
+                (gate.typed, gate.trouble) = Default::default();
+                let removes = true;
+                gate.step =
+                    if find(gate, &id) { Step::Pin { id, removes } } else { Step::Remove(id) };
+                return operation::focus(Id::new(PIN_FIELD));
+            }
+            GateMessage::Remove => {
+                if let Step::Remove(id) = &gate.step {
+                    let id = id.clone();
+                    self.remove_profile(&root, &id);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn confirm(&mut self) -> Task<Message> {
+        let Some((gate, root)) = self.gate.as_mut().zip(place::root()) else { return Task::none() };
+        match gate.step.clone() {
+            Step::Pin { id, removes } => {
+                let answer = pin::unlock(&profiles::folder(&root, &id), &gate.typed);
+                gate.typed.clear();
+                match answer {
+                    Err(trouble) => gate.trouble = Some(trouble),
+                    Ok(()) if removes => {
+                        pin::lock();
+                        self.remove_profile(&root, &id);
+                    }
+                    Ok(()) => return self.enter_profile(&id),
+                }
+            }
+            Step::Import(file) => {
+                let Some(luggage) = Luggage::open(&file, &gate.typed) else {
+                    gate.is_wrong = true;
+                    return Task::none();
+                };
+                let Ok(id) = profiles::create(&root) else {
+                    gate.trouble = Some(Trouble::Broken);
+                    return Task::none();
+                };
+                let entered = self.enter_profile(&id);
+                if !self.adopt(luggage) {
+                    self.news = Some((self.t().settings.carry_failed.to_owned(), Instant::now()));
+                }
+                return Task::batch([entered, self.recall()]);
+            }
+            Step::Choose | Step::Remove(_) => {}
+        }
+        Task::none()
+    }
+
+    fn remove_profile(&mut self, root: &std::path::Path, id: &str) {
+        let is_gone = profiles::remove(root, id).is_ok();
+        if let Some(gate) = &mut self.gate {
+            *gate = Gate {
+                managing: true,
+                all: show(root),
+                trouble: (!is_gone).then_some(Trouble::Broken),
+                ..Gate::default()
+            };
+        }
+    }
+
+    /// Outra pessoa, na mesma janela.
+    fn replace(&mut self, settings: Settings, store: Option<Store>, gate: Option<Gate>) {
+        let mut next = Self::new(settings, store, self.cues.take());
+        next.gate = gate;
+        next.main = self.main;
+        next.tray = self.tray.take();
+        next.starts = self.starts;
+        next.servers = std::mem::take(&mut self.servers);
+        (next.focused, next.away) = (self.focused, self.away);
+        next.maximized = self.maximized;
+        (next.system_dark, next.system_contrast) = (self.system_dark, self.system_contrast);
+        next.portraits.is_still = self.portraits.is_still;
+        *self = next;
+        self.follow_tray();
+    }
+
+    pub(super) fn enter_profile(&mut self, id: &str) -> Task<Message> {
+        place::choose(id);
+        if let Some(root) = place::root() {
+            profiles::set_last(&root, id);
+        }
+        let store = Store::open().ok();
+        let settings = store.as_ref().map(Store::load).unwrap_or_default();
+        let settings = if settings.interface.terms == 0 && settings.interface.language.is_none() {
+            // Um perfil novo começa com a aparência que já estava na tela.
+            let Interface { language, theme, .. } = self.settings.interface.clone();
+            Settings { interface: Interface { language, theme, ..settings.interface }, ..settings }
+        } else {
+            settings
+        };
+        let (output, volume) = (settings.audio.output.clone(), settings.sounds.volume);
+        self.cues = self.cues.take().map(|_| Cues::open(output, volume));
+        let updates = settings.interface.auto_update;
+        self.replace(settings, store, None);
+        let begun = self.begin_profile();
+        let updates = if updates { Task::done(Message::FollowUpdates) } else { Task::none() };
+        Task::batch([begun, updates])
+    }
+
+    /// Volta à escolha. O perfil de agora fica fechado, como se o programa tivesse saído.
+    pub(super) fn leave_profile(&mut self) -> Task<Message> {
+        self.persist();
+        let farewell = self.circle.close();
+        if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
+            call.leave();
+        }
+        farewell.into_iter().for_each(|thread| _ = thread.join());
+        self.stop_hosting();
+        crate::journal::settle(std::time::Duration::from_secs(2));
+        let float = self.float.take().map_or_else(Task::none, window::close);
+        pin::lock();
+        place::choose("");
+        let root = place::root();
+        let all = root.as_deref().map(show).unwrap_or_default();
+        self.replace(plain_settings(root), None, Some(Gate { all, ..Gate::default() }));
+        float
+    }
+
+    pub(super) fn pin(&mut self, message: PinMessage) -> Task<Message> {
+        let Some(data) = self.store.as_ref().and_then(Store::folder) else { return Task::none() };
+        let form = match message {
+            PinMessage::Open => {
+                self.pin_form = Some(PinForm::default());
+                return Task::none();
+            }
+            PinMessage::Close => {
+                self.pin_form = None;
+                return Task::none();
+            }
+            _ => self.pin_form.get_or_insert_default(),
+        };
+        form.trouble = None;
+        let (done, words) = match message {
+            PinMessage::Old(old) => {
+                form.old = old;
+                return Task::none();
+            }
+            PinMessage::New(new) => {
+                form.new = new;
+                return Task::none();
+            }
+            PinMessage::Again(again) => {
+                form.again = again;
+                return Task::none();
+            }
+            PinMessage::Save if form.new == form.again => {
+                (pin::set(&data, &form.old, &form.new), self.t().profiles.pin_saved)
+            }
+            PinMessage::Remove => (pin::remove(&data, &form.old), self.t().profiles.pin_removed),
+            _ => return Task::none(),
+        };
+        match done {
+            Ok(()) => {
+                self.pin_form = None;
+                self.news = Some((words.to_owned(), Instant::now()));
+            }
+            Err(trouble) => {
+                if let Some(form) = &mut self.pin_form {
+                    (form.trouble, form.old) = (Some(trouble), String::new());
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Se o perfil aberto tem um PIN.
+    pub(super) fn has_pin(&self) -> bool {
+        self.store.as_ref().and_then(Store::folder).is_some_and(|data| pin::is_set(&data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::app;
+    use crate::app::{GuideMessage, SafetyMessage};
+
+    fn say(app: &mut App, message: Message) {
+        drop(app.handle(message));
+    }
+
+    fn enter_text(app: &mut App, typed: &str) {
+        say(app, Message::Gate(GateMessage::Typed(typed.into())));
+        say(app, Message::Gate(GateMessage::Enter));
+    }
+
+    /// Um de cada vez: a pasta e a camada do PIN são do programa inteiro.
+    #[test]
+    #[ignore = "muda a pasta do programa inteiro: rodar sozinho"]
+    fn people_share_a_computer_without_sharing_anything() {
+        let root = std::env::temp_dir().join(format!("bando-porta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        place::pretend(root.clone());
+        let begin = |hidden| {
+            let (settings, store, gate) = arrive(hidden);
+            let mut app = app("");
+            app.replace(settings, store, gate);
+            app
+        };
+        // O primeiro de todos não vê porta nenhuma.
+        let mut ana = begin(false);
+        assert!(ana.gate.is_none());
+        ana.settings.interface.nickname = "Ana".into();
+        ana.settings.interface.friends = false;
+        ana.settings.interface.terms = super::super::TERMS;
+        ana.persist();
+        let her_key = ana.identity.as_ref().unwrap().key();
+        let (file, code) = ana.luggage().unwrap();
+
+        // Trocar leva à porta, e um perfil novo começa pelos termos e pelo nome.
+        say(&mut ana, Message::SwitchProfile);
+        assert!(ana.gate.is_some() && ana.store.is_none());
+        say(&mut ana, Message::OpenProfile);
+        assert!(ana.tab.is_none(), "nada passa com a porta fechada");
+        say(&mut ana, Message::Gate(GateMessage::New));
+        let mut leo = ana;
+        assert!(leo.gate.is_none() && leo.settings.interface.terms == 0);
+        leo.settings.interface.friends = false;
+        say(&mut leo, Message::Safety(SafetyMessage::AcceptTerms));
+        say(&mut leo, Message::Guide(GuideMessage::Name("Leo".into())));
+        say(&mut leo, Message::Guide(GuideMessage::Next));
+        let his_key = leo.identity.as_ref().unwrap().key();
+        assert_ne!(his_key, her_key);
+
+        // Com PIN, só ele abre.
+        for message in [
+            PinMessage::Open,
+            PinMessage::New("4321".into()),
+            PinMessage::Again("4321".into()),
+            PinMessage::Save,
+        ] {
+            say(&mut leo, Message::Pin(message));
+        }
+        assert!(leo.has_pin() && leo.pin_form.is_none());
+        say(&mut leo, Message::SwitchProfile);
+        let names: Vec<_> =
+            leo.gate.as_ref().unwrap().all.iter().map(|it| it.profile.name.clone()).collect();
+        assert_eq!(names, ["Ana", "Leo"]);
+        let id = leo.gate.as_ref().unwrap().all[1].profile.id.clone();
+        say(&mut leo, Message::Gate(GateMessage::Pick(id.clone())));
+        enter_text(&mut leo, "1111");
+        assert_eq!(leo.gate.as_ref().unwrap().trouble, Some(Trouble::Wrong));
+        enter_text(&mut leo, "4321");
+        assert!(leo.gate.is_none() && leo.identity.as_ref().unwrap().key() == his_key);
+
+        // Ao abrir de novo, pergunta quem é. Sem ninguém olhando, entra o último, se não tiver PIN.
+        drop(leo);
+        pin::lock();
+        assert!(begin(true).gate.is_some());
+        let mut app = begin(false);
+        say(&mut app, Message::Gate(GateMessage::Pick(String::new())));
+        assert!(app.identity.as_ref().unwrap().key() == her_key);
+        drop(app);
+        let hidden = begin(true);
+        assert!(hidden.gate.is_none() && hidden.identity.as_ref().unwrap().key() == her_key);
+
+        // Um arquivo de perfil vira outro perfil, sem se misturar com os daqui.
+        let mut app = hidden;
+        say(&mut app, Message::SwitchProfile);
+        say(&mut app, Message::Gate(GateMessage::Read(Some(Arc::new(file)))));
+        enter_text(&mut app, "errado");
+        assert!(app.gate.as_ref().unwrap().is_wrong && profiles::all(&root).len() == 2);
+        enter_text(&mut app, &code);
+        assert!(app.gate.is_none() && app.settings.interface.nickname == "Ana");
+        assert_eq!(app.identity.as_ref().unwrap().key(), her_key);
+        assert_eq!(profiles::all(&root).len(), 3);
+
+        // Apagar pede o PIN de quem tem um.
+        say(&mut app, Message::SwitchProfile);
+        say(&mut app, Message::Gate(GateMessage::Manage));
+        say(&mut app, Message::Gate(GateMessage::AskRemove(id)));
+        enter_text(&mut app, "0000");
+        assert_eq!(profiles::all(&root).len(), 3);
+        enter_text(&mut app, "4321");
+        assert_eq!(profiles::all(&root).len(), 2);
+        let last = app.gate.as_ref().unwrap().all[1].profile.id.clone();
+        say(&mut app, Message::Gate(GateMessage::AskRemove(last)));
+        assert_eq!(profiles::all(&root).len(), 2, "pergunta antes");
+        say(&mut app, Message::Gate(GateMessage::Remove));
+        assert_eq!(profiles::all(&root).len(), 1);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
