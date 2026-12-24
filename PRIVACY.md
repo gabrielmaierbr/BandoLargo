@@ -18,7 +18,7 @@ Dois servidores, um principal e um de reserva, apresentam quem tem o convite a q
 | **O que não veem** | A senha do convite, apelidos, IDs, quem é amigo de quem e o conteúdo dos pedidos, que chegam cifrados |
 | **Para quê** | Ligar as pessoas que pediram para entrar na mesma sala, ou que são amigas, e barrar excesso de conexões |
 | **Base legal** | Execução do serviço pedido por você (LGPD, art. 7º, V) e segurança (art. 7º, IX) |
-| **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. **Um pedido de amizade** para quem está com o programa fechado espera ali, cifrado, até a pessoa abrir o programa, até quem pediu desistir ou por 30 dias. Não há registro de visitas |
+| **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. **Um pedido de amizade** para quem está com o programa fechado espera ali, cifrado, até a pessoa abrir o programa, até quem pediu desistir ou por um mês. Não há registro de visitas |
 
 Os servidores também **carimbam a hora** do registro das conversas. O seu computador manda só um resumo (SHA-256), que não revela o conteúdo, e recebe a hora assinada. Nada disso fica salvo neles.
 

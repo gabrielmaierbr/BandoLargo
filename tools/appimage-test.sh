@@ -27,8 +27,8 @@ timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma j
 sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
 id=$(window); xdotool windowfocus --sync "$id" || true
-# Seis controles até “Criar nova sala”. Prova também o teclado.
-for _ in 1 2 3 4 5 6; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
+# Sete controles até “Criar nova sala”. Prova também o teclado.
+for _ in 1 2 3 4 5 6 7; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
 press 960 592; sleep 8; photo sala
 own="$home/.local/share/BandoLargo"; ls -la "$own/Settings"
 [ -s "$own/Settings/identity.toml" ] || fail "não guardou a identidade"
@@ -50,8 +50,9 @@ press 1210 26; invite=$(xclip -selection clipboard -o)
 other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"; touch "$other/portatil.txt"
 printf 'version = 2\nterms = 2\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
-"$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
-sleep 6; press 882 115; press 657 165; sleep 2; photo amiga-antes; press 960 592
+# É outra pessoa, que na vida real estaria em outro computador.
+BANDO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
+sleep 6; press 886 91; press 661 141; sleep 2; photo amiga-antes; press 960 592
 for _ in $(seq 30); do [ -s "$own/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
 grep -q Amiga "$own/Settings/people.toml" || fail "a primeira não viu a segunda"
@@ -93,8 +94,8 @@ printf 'version = 2\nterms = 2\nnickname = "Volta"\n' > "$call/Data/Settings/int
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/BandoLargo-atualizacao/update.json" ] && break; sleep 0.5; done
 [ -e "$call/BandoLargo-atualizacao/update.json" ] || fail "não baixou"
-sleep 4; press 837 165; sleep 2; press 960 592; sleep 8; press 893 758; press 112 420; sleep 1; photo atualizar-na-chamada
-press 855 156
+sleep 4; press 841 141; sleep 2; press 960 592; sleep 8; press 269 759; press 112 420; sleep 1; photo atualizar-na-chamada
+press 853 132
 for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
 sleep 14; photo de-volta-na-sala
