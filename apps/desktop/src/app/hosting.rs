@@ -8,7 +8,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use std::{env, fs, thread};
+use std::{fs, thread};
 
 use bandolargo_hub::{Address, Phase, Setup};
 use bandolargo_network::{
@@ -35,18 +35,9 @@ fn is_of(folder: &Path, code: &str) -> bool {
     has_data(folder) && mark.lines().next() == Some(code)
 }
 
-/// Ao lado do programa ou, se ali não der para gravar, junto dos outros dados.
-fn beside(data: &Path) -> PathBuf {
-    let image = env::var_os("APPIMAGE").map(PathBuf::from);
-    let program = image.or_else(|| env::current_exe().ok());
-    let folder = program.and_then(|program| Some(program.parent()?.to_owned()));
-    let can_write = |folder: &PathBuf| {
-        let probe = folder.join(format!("bando-{}.tmp", std::process::id()));
-        let written = fs::write(&probe, b"").is_ok();
-        let _ = fs::remove_file(probe);
-        written
-    };
-    folder.filter(can_write).unwrap_or_else(|| data.join("Servers"))
+/// Onde ficam os servidores de quem não escolheu outro lugar.
+fn usual(data: &Path) -> PathBuf {
+    data.join("Servers")
 }
 
 /// A pasta deste servidor dentro de `base`, com o nome dele. Se `base` já for a dele, é ela mesma.
@@ -179,10 +170,10 @@ impl App {
     /// Onde ficam os dados deste servidor, se ele for daqui.
     pub(super) fn hosting_folder(&self, saved: &SavedServer) -> Option<PathBuf> {
         let (data, code) = (self.store.as_ref()?.folder()?, code_of(saved)?);
-        let Some(folder) = &saved.folder else { return Some(data.join("Servers").join(code)) };
+        let Some(folder) = &saved.folder else { return Some(usual(&data).join(code)) };
         if !folder.exists() {
-            // A pasta do programa pode ter mudado de lugar, com a do servidor dentro.
-            let moved = beside(&data).join(folder.file_name()?);
+            // Os dados do programa podem ter mudado de lugar, com os do servidor dentro.
+            let moved = usual(&data).join(folder.file_name()?);
             if is_of(&moved, &code) {
                 return Some(moved);
             }
@@ -190,10 +181,10 @@ impl App {
         Some(folder.clone())
     }
 
-    /// Onde o servidor à vista ficaria, a partir de `base` ou, sem ela, ao lado do programa.
+    /// Onde o servidor à vista ficaria, a partir de `base` ou, sem ela, junto dos outros dados.
     pub(super) fn folder_for(&self, saved: &SavedServer, base: Option<&Path>) -> Option<PathBuf> {
         let data = self.store.as_ref()?.folder()?;
-        let base = base.map_or_else(|| beside(&data), Path::to_owned);
+        let base = base.map_or_else(|| usual(&data), Path::to_owned);
         Some(folder_in(&base, &saved.name, &code_of(saved)?))
     }
 
@@ -307,7 +298,7 @@ mod tests {
     /// A pasta tem o nome do servidor, e nenhuma que já sirva a outra coisa é usada.
     #[test]
     fn the_folder_has_the_name_of_the_server() {
-        let base = env::temp_dir().join(format!("bando-pastas-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("bando-pastas-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("Cheia")).unwrap();
         fs::create_dir_all(base.join("Vazia")).unwrap();
@@ -333,7 +324,6 @@ mod tests {
             (mine.clone(), mine)
         );
         assert_eq!(folder_in(&base, "Cheia", "OUTR-OCOD-IGOO"), base.join("Cheia 3"));
-        assert_ne!(beside(&base), base);
         fs::remove_dir_all(base).unwrap();
     }
 }

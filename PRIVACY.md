@@ -55,7 +55,7 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e
 - Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
 - O autor do programa não tem acesso a esses servidores.
 - **Um servidor pode ficar no computador de um membro**, dentro do próprio programa. Os outros entram por um código, e a ligação vai direto entre os dois computadores. Quem hospeda e quem entra veem o IP um do outro. Quem ainda não foi aceito não recebe o IP de quem hospeda.
-- **Se você hospeda**, tudo fica na pasta que você escolher. Sem escolha, é uma com o nome do servidor, ao lado do programa. Ela continua lá se você parar. Os arquivos e as mensagens não são cifrados no disco. Para apagar, pare de hospedar e apague a pasta.
+- **Se você hospeda**, tudo fica na pasta que você escolher. Sem escolha, é uma com o nome do servidor, dentro de `Servers`, na sua pasta de usuário. Ela continua lá se você parar. Os arquivos e as mensagens não são cifrados no disco. Para apagar, pare de hospedar e apague a pasta.
 
 ## Amigos
 

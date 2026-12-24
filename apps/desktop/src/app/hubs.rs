@@ -1090,8 +1090,9 @@ mod tests {
         press(&mut ana, HubMessage::Name("Toca".into()));
         press(&mut ana, HubMessage::Create);
         press(&mut ana, HubMessage::Open(Some(HubDialog::Host)));
-        // Sem escolher, seria ao lado do programa. Escolhida uma, é dentro dela, com o nome dele.
-        assert!(ana.hubs.folder.as_ref().unwrap().ends_with("Toca"));
+        // Sem escolher, seria junto dos outros dados. Escolhida uma, é dentro dela, com o nome dele.
+        let data = ana.store.as_ref().unwrap().folder().unwrap();
+        assert_eq!(ana.hubs.folder, Some(data.join("Servers").join("Toca")));
         let settle = |ana: &mut App, base: &Path| {
             press(ana, HubMessage::Folder(base.to_owned()));
             let plan = ana.plan_move(&ana.settings.servers[0]).unwrap();
