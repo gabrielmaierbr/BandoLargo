@@ -2526,6 +2526,12 @@ impl App {
         })
     }
 
+    /// A tela inicial está à vista, também com a chamada minimizada.
+    fn is_home_seen(&self) -> bool {
+        let is_home = !self.is_call_large() && !matches!(self.stage, Stage::Lobby(..));
+        is_home && self.hubs.page.is_none() && self.tab.is_none() && !self.away
+    }
+
     /// Um servidor está à vista, também com a chamada minimizada.
     fn is_hub_shown(&self) -> bool {
         self.hubs.page.is_some() && self.tab.is_none() && !matches!(self.stage, Stage::Lobby(..))
@@ -2813,8 +2819,7 @@ impl App {
 
     /// Vê em quais das salas salvas há gente, enquanto a pessoa olha para elas.
     fn follow_rooms(&mut self) -> Task<Message> {
-        let is_home = !self.is_call_large() && !matches!(self.stage, Stage::Lobby(..));
-        let is_seen = is_home && self.hubs.page.is_none() && self.tab.is_none() && self.focused;
+        let is_seen = self.is_home_seen() && self.focused;
         if !is_seen || self.rooms_seen.is_some_and(|at| at.elapsed() < ROOMS) {
             return Task::none();
         }

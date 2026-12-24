@@ -44,7 +44,7 @@ pub struct HomeTexts {
     pub now: &'static str,
     pub quiet: &'static str,
     pub room_open: &'static str,
-    pub unread: &'static str,
+    pub talks: &'static str,
     pub more: &'static str,
     pub start: &'static str,
     pub just_now: &'static str,

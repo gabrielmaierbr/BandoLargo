@@ -6,13 +6,13 @@ use std::collections::HashSet;
 use bandolargo_hub::{Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
-use bandolargo_storage::{SavedRoom, SavedServer};
+use bandolargo_storage::{Bond, SavedRoom, SavedServer};
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
 use super::call::{CallView, hinted};
-use super::friends::{FriendsView, PANEL};
+use super::friends::{FriendsMessage, FriendsView, PANEL};
 use super::hubs::{HubView, status, tool};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Target};
@@ -22,6 +22,7 @@ use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, card, footer, input, shorten, title};
 use super::{fonts, hint, widgets};
 use crate::app::{HubLive, HubMessage, HubPage, Hubs, Message};
+use crate::chat::Author;
 use crate::portraits::Portraits;
 
 /// Abaixo desta largura, a lista da esquerda vira uma faixa só de ícones.
@@ -64,6 +65,33 @@ pub struct Home<'a> {
     pub hubs: &'a Hubs,
     /// A chamada em andamento.
     pub mini: Option<Mini<'a>>,
+}
+
+/// Conversas à mostra, e linhas ao todo quando são poucas.
+const MOST_TALKS: usize = 6;
+const MOST_LINES: usize = 6;
+
+/// Uma conversa, com o que há de mais novo primeiro.
+struct Talking<'a> {
+    face: Element<'a, Message>,
+    name: String,
+    is_new: bool,
+    at: u64,
+    lines: Vec<Spoken<'a>>,
+    open: Message,
+}
+
+struct Spoken<'a> {
+    who: &'a str,
+    what: String,
+    /// Segundos desde 1970.
+    at: u64,
+}
+
+/// O texto em uma linha só ou, sem ele, os nomes dos arquivos.
+fn spoken<'a>(text: &str, files: impl Iterator<Item = &'a str>) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.is_empty() { files.collect::<Vec<_>>().join(", ") } else { words }
 }
 
 const fn go(page: Option<HubPage>) -> Message {
@@ -342,7 +370,7 @@ impl<'a> Home<'a> {
             .push(self.forgetting.and_then(|index| self.forget(index)))
             .push(self.happening())
             .extend(self.saved(if width >= PAIR { 2 } else { 1 }))
-            .push(self.news())
+            .push(self.recent_talks())
             .spacing(GAP)
             .max_width(CENTER);
         container(content).center_x(Fill).into()
@@ -495,35 +523,122 @@ impl<'a> Home<'a> {
         row![face, words, join].spacing(12).align_y(Center).into()
     }
 
-    /// Os canais de texto com algo por ler.
-    fn news(self) -> Option<Element<'a, Message>> {
-        let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    /// O que se escreveu por último, nos servidores e com os amigos. A mais nova vem antes.
+    fn talks(self) -> Vec<Talking<'a>> {
+        let mut all = Vec::new();
         for (index, saved, live) in self.lives() {
-            for channel in live.unread_channels(saved) {
-                let last = live.state.pages.get(&channel.id).and_then(|pages| pages.all.last());
-                let last = last.filter(|said| !said.post.text.is_empty()).map(|said| {
-                    let words = said.post.text.replace('\n', " ");
-                    caption(format!("{}: {}", shorten(&said.name, 16), shorten(&words, 60)))
-                        .wrapping(text::Wrapping::None)
+            let unread: Vec<_> = live.unread_channels(saved).map(|channel| channel.id).collect();
+            for channel in &live.state.channels {
+                let pages = live.state.pages.get(&channel.id);
+                let said = pages.into_iter().flat_map(|pages| pages.all.iter().rev());
+                let lines: Vec<_> = said
+                    .take(MOST_LINES)
+                    .map(|said| {
+                        let is_mine = Some(said.author) == self.me;
+                        let files = said.post.files.iter().map(|file| file.name.as_str());
+                        Spoken {
+                            who: if is_mine { self.t.room.you } else { &said.name },
+                            what: spoken(&said.post.text, files),
+                            // O relógio de quem escreveu pode estar adiantado.
+                            at: (said.post.at / 1000).min(self.now),
+                        }
+                    })
+                    .collect();
+                let is_new = unread.contains(&channel.id);
+                if lines.is_empty() && !is_new {
+                    continue;
+                }
+                let name = shorten(&saved.name, 24);
+                all.push(Talking {
+                    face: self.server_face(index, saved, LARGE),
+                    name: format!("{name} · # {}", shorten(&channel.name, 24)),
+                    is_new,
+                    // Por ler e ainda sem o texto, é novidade de agora.
+                    at: lines.first().map_or(self.now, |line| line.at),
+                    lines,
+                    open: Message::Hub(HubMessage::OpenChannel(index, channel.id)),
                 });
-                let name =
-                    format!("{} · # {}", shorten(&saved.name, 24), shorten(&channel.name, 24));
-                let name = text(name).size(14).font(fonts::BOLD).wrapping(text::Wrapping::None);
-                let words = container(column![name].push(last).spacing(3)).width(Fill).clip(true);
-                let face = self.server_face(index, saved, LARGE);
-                let open = HubMessage::OpenChannel(index, channel.id);
-                let line = row![face, words, live_dot()].spacing(12).align_y(Center);
-                let line = button(container(line).center_y(Fill))
-                    .kind(Kind::Quiet)
-                    .padding([0, 8])
-                    .width(Fill)
-                    .height(56)
-                    .on_press(Message::Hub(open));
-                rows.push(line.into());
             }
         }
-        let head = title(self.t.home.unread);
+        let friends = self.friends.friends.iter().enumerate();
+        for (index, friend) in friends.filter(|(_, friend)| friend.bond == Bond::Friends) {
+            let Ok(key) = friend.key.parse::<PublicKey>() else { continue };
+            let Some(talk) = self.friends.circle.talk(key) else { continue };
+            let lines: Vec<_> = talk
+                .chat
+                .lines
+                .iter()
+                .rev()
+                .take(MOST_LINES)
+                .map(|line| Spoken {
+                    who: match line.author {
+                        Author::Me(_) => self.t.room.you,
+                        Author::Peer(_) => &friend.name,
+                    },
+                    what: spoken(&line.text, line.files.iter().map(|file| file.name.as_str())),
+                    at: self.now.saturating_sub(line.at.elapsed().as_secs()),
+                })
+                .collect();
+            let Some(at) = lines.first().map(|line| line.at) else { continue };
+            let photo = self.portraits.of_member(key);
+            all.push(Talking {
+                face: avatar(&friend.name, index + 1, LARGE, Voice::Quiet, photo),
+                name: shorten(&friend.name, 40),
+                is_new: talk.chat.unread > 0,
+                at,
+                lines,
+                open: Message::Friends(FriendsMessage::Open(key)),
+            });
+        }
+        all.sort_by_key(|talk| std::cmp::Reverse(talk.at));
+        all.truncate(MOST_TALKS);
+        all
+    }
+
+    /// As conversas recentes. Com poucas, cada uma mostra mais.
+    fn recent_talks(self) -> Option<Element<'a, Message>> {
+        let all = self.talks();
+        let each = (MOST_LINES / all.len().max(1)).max(1);
+        let rows = all.into_iter().map(|talk| {
+            let name = text(talk.name).size(14).font(fonts::BOLD).wrapping(text::Wrapping::None);
+            let name = container(name).width(Fill).clip(true);
+            let head = row![name].push(talk.is_new.then(live_dot)).spacing(8).align_y(Center);
+            // Na ordem em que foram escritas.
+            let lines: Vec<_> = talk.lines.into_iter().take(each).collect();
+            let height = 38.0 + 18.0 * f32::from(u8::try_from(lines.len()).unwrap_or(1));
+            let lines = lines.into_iter().rev().map(|line| {
+                let words = format!("{}: {}", shorten(line.who, 16), shorten(&line.what, 120));
+                let words = caption(words).wrapping(text::Wrapping::None);
+                let words = container(words).width(Fill).clip(true);
+                row![words, caption(self.moment(line.at))].spacing(12).into()
+            });
+            let words = column![head].extend(lines).spacing(2).width(Fill);
+            let line = row![talk.face, words].spacing(12).align_y(Center);
+            button(container(line).center_y(Fill))
+                .kind(Kind::Quiet)
+                .padding([0, 8])
+                .width(Fill)
+                .height(height.max(56.0))
+                .on_press(talk.open)
+                .into()
+        });
+        let rows: Vec<_> = rows.collect();
+        let head = title(self.t.home.talks);
         (!rows.is_empty()).then(|| card(column![head].extend(rows).spacing(8)).width(Fill).into())
+    }
+
+    /// Hoje, a hora. Antes disso, há quantos dias.
+    fn moment(self, at: u64) -> String {
+        let t = &self.t.home;
+        let day = |at| bandolargo_window::local_moment(at).map(|it| (it.year, it.month, it.day));
+        if day(at) == day(self.now) || at > self.now {
+            return bandolargo_window::local_moment(at)
+                .map_or_else(String::new, |it| format!("{:02}:{:02}", it.hour, it.minute));
+        }
+        match (self.now - at) / 86_400 {
+            0 | 1 => t.day_ago.to_owned(),
+            days => (t.days_ago)(&days.to_string()),
+        }
     }
 
     fn ago(self, room: &SavedRoom) -> String {

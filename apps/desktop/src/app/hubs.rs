@@ -30,6 +30,9 @@ const READ_ME: &str = include_str!("../../../server/docker/LEIA-ME.txt");
 const UPDATE_SH: &str = include_str!("../../../server/docker/atualizar.sh");
 const UPDATE_BAT: &str = include_str!("../../../server/docker/atualizar.bat");
 
+/// Canais de cada servidor que a tela inicial espia.
+const PEEKED: usize = 4;
+
 #[derive(Debug, Clone)]
 pub enum HubMessage {
     /// Vai para esta página, ou de volta ao início.
@@ -268,6 +271,7 @@ impl App {
     /// Verdadeiro quando há algo novo para salvar.
     fn follow_hub(&mut self, index: usize) -> bool {
         let is_shown = self.is_talk_shown(index);
+        let is_home = self.is_home_seen();
         let live = &mut self.hubs.lives[index];
         let Some(client) = &live.client else { return false };
         client.refresh(&mut live.state);
@@ -295,6 +299,17 @@ impl App {
             let last = live.state.channels.iter().find(|it| it.id == id).map_or(0, |it| it.last);
             if saved.seen.get(&id.to_string()).copied().unwrap_or(0) < last {
                 saved.seen.insert(id.to_string(), last);
+            }
+        }
+        // A tela inicial mostra as últimas palavras dos canais mais novos. Depois de pedidas uma vez,
+        // a ligação as mantém em dia.
+        if is_home && live.state.phase == Phase::Open {
+            let mut newest: Vec<_> = live.state.channels.iter().filter(|it| it.last > 0).collect();
+            newest.sort_by_key(|channel| std::cmp::Reverse(channel.last));
+            let newest = newest.into_iter().take(PEEKED).map(|channel| channel.id);
+            for id in newest.filter(|id| !live.opened.contains(id)).collect::<Vec<_>>() {
+                live.ask(Ask::History { channel: id, before: None });
+                live.opened.push(id);
             }
         }
         let has_changed = *saved != before;
@@ -797,6 +812,32 @@ mod tests {
         until([&mut ana, &mut leo], "Leo sair", |ana, _| {
             ana.hubs.lives[0].state.members.len() == 1
         });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// As últimas palavras chegam à tela inicial sem abrir o canal, e ele continua por ler.
+    #[test]
+    fn home_peeks_at_the_latest_words() {
+        let (mut ana, mut leo, server, folder) = toca("espia");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "abrir", |ana, _| !ana.hubs.lives[0].opened.is_empty());
+        let chat = |app: &mut App, message| {
+            let key = app.hubs.lives[0].state.key.unwrap();
+            press(app, HubMessage::Chat(key, message));
+        };
+        chat(&mut ana, ChatMessage::Draft("bora às nove?".into()));
+        chat(&mut ana, ChatMessage::Send);
+        // Leo abre o programa depois, e fica no início.
+        press(&mut leo, HubMessage::Go(None));
+        leo.settings.servers[0].seen.clear();
+        leo.reopen_hubs();
+        until([&mut ana, &mut leo], "espiar", |_, leo| {
+            let pages = leo.hubs.lives.iter().flat_map(|live| live.state.pages.values());
+            let mut all = pages.flat_map(|pages| &pages.all);
+            all.any(|said| said.post.text == "bora às nove?")
+        });
+        assert_eq!(leo.hubs.lives[0].unread(&leo.settings.servers[0]), 1);
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

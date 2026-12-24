@@ -25,7 +25,7 @@ pub(crate) static TEXTS: Texts = Texts {
         now: "Ahora mismo",
         quiet: "Nadie está conversando ahora.",
         room_open: "Sala abierta",
-        unread: "Mensajes nuevos",
+        talks: "Conversaciones recientes",
         more: "Más opciones",
         start: "Inicio",
         just_now: "hace un momento",

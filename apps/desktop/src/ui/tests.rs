@@ -908,6 +908,25 @@ fn voices_show_only_who_the_person_wants() {
     assert!(!has(&hubs, true, ana, "Leo") && !has(&hubs, true, ana, "voz"));
 }
 
+/// Com uma conversa só, várias linhas dela. Clicar abre o canal.
+#[test]
+fn recent_chats_show_the_last_words() {
+    for language in Language::ALL {
+        let t = language.texts();
+        let (servers, hubs) = hub(bandolargo_hub::Role::Member);
+        let now = 1_790_000_400;
+        let view = || Home { servers: &servers, hubs: &hubs, now, ..home(t) }.view();
+        for words in [t.home.talks, "Toca do bando · # geral", "Toca do bando · # jogos"] {
+            assert!(simulate(view(), USUAL).find(words).is_ok(), "{words}");
+        }
+        let mine = format!("{}: Boa! Sábado às nove, então?", t.room.you);
+        assert!(simulate(view(), USUAL).find(mine.as_str()).is_ok());
+        let sent = click(view(), Size::new(1280.0, 1200.0), mine.as_str());
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::OpenChannel(0, 1))]), "{sent:?}");
+        assert!(simulate(home(t).view(), USUAL).find(t.home.talks).is_err(), "sem nada, some");
+    }
+}
+
 /// A sala em que já estou não é novidade.
 #[test]
 fn my_own_room_is_not_news() {
@@ -1960,6 +1979,15 @@ fn photos() {
     photo("servidor-entrar", true, USUAL, view(pt, HubPage::Enter));
     photo("servidor-criar", true, USUAL, view(pt, HubPage::Create));
     let with_servers = Home { servers: &servers, hubs: &hubs, rooms: &saved, ..home(pt) };
+    let (now, only) = (1_790_000_400, saved_rooms());
+    let one = Home { servers: &joined, hubs: &guest, now, ..with_servers };
+    photo("inicio-conversas", true, USUAL, one.view());
+    photo(
+        "inicio-conversas-min-es",
+        false,
+        SMALLEST,
+        Home { rooms: &only[..1], t: es, ..one }.view(),
+    );
     photo("inicio-servidores", true, USUAL, with_servers.view());
     photo("pref-perfil", true, USUAL, preferences(pt, Tab::Profile, &sounds, &devices).view());
     let mine = Preferences {
