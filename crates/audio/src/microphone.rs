@@ -30,9 +30,19 @@ const VOICE: f32 = 0.7;
 const QUIETEST_SPEECH: f32 = -55.0;
 /// Mais baixo que o normal da pessoa por esta diferença, não é ela falando.
 const NEAR: f32 = 12.0;
-/// Quanto o normal dela desce por quadro com vozes distantes: 0,4 dB por segundo. É só para
-/// alcançar quem se afastou de vez do microfone.
+/// Quanto o normal dela desce por quadro com vozes distantes: 0,4 dB por segundo.
 const DRIFT: f32 = 0.004;
+/// E 2 dB por segundo quando só se ouve isso há tempo: ela se afastou, ou outro programa baixou o
+/// microfone. Também no começo, em que o normal ainda pode ter saído de um grito.
+const LOST: f32 = 0.02;
+const FAR: u32 = 1000;
+/// Quadros de fala até o normal valer de verdade, e quantos o ensinam depressa.
+const SETTLED: u32 = 500;
+const FIRST: u32 = 50;
+/// Quanto o normal sobe por quadro, no máximo. Uma risada de alguns segundos não vira o normal:
+/// depois dela, a voz de sempre soaria distante, e ficaria baixa por meio minuto.
+const LOUDER: f32 = 0.02;
+const SHOUTING: f32 = 0.01;
 /// Nenhum quadro sai mais alto que o normal por mais que isto.
 const LOUDEST: f32 = 9.0;
 /// O que não é fala não é reforçado acima disto.
@@ -59,6 +69,11 @@ pub(crate) struct Leveler {
     listener: Option<Box<DenoiseState<'static>>>,
     /// Volume da fala, quando já ouviu alguma.
     speech: Option<f32>,
+    /// O mesmo, em um prazo longo: voltar a ele não é gritar.
+    usual: f32,
+    /// Quadros de fala já ouvidos, e os seguidos em que ela soou distante.
+    heard: u32,
+    far: u32,
     gain: f32,
     /// Quadros desde a última fala.
     quiet: u32,
@@ -90,6 +105,9 @@ impl Leveler {
             settings,
             listener: None,
             speech: None,
+            usual: 0.0,
+            heard: 0,
+            far: 0,
             gain: 0.0,
             quiet: HOLD,
             closed: 1.0,
@@ -138,21 +156,33 @@ impl Leveler {
         if is_voice && is_near {
             let speech = self.speech.get_or_insert(level);
             // Vale o volume das sílabas fortes: as fracas quase não o baixam.
-            let speed = if level > *speech { 0.1 } else { 0.004 };
-            *speech += (level - *speech) * speed;
+            *speech += if level <= *speech {
+                (level - *speech) * 0.004
+            } else if self.heard < FIRST || level < self.usual + NEAR / 2.0 {
+                (level - *speech) * 0.1
+            } else {
+                let most = if level > *speech + NEAR { SHOUTING } else { LOUDER };
+                ((level - *speech) * 0.1).min(most)
+            };
+            let pace = if self.heard < SETTLED { 0.02 } else { 0.0005 };
+            let usual = if self.heard == 0 { *speech } else { self.usual };
+            self.usual = usual + (*speech - usual) * pace;
             let wanted = (TARGET - *speech).clamp(LEAST, MOST);
             self.gain += (wanted - self.gain).clamp(-FALL, RISE);
             (self.quiet, self.closed) = (0, 0.0);
+            (self.heard, self.far) = (self.heard.saturating_add(1), 0);
         } else {
             if let Some(speech) = self.speech.as_mut().filter(|_| is_voice) {
-                *speech -= DRIFT;
+                self.far += 1;
+                *speech -= if self.heard < SETTLED || self.far > FAR { LOST } else { DRIFT };
             }
             self.quiet += 1;
             if self.quiet > HOLD {
                 self.closed = (self.closed + RELEASE).min(1.0);
             }
         }
-        let resting = self.gain.min((NOISE_LIMIT - level).max(0.0));
+        // O que soa distante não é reforçado, e também não é baixado.
+        let resting = self.gain.clamp(0.0, (NOISE_LIMIT - level).max(0.0));
         let gain = self.gain + (resting - self.gain) * self.closed;
         // Quem volta a falar bem mais alto não espera o ajuste descer aos poucos.
         gain.min((TARGET + LOUDEST - level).max(LEAST))
@@ -202,13 +232,13 @@ mod tests {
         // Antes da primeira palavra, o ambiente não ensina nada.
         let (_, most) = hear(&mut leveler, -45.0, 0.3, 500);
         assert!(most < -44.0, "{most}");
-        hear(&mut leveler, -30.0, 1.0, 400);
+        hear(&mut leveler, -30.0, 1.0, 600);
         // O fim da palavra passa inteiro, e só depois recua.
         assert!(hear(&mut leveler, -45.0, 0.2, 10).0 > -38.0);
         let (room, _) = hear(&mut leveler, -45.0, 0.2, 2000);
         assert!(room < -44.0, "{room}");
-        // Uma TV ao fundo por 15 segundos: é voz, mas não a dele.
-        let (tv, _) = hear(&mut leveler, -50.0, 1.0, 1500);
+        // Uma TV ao fundo por 10 segundos: é voz, mas não a dele.
+        let (tv, _) = hear(&mut leveler, -50.0, 1.0, 1000);
         assert!(tv < -48.0, "{tv}");
         // A volta não estoura, e logo está no lugar.
         let (_, most) = hear(&mut leveler, -30.0, 1.0, 20);
@@ -219,6 +249,24 @@ mod tests {
         hear(&mut leveler, -8.0, 1.0, 1);
         let (shout, _) = hear(&mut leveler, -8.0, 1.0, 1);
         assert!(shout < TARGET + LOUDEST + 0.5, "{shout}");
+    }
+
+    /// Uma risada, um grito ou um tapa na mesa não deixam a voz de sempre baixa depois.
+    #[test]
+    fn a_shout_does_not_leave_the_voice_faint() {
+        for (before, shout) in [(1000, 300), (1000, 1000), (0, 200)] {
+            let mut leveler = Leveler::new(Settings::default());
+            hear(&mut leveler, -32.0, 1.0, before);
+            // O primeiro quadro ainda está descendo.
+            hear(&mut leveler, -8.0, 1.0, 1);
+            let (_, most) = hear(&mut leveler, -8.0, 1.0, shout);
+            assert!(before == 0 || most < TARGET + LOUDEST + 0.5, "{most}");
+            // Logo depois, nunca muito abaixo do normal. Em poucos segundos, no lugar.
+            let (soon, _) = hear(&mut leveler, -32.0, 1.0, 100);
+            assert!(soon > -33.0, "{before} e {shout}: {soon}");
+            let (voice, _) = hear(&mut leveler, -32.0, 1.0, 900);
+            assert!((voice - TARGET).abs() < 3.0, "{before} e {shout}: {voice}");
+        }
     }
 
     /// Quem se afasta de vez do microfone volta a ser ouvido, em algumas frases.
