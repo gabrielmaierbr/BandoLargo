@@ -221,8 +221,11 @@ impl App {
             return Task::none();
         };
         let before = now();
-        in_background(move || recall(&record, me, before))
-            .and_then(move |past| Task::done(Message::Friends(FriendsMessage::Recalled(me, past))))
+        in_background(move || {
+            record.renew();
+            recall(&record, me, before)
+        })
+        .and_then(move |past| Task::done(Message::Friends(FriendsMessage::Recalled(me, past))))
     }
 
     /// Apaga daqui a conversa com um amigo: da tela, do que espera por ele e do registro.

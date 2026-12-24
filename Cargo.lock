@@ -565,6 +565,8 @@ name = "bandolargo-storage"
 version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
+ "base64 0.22.1",
+ "flate2",
  "serde",
  "toml",
  "windows 0.62.2",
