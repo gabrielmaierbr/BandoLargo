@@ -21,6 +21,7 @@ pub fn game(_: &[String]) -> Option<Game> {
     None
 }
 
+#[cfg(any(windows, test))]
 /// Programas que ocupam a tela inteira, ou ficam nas pastas dos jogos, e não são um.
 #[rustfmt::skip]
 const NOT_GAMES: &[&str] = &[
@@ -63,6 +64,7 @@ const NOT_GAMES: &[&str] = &[
     "easyanticheat", "beservice", "vcredist_x64", "setup", "uninstall", "unins000", "updater",
 ];
 
+#[cfg(any(windows, test))]
 /// Pedaços do caminho que só existem onde um jogo foi instalado.
 const HOMES: &[&str] = &[
     "\\steamapps\\common\\",
@@ -83,6 +85,7 @@ const HOMES: &[&str] = &[
     "\\hoyoplay\\games\\",
 ];
 
+#[cfg(any(windows, test))]
 /// O que se sabe de uma janela.
 #[derive(Debug, Clone, Default)]
 struct Clues<'a> {
@@ -95,11 +98,13 @@ struct Clues<'a> {
     covers: bool,
 }
 
+#[cfg(any(windows, test))]
 fn program_of(path: &str) -> &str {
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
     name.strip_suffix(".exe").unwrap_or(name)
 }
 
+#[cfg(any(windows, test))]
 fn is_game(clues: &Clues, ignored: &[String]) -> bool {
     let (path, program) = (clues.path, program_of(clues.path));
     let is_system =

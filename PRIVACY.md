@@ -51,11 +51,13 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro, e as imagens do servidor e dos canais. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
 
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
-- Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera vão direto entre os computadores. Quando duas redes não se ligam, passam pelo servidor, já cifradas, e nada disso fica salvo nele. A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
+- Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera passam pelo servidor, já cifradas, para um membro não ver o IP do outro, e nada disso fica salvo nele. A administração pode mudar isso: aí vão direto entre os computadores, e os membros veem o IP uns dos outros. A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
 - Ao editar uma mensagem, as versões anteriores continuam no servidor, e quem vê o canal pode lê-las. Apagar a mensagem apaga todas.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.
 - Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
+- O servidor anota por 180 dias o que a administração faz e quem entra ou sai dele: nome, ID, ação e hora. Só a administração lê. O texto de uma mensagem apagada não fica.
+- Se você ligar a verificação em duas etapas, o servidor guarda o segredo que gera os códigos e um resumo que reconhece os seus computadores.
 - O autor do programa não tem acesso a esses servidores.
 - **Um servidor pode ficar no computador de um membro**, dentro do próprio programa. Os outros entram por um código, e a ligação vai direto entre os dois computadores. Quem hospeda e quem entra veem o IP um do outro. Quem ainda não foi aceito não recebe o IP de quem hospeda.
 - **Se você hospeda**, tudo fica na pasta que você escolher. Sem escolha, é uma com o nome do servidor, dentro de `Servers`, na sua pasta de usuário. Ela continua lá se você parar. Os arquivos e as mensagens não são cifrados no disco. Para apagar, pare de hospedar e apague a pasta.
@@ -75,6 +77,8 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 
 Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.local/share/BandoLargo` no Linux. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
+- **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
+- **Jogo aberto:** durante uma chamada, o programa olha quais janelas estão abertas para oferecer a do jogo. Isso não é salvo nem enviado. Dá para desligar.
 - **Preferências:** nome, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
