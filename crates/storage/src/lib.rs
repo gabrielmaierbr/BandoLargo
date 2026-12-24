@@ -235,7 +235,8 @@ pub struct Video {
     pub encoder: Encoder,
     /// Limite de envio do vídeo, em Mbps, somando todos que assistem.
     pub upload: u32,
-    /// Taxa da tela, em Mbps. Zero deixa o programa escolher.
+    /// Taxa da tela para cada pessoa, em kbps. Até a 0.14.0 era em Mbps, e zero deixava o
+    /// programa escolher.
     pub bitrate: u32,
     pub sound: SharedSound,
     /// Identificador da webcam. `None` usa a primeira.
@@ -251,7 +252,9 @@ impl Video {
     pub const HEIGHTS: [u32; 5] = [0, 2160, 1440, 1080, 720];
     pub const RATES: [u32; 3] = [60, 30, 15];
     pub const UPLOAD: std::ops::RangeInclusive<u32> = 5..=200;
-    pub const BITRATE: std::ops::RangeInclusive<u32> = 1..=80;
+    pub const BITRATE: std::ops::RangeInclusive<u32> = 1000..=10_000;
+    /// O máximo de antes, em Mbps.
+    const OLD_BITRATE: u32 = 80;
 
     /// Troca pelo padrão o que alguém tenha escrito errado no arquivo.
     fn checked(mut self) -> Self {
@@ -268,7 +271,12 @@ impl Video {
         if Self::CAMERA_RATES.iter().all(|(fps, _)| *fps != self.camera_fps) {
             self.camera_fps = default.camera_fps;
         }
-        self.bitrate = self.bitrate.min(*Self::BITRATE.end());
+        self.bitrate = match self.bitrate {
+            0 => default.bitrate,
+            old @ 1..=Self::OLD_BITRATE => old * 1000,
+            now => now,
+        };
+        self.bitrate = self.bitrate.clamp(*Self::BITRATE.start(), *Self::BITRATE.end());
         self.upload = self.upload.clamp(*Self::UPLOAD.start(), *Self::UPLOAD.end());
         self
     }
@@ -282,7 +290,8 @@ impl Default for Video {
             format: VideoFormat::default(),
             encoder: Encoder::default(),
             upload: 40,
-            bitrate: 0,
+            // Fica boa em 1440p a 60 FPS com AV1.
+            bitrate: 8000,
             sound: SharedSound::default(),
             camera: None,
             camera_height: 720,
@@ -829,7 +838,7 @@ mod tests {
                 fps: 15,
                 format: VideoFormat::H264,
                 encoder: Encoder::Card("Placa “X”".into()),
-                bitrate: 12,
+                bitrate: 4500,
                 upload: 5,
                 sound: SharedSound::Computer,
                 camera: Some("\\\\?\\usb#vid".into()),
@@ -957,6 +966,14 @@ mod tests {
         .unwrap();
         let video = Video { fps: 30, upload: 5, ..Video::default() };
         assert_eq!(store.load().video, video);
+        // Até a 0.14.0 era em Mbps, e zero era a automática.
+        for (old, now) in
+            [(0, 8000), (1, 1000), (6, 6000), (80, 10_000), (2500, 2500), (99_000, 10_000)]
+        {
+            let words = format!("version = 1\nbitrate = {old}");
+            fs::write(store.path("video", "toml"), words).unwrap();
+            assert_eq!(store.load().video.bitrate, now, "{old}");
+        }
         fs::remove_dir_all(data).unwrap();
     }
 

@@ -13,8 +13,8 @@ use super::theme;
 
 /// Mudança de cor de um botão.
 pub const HOVER: Duration = Duration::from_millis(200);
-/// Entrada de uma tela.
-const SCREEN: Duration = Duration::from_millis(200);
+/// Entrada de uma tela, e uma imagem que cresce no palco.
+pub const SCREEN: Duration = Duration::from_millis(200);
 /// Quanto a tela sobe enquanto aparece.
 const RISE: f32 = 10.0;
 
@@ -31,10 +31,15 @@ pub fn is_on() -> bool {
 
 /// De 0 a 1, rápido no começo e macio no fim, como na referência visual.
 pub fn progress(since: Instant, duration: Duration) -> f32 {
+    progress_at(since, Instant::now(), duration)
+}
+
+pub fn progress_at(since: Instant, now: Instant, duration: Duration) -> f32 {
     if !is_on() {
         return 1.0;
     }
-    let time = (since.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.0);
+    let time = now.saturating_duration_since(since).as_secs_f32();
+    let time = (time / duration.as_secs_f32()).min(1.0);
     1.0 - (1.0 - time).powi(4)
 }
 

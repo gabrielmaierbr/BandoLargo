@@ -45,8 +45,8 @@ pub struct Choice {
     pub sound: Sound,
     /// Limite de envio, em bits por segundo.
     pub upload: u32,
-    /// Taxa fixa, em bits por segundo. `None` acompanha a qualidade.
-    pub bitrate: Option<u32>,
+    /// A taxa desejada para cada pessoa, em bits por segundo.
+    pub bitrate: u32,
     /// Imagem parada, para a própria pessoa reconhecer.
     pub picture: Option<Handle>,
 }
@@ -58,13 +58,7 @@ impl Choice {
 
     /// Quantas pessoas cabem no limite de envio.
     pub fn capacity(&self) -> u32 {
-        let codec = if self.format == VideoFormat::H264 { Codec::H264 } else { Codec::Av1 };
-        capacity(self.upload, self.target(codec))
-    }
-
-    /// A taxa desejada, por pessoa.
-    fn target(&self, codec: Codec) -> u32 {
-        self.bitrate.unwrap_or_else(|| self.quality.bitrate(self.size(), codec))
+        capacity(self.upload, self.bitrate)
     }
 }
 
@@ -213,7 +207,7 @@ impl Sharing {
         self.send_keyframe();
         let codecs = common(self.choice.format, &watching);
         let used = self.stats().and_then(|stats| stats.codec).unwrap_or(codecs[0]);
-        let target = self.choice.target(used);
+        let target = self.choice.bitrate;
         self.announce(room, target);
         if !watching.is_empty() {
             self.alone = None;
@@ -243,10 +237,9 @@ impl Sharing {
         if quality != before {
             self.publisher = None;
         }
+        // Vale o número da pessoa, a menos que a conexão tenha obrigado a reduzir.
         let most = quality.bitrate(self.choice.size(), used);
-        // Fixa, vale o número da pessoa, a menos que a conexão tenha obrigado a reduzir.
-        let is_free = self.choice.bitrate.is_some() && !self.fit.is_reduced();
-        let bitrate = if is_free { available } else { available.min(most) };
+        let bitrate = if self.fit.is_reduced() { available.min(most) } else { available };
         match &self.publisher {
             Some((publisher, current)) if *current == codecs => {
                 if is_noticeable(self.bitrate, bitrate) {

@@ -1,5 +1,7 @@
 //! Telas, câmeras e pessoas lado a lado. Arrastar troca duas de lugar, as bordas mudam o tamanho,
-//! clicar destaca e o botão direito abre as opções.
+//! clicar destaca, crescendo do lugar em que está, e o botão direito abre as opções.
+
+use std::time::Instant;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
@@ -7,9 +9,11 @@ use iced::advanced::{Clipboard, Renderer as _, Shell, overlay, renderer};
 use iced::mouse::{self, Button, Cursor, Interaction};
 use iced::{
     Color, Element, Event, Fill, Length, Point, Rectangle, Renderer, Size, Theme, Vector, border,
+    window,
 };
 
 use super::menu::{Menu, Target};
+use super::motion::{self, SCREEN, progress_at};
 use super::stage::{Owner, StageMessage};
 use super::theme;
 use crate::app::Message;
@@ -27,30 +31,43 @@ const EDGE: f32 = 6.0;
 const CORNER: f32 = 22.0;
 /// Espaço em volta de tudo, por onde a borda também pega.
 const MARGIN: Size = Size::new(16.0, 12.0);
+/// O mesmo, para a que está em destaque, sozinha.
+const ALONE: Size = Size::new(12.0, 8.0);
 
 pub struct Mosaic<'a> {
     /// De quem é, e o tamanho em relação às outras.
     items: Vec<(Owner, f32)>,
+    /// As mesmas e, se houver, a faixa com as pessoas, embaixo.
     elements: Vec<Element<'a, Message>>,
-    /// Uma só, ocupando tudo.
-    focused: bool,
+    /// A que está em destaque, ocupando tudo.
+    focus: Option<usize>,
 }
 
 impl<'a> Mosaic<'a> {
-    pub fn new(tiles: impl IntoIterator<Item = (Owner, f32, Element<'a, Message>)>) -> Self {
-        let (items, elements) =
+    pub fn new(
+        tiles: impl IntoIterator<Item = (Owner, f32, Element<'a, Message>)>,
+        strip: Option<Element<'a, Message>>,
+        focus: Option<Owner>,
+    ) -> Self {
+        let (items, mut elements): (Vec<_>, Vec<_>) =
             tiles.into_iter().map(|(owner, size, view)| ((owner, size), view)).unzip();
-        Self { items, elements, focused: false }
+        elements.extend(strip);
+        let focus = items.iter().position(|(owner, _)| Some(*owner) == focus);
+        Self { items, elements, focus }
     }
 
-    pub fn focused(owner: Owner, view: Element<'a, Message>) -> Self {
-        Self { items: vec![(owner, 1.0)], elements: vec![view], focused: true }
+    /// Com uma em destaque, só ela responde.
+    fn answers(&self, index: usize) -> bool {
+        self.focus.is_none_or(|focus| focus == index)
+    }
+
+    /// A que está embaixo do mouse. A faixa das pessoas não conta.
+    fn under(&self, layout: Layout<'_>, at: Point) -> Option<(usize, Rectangle)> {
+        let all = layout.children().map(|child| child.bounds()).enumerate().take(self.items.len());
+        all.filter(|(index, _)| self.answers(*index)).find(|(_, it)| it.contains(at))
     }
 
     fn places(&self, area: Size) -> Vec<Rectangle> {
-        if self.focused {
-            return vec![Rectangle::with_size(area)];
-        }
         let sizes: Vec<_> = self.items.iter().map(|(_, size)| *size).collect();
         let inside = Size::new(area.width - 2.0 * MARGIN.width, area.height - 2.0 * MARGIN.height);
         let mut places = arrange(&sizes, inside);
@@ -62,10 +79,10 @@ impl<'a> Mosaic<'a> {
 
     /// A borda embaixo do mouse, e de quem é.
     fn edge(&self, layout: Layout<'_>, at: Point) -> Option<(usize, Rectangle, Edge)> {
-        if self.focused {
+        if self.focus.is_some() {
             return None;
         }
-        let all = layout.children().map(|child| child.bounds()).enumerate();
+        let all = layout.children().map(|child| child.bounds()).enumerate().take(self.items.len());
         all.filter_map(|(index, bounds)| Some((index, bounds, Edge::at(bounds, at)?))).next()
     }
 }
@@ -201,17 +218,75 @@ impl Edge {
     }
 }
 
-fn under(layout: Layout<'_>, at: Point) -> Option<(usize, Rectangle)> {
-    layout.children().map(|child| child.bounds()).enumerate().find(|(_, it)| it.contains(at))
+/// O caminho de uma entre o lugar dela no mosaico e o destaque.
+#[derive(Debug, Clone, Copy, Default)]
+struct State {
+    grab: Grab,
+    /// Em destaque agora.
+    focus: Option<Owner>,
+    /// A que cresce ou volta.
+    moving: Option<Owner>,
+    /// Enquanto anda, desde quando e de onde.
+    since: Option<Instant>,
+    start: f32,
+    /// 0 no mosaico, 1 em destaque.
+    amount: f32,
+}
+
+impl State {
+    fn new(focus: Option<Owner>) -> Self {
+        let amount = if focus.is_some() { 1.0 } else { 0.0 };
+        Self { focus, moving: focus, amount, ..Self::default() }
+    }
+
+    const fn end(&self) -> f32 {
+        if self.focus.is_some() { 1.0 } else { 0.0 }
+    }
+
+    /// Mudou no meio do caminho: continua de onde está.
+    fn turn(&mut self, focus: Option<Owner>) {
+        if self.focus == focus {
+            return;
+        }
+        self.start = if focus.is_some() && self.moving != focus { 0.0 } else { self.amount };
+        self.moving = focus.or(self.moving);
+        (self.focus, self.amount) = (focus, self.start);
+        self.since = Some(Instant::now());
+        if !motion::is_on() {
+            (self.since, self.amount) = (None, self.end());
+        }
+    }
+
+    /// Anda até `now`. Verdadeiro se algo saiu do lugar.
+    fn advance(&mut self, now: Instant) -> bool {
+        let Some(since) = self.since else { return false };
+        let done = progress_at(since, now, SCREEN);
+        let amount = self.start + (self.end() - self.start) * done;
+        if done >= 1.0 {
+            self.since = None;
+        }
+        (std::mem::replace(&mut self.amount, amount) - amount).abs() > f32::EPSILON
+    }
+}
+
+/// Entre dois lugares.
+fn between(from: Rectangle, to: Rectangle, amount: f32) -> Rectangle {
+    let mix = |from: f32, to: f32| from + (to - from) * amount;
+    Rectangle {
+        x: mix(from.x, to.x),
+        y: mix(from.y, to.y),
+        width: mix(from.width, to.width),
+        height: mix(from.height, to.height),
+    }
 }
 
 impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Grab>()
+        tree::Tag::of::<State>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Grab::default())
+        tree::State::new(State::new(self.focus.map(|index| self.items[index].0)))
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -219,10 +294,12 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<State>();
         if tree.children.len() != self.elements.len() {
             // Alguém chegou ou saiu: o que estava na mão pode ser outra.
-            *tree.state.downcast_mut::<Grab>() = Grab::None;
+            state.grab = Grab::None;
         }
+        state.turn(self.focus.map(|index| self.items[index].0));
         tree.diff_children(&self.elements);
     }
 
@@ -237,13 +314,30 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let area = limits.max();
-        let places = self.places(area);
+        let count = self.items.len();
+        let strip = self.elements.get_mut(count).zip(tree.children.get_mut(count));
+        let strip = strip.map(|(element, tree)| {
+            let limits = layout::Limits::new(Size::ZERO, area);
+            let node = element.as_widget_mut().layout(tree, renderer, &limits);
+            let y = area.height - node.size().height;
+            node.move_to(Point::new(0.0, y))
+        });
+        let taken = strip.as_ref().map_or(0.0, |strip| strip.size().height);
+        let mut places = self.places(Size::new(area.width, (area.height - taken).max(0.0)));
+        let state = tree.state.downcast_ref::<State>();
+        let moving = self.items.iter().position(|(owner, _)| Some(*owner) == state.moving);
+        if let Some(place) = moving.map(|index| &mut places[index]) {
+            let size = Size::new(area.width - 2.0 * ALONE.width, area.height - 2.0 * ALONE.height);
+            let size = Size::new(size.width.max(0.0), size.height.max(0.0));
+            let whole = Rectangle::new(Point::new(ALONE.width, ALONE.height), size);
+            *place = between(*place, whole, state.amount);
+        }
         let children = self.elements.iter_mut().zip(&mut tree.children).zip(places);
         let children = children.map(|((element, tree), place)| {
             let limits = layout::Limits::new(place.size(), place.size());
             element.as_widget_mut().layout(tree, renderer, &limits).move_to(place.position())
         });
-        layout::Node::with_children(area, children.collect())
+        layout::Node::with_children(area, children.chain(strip).collect())
     }
 
     fn operate(
@@ -253,10 +347,12 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        for ((element, tree), layout) in
-            self.elements.iter_mut().zip(&mut tree.children).zip(layout.children())
-        {
-            element.as_widget_mut().operate(tree, layout, renderer, operation);
+        let focus = self.focus;
+        let children = self.elements.iter_mut().zip(&mut tree.children).zip(layout.children());
+        for (index, ((element, tree), layout)) in children.enumerate() {
+            if focus.is_none_or(|focus| focus == index) {
+                element.as_widget_mut().operate(tree, layout, renderer, operation);
+            }
         }
     }
 
@@ -271,17 +367,28 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        for ((element, tree), layout) in
-            self.elements.iter_mut().zip(&mut tree.children).zip(layout.children())
-        {
-            let child = element.as_widget_mut();
-            child.update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let state = tree.state.downcast_mut::<State>();
+            if state.advance(*now) {
+                shell.invalidate_layout();
+            }
+            if state.since.is_some() {
+                shell.request_redraw();
+            }
+        }
+        let focus = self.focus;
+        let children = self.elements.iter_mut().zip(&mut tree.children).zip(layout.children());
+        for (index, ((element, tree), layout)) in children.enumerate() {
+            if focus.is_none_or(|focus| focus == index) {
+                let child = element.as_widget_mut();
+                child.update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+            }
         }
         // Um botão dentro dela já atendeu.
         if shell.is_event_captured() {
             return;
         }
-        let state = tree.state.downcast_mut::<Grab>();
+        let state = &mut tree.state.downcast_mut::<State>().grab;
         let send = Message::Stage;
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
@@ -294,7 +401,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                     shell.capture_event();
                     return;
                 }
-                let Some((index, _)) = under(layout, at) else { return };
+                let Some((index, _)) = self.under(layout, at) else { return };
                 let owner = self.items[index].0;
                 match button {
                     Button::Left => *state = Grab::Pressed(index, at),
@@ -315,7 +422,8 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                         shell.request_redraw();
                     }
                     Grab::Pressed(index, from) => {
-                        if self.items.len() > 1 && !self.focused && from.distance(at) > DRAG {
+                        if self.items.len() > 1 && self.focus.is_none() && from.distance(at) > DRAG
+                        {
                             *state = Grab::Dragging(index, from);
                             shell.request_redraw();
                         }
@@ -337,14 +445,14 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                 match before {
                     Grab::None => return,
                     Grab::Pressed(index, _) => {
-                        let other = if self.focused { None } else { Some(owner(index)) };
+                        let other = if self.focus.is_some() { None } else { Some(owner(index)) };
                         // Uma pessoa sem imagem não tem o que ampliar.
                         if !matches!(other, Some(Owner::Person(_))) {
                             shell.publish(send(StageMessage::Focus(other)));
                         }
                     }
                     Grab::Dragging(index, _) => {
-                        let over = cursor.position().and_then(|at| under(layout, at));
+                        let over = cursor.position().and_then(|at| self.under(layout, at));
                         if let Some((other, _)) = over.filter(|(other, _)| *other != index) {
                             shell.publish(send(StageMessage::Swap(owner(index), owner(other))));
                         }
@@ -366,7 +474,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> Interaction {
-        match tree.state.downcast_ref::<Grab>() {
+        match &tree.state.downcast_ref::<State>().grab {
             Grab::Dragging(..) => return Interaction::Grabbing,
             Grab::Resizing { edge, .. } => return edge.interaction(),
             Grab::None | Grab::Pressed(..) => {}
@@ -375,13 +483,16 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         if let Some((_, _, edge)) = self.edge(layout, at) {
             return edge.interaction();
         }
-        let Some((index, _)) = under(layout, at) else { return Interaction::None };
+        let strip = || layout.children().nth(self.items.len()).map(|it| it.bounds());
+        let strip = || Some((self.items.len(), strip().filter(|it| it.contains(at))?));
+        let found = self.under(layout, at).or_else(|| strip().filter(|_| self.focus.is_none()));
+        let Some((index, _)) = found else { return Interaction::None };
         let Some(layout) = layout.children().nth(index) else { return Interaction::None };
         let child = self.elements[index].as_widget();
         let inner =
             child.mouse_interaction(&tree.children[index], layout, cursor, viewport, renderer);
-        match (inner, self.items[index].0) {
-            (Interaction::None, Owner::Person(_)) => Interaction::None,
+        match (inner, self.items.get(index)) {
+            (Interaction::None, Some((Owner::Person(_), _)) | None) => Interaction::None,
             (Interaction::None, _) => Interaction::Pointer,
             (inner, _) => inner,
         }
@@ -398,10 +509,24 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         viewport: &Rectangle,
     ) {
         let c = theme::colors(theme);
-        let state = *tree.state.downcast_ref::<Grab>();
+        let State { grab: state, moving, amount, .. } = *tree.state.downcast_ref::<State>();
+        let moving = self.items.iter().position(|(owner, _)| Some(*owner) == moving);
+        // A que cresce passa por cima das outras, que somem.
+        let rising = moving.filter(|_| amount > 0.0);
+        let rise = |renderer: &mut Renderer| {
+            let child = rising.and_then(|index| Some((index, layout.children().nth(index)?)));
+            let Some((index, place)) = child else { return };
+            renderer.with_layer(layout.bounds(), |renderer| {
+                let child = self.elements[index].as_widget();
+                child.draw(&tree.children[index], renderer, theme, style, place, cursor, viewport);
+            });
+        };
+        if rising.is_some() && amount >= 1.0 {
+            return rise(renderer);
+        }
         let over = cursor.position().and_then(|at| {
             let edge = self.edge(layout, at).map(|(index, ..)| index);
-            edge.or_else(|| under(layout, at).map(|(index, _)| index))
+            edge.or_else(|| self.under(layout, at).map(|(index, _)| index))
         });
         let (held, moved) = match (state, cursor.position()) {
             (Grab::Dragging(index, from), Some(at)) => (Some(index), at - from),
@@ -413,6 +538,9 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         };
         for (index, layout) in layout.children().enumerate() {
             let bounds = layout.bounds();
+            if rising == Some(index) {
+                continue;
+            }
             if held == Some(index) {
                 // O lugar que ela deixou.
                 let border = border::rounded(theme::RADIUS).width(2).color(c.edge);
@@ -422,7 +550,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
             }
             let child = self.elements[index].as_widget();
             child.draw(&tree.children[index], renderer, theme, style, layout, cursor, viewport);
-            if lit != Some(index) || self.focused {
+            if lit != Some(index) || amount > 0.0 {
                 continue;
             }
             // Por cima da imagem, que cobre o que vem antes dela.
@@ -442,6 +570,19 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                     }
                 }
             });
+        }
+        if amount > 0.0 {
+            renderer.with_layer(layout.bounds(), |renderer| {
+                for (index, layout) in layout.children().enumerate() {
+                    if rising != Some(index) {
+                        let (bounds, veil) = (layout.bounds(), c.subtle.scale_alpha(amount));
+                        let border = border::rounded(theme::RADIUS);
+                        let quad = renderer::Quad { bounds, border, ..renderer::Quad::default() };
+                        renderer.fill_quad(quad, veil);
+                    }
+                }
+            });
+            rise(renderer);
         }
         if let Some((index, layout)) =
             held.and_then(|index| Some((index, layout.children().nth(index)?)))
@@ -464,7 +605,13 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        overlay::from_children(&mut self.elements, tree, layout, renderer, viewport, translation)
+        let Some(index) = self.focus else {
+            let all = &mut self.elements;
+            return overlay::from_children(all, tree, layout, renderer, viewport, translation);
+        };
+        let (child, layout) = (&mut tree.children[index], layout.children().nth(index)?);
+        let element = self.elements[index].as_widget_mut();
+        element.overlay(child, layout, renderer, viewport, translation)
     }
 }
 

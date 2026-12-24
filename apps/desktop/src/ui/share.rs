@@ -6,7 +6,7 @@ use std::fmt;
 use bandolargo_i18n::Texts;
 use bandolargo_storage::{Encoder, SharedSound, Video, VideoFormat};
 use bandolargo_video::{
-    Codec, Device, Quality, Region, SYSTEM_PICKS, Source, SourceId, list, measure, preview,
+    Device, Quality, Region, SYSTEM_PICKS, Source, SourceId, list, measure, preview,
 };
 use iced::widget::image::{self, Handle};
 use iced::widget::{checkbox, column, container, grid, radio, responsive, row, stack, text};
@@ -285,7 +285,7 @@ impl Page {
             device: device(video),
             sound,
             upload: video.upload * 1_000_000,
-            bitrate: fixed(video),
+            bitrate: video.bitrate * 1000,
             picture: chosen.picture.clone(),
         })
     }
@@ -334,26 +334,13 @@ pub fn quality<'a>(t: &'a Texts, video: &Video) -> Element<'a, Message> {
     .into()
 }
 
-/// A taxa fixa, em bits por segundo.
-pub fn fixed(video: &Video) -> Option<u32> {
-    (video.bitrate > 0).then_some(video.bitrate * 1_000_000)
-}
-
+/// Quem transmite escolhe a taxa. Não há automática.
 pub fn bitrate<'a>(t: &'a Texts, video: &Video) -> Element<'a, Message> {
     let t = &t.share;
     let send = |rate| Message::Share(ShareMessage::Bitrate(rate));
-    let is_fixed = video.bitrate > 0;
-    // A fixa começa perto do que a automática usaria.
-    let height = Some(video.height).filter(|height| *height > 0);
-    let usual = Quality { height, fps: video.fps }.bitrate((2560, 1440), Codec::Av1);
-    let usual = usual.div_ceil(1_000_000);
-    let pick = segmented([(false, t.automatic), (true, t.fixed)], &is_fixed, move |on| {
-        send(if on { usual } else { 0 })
-    });
-    let now = is_fixed.then(|| caption(format!("{} Mbps", video.bitrate)));
-    let head = row![caption(t.bitrate), iced::widget::space::horizontal()].push(now);
-    let bar = is_fixed.then(|| slide(Video::BITRATE, video.bitrate, 1, send));
-    column![head, pick].push(bar).spacing(8).into()
+    let now = caption(format!("{} kbps", video.bitrate));
+    let head = row![caption(t.bitrate), iced::widget::space::horizontal(), now];
+    column![head, slide(Video::BITRATE, video.bitrate, 250, send)].spacing(8).into()
 }
 
 pub fn encoder<'a>(t: &'a Texts, video: &Video, cards: &[String]) -> Element<'a, Message> {

@@ -170,11 +170,7 @@ impl<'a> Stage<'a> {
     }
 
     pub fn view(self) -> Element<'a, Message> {
-        if let Some(tile) = self.focused() {
-            // Sozinha, com todo o espaço.
-            let view = Mosaic::focused(tile.owner, self.tile(tile, true));
-            return container(Element::from(view)).padding([8, 12]).into();
-        }
+        let focus = self.focused().map(|tile| tile.owner);
         responsive(move |size| {
             // Ao lado das câmeras, as pessoas já estão no mosaico.
             let has_everyone = self
@@ -183,12 +179,13 @@ impl<'a> Stage<'a> {
                 .all(|tile| matches!(tile.owner, Owner::Camera(_) | Owner::Person(_)));
             let has_strip = !has_everyone && size.height > ROOM_FOR_STRIP;
             let tiles = self.tiles.iter();
-            let tiles = tiles.map(|tile| (tile.owner, tile.size, self.tile(tile, false)));
+            let tiles = tiles
+                .map(|tile| (tile.owner, tile.size, self.tile(tile, focus == Some(tile.owner))));
             let strip = has_strip.then(|| {
                 let strip = self.strip(size.width - 32.0);
-                container(strip).padding(Padding::from([0, 16]).bottom(12))
+                container(strip).padding(Padding::from([0, 16]).bottom(12)).into()
             });
-            column![Element::from(Mosaic::new(tiles))].push(strip).into()
+            Mosaic::new(tiles, strip, focus).into()
         })
         .into()
     }

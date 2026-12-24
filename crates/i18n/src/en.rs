@@ -332,7 +332,6 @@ pub(crate) static TEXTS: Texts = Texts {
         native: "Same as the screen",
         rate: "Frame rate",
         bitrate: "Bitrate",
-        fixed: "Fixed",
         encoder: "Encoder",
         encoder_auto: "Automatic (dedicated card, if available)",
         encoder_cpu: "Processor only",

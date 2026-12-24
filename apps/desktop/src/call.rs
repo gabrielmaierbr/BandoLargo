@@ -289,8 +289,8 @@ impl Call {
         }
     }
 
-    /// Taxa fixa da minha tela, em bits por segundo.
-    pub fn set_bitrate(&mut self, bitrate: Option<u32>) {
+    /// Taxa da minha tela, em bits por segundo.
+    pub fn set_bitrate(&mut self, bitrate: u32) {
         if let Some(sharing) = &mut self.sharing {
             sharing.choice.bitrate = bitrate;
         }

@@ -1018,6 +1018,133 @@ fn channels_are_dragged_to_a_new_place() {
     assert!(hub_view(t, &servers, &hubs).channel_options(0).is_none());
 }
 
+/// Avisa que a tela mudou, como o programa faz depois de uma mensagem.
+struct Nudge<'a>(Element<'a, Message>, &'a std::cell::Cell<bool>);
+
+impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Nudge<'_> {
+    fn children(&self) -> Vec<iced::advanced::widget::Tree> {
+        vec![iced::advanced::widget::Tree::new(&self.0)]
+    }
+
+    fn diff(&self, tree: &mut iced::advanced::widget::Tree) {
+        tree.diff_children(std::slice::from_ref(&self.0));
+    }
+
+    fn size(&self) -> Size<iced::Length> {
+        Size::new(iced::Fill, iced::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        self.0.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        self.0.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        viewport: &iced::Rectangle,
+    ) {
+        if self.1.take() {
+            shell.invalidate_layout();
+        }
+        let (child, tree) = (self.0.as_widget_mut(), &mut tree.children[0]);
+        child.update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn draw(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        let child = self.0.as_widget();
+        child.draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+    }
+}
+
+/// A transmissão cresce do lugar dela até ocupar o palco, e volta pelo mesmo caminho. Sozinho,
+/// porque liga as animações, que valem para todos os testes.
+#[test]
+#[ignore = "liga as animações, e grava imagens em target/telas"]
+fn a_screen_grows_into_the_whole_stage() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    super::motion::enable(true);
+    let t = Language::PortugueseBrazil.texts();
+    let snapshot = room(1);
+    let tiles = &tiles()[..1];
+    let owner = tiles[0].owner;
+    let (focus, changed) = (Cell::new(None), Cell::new(false));
+    let view = iced::widget::responsive(|_| {
+        CallView { tiles, focus: focus.get(), ..call(t, &snapshot, &[]) }.view()
+    });
+    let mut screen = simulate(Element::new(Nudge(view.into(), &changed)), USUAL);
+    let name = (t.share.their_screen)("Leo");
+    let draw = |screen: &mut Simulator<'_, Message>| {
+        let now = iced::window::Event::RedrawRequested(Instant::now());
+        let _ = screen.simulate([iced::Event::Window(now)]);
+    };
+    let low = |screen: &mut Simulator<'_, Message>| {
+        screen.find(name.as_str()).unwrap().visible_bounds().unwrap().y
+    };
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    std::thread::sleep(Duration::from_millis(300));
+    draw(&mut screen);
+    let small = low(&mut screen);
+    let mut ends = Vec::new();
+    for (word, next) in [("cresce", Some(owner)), ("volta", None)] {
+        focus.set(next);
+        changed.set(true);
+        draw(&mut screen);
+        let start = Instant::now();
+        let (mut path, mut slowest) = (vec![low(&mut screen)], Duration::ZERO);
+        let mut shots = 0;
+        while start.elapsed() < Duration::from_millis(260) {
+            std::thread::sleep(Duration::from_millis(12));
+            let since = Instant::now();
+            draw(&mut screen);
+            slowest = slowest.max(since.elapsed());
+            path.push(low(&mut screen));
+            if shots == 0 {
+                shots += 1;
+                let place = folder.join(format!("palco-{word}"));
+                let _ = std::fs::remove_file(folder.join(format!("palco-{word}-wgpu.png")));
+                let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+                assert!(shot.matches_image(place).unwrap());
+            }
+        }
+        println!("{word}: {path:?}, quadro mais lento {slowest:?}");
+        let is_smooth = |pair: &[f32]| (pair[1] - pair[0]) * next.map_or(-1.0, |_| 1.0) >= -0.01;
+        assert!(path.windows(2).all(is_smooth), "foi e voltou: {path:?}");
+        ends.push(*path.last().unwrap());
+    }
+    assert!(ends[0] > small + 20.0 && (ends[1] - small).abs() < 0.01, "{small} {ends:?}");
+}
+
 /// Como `photos`, com um canal na mão.
 #[test]
 #[ignore = "grava imagens em target/telas"]
