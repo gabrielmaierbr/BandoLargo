@@ -5654,8 +5654,8 @@ pub mod tests {
         });
     }
 
-    /// Dois programas completos, com microfone e rede de verdade. Quem escuta fica com o áudio
-    /// total desligado, para não dar microfonia.
+    /// Dois programas completos, com microfone e rede de verdade. Quem escuta fica mudo e
+    /// sem volume, para não dar microfonia.
     #[test]
     #[ignore = "usa o microfone deste computador"]
     fn two_programs_talk() {
@@ -5667,10 +5667,12 @@ pub mod tests {
         let _ = leo.update(Message::Pasted(Some(invite)));
         let _ = leo.update(Message::PrepareJoin);
         let _ = leo.update(Message::Enter);
-        let _ = leo.update(Message::ToggleDeafen);
+        // Com o áudio total desligado, nem chegaria som. Mudo e com o volume em zero, chega.
+        let _ = leo.update(Message::ToggleMic);
+        let _ = leo.update(Message::OutputVolume(0));
         until([&mut ana, &mut leo], "conexão", |ana, leo| {
             let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
-            met(ana) && met(leo) && call(ana).snapshot.people[0].deafened
+            met(ana) && met(leo) && call(ana).snapshot.people[0].mic_muted
         });
         let start = Instant::now();
         until([&mut ana, &mut leo], "voz", |_, _| start.elapsed() > Duration::from_secs(5));
