@@ -397,6 +397,95 @@ fn channels_change_places_and_the_door_can_stay_open() {
     until(&rui, "esperar de novo", |it| it.phase == Phase::Waiting);
 }
 
+/// Cada canal de voz tem a própria conversa: quem entra nele a lê, e ela some com ele.
+#[test]
+fn every_voice_channel_has_a_talk_of_its_own() {
+    let place = Place::new("conversa-voz");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let [ana, leo] =
+        [(1, "Ana"), (3, "Leo")].map(|(number, name)| enter(&server, number, name, None));
+    until(&ana, "a conversa do primeiro", |it| {
+        it.voices.first().is_some_and(|voice| voice.talk.is_some())
+    });
+    ana.ask(Ask::NewVoice { name: "jogos".into() });
+    until(&leo, "o segundo", |it| it.voices.len() == 2 && it.voices[1].talk.is_some());
+    let (voice, talk) = leo.with(|it| (it.voices[1].id, it.voices[1].talk.clone().unwrap()));
+    assert_eq!((talk.name.as_str(), ana.with(|it| it.channels.len())), ("jogos", 1));
+    for client in [&ana, &leo] {
+        client.ask(Ask::History { channel: talk.id, before: None });
+        until(client, "abrir", |it| it.pages.get(&talk.id).is_some_and(|it| it.ready));
+    }
+    let post = write(&leo, 3, talk.id, "bora de novo?", Vec::new());
+    leo.ask(Ask::Say { ticket: 1, post });
+    until(&ana, "ler", |it| texts(it, talk.id) == ["bora de novo?"]);
+    until(&ana, "saber que há algo novo", |it| it.channel(talk.id).unwrap().last > 0);
+    ana.ask(Ask::Search { text: "bora".into() });
+    until(&ana, "achar", |it| it.found.as_ref().is_some_and(|(_, all)| all.len() == 1));
+    // O nome acompanha o do canal, e não se mexe nela por fora.
+    let access = Access::Everyone;
+    ana.ask(Ask::ChangeVoice { id: voice, name: "ranqueada".into(), access });
+    until(&leo, "o nome novo", |it| it.channel(talk.id).is_some_and(|it| it.name == "ranqueada"));
+    for ask in [Ask::DropChannel { id: talk.id }, Ask::ChangeChannel(talk.clone())] {
+        ana.ask(ask);
+        assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    }
+    // Fechado o canal, a conversa também fecha para quem não entra nele.
+    let access = Access::Only(Vec::new());
+    ana.ask(Ask::ChangeVoice { id: voice, name: "ranqueada".into(), access });
+    until(&leo, "perder a conversa", |it| it.voices.len() == 1 && !it.pages.contains_key(&talk.id));
+    leo.ask(Ask::History { channel: talk.id, before: None });
+    assert_eq!(trouble(&leo), Trouble::Gone);
+    ana.ask(Ask::DropVoice { id: voice });
+    until(&ana, "apagar", |it| it.voices.len() == 1 && it.channel(talk.id).is_none());
+    drop((ana, leo, server));
+    // Um servidor de antes, em que os canais de voz não tinham conversa, ganha uma ao ligar.
+    let database = rusqlite::Connection::open(place.0.join(bandolargo_server::DATABASE)).unwrap();
+    database.execute("DELETE FROM talks", []).unwrap();
+    drop(database);
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "a conversa nova", |it| {
+        it.voices.first().is_some_and(|voice| voice.talk.is_some())
+    });
+}
+
+/// Quem cuida das pessoas cala alguém para todos, em um canal ou no servidor, e nem saindo e
+/// voltando isso se desfaz.
+#[test]
+fn someone_can_be_hushed_for_everyone() {
+    let place = Place::new("calar");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
+        .map(|(number, name)| enter(&server, number, name, None));
+    until(&ana, "os três", |it| it.members.len() == 3 && !it.voices.is_empty());
+    let voice = ana.with(|it| it.voices[0].id);
+    let who = key(3).public();
+    let is_hushed = |it: &State, voice| {
+        it.members.iter().find(|it| it.key == who).is_some_and(|it| it.is_hushed(voice))
+    };
+    bia.ask(Ask::Hush { key: who, voice: None, on: true });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    leo.ask(Ask::Hush { key: key(1).public(), voice: None, on: true });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::Hush { key: who, voice: Some(99), on: true });
+    assert_eq!(trouble(&ana), Trouble::Gone);
+    ana.ask(Ask::Hush { key: who, voice: Some(voice), on: true });
+    for client in [&bia, &leo] {
+        until(client, "calado no canal", |it| is_hushed(it, voice) && !is_hushed(it, voice + 1));
+    }
+    ana.ask(Ask::Hush { key: who, voice: Some(voice), on: false });
+    until(&leo, "ouvido de novo", |it| !is_hushed(it, voice));
+    ana.ask(Ask::Hush { key: who, voice: None, on: true });
+    until(&leo, "calado em todos", |it| is_hushed(it, voice) && is_hushed(it, voice + 1));
+    leo.ask(Ask::Leave { erase: false });
+    until(&ana, "sair", |it| it.members.len() == 2);
+    drop(leo);
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "voltar calado", |it| it.phase == Phase::Open && is_hushed(it, voice));
+}
+
 /// Quem cuida das pessoas leva alguém a outro canal de voz, e só a um que os dois veem.
 #[test]
 fn people_are_carried_between_voice_channels() {

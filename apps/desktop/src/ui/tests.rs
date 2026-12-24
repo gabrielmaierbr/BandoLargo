@@ -146,6 +146,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         face: None,
         banner: None,
         grades: Vec::new(),
+        hushed: Vec::new(),
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -192,6 +193,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         pass: String::new(),
         access: None,
         allowed: Vec::new(),
+        talk: None,
         people: people.iter().map(|key| PublicKey([*key; 32])).collect(),
         doing: people
             .iter()

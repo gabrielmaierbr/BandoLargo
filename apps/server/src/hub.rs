@@ -107,6 +107,7 @@ impl Hub {
             store.add_voice("voz", &random_secret()?, &random_secret()?)?;
             store.set_fact(VOICES, "1")?;
         }
+        store.open_talks()?;
         // Só na primeira vez: depois, a posse pode ter passado a outra pessoa.
         if let Some(owner) = setup.owner.filter(|_| !store.has_owner().unwrap_or(true)) {
             store.place(owner, "", Standing::In(Role::Owner), now())?;
@@ -217,6 +218,10 @@ impl Hub {
 
     /// Manda a quem `wants`. Quem não acompanha é desligado, e volta sozinho.
     fn tell(&self, tell: &Tell, wants: impl Fn(PublicKey) -> bool) {
+        self.tell_seats(tell, |seat| wants(seat.key));
+    }
+
+    fn tell_seats(&self, tell: &Tell, wants: impl Fn(&Seat) -> bool) {
         lock(&self.seats).retain(|_, seat| {
             let is_new = matches!(
                 tell,
@@ -228,7 +233,7 @@ impl Hub {
                     | Tell::Approval(_)
             );
             let is_known = seat.knows_voice || !is_new;
-            if !is_known || !wants(seat.key) {
+            if !is_known || !wants(seat) {
                 return true;
             }
             let is_full = matches!(seat.out.try_send(tell.clone()), Err(TrySendError::Full(_)));
@@ -265,7 +270,9 @@ impl Hub {
         let Ok(access) = access else { return };
         let all = self.rights().into_iter().filter(|it| it.sees(Some(&access)));
         let all: Vec<_> = all.map(|it| it.key).collect();
-        self.tell(tell, |key| all.contains(&key));
+        // Um programa que não conhece a conversa dos canais de voz só tocaria um aviso sem motivo.
+        let is_talk = lock(&self.store).is_talk(channel).unwrap_or(false);
+        self.tell_seats(tell, |seat| all.contains(&seat.key) && (seat.moves || !is_talk));
     }
 
     pub fn show_members(&self) {
@@ -645,8 +652,11 @@ impl Hub {
                 reply(Tell::Page { channel, all, more });
             }
             Ask::Search { text } => {
-                let channels: Vec<_> =
-                    self.channels_of(&rights)?.into_iter().map(|it| it.id).collect();
+                let voices = lock(&self.store).voices().map_err(broken)?;
+                let talks = voices.into_iter().filter(|voice| rights.sees(voice.access.as_ref()));
+                let talks = talks.filter_map(|voice| Some(voice.talk?.id));
+                let channels = self.channels_of(&rights)?.into_iter().map(|it| it.id);
+                let channels: Vec<_> = channels.chain(talks).collect();
                 let all = lock(&self.store).search(&text, &channels).map_err(broken)?;
                 reply(Tell::Found { text, all });
             }
@@ -679,6 +689,22 @@ impl Hub {
                     self.tell(&no, |other| other == key);
                     self.reseat(key);
                 }
+                self.show_members();
+            }
+            Ask::Hush { key: other, voice, on } => {
+                can(Power::People)?;
+                let theirs = self.rights_of(other).ok_or(Trouble::Gone)?;
+                if other == key || !rights.is_above(&theirs) {
+                    return Err(Trouble::NotAllowed);
+                }
+                if let Some(voice) = voice {
+                    sees(Kind::Voice, voice)?;
+                    let voices = lock(&self.store).voices().map_err(broken)?;
+                    if voices.iter().all(|it| it.id != voice) {
+                        return Err(Trouble::Gone);
+                    }
+                }
+                lock(&self.store).hush(other, voice, on).map_err(broken)?;
                 self.show_members();
             }
             Ask::Carry { key: other, channel } => self.carry(&rights, other, channel)?,
@@ -756,6 +782,10 @@ impl Hub {
             Ask::ChangeChannel(channel) => {
                 can(Power::Channels)?;
                 sees(Kind::Text, channel.id)?;
+                // O nome e quem vê a conversa de um canal de voz são os dele.
+                if lock(&self.store).is_talk(channel.id).map_err(broken)? {
+                    return Err(Trouble::NotAllowed);
+                }
                 let keep_days = channel.keep_days.map(|days| days.clamp(1, 3650));
                 let channel = Channel { name: title(&channel.name)?, keep_days, ..channel };
                 let store = lock(&self.store);
@@ -773,6 +803,9 @@ impl Hub {
                 can(Power::Channels)?;
                 sees(Kind::Text, id)?;
                 let store = lock(&self.store);
+                if store.is_talk(id).map_err(broken)? {
+                    return Err(Trouble::NotAllowed);
+                }
                 // Sem nenhum, não haveria onde conversar.
                 if store.channels().map_err(broken)?.len() < 2 {
                     return Err(Trouble::NotAllowed);
@@ -883,6 +916,7 @@ impl Hub {
                     return Err(Trouble::Gone);
                 }
                 self.show_voices(|_| true);
+                self.drop_loose();
             }
             Ask::Voice { channel, ticket, doing } => {
                 self.voice((seat, key), channel, &ticket, doing)?;

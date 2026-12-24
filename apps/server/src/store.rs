@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS access (
 CREATE TABLE IF NOT EXISTS voices (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, secret TEXT NOT NULL,
     pass TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS talks (
+    voice INTEGER PRIMARY KEY, channel INTEGER NOT NULL REFERENCES channels (id)) STRICT;
+CREATE TABLE IF NOT EXISTS hushed (
+    key TEXT NOT NULL, voice INTEGER NOT NULL, PRIMARY KEY (key, voice)) STRICT;
 CREATE TABLE IF NOT EXISTS faces (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
@@ -221,6 +225,12 @@ impl Store {
             let (key, grade) = row?;
             granted.entry(key).or_default().push(grade);
         }
+        let mut hushed: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut query = self.0.prepare_cached("SELECT key, voice FROM hushed ORDER BY voice")?;
+        for row in query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))? {
+            let (key, voice) = row?;
+            hushed.entry(key).or_default().push(voice);
+        }
         let query = "SELECT key, name, role, faces.still, faces.motion, banners.still, \
             banners.motion FROM members LEFT JOIN faces USING (key) LEFT JOIN banners USING (key) \
             WHERE state = ? ORDER BY since, key";
@@ -228,6 +238,7 @@ impl Store {
         let rows = query.query_map([state], |row| {
             let key: String = row.get(0)?;
             let grades = granted.get(&key).cloned().unwrap_or_default();
+            let hushed = hushed.get(&key).cloned().unwrap_or_default();
             let key: Option<PublicKey> = key.parse().ok();
             let (name, role) = (row.get(1)?, role_of(row.get(2)?));
             let picture = |at: usize| -> Answer<Option<Face>> {
@@ -235,7 +246,16 @@ impl Store {
                 Ok(still.map(|still| Face { still, motion }))
             };
             let (face, banner) = (picture(3)?, picture(5)?);
-            Ok(key.map(|key| Member { key, name, role, online: false, face, banner, grades }))
+            Ok(key.map(|key| Member {
+                key,
+                name,
+                role,
+                online: false,
+                face,
+                banner,
+                grades,
+                hushed,
+            }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()
     }
@@ -278,6 +298,16 @@ impl Store {
 
     /// Uma regra que não dá para ler fecha o canal, em vez de abrir.
     pub fn access(&self, kind: Kind, channel: i64) -> Answer<Access> {
+        // Quem lê a conversa de um canal de voz é quem pode entrar nele.
+        let (kind, channel) = match kind {
+            Kind::Voice => (kind, channel),
+            Kind::Text => {
+                let mut query =
+                    self.0.prepare_cached("SELECT voice FROM talks WHERE channel = ?")?;
+                let voice = query.query_row([channel], |row| row.get(0)).optional()?;
+                voice.map_or((kind, channel), |voice| (Kind::Voice, voice))
+            }
+        };
         let query = "SELECT rule FROM access WHERE kind = ? AND channel = ?";
         let mut query = self.0.prepare_cached(query)?;
         let rule = query.query_row([kind as i64, channel], |row| row.get::<_, String>(0));
@@ -354,11 +384,13 @@ impl Store {
                 allowed,
                 access: None,
                 doing: Vec::new(),
+                talk: None,
             })
         })?;
         let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
         for voice in &mut all {
             voice.access = Some(self.access(Kind::Voice, voice.id)?);
+            voice.talk = self.talk_of(voice.id)?;
         }
         let order = self.order(Kind::Voice)?;
         all.sort_by_key(|voice| place_in(&order, voice.id));
@@ -393,7 +425,52 @@ impl Store {
 
     pub fn add_voice(&self, name: &str, secret: &str, pass: &str) -> Answer<()> {
         let query = "INSERT INTO voices (name, secret, pass) VALUES (?, ?, ?)";
-        self.0.execute(query, [name, secret, pass]).map(drop)
+        self.0.execute(query, [name, secret, pass])?;
+        self.open_talks()
+    }
+
+    /// Dá uma conversa escrita a cada canal de voz que ainda não tem.
+    pub fn open_talks(&self) -> Answer<()> {
+        let query = "SELECT id, name FROM voices WHERE id NOT IN (SELECT voice FROM talks)";
+        let mut query = self.0.prepare(query)?;
+        let without = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        for (voice, name) in without.collect::<Answer<Vec<(i64, String)>>>()? {
+            let work = self.0.unchecked_transaction()?;
+            work.execute("INSERT INTO channels (name) VALUES (?)", [name])?;
+            work.execute("INSERT INTO talks VALUES (?, last_insert_rowid())", [voice])?;
+            work.commit()?;
+        }
+        Ok(())
+    }
+
+    fn talk_of(&self, voice: i64) -> Answer<Option<Channel>> {
+        let query = "SELECT channels.id, name, keep_days, \
+            (SELECT coalesce(max(id), 0) FROM messages WHERE channel = channels.id) \
+            FROM channels JOIN talks ON talks.channel = channels.id WHERE voice = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let talk = query.query_row([voice], |row| {
+            let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            Ok(Channel { id, name, keep_days, last, access: None })
+        });
+        talk.optional()
+    }
+
+    /// Se este canal é a conversa de um canal de voz.
+    pub fn is_talk(&self, channel: i64) -> Answer<bool> {
+        let query = "SELECT 1 FROM talks WHERE channel = ?";
+        Ok(self.0.prepare_cached(query)?.exists([channel])?)
+    }
+
+    /// Cala alguém em um canal de voz, ou em todos, ou desfaz. Sair do servidor e voltar não desfaz.
+    pub fn hush(&self, key: PublicKey, voice: Option<i64>, on: bool) -> Answer<()> {
+        let query = if on {
+            "INSERT INTO hushed VALUES (?, ?) ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM hushed WHERE key = ? AND voice = ?"
+        };
+        self.0
+            .execute(query, params![key.to_string(), voice.unwrap_or(Member::EVERYWHERE)])
+            .map(drop)
     }
 
     pub fn set_voice_secret(&self, id: i64, secret: &str) -> Answer<()> {
@@ -401,17 +478,25 @@ impl Store {
     }
 
     pub fn rename_voice(&self, id: i64, name: &str) -> Answer<bool> {
+        let query = "UPDATE channels SET name = ? \
+            WHERE id IN (SELECT channel FROM talks WHERE voice = ?)";
+        self.0.execute(query, params![name, id])?;
         Ok(self.0.execute("UPDATE voices SET name = ? WHERE id = ?", params![name, id])? > 0)
     }
 
     pub fn drop_voice(&self, id: i64) -> Answer<bool> {
+        if let Some(talk) = self.talk_of(id)? {
+            self.0.execute("DELETE FROM talks WHERE voice = ?", [id])?;
+            self.drop_channel(talk.id)?;
+        }
+        self.0.execute("DELETE FROM hushed WHERE voice = ?", [id])?;
         Ok(self.0.execute("DELETE FROM voices WHERE id = ?", [id])? > 0)
     }
 
     pub fn channels(&self) -> Answer<Vec<Channel>> {
         let query = "SELECT id, name, keep_days, \
             (SELECT coalesce(max(id), 0) FROM messages WHERE channel = channels.id) \
-            FROM channels ORDER BY id";
+            FROM channels WHERE id NOT IN (SELECT channel FROM talks) ORDER BY id";
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);

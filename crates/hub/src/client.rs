@@ -98,6 +98,25 @@ pub struct State {
 }
 
 impl State {
+    /// Um canal de texto, ou a conversa de um canal de voz.
+    pub fn channel(&self, id: i64) -> Option<&Channel> {
+        let talks = self.voices.iter().filter_map(|voice| voice.talk.as_ref());
+        self.channels.iter().chain(talks).find(|channel| channel.id == id)
+    }
+
+    /// A conversa de qual canal de voz.
+    pub fn voice_of(&self, channel: i64) -> Option<&VoiceChannel> {
+        let is_it = |voice: &&VoiceChannel| voice.talk.as_ref().is_some_and(|it| it.id == channel);
+        self.voices.iter().find(is_it)
+    }
+
+    /// Uma conversa que deixou de estar à vista não fica na memória.
+    fn forget_closed(&mut self) {
+        let mut pages = std::mem::take(&mut self.pages);
+        pages.retain(|id, _| self.channel(*id).is_some());
+        self.pages = pages;
+    }
+
     /// Se `me` pode fazer isto: a administração, ou alguém com um cargo que deixa.
     pub fn can(&self, me: Option<PublicKey>, power: Power) -> bool {
         let mine = self.members.iter().find(|member| Some(member.key) == me);
@@ -348,10 +367,13 @@ impl Worker {
                 (state.members, state.waiting) = (members, waiting);
             }
             Tell::Channels(channels) => {
-                state.pages.retain(|id, _| channels.iter().any(|channel| channel.id == *id));
                 state.channels = channels;
+                state.forget_closed();
             }
-            Tell::Voices { all, relay } => (state.voices, state.relay) = (all, relay),
+            Tell::Voices { all, relay } => {
+                (state.voices, state.relay) = (all, relay);
+                state.forget_closed();
+            }
             Tell::Grades(grades) => state.grades = grades,
             Tell::Image(image) => state.image = image,
             Tell::Banned(banned) => state.banned = banned,
@@ -366,7 +388,12 @@ impl Worker {
                 // O que não tem a assinatura de quem diz ter escrito não aparece.
                 let Some(said) = said.proven(line.other) else { return Ok(()) };
                 let channel = said.post.channel;
-                if let Some(channel) = state.channels.iter_mut().find(|it| it.id == channel) {
+                let talks = state.voices.iter_mut().filter_map(|voice| voice.talk.as_mut());
+                let mut talks: Vec<_> = talks.filter(|it| it.id == channel).collect();
+                if let Some(channel) = talks.pop() {
+                    channel.last = channel.last.max(said.id);
+                } else if let Some(channel) = state.channels.iter_mut().find(|it| it.id == channel)
+                {
                     channel.last = channel.last.max(said.id);
                 }
                 if let Some(limits) = &mut state.limits {

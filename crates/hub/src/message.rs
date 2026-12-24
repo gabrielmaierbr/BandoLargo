@@ -67,6 +67,18 @@ pub struct Member {
     /// Os cargos que tem.
     #[serde(default)]
     pub grades: Vec<i64>,
+    /// Canais de voz em que ninguém a ouve. [`Member::EVERYWHERE`] são todos.
+    #[serde(default)]
+    pub hushed: Vec<i64>,
+}
+
+impl Member {
+    pub const EVERYWHERE: i64 = 0;
+
+    /// Se a administração a calou neste canal de voz.
+    pub fn is_hushed(&self, voice: i64) -> bool {
+        self.hushed.iter().any(|it| *it == voice || *it == Self::EVERYWHERE)
+    }
 }
 
 /// O que um cargo deixa fazer. A administração pode tudo isto sem ter nenhum.
@@ -162,6 +174,10 @@ pub struct VoiceChannel {
     /// Só quem está fazendo algo.
     #[serde(default)]
     pub doing: Vec<(PublicKey, Doing)>,
+    /// A conversa escrita deste canal. Vem aqui, e não com os canais de texto, para um programa de
+    /// antes da 0.14.3 não a mostrar como um deles.
+    #[serde(default)]
+    pub talk: Option<Channel>,
 }
 
 impl VoiceChannel {
@@ -357,6 +373,12 @@ pub enum Ask {
     Carry {
         key: PublicKey,
         channel: i64,
+    },
+    /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.14.3.
+    Hush {
+        key: PublicKey,
+        voice: Option<i64>,
+        on: bool,
     },
     /// Se alguém da administração precisa aceitar quem chega. Sem isso, quem espera entra.
     Approval(bool),
