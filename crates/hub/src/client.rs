@@ -16,7 +16,7 @@ use bandolargo_protocol::PublicKey;
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Limits, Line,
-    Member, Post, Power, Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION,
+    Member, Post, Power, Purpose, Refusal, Result, Role, Said, Sign, Tell, Trouble, VERSION,
     VoiceChannel, connect, sha256,
 };
 
@@ -81,6 +81,8 @@ pub struct State {
     pub grades: Vec<Grade>,
     /// A imagem do servidor.
     pub image: Option<Face>,
+    /// As largas, dele e dos canais.
+    pub signs: Vec<(Sign, Face)>,
     /// Só a quem pode desbloquear.
     pub banned: Vec<Member>,
     /// Se quem chega precisa ser aceito. `None` em um servidor de antes da 0.14.2.
@@ -100,6 +102,11 @@ pub struct State {
 }
 
 impl State {
+    /// A imagem larga deste lugar, se houver.
+    pub fn sign(&self, of: Sign) -> Option<&Face> {
+        self.signs.iter().find(|(known, _)| *known == of).map(|(_, face)| face)
+    }
+
     /// Um canal de texto, ou a conversa de um canal de voz.
     pub fn channel(&self, id: i64) -> Option<&Channel> {
         let talks = self.voices.iter().filter_map(|voice| voice.talk.as_ref());
@@ -142,8 +149,8 @@ pub enum Event {
     Said(Box<Said>),
     /// Alguém espera para entrar.
     Knocked(String),
-    /// Levado a este canal de voz, por esta pessoa.
-    Carried(i64, String),
+    /// Levado a este canal de voz, por esta pessoa, e se o que mostro continua no ar.
+    Carried(i64, String, bool),
     Trouble(Trouble),
 }
 
@@ -385,10 +392,11 @@ impl Worker {
             }
             Tell::Grades(grades) => state.grades = grades,
             Tell::Image(image) => state.image = image,
+            Tell::Signs(signs) => state.signs = signs,
             Tell::Banned(banned) => state.banned = banned,
             Tell::Approval(on) => state.approval = Some(on),
-            Tell::Carried { channel, by } => {
-                let _ = self.tells.send(Event::Carried(channel, by));
+            Tell::Carried { channel, by, keep } => {
+                let _ = self.tells.send(Event::Carried(channel, by, keep));
             }
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,

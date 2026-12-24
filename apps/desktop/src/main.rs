@@ -28,6 +28,8 @@ mod watching;
 use bandolargo_storage::place;
 
 fn main() -> iced::Result {
+    #[cfg(windows)]
+    bandolargo_window::harden();
     graphics::prefer_x11();
     // Antes de trocar a versão: a cópia aberta pode estar no meio de uma chamada.
     if !tray::claim() || update::take_over() {

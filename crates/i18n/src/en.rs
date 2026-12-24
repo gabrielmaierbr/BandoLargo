@@ -1,7 +1,7 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CueTexts, EndTexts, FileTexts, FriendTexts,
-    HomeTexts, HubTexts, KeyTexts, LobbyTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts,
-    Texts, TrayTexts, UpdateTexts,
+    GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, RoomTexts, SafetyTexts, SettingsTexts,
+    ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -37,7 +37,19 @@ pub(crate) static TEXTS: Texts = Texts {
         days_ago: |a0| format!("{a0} days ago"),
         bad_invite: "This is not a room invite. Server code: use the + in Servers. Friend ID: use Add, in Friends.",
         welcome: "Welcome to BandoLargo",
-        welcome_text: "No account, no sign-up. Pick a nickname and create a room, or paste the invite you received.",
+    },
+    guide: GuideTexts {
+        step: |a0| format!("{a0} of 2"),
+        name_title: "Choose a name",
+        next: "Continue",
+        later: "Not now",
+        where_title: "Where to start?",
+        join: "Join a server",
+        join_text: "With the address someone sent you",
+        create: "Create a server",
+        create_text: "A place for your group, with channels",
+        room: "Create a room",
+        room_text: "A quick call, by invite",
     },
     lobby: LobbyTexts {
         title: "Before joining",
@@ -601,6 +613,13 @@ pub(crate) static TEXTS: Texts = Texts {
         first_version: "Original",
         ban_ask: |a0| format!("Ban {a0}?"),
         ban_text: "They leave at once and cannot return until someone unblocks them in Manage.",
+        sign_choose: "Choose banner",
+        sign_drop: "Remove banner",
+        carried_live: |a0, a1| format!("{a0} moved you to {a1}. Your stream is still on."),
+        carry_ask: |a0, a1| format!("Move {a0} to {a1}?"),
+        carry_live_text: "There is a stream on.",
+        carry_keep: "Move and keep the stream",
+        carry_stop: "Move and stop the stream",
         carried: |a0, a1| format!("{a0} moved you to {a1}."),
         knocked: |a0, a1| format!("{a0} wants to join {a1}."),
         empty: "No messages yet.",

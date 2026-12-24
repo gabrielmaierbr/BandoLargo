@@ -14,8 +14,13 @@ pub struct VoiceEncoder {
 
 impl VoiceEncoder {
     /// Voz de uma pessoa, em um canal.
+    ///
+    /// Todos os pacotes saem do mesmo tamanho. Se variassem com o que se fala, quem espia a rede
+    /// poderia adivinhar palavras só pelos tamanhos, mesmo sem abrir a cifra.
     pub fn new(bitrate: i32) -> opus::Result<Self> {
-        Self::open(Channels::Mono, Application::Voip, bitrate)
+        let mut voice = Self::open(Channels::Mono, Application::Voip, bitrate)?;
+        voice.encoder.set_vbr(false)?;
+        Ok(voice)
     }
 
     /// Música e jogo, em dois canais. O [`Block`] leva as amostras intercaladas.
@@ -51,6 +56,10 @@ impl VoiceDecoder {
     pub fn decode(&mut self, packet: &[u8], captured_at: u64) -> opus::Result<Block> {
         let mut block = Block { captured_at, ..Block::empty() };
         block.len = self.decoder.decode_float(packet, &mut block.samples, false)? * self.channels;
+        // Um pacote feito de má-fé pode dar em valores que estragariam a mistura de todos.
+        for sample in &mut block.samples[..block.len] {
+            *sample = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
+        }
         Ok(block)
     }
 
@@ -66,6 +75,40 @@ impl VoiceDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Silêncio, fala e chiado saem do mesmo tamanho, e lixo no lugar de um pacote não faz mal.
+    #[test]
+    fn sizes_tell_nothing_and_garbage_is_harmless() {
+        let mut encoder = VoiceEncoder::new(64_000).unwrap();
+        let mut seed = 7_u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f32::from_bits(0x3f80_0000 | (seed >> 9)) - 1.5
+        };
+        let mut sizes = std::collections::HashSet::new();
+        for frame in 0..300 {
+            let mut block = Block { len: 480, ..Block::empty() };
+            for (at, sample) in block.samples[..480].iter_mut().enumerate() {
+                #[allow(clippy::cast_precision_loss)]
+                let time = (frame * 480 + at) as f32 / 48_000.0;
+                *sample = match frame / 100 {
+                    0 => 0.0,
+                    1 => 0.4 * (time * 900.0).sin() * (time * 20.0).sin(),
+                    _ => 0.8 * noise(),
+                };
+            }
+            sizes.insert(encoder.encode(&block).unwrap().len());
+        }
+        assert_eq!(sizes.len(), 1, "{sizes:?}");
+        let mut decoder = VoiceDecoder::new(1).unwrap();
+        for len in (0..1_400_usize).step_by(7) {
+            let packet: Vec<_> = (0..len).map(|_| noise().to_bits().to_le_bytes()[1]).collect();
+            if let Ok(block) = decoder.decode(&packet, 0) {
+                assert!(block.len <= block.samples.len());
+                assert!(block.samples().iter().all(|sample| sample.abs() <= 1.0));
+            }
+        }
+    }
 
     #[test]
     fn lost_packet_is_replaced_by_same_duration() {

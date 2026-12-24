@@ -4,6 +4,7 @@
 #[derive(Debug)]
 pub struct Texts {
     pub home: HomeTexts,
+    pub guide: GuideTexts,
     pub lobby: LobbyTexts,
     pub room: RoomTexts,
     pub end: EndTexts,
@@ -56,7 +57,22 @@ pub struct HomeTexts {
     pub days_ago: fn(&str) -> String,
     pub bad_invite: &'static str,
     pub welcome: &'static str,
-    pub welcome_text: &'static str,
+}
+
+/// Primeiros passos.
+#[derive(Debug)]
+pub struct GuideTexts {
+    pub step: fn(&str) -> String,
+    pub name_title: &'static str,
+    pub next: &'static str,
+    pub later: &'static str,
+    pub where_title: &'static str,
+    pub join: &'static str,
+    pub join_text: &'static str,
+    pub create: &'static str,
+    pub create_text: &'static str,
+    pub room: &'static str,
+    pub room_text: &'static str,
 }
 
 /// Antes de entrar na chamada.
@@ -645,6 +661,13 @@ pub struct HubTexts {
     pub first_version: &'static str,
     pub ban_ask: fn(&str) -> String,
     pub ban_text: &'static str,
+    pub sign_choose: &'static str,
+    pub sign_drop: &'static str,
+    pub carried_live: fn(&str, &str) -> String,
+    pub carry_ask: fn(&str, &str) -> String,
+    pub carry_live_text: &'static str,
+    pub carry_keep: &'static str,
+    pub carry_stop: &'static str,
     pub carried: fn(&str, &str) -> String,
     pub knocked: fn(&str, &str) -> String,
     pub empty: &'static str,

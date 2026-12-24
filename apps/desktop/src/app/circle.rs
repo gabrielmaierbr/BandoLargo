@@ -12,13 +12,13 @@ use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
 use super::alerts::Called;
-use super::{App, HubMessage, Message, ProfileMessage, Stage, TERMS, in_background, line};
+use super::{App, HubMessage, HubPage, Message, ProfileMessage, Stage, TERMS, in_background, line};
 use crate::chat::{Author, ChatMessage, Line, Recipient};
 use crate::friends::{Doubt, Live, Other, Talk, Trouble};
 use crate::journal::now;
 use crate::past::{erase, recall};
 use crate::ui::call::Side;
-use crate::ui::chat::FIELD;
+use crate::ui::chat::TO_FRIEND;
 use crate::ui::dialog;
 use crate::ui::files::{self, Files};
 use crate::ui::friends::{FriendsMessage, FriendsView};
@@ -91,14 +91,27 @@ impl App {
             Stage::Lobby(..) => false,
             Stage::Call(_) => !self.is_call_large() || self.side == Some(Side::Friends),
         };
-        let is_covered = self.tab.is_some() || self.page.is_some() || self.is_hub_shown();
+        let is_hub = self.is_hub_shown() && !self.has_friends_beside();
+        let is_covered = self.tab.is_some() || self.page.is_some() || is_hub;
         self.circle.open.filter(|_| has_panel && !is_covered)
     }
 
-    /// A conversa à vista, com um amigo ou em um servidor.
-    pub(super) fn visible_other(&self) -> Option<Other> {
+    /// A lista de amigos está aberta ao lado da conversa de um servidor.
+    fn has_friends_beside(&self) -> bool {
+        self.hubs.friends && matches!(self.hubs.page, Some(HubPage::Talk(_)))
+    }
+
+    /// As conversas à vista. A de um amigo vem antes: ao lado da de um servidor, foi a última a ser
+    /// aberta.
+    pub(super) fn visible_others(&self) -> impl Iterator<Item = Other> {
         let hub = self.visible_hub().and_then(|index| self.hubs.lives[index].state.key);
-        hub.map(Other::Hub).or_else(|| self.visible_friend().map(Other::Friend))
+        let friend = self.visible_friend().map(Other::Friend);
+        friend.into_iter().chain(hub.map(Other::Hub))
+    }
+
+    /// Para onde vai o que se cola ou solta na janela.
+    pub(super) fn visible_other(&self) -> Option<Other> {
+        self.visible_others().next()
     }
 
     pub(super) fn talk_of(&self, other: Other) -> Option<&Talk> {
@@ -111,7 +124,7 @@ impl App {
     /// A conversa em `talk` está à vista.
     pub(super) fn is_chat_open(&self) -> bool {
         match self.talking {
-            Some(other) => self.visible_other() == Some(other),
+            Some(other) => self.visible_others().any(|visible| visible == other),
             None => self.side == Some(Side::Chat) && self.is_call_large(),
         }
     }
@@ -450,7 +463,7 @@ impl App {
         self.talk.chat.add(line);
         self.talk.chat.draft.clear();
         self.persist();
-        operation::focus(FIELD)
+        operation::focus(TO_FRIEND)
     }
 
     /// De quem está em um servidor comigo, já se sabe a chave e o nome antes de aceitar.
@@ -502,6 +515,7 @@ impl App {
         {
             return;
         }
+        self.circle.fresh.push(code.clone());
         self.settings.friends.push(Friend {
             code,
             key: contact.key.to_string(),
@@ -511,9 +525,22 @@ impl App {
             waiting: Vec::new(),
         });
         self.persist();
-        self.news = Some(((self.t().friends.asked_you)(&contact.name), Instant::now()));
         self.is_calling |= !self.focused;
         self.play(Cue::FriendRequest);
+    }
+
+    /// O aviso some. O pedido continua na lista de amigos.
+    fn seen_request(&mut self, code: &str) {
+        self.circle.fresh.retain(|fresh| fresh != code);
+        if self.circle.considering.as_deref() == Some(code) {
+            self.circle.considering = None;
+        }
+    }
+
+    /// Quem espera resposta e tem este ID, com a cor das iniciais que tem na lista.
+    pub(super) fn request(&self, code: &str) -> Option<(usize, &Friend)> {
+        let mut all = self.settings.friends.iter().enumerate();
+        all.find(|(_, friend)| friend.code == code && friend.bond == Bond::Wants)
     }
 
     fn befriended(&mut self, contact: &Contact) {
@@ -592,9 +619,18 @@ impl App {
                 if let Some(friend) = all.find(|it| it.code == code && it.bond == Bond::Wants) {
                     friend.bond = if yes { Bond::Friends } else { Bond::Refused };
                 }
+                self.seen_request(&code);
                 self.sync_friends();
                 self.persist();
             }
+            FriendsMessage::Consider(code) => {
+                // Só o que ainda espera uma resposta.
+                let all = &self.settings.friends;
+                let is_waiting = all.iter().any(|it| it.code == code && it.bond == Bond::Wants);
+                self.seen_request(&code);
+                self.circle.considering = is_waiting.then_some(code);
+            }
+            FriendsMessage::Later(code) => self.seen_request(&code),
             FriendsMessage::Open(key) => {
                 if self.circle.stranger.as_ref().is_some_and(|(stranger, _)| *stranger != key) {
                     self.close_talk();
@@ -603,7 +639,7 @@ impl App {
                 if let Some(live) = self.circle.lives.get_mut(&key) {
                     live.talk.chat.read();
                 }
-                return operation::focus(FIELD);
+                return operation::focus(TO_FRIEND);
             }
             FriendsMessage::Close => self.close_talk(),
             FriendsMessage::Ask(doubt) => {
@@ -612,6 +648,7 @@ impl App {
                 self.circle.asking = doubt;
             }
             FriendsMessage::Remove(code) => {
+                self.seen_request(&code);
                 self.circle.asking = None;
                 self.circle.delivered.remove(&code);
                 self.settings.friends.retain(|friend| friend.code != code);
@@ -699,6 +736,7 @@ impl App {
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)
+            | Target::Channel(..)
             | Target::Member(..)
             | Target::Carry(..)
             | Target::Sharing => true,
@@ -737,6 +775,7 @@ impl App {
             Target::Room(index) => self.home().room_options(index),
             Target::Servers => Some(self.home().server_options()),
             Target::Channels(index) => self.home().hub().channel_options(index),
+            Target::Channel(index, of) => self.home().hub().sign_options(index, of),
             Target::Member(index, key) => self.member_options(index, key),
             Target::Carry(index, key) => self.home().hub().carry_list(index, key),
             Target::Sharing => {
@@ -746,9 +785,10 @@ impl App {
                 Some((t.my_screen.to_owned(), vec![change, stop]))
             }
             Target::File(id) => {
-                let other = self.visible_other()?;
-                let files = self.files_of(other)?;
-                let file = files.chat.file(id)?;
+                let (other, files, file) = self.visible_others().find_map(|other| {
+                    let files = self.files_of(other)?;
+                    Some((other, files, files.chat.file(id)?))
+                })?;
                 let items = files.options(file).into_iter().map(|item| match item {
                     Item::Action(label, message) => Item::Action(label, to_other(other, message)),
                     Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
@@ -790,7 +830,7 @@ impl App {
 
     /// A tela, com o que a conversa de um amigo põe por cima dela.
     pub(super) fn with_friend_overlay(&self) -> Element<'_, Message> {
-        let enlarged = self.visible_other().and_then(|other| {
+        let enlarged = self.visible_others().find_map(|other| {
             let view = self.files_of(other)?.enlarged()?;
             Some(view.map(move |message| to_other(other, message)))
         });
@@ -840,15 +880,26 @@ mod tests {
         };
         let mut leo = open();
         leo.wanted_by(&contact);
-        assert!(leo.news.is_some() && bonds(&leo.settings) == [Bond::Wants]);
+        assert!(leo.circle.fresh.len() == 1 && bonds(&leo.settings) == [Bond::Wants]);
+        // O aviso leva ao pedido. Fechar deixa a resposta para depois, na lista.
+        let say = |leo: &mut App, message| drop(leo.handle(Message::Friends(message)));
+        let (id, shown) = (code(contact.key), |leo: &App| leo.toasts().len());
+        assert_eq!(shown(&leo), 1);
+        say(&mut leo, FriendsMessage::Consider(id.clone()));
+        assert!(leo.has_dialog() && shown(&leo) == 0);
+        say(&mut leo, FriendsMessage::Later(id.clone()));
+        assert!(!leo.has_dialog() && bonds(&leo.settings) == [Bond::Wants]);
+        say(&mut leo, FriendsMessage::Consider("outro".into()));
+        assert!(!leo.has_dialog());
         drop(leo);
         // Aberto de novo mais tarde, ele continua lá, e o mesmo pedido chegando outra vez não conta.
         let mut leo = open();
         assert_eq!(bonds(&leo.settings), [Bond::Wants]);
         leo.wanted_by(&contact);
-        assert!(leo.news.is_none() && bonds(&leo.settings) == [Bond::Wants]);
-        let answer = FriendsMessage::Answer(code(contact.key), false);
-        let _ = leo.friends(answer);
+        assert!(leo.circle.fresh.is_empty() && bonds(&leo.settings) == [Bond::Wants]);
+        say(&mut leo, FriendsMessage::Consider(id.clone()));
+        say(&mut leo, FriendsMessage::Answer(id, false));
+        assert!(!leo.has_dialog());
         leo.wanted_by(&contact);
         assert_eq!(bonds(&open().settings), [Bond::Refused]);
         std::fs::remove_dir_all(folder).unwrap();

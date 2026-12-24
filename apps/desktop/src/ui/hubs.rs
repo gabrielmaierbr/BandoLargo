@@ -1,7 +1,7 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
 use bandolargo_hub::{
-    Access, Channel, Grade, Member, Phase, Power, Refusal, Role, Said, VoiceChannel,
+    Access, Channel, Grade, Member, Phase, Power, Refusal, Role, Said, Sign, VoiceChannel,
 };
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, PublicKey, Way, code};
@@ -39,7 +39,8 @@ use crate::app::{
 };
 use crate::chat::ChatMessage;
 use crate::friends::Other;
-use crate::portraits::Portraits;
+use crate::people::is_silenced;
+use crate::portraits::{Portraits, Shape};
 
 const PEOPLE: f32 = 280.0;
 /// Os três botões da janela, e a margem da barra do topo ao lado deles.
@@ -105,6 +106,14 @@ const SPEAKS: [u32; 3] = [0, 12, 2];
 const CARRIES: [u32; 3] = [0, 15, 2];
 /// E desta, mudar uma mensagem já escrita.
 const EDITS: [u32; 3] = [0, 15, 3];
+/// E desta, as imagens largas, e a administração também muda a do servidor.
+const SIGNS: [u32; 3] = [0, 15, 4];
+/// Largura da lista de canais, para a altura da imagem do alto.
+const CHANNELS: f32 = 196.0;
+/// Altura de um canal com imagem.
+const STRIP: f32 = 54.0;
+/// Do botão em volta da imagem: a cor de quem está escolhido aparece aí.
+const EDGE: f32 = 2.0;
 /// Canais na lista de Mover para. Aos outros, arrastando.
 const MOST_CARRY: usize = 14;
 
@@ -125,6 +134,25 @@ pub fn has_faces(running: &str) -> bool {
 /// E desta, a imagem larga do perfil.
 pub fn has_banners(running: &str) -> bool {
     version(running) >= [0, 13, 6]
+}
+
+/// E desta, as imagens largas dele e dos canais.
+pub fn has_signs(running: &str) -> bool {
+    version(running) >= SIGNS
+}
+
+/// E desta, levar alguém a outro canal sem parar o que ela mostra.
+pub fn carries_live(running: &str) -> bool {
+    version(running) >= [0, 15, 4]
+}
+
+/// Um canal na lista, sem imagem.
+fn plain<'a>(line: iced::widget::Row<'a, Message>, is_chosen: bool) -> Button<'a, Message> {
+    button(container(line).center_y(Fill))
+        .kind(if is_chosen { Kind::Selected } else { Kind::Quiet })
+        .padding([0, 10])
+        .width(Fill)
+        .height(theme::CONTROL_SMALL)
 }
 
 /// A marca de que dá para arrastar.
@@ -296,6 +324,7 @@ impl<'a> HubView<'a> {
             HubDialog::Ban(index, key) => self.confirm_ban(index, key),
             HubDialog::Delete(id) => self.confirm_delete(id),
             HubDialog::Edits(id) => self.edits(id),
+            HubDialog::CarryLive(index, key, channel) => self.ask_carry(index, key, channel),
         };
         dialog::over(frost, card(content).max_width(480), Some(send(HubMessage::Open(None))))
     }
@@ -371,6 +400,27 @@ impl<'a> HubView<'a> {
         let words = quiet(t.ban_text);
         let ask = text((t.ban_ask)(&name)).size(18).font(fonts::BOLD);
         column![ask, words, footer(self.cancel(), ban)].spacing(16).into()
+    }
+
+    /// Quem leva alguém que está transmitindo escolhe se a transmissão vai junto.
+    fn ask_carry(self, index: usize, key: PublicKey, channel: i64) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let live = self.hubs.lives.get(index);
+        let member = live.and_then(|it| it.state.members.iter().find(|member| member.key == key));
+        let name = member.map_or_else(|| code(key), |member| shorten(&member.name, 20));
+        let voice = live.and_then(|it| it.state.voices.iter().find(|voice| voice.id == channel));
+        let place = voice.map(|voice| shorten(&voice.name, 20)).unwrap_or_default();
+        let ask = text((t.carry_ask)(&name, &place)).size(18).font(fonts::BOLD);
+        let go = |label, kind, keep| {
+            let go = action(label, kind, 0.0).width(Fill);
+            go.on_press(send(HubMessage::CarryWith(index, key, channel, keep)))
+        };
+        let choices = column![
+            go(t.carry_keep, Kind::Primary, true),
+            go(t.carry_stop, Kind::Secondary, false),
+            self.cancel().width(Fill)
+        ];
+        column![ask, quiet(t.carry_live_text), choices.spacing(8)].spacing(16).into()
     }
 
     /// Esta mensagem, no servidor em que ela está à vista.
@@ -474,6 +524,13 @@ impl<'a> HubView<'a> {
         let face = avatar(&saved.name, index + 1, 32.0, Voice::Quiet, photo);
         row![face, column![name, below], space::horizontal()]
             .push(search)
+            .push(super::friends::toggle(
+                self.t,
+                self.home.friends.circle,
+                self.hubs.friends,
+                has_people,
+                send(HubMessage::Friends),
+            ))
             .push(manage.on_press(send(HubMessage::Go(Some(HubPage::Manage(index))))))
             .push(rest)
             .spacing(GAP)
@@ -498,8 +555,15 @@ impl<'a> HubView<'a> {
         });
         let words = column![].push(name).push(self.messages(saved, live)).push(line());
         let words = block(words.push(self.compose(live)));
-        let people = (width >= ROOMY).then(|| self.people(live));
-        row![words].push(people).spacing(GAP).into()
+        let is_roomy = width >= ROOMY;
+        let friends = self.hubs.friends.then(|| self.home.friends.view());
+        if !is_roomy {
+            // Sem espaço ao lado, a lista passa por cima da conversa.
+            let above = friends.map(|it| container(iced::widget::opaque(it)).align_right(Fill));
+            return iced::widget::stack![words].push(above).into();
+        }
+        let people = friends.unwrap_or_else(|| self.people(live));
+        row![words, people].spacing(GAP).into()
     }
 
     pub fn channels(
@@ -526,13 +590,10 @@ impl<'a> HubView<'a> {
             let line = row![].push(grip(is_free));
             let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
             let line = line.push(lock).push(dot).spacing(6);
-            button(container(line.align_y(Center)).center_y(Fill))
-                .kind(if is_shown { Kind::Selected } else { Kind::Quiet })
-                .padding([0, 10])
-                .width(Fill)
-                .height(theme::CONTROL_SMALL)
-                .on_press(send(HubMessage::OpenChannel(index, channel.id)))
-                .into()
+            let of = Sign::Text(channel.id);
+            let row = self.entry(live, of, line.align_y(Center), is_shown);
+            let row = row.on_press(send(HubMessage::OpenChannel(index, channel.id)));
+            if can_move { menu::spot(row, Target::Channel(index, of)) } else { row.into() }
         });
         let head = |words, above| {
             let head = text(words).size(12).font(fonts::BOLD);
@@ -543,7 +604,13 @@ impl<'a> HubView<'a> {
         let voices = &live.state.voices;
         let voice_rows =
             || voices.iter().map(|it| self.voice(index, it, Home::talking(live, it), is_free));
-        let list = column![head(self.t.hub.channels, 0)].spacing(4);
+        let banner = live.state.key.and_then(|key| self.portraits.sign(key, Sign::Server));
+        let banner = banner.map(|banner| {
+            let picture = super::profile::banner(Some(banner), index, theme::RADIUS.into());
+            let banner = container(picture).height((CHANNELS / Shape::Wide.ratio()).floor());
+            container(banner).padding(Padding::ZERO.bottom(8))
+        });
+        let list = column![].push(banner).push(head(self.t.hub.channels, 0)).spacing(4);
         let voice_head = (!voices.is_empty()).then(|| head(self.t.hub.voices, 12));
         let list = if is_free {
             let text = Order::new(rows.collect(), |from, before| {
@@ -579,6 +646,39 @@ impl<'a> HubView<'a> {
         live.state.approval.is_some()
             && live.state.phase == Phase::Open
             && live.state.can(self.me, Power::Channels)
+    }
+
+    /// No botão direito sobre um canal: a imagem dele, e o que vale para todos.
+    pub fn sign_options(self, index: usize, of: Sign) -> Option<(String, Vec<Item<'a>>)> {
+        let (_, mut items) = self.channel_options(index)?;
+        let state = &self.hubs.lives.get(index)?.state;
+        let name = match of {
+            Sign::Text(id) => format!("# {}", state.channels.iter().find(|it| it.id == id)?.name),
+            Sign::Voice(id) => state.voices.iter().find(|it| it.id == id)?.name.clone(),
+            Sign::Server => state.server.clone(),
+        };
+        let t = &self.t.hub;
+        if !has_signs(&state.running) {
+            items.insert(0, Item::Action(t.sign_choose, send(HubMessage::TooOld)));
+            return Some((shorten(&name, 24), items));
+        }
+        items.insert(0, Item::Action(t.sign_choose, send(HubMessage::ChooseSign(index, of))));
+        if state.sign(of).is_some() {
+            items.insert(1, Item::Action(t.sign_drop, send(HubMessage::DropSign(index, of))));
+        }
+        Some((shorten(&name, 24), items))
+    }
+
+    /// Em Gerenciar, a imagem de um canal: escolher, ou tirar a que há.
+    fn sign_tools(self, live: &'a HubLive, of: Sign) -> Option<Element<'a, Message>> {
+        let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live))?;
+        if !has_signs(&live.state.running) {
+            return None;
+        }
+        let has_one = live.state.sign(of).is_some();
+        let choose = tool(Icon::Picture, if has_one { Kind::Secondary } else { Kind::Quiet });
+        let choose = choose.on_press(send(HubMessage::ChooseSign(index, of)));
+        Some(hinted(choose, self.t.hub.sign_choose))
     }
 
     /// No botão direito sobre os canais.
@@ -695,11 +795,11 @@ impl<'a> HubView<'a> {
             let can_go = can_carry || Some(member.key) == self.me;
             (member.key, can_go, self.seated(index, voice, place, member))
         });
-        seats::Channel {
-            id: voice.id,
-            head: self.voice_head(index, voice, false),
-            people: people.collect(),
-        }
+        let head = self.voice_head(index, voice, false, true);
+        let of = Target::Channel(index, Sign::Voice(voice.id));
+        // Quem não pode mudar nada não abre opções vazias.
+        let head = if self.can_arrange(live) { menu::spot(head, of) } else { head };
+        seats::Channel { id: voice.id, head, people: people.collect() }
     }
 
     /// Um canal de voz, com quem está nele. Clicar entra, ou volta à chamada.
@@ -710,7 +810,7 @@ impl<'a> HubView<'a> {
         people: Vec<(usize, &'a Member)>,
         is_free: bool,
     ) -> Element<'a, Message> {
-        let head = self.voice_head(index, voice, is_free);
+        let head = self.voice_head(index, voice, is_free, is_free);
         let has_people = !people.is_empty();
         let people = people.into_iter();
         let people = people.map(|(place, member)| self.seated(index, voice, place, member));
@@ -718,11 +818,13 @@ impl<'a> HubView<'a> {
         column![head].push(has_people.then_some(people)).spacing(4).into()
     }
 
+    /// `has_signs`: com a imagem dele. Na tela inicial, só o nome.
     fn voice_head(
         self,
         index: usize,
         voice: &'a VoiceChannel,
         is_free: bool,
+        has_signs: bool,
     ) -> Element<'a, Message> {
         let is_mine = self.home.mini.is_some_and(|call| call.place == Some((index, voice.id)));
         let color: Pick = if is_mine { |c| c.success } else { |c| c.secondary };
@@ -736,15 +838,19 @@ impl<'a> HubView<'a> {
             .zip(self.servers.get(index))
             .is_some_and(|(talk, saved)| talk.last > super::home::seen(saved, talk.id));
         let dot = is_new.then(|| container(space()).width(8).height(8).style(theme::dot(true)));
-        let enter = button(container(line.push(dot).align_y(Center)).center_y(Fill))
-            .kind(if is_mine { Kind::Selected } else { Kind::Quiet })
-            .padding([0, 10])
-            .width(Fill)
-            .height(theme::CONTROL_SMALL)
-            .on_press(send(HubMessage::JoinVoice(index, voice.id)));
+        let of = Sign::Voice(voice.id);
+        let line = line.push(dot).align_y(Center);
+        let enter = match self.hubs.lives.get(index).filter(|_| has_signs) {
+            Some(live) => self.entry(live, of, line, is_mine),
+            None => plain(line, is_mine),
+        };
+        let enter = enter.on_press(send(HubMessage::JoinVoice(index, voice.id)));
         if talk.is_none() || is_free {
             return enter.into();
         }
+        let sign = self.hubs.lives.get(index).filter(|_| has_signs);
+        let sign = sign.and_then(|live| self.portraits.sign(live.state.key?, of));
+        let height = if sign.is_some() { STRIP } else { theme::CONTROL_SMALL };
         // Só com o mouse em cima do canal, como as outras coisas que quase não se usam.
         let open = button(iced::widget::center(mark(Icon::Chat, 14.0)))
             .kind(Kind::Secondary)
@@ -753,8 +859,32 @@ impl<'a> HubView<'a> {
             .height(26)
             .on_press(send(HubMessage::OpenVoiceChat(index, voice.id)));
         let open = hinted(open, self.t.hub.open_chat);
-        let open = container(open).align_right(Fill).center_y(theme::CONTROL_SMALL);
+        let open = container(open).align_right(Fill).center_y(height);
         iced::widget::hover(enter, open.padding(Padding::ZERO.right(3)))
+    }
+
+    /// Um canal na lista, com a imagem dele atrás do nome, se tiver.
+    fn entry(
+        self,
+        live: &'a HubLive,
+        of: Sign,
+        line: iced::widget::Row<'a, Message>,
+        is_chosen: bool,
+    ) -> Button<'a, Message> {
+        let sign = live.state.key.and_then(|key| self.portraits.sign(key, of));
+        let Some(sign) = sign else { return plain(line, is_chosen) };
+        let picture = iced::widget::image::Image::new(sign.clone())
+            .width(Fill)
+            .height(Fill)
+            .content_fit(iced::ContentFit::Cover)
+            .border_radius(theme::RADIUS - EDGE);
+        // Embaixo, sobre uma sombra: o nome se lê em qualquer imagem.
+        let line = container(line).padding([4, 10]).align_bottom(Fill).style(theme::shade);
+        button(iced::widget::stack![picture, line])
+            .kind(if is_chosen { Kind::Selected } else { Kind::Quiet })
+            .padding(EDGE)
+            .width(Fill)
+            .height(STRIP)
     }
 
     /// Alguém em um canal de voz. Clicar abre o perfil, e o botão direito, as opções.
@@ -770,17 +900,18 @@ impl<'a> HubView<'a> {
         let doing = voice.doing(member.key);
         let mark = |icon, color| super::icons::icon(icon, 13.0, color);
         let (state, sound) = self.sound_of(index, voice, member);
-        let is_mute = sound.muted || sound.deafened || member.is_hushed(voice.id);
+        let is_hushed = member.is_hushed(voice.id);
+        let mic: Option<Pick> = sound.mic().or_else(|| is_hushed.then_some(|c| c.danger));
         let line = row![face, name, space::horizontal()]
             .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
             .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
-            .push(is_mute.then(|| mark(Icon::MicOff, |c| c.danger)))
+            .push(mic.map(|color| mark(Icon::MicOff, color)))
             .push(sound.deafened.then(|| mark(Icon::HeadphonesOff, |c| c.danger)))
             .spacing(6)
             .align_y(Center);
         let person = button(line).kind(Kind::Quiet).padding([2, 7]).width(Fill);
         let person = container(person.on_press(profile_of(member.key))).padding(1);
-        let state = if is_mute { Voice::Muted } else { state };
+        let state = if is_hushed && !sound.silenced { Voice::Muted } else { state };
         menu::spot(person.style(theme::seat(state)), Target::Member(index, member.key))
     }
 
@@ -795,11 +926,13 @@ impl<'a> HubView<'a> {
             }
             let person = call.others.iter().find(|it| it.identity == Some(member.key));
             if let Some(person) = person.filter(|person| person.connected) {
-                return (voice_of(person, call.speaking), Status::of(person));
+                return (voice_of(person, call.heard), Status::of(person, call.heard));
             }
         }
         let doing = voice.doing(member.key);
-        let status = Status { muted: doing.muted, deafened: doing.deaf, ..Status::default() };
+        let silenced = is_silenced(self.home.known, member.key);
+        let status =
+            Status { muted: doing.muted, deafened: doing.deaf, silenced, ..Status::default() };
         (status.voice(false), status)
     }
 
@@ -1198,16 +1331,32 @@ impl<'a> HubView<'a> {
         let head = row![face, column![name, status].spacing(4).width(Fill)];
         let head = head.spacing(14).align_y(Center);
 
-        // O nome e a imagem são de quem é dono.
+        // O nome é de quem é dono. As imagens, também da administração.
         let is_owner = is_open && live.state.role == Role::Owner;
-        let image = (is_owner && version(&live.state.running) >= [0, 13, 0]).then(|| {
-            let choose = small(self.t.settings.photo_choose, Kind::Secondary, 0.0).width(Fill);
-            let choose = choose.on_press(send(HubMessage::ChooseImage));
-            let remove = live.state.image.as_ref().map(|_| {
-                let remove = small(t.drop_image, Kind::Quiet, 0.0).width(Fill);
-                remove.on_press(send(HubMessage::DropImage))
+        let running = version(&live.state.running);
+        let is_admin = is_open && live.state.role >= Role::Admin && running >= SIGNS;
+        let pick = |choose, drop, has_one: bool, words: (&'a str, &'a str)| {
+            let choose = small(words.0, Kind::Secondary, 0.0).width(Fill).on_press(send(choose));
+            let remove = small(words.1, Kind::Quiet, 0.0).width(Fill).on_press(send(drop));
+            column![choose].push(has_one.then_some(remove)).spacing(6)
+        };
+        let image = ((is_owner && running >= [0, 13, 0]) || is_admin).then(|| {
+            let words = (self.t.settings.photo_choose, t.drop_image);
+            let has_one = live.state.image.is_some();
+            pick(HubMessage::ChooseImage, HubMessage::DropImage, has_one, words)
+        });
+        let of = Sign::Server;
+        let banner = is_admin.then(|| {
+            let shown = live.state.key.and_then(|key| self.portraits.sign(key, of));
+            let shown = shown.map(|shown| {
+                let picture = super::profile::banner(Some(shown), index, theme::RADIUS.into());
+                container(picture).height((ABOUT / Shape::Wide.ratio()).floor())
             });
-            column![choose].push(remove).spacing(6)
+            let (choose, drop) =
+                (HubMessage::ChooseSign(index, of), HubMessage::DropSign(index, of));
+            let has_one = live.state.sign(of).is_some();
+            let tools = pick(choose, drop, has_one, (t.sign_choose, t.sign_drop));
+            column![].push(shown).push(tools).spacing(8)
         });
         let rename = is_owner.then(|| {
             let is_new = self.hubs.name.trim() != saved.name && !self.hubs.name.trim().is_empty();
@@ -1245,6 +1394,7 @@ impl<'a> HubView<'a> {
         });
         column![head]
             .push(image)
+            .push(banner)
             .push(rename)
             .push(address)
             .push(hosting)
@@ -1312,7 +1462,9 @@ impl<'a> HubView<'a> {
                 self.gate(live, editing, channel.access.as_ref(), move |access| {
                     HubMessage::Keep(Channel { access: Some(access), ..channel.clone() })
                 });
-            let line = row![name].push(gate).push(keep).push(drop).spacing(8).align_y(Center);
+            let sign = self.sign_tools(live, Sign::Text(channel.id));
+            let line = row![name].push(sign).push(gate).push(keep).push(drop);
+            let line = line.spacing(8).align_y(Center);
             column![line].push(choices).spacing(8).into()
         });
         let head = text(t.channels).size(14).font(fonts::SEMIBOLD);
@@ -1344,7 +1496,8 @@ impl<'a> HubView<'a> {
             let (gate, choices) = self.gate(live, editing, voice.access.as_ref(), move |access| {
                 HubMessage::ChangeVoice { id: voice.id, name: voice.name.clone(), access }
             });
-            let line = line.push(gate).push(hinted(drop, t.drop_channel));
+            let sign = self.sign_tools(live, Sign::Voice(voice.id));
+            let line = line.push(sign).push(gate).push(hinted(drop, t.drop_channel));
             column![line].push(choices).spacing(8).into()
         });
         let head = text(t.voices).size(14).font(fonts::SEMIBOLD);

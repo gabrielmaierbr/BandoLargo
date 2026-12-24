@@ -30,7 +30,7 @@ use super::motion::{enter, unfold};
 use super::reach::behind;
 use super::share::ShareMessage;
 use super::shell::{self, GAP as SPACE, Shell, block};
-use super::stage::{self, Owner, Stage, StageMessage, Status, voice_of};
+use super::stage::{self, Heard, Owner, Stage, StageMessage, Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, card, footer, scroll, small, title, with_icon};
 use super::{fonts, widgets};
@@ -160,7 +160,7 @@ pub struct CallView<'a> {
     pub mute: MuteState,
     pub portraits: &'a Portraits,
     pub shortcuts: &'a Shortcuts,
-    pub speaking: &'a [PeerId],
+    pub heard: Heard<'a>,
     pub am_speaking: bool,
     pub has_microphone: bool,
     pub copied: bool,
@@ -325,7 +325,7 @@ impl<'a> CallView<'a> {
             t: self.t,
             nickname: self.nickname,
             snapshot: self.snapshot,
-            speaking: self.speaking,
+            heard: self.heard,
             mine_voice: self.my_voice(),
             mute: self.mute,
             portraits: self.portraits,
@@ -386,6 +386,7 @@ impl<'a> CallView<'a> {
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)
+            | Target::Channel(..)
             | Target::Member(..)
             | Target::Carry(..)
             | Target::Sharing => return None,
@@ -721,7 +722,7 @@ impl<'a> CallView<'a> {
         let card = Tile {
             name: &person.name,
             index,
-            voice: voice_of(person, self.speaking),
+            voice: voice_of(person, self.heard),
             photo: self.portraits.of(Some(person.id)),
             badge: self.is_host(person).then_some(self.t.room.host),
             ping: self.pings.of(person.id).map(|ping| (ping, self.t.room.ping_hint)),
@@ -730,7 +731,7 @@ impl<'a> CallView<'a> {
             } else {
                 self.t.room.connecting
             }),
-            status: Status::of(person),
+            status: Status::of(person, self.heard),
             reduced: (person.reduced > 0)
                 .then(|| (self.t.room.reduced_them)(&person.reduced.to_string())),
             size,
@@ -1021,7 +1022,7 @@ impl<'a> CallView<'a> {
             .push(caption(format!("{percent}%")))
             .spacing(6)
             .align_y(Center);
-        let voice = voice_of(person, self.speaking);
+        let voice = voice_of(person, self.heard);
         let who = row![
             avatar(&person.name, index, 36.0, voice, self.portraits.of(Some(person.id))),
             column![name, caption(state)]
@@ -1169,7 +1170,7 @@ impl<'a> Tile<'a> {
             let mark = icons::icon(icon, 14.0, color);
             container(mark).padding(5).style(theme::badge(color))
         };
-        let Status { muted, deafened, reduced } = self.status;
+        let Status { deafened, reduced, .. } = self.status;
         let reduced = self.reduced.map(|why| {
             let words = caption(format!("−{reduced}%")).style(theme::tinted(|c| c.warning));
             let mark = icons::icon(Icon::Headphones, 14.0, |c| c.warning);
@@ -1208,7 +1209,7 @@ impl<'a> Tile<'a> {
             .wrapping(text::Wrapping::None);
         let name = row![name, space::horizontal(),]
             .push(reduced)
-            .push((muted || deafened).then(|| status(Icon::MicOff, |c| c.danger)))
+            .push(self.status.mic().map(|color| status(Icon::MicOff, color)))
             .push(deafened.then(|| status(Icon::HeadphonesOff, |c| c.danger)))
             .spacing(6)
             .align_y(Bottom);

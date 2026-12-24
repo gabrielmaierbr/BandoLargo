@@ -25,6 +25,8 @@ pub struct Toast<'a> {
     pub text: String,
     /// O que dá para fazer, do menos ao mais provável.
     pub actions: Vec<(&'a str, Kind, Message)>,
+    /// Clicar no próprio aviso.
+    pub press: Option<Message>,
     /// Fechar sem fazer nada. Sem isto, o aviso fica enquanto valer.
     pub close: Option<Message>,
 }
@@ -32,7 +34,7 @@ pub struct Toast<'a> {
 impl<'a> Toast<'a> {
     pub fn new(color: Pick, text: impl Into<String>) -> Self {
         let (icon, actions) = (Icon::Warning, Vec::new());
-        Self { color, icon, is_busy: false, text: text.into(), actions, close: None }
+        Self { color, icon, is_busy: false, text: text.into(), actions, press: None, close: None }
     }
 
     pub const fn icon(mut self, icon: Icon) -> Self {
@@ -47,6 +49,11 @@ impl<'a> Toast<'a> {
 
     pub fn action(mut self, label: &'a str, kind: Kind, message: Message) -> Self {
         self.actions.push((label, kind, message));
+        self
+    }
+
+    pub fn press(mut self, message: Message) -> Self {
+        self.press = Some(message);
         self
     }
 
@@ -70,7 +77,19 @@ impl<'a> Toast<'a> {
         } else {
             icons::icon(self.icon, 16.0, self.color).into()
         };
-        let head = row![icon, words].push(close);
+        let is_link = self.press.is_some();
+        let words = row![icon, words]
+            .push(is_link.then(|| icons::icon(Icon::Forward, 14.0, |c| c.secondary)))
+            .spacing(10)
+            .align_y(Center);
+        let words: Element<'_, _> = match self.press {
+            Some(message) => {
+                let link = button(words).kind(Kind::Quiet).padding([8, 8]).width(Fill);
+                link.on_press(message).into()
+            }
+            None => words.into(),
+        };
+        let head = row![words].push(close);
         let actions = (!self.actions.is_empty()).then(|| {
             let buttons = self.actions.into_iter().map(|(label, kind, message)| {
                 small(label, kind, theme::MEDIUM).on_press(message).into()
@@ -78,7 +97,8 @@ impl<'a> Toast<'a> {
             row![space::horizontal()].extend(buttons).spacing(8)
         });
         let content = column![head.spacing(10).align_y(Center)].push(actions).spacing(10);
-        let toast = container(content).padding([10, 12]).width(Fill);
+        let padding = if is_link { [4, 6] } else { [10, 12] };
+        let toast = container(content).padding(padding).width(Fill);
         opaque(toast.max_width(WIDTH).style(theme::toast(self.color)))
     }
 }

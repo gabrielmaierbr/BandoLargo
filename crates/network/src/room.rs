@@ -1,5 +1,6 @@
 //! Criar uma sala, entrar em uma e conversar com ela a partir da tela.
 
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -243,6 +244,11 @@ impl Room {
 
     pub fn set_muted(&self, mic: bool, all: bool) {
         self.command(Command::Muted { mic, all });
+    }
+
+    /// A voz destas pessoas é descartada na chegada, sem ser aberta. Elas não ficam sabendo.
+    pub fn set_unheard(&self, who: HashSet<PeerId>) {
+        self.command(Command::Unheard(who));
     }
 
     /// Para quem desligou o áudio total, que não recebe a minha voz, saber quem fala. Chamar quando
@@ -497,6 +503,7 @@ impl Visitor {
             peers: Vec::new(),
             muted: self.muted,
             speaking: false,
+            unheard: HashSet::new(),
             attempts: 0,
             entered: true,
             video: self.video,
@@ -573,6 +580,7 @@ impl Visitor {
             peers: vec![peer],
             muted: self.muted,
             speaking: false,
+            unheard: HashSet::new(),
             attempts: 0,
             entered: false,
             video: self.video,

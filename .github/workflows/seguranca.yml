@@ -1,0 +1,26 @@
+# Compara os componentes do programa com a lista pública de falhas conhecidas. Toda segunda-feira, e
+# quando eles mudam. Se achar uma, a execução falha e o GitHub avisa o dono por e-mail.
+name: Segurança
+
+on:
+  schedule:
+    - cron: '17 11 * * 1'
+  push:
+    branches: [main, linux]
+    paths: ['**/Cargo.lock', '.github/workflows/seguranca.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  componentes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: seguranca
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit

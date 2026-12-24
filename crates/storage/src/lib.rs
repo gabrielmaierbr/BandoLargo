@@ -59,9 +59,24 @@ pub struct Interface {
     pub skip_lobby: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
     pub terms: u32,
+    /// Como a janela estava da última vez.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
+}
+
+/// A janela fora do modo maximizado, e se ela estava nele.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    /// Em pontos da tela, sem descontar a escala.
+    pub x: i32,
+    pub y: i32,
+    /// Já descontada a escala.
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
 }
 
 /// Uma chamada interrompida para trocar de versão.
@@ -92,6 +107,7 @@ impl Default for Interface {
             only_friends: false,
             skip_lobby: false,
             terms: 0,
+            window: None,
             resume: None,
         }
     }
@@ -262,7 +278,7 @@ impl Video {
         [(1080, "1080p"), (720, "720p"), (480, "480p")];
     pub const CAMERA_RATES: [(u32, &'static str); 2] = [(60, "60 FPS"), (30, "30 FPS")];
     pub const HEIGHTS: [u32; 5] = [0, 2160, 1440, 1080, 720];
-    pub const RATES: [u32; 3] = [60, 30, 15];
+    pub const RATES: [u32; 5] = [90, 75, 60, 30, 15];
     pub const UPLOAD: std::ops::RangeInclusive<u32> = 5..=200;
     pub const BITRATE: std::ops::RangeInclusive<u32> = 1000..=10_000;
     /// O máximo de antes, em Mbps.
@@ -833,6 +849,13 @@ mod tests {
                 only_friends: true,
                 skip_lobby: true,
                 friends: false,
+                window: Some(WindowPlace {
+                    x: -7,
+                    y: 30,
+                    width: 1000,
+                    height: 700,
+                    maximized: true,
+                }),
                 terms: 1,
                 resume: Some(Resume { room: 2, muted: true, deafened: false }),
             },

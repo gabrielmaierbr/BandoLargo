@@ -17,7 +17,7 @@ use super::icons::Icon;
 use super::menu::{Target, spot, with_menu};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
-    action, avatar, caption, footer, input, quiet, scroll, shorten, small, title, with_icon,
+    action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_icon,
 };
 use crate::app::{Message, ProfileMessage, to_friend};
 use crate::friends::{Circle, Doubt, Live, Trouble};
@@ -30,6 +30,30 @@ const FACE: f32 = 36.0;
 /// Aceitar e Recusar, lado a lado.
 pub const ANSWER: f32 = 126.0;
 
+/// O pedido de amizade no meio da tela. Um clique fora deixa para depois.
+pub fn request<'a>(
+    t: &'a Texts,
+    (index, friend): (usize, &'a Friend),
+    frost: Option<&Handle>,
+) -> Element<'a, Message> {
+    let f = &t.friends;
+    let answer = |yes| send(FriendsMessage::Answer(friend.code.clone(), yes));
+    let words = column![
+        text(shorten(&friend.name, 26)).size(18).font(fonts::BOLD),
+        quiet(f.wants),
+        caption(&friend.code)
+    ]
+    .spacing(3);
+    let who = row![avatar(&friend.name, index + 1, 64.0, Voice::Quiet, None), words.width(Fill)];
+    let buttons = footer(
+        action(f.refuse, Kind::Secondary, theme::MEDIUM).on_press(answer(false)),
+        action(f.accept, Kind::Primary, theme::MEDIUM).on_press(answer(true)),
+    );
+    let content = column![who.spacing(14).align_y(Center), buttons].spacing(20);
+    let later = send(FriendsMessage::Later(friend.code.clone()));
+    super::dialog::over(frost, card(content).max_width(400), Some(later))
+}
+
 #[derive(Debug, Clone)]
 pub enum FriendsMessage {
     /// O ID que a pessoa está escrevendo.
@@ -40,6 +64,10 @@ pub enum FriendsMessage {
     CopyId,
     /// Aceita ou recusa o pedido de quem tem este ID.
     Answer(String, bool),
+    /// Mostra o pedido de quem tem este ID, para responder.
+    Consider(String),
+    /// Responde depois, pela lista.
+    Later(String),
     /// Abre a conversa.
     Open(PublicKey),
     Close,

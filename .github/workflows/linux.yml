@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Dependências
         run: |
           sudo apt-get update -q && sudo apt-get install -qy $PACKAGES
@@ -34,7 +34,7 @@ jobs:
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pipewire/pkgconfig" >> "$GITHUB_ENV"
       - name: Rust
         run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
       - name: Exame do código
@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Dependências
         run: |
           sudo apt-get update -q && sudo apt-get install -qy $PACKAGES
@@ -71,7 +71,7 @@ jobs:
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pipewire/pkgconfig" >> "$GITHUB_ENV"
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
       - name: Compila
@@ -99,7 +99,7 @@ jobs:
     env:
       LIBGL_ALWAYS_SOFTWARE: 1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Dependências
         run: |
           sudo apt-get update -q && sudo apt-get install -qy $PACKAGES squashfs-tools librsvg2-bin xclip
@@ -107,7 +107,7 @@ jobs:
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pipewire/pkgconfig" >> "$GITHUB_ENV"
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
       - name: Compila
@@ -116,7 +116,7 @@ jobs:
           mkdir -p saida; tools/appimage.sh target/release/BandoLargo saida/BandoLargo.AppImage
           echo "Do que precisa no sistema:"; ldd target/release/BandoLargo
           objdump -T target/release/BandoLargo | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-${{ github.sha }}
           path: saida/BandoLargo.AppImage
@@ -139,7 +139,7 @@ jobs:
           pactl load-module module-null-sink sink_name=caixa
           xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- \
             tools/appimage-test.sh saida/BandoLargo.AppImage prova/antigo.AppImage prova/lancamento 9.9.9 fotos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: success() || failure()
         with:
           name: fotos

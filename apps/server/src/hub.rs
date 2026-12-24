@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Ask, Bell, Channel, Doing, Edit, Face, Grade, Limits, LinkPreview, Post, Power, Result, Role,
-    Said, Setup, Switch, Tell, Trouble, VoiceChannel, clean_title,
+    Access, Ask, Bell, Channel, Doing, Edit, Face, Grade, Limits, LinkPreview, Post, Power, Result,
+    Role, Said, Setup, Sign, Switch, Tell, Trouble, VoiceChannel, clean_title,
 };
 use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters, random_secret};
 
@@ -200,6 +200,7 @@ impl Hub {
         lock(&self.seats).insert(id, seat);
         self.show_grades(|other| other == key);
         self.show_image(|other| other == key);
+        self.show_signs(|other| other == key);
         self.show_approval(|other| other == key);
         self.show_members();
         self.show_voices(|other| other == key);
@@ -230,6 +231,7 @@ impl Hub {
                     | Tell::Edited { .. }
                     | Tell::Grades(_)
                     | Tell::Image(_)
+                    | Tell::Signs(_)
                     | Tell::Banned(_)
                     | Tell::Approval(_)
             );
@@ -313,6 +315,28 @@ impl Hub {
         self.tell(&Tell::Image(image), |key| wants(key) && inside.contains(&key));
     }
 
+    /// A de um canal, só a quem o vê.
+    fn show_signs(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let signs = lock(&self.store).signs().unwrap_or_default();
+        let access = |of: &Sign| {
+            let (kind, id) = match of {
+                Sign::Server => return Some(Access::Everyone),
+                Sign::Text(id) => (Kind::Text, *id),
+                Sign::Voice(id) => (Kind::Voice, *id),
+            };
+            // Na dúvida, ninguém recebe.
+            lock(&self.store).access(kind, id).ok()
+        };
+        let signs: Vec<_> =
+            signs.into_iter().filter_map(|(of, face)| Some((access(&of)?, (of, face)))).collect();
+        for rights in self.rights().into_iter().filter(|it| wants(it.key)) {
+            let seen = signs.iter().filter(|(access, _)| rights.sees(Some(access)));
+            let seen = seen.map(|(_, sign)| sign.clone()).collect();
+            self.tell(&Tell::Signs(seen), |key| key == rights.key);
+        }
+    }
+
     fn show_approval(&self, wants: impl Fn(PublicKey) -> bool) {
         let _turn = lock(&self.turn);
         let approval = self.approval(&lock(&self.store));
@@ -326,6 +350,7 @@ impl Hub {
         self.tell(&welcome, |other| other == key);
         self.show_grades(|other| other == key);
         self.show_image(|other| other == key);
+        self.show_signs(|other| other == key);
         self.show_approval(|other| other == key);
         self.show_voices(|other| other == key);
         Ok(())
@@ -424,6 +449,7 @@ impl Hub {
         self.show_grades(|_| true);
         self.show_members();
         self.show_voices(|_| true);
+        self.show_signs(|_| true);
         self.show_channels()
     }
 
@@ -510,6 +536,16 @@ impl Hub {
         Ok(())
     }
 
+    /// Um canal de texto da lista, ou um de voz. A conversa de um de voz não conta.
+    fn has_channel(&self, kind: Kind, id: i64) -> Answer {
+        let store = lock(&self.store);
+        let is_there = match kind {
+            Kind::Text => store.channels().map_err(broken)?.iter().any(|it| it.id == id),
+            Kind::Voice => store.voices().map_err(broken)?.iter().any(|it| it.id == id),
+        };
+        if is_there { Ok(()) } else { Err(Trouble::Gone) }
+    }
+
     fn preview(&self, key: PublicKey, of: &str, preview: LinkPreview) -> Answer {
         let store = lock(&self.store);
         // Apagada enquanto a página abria.
@@ -566,7 +602,7 @@ impl Hub {
     }
 
     /// Leva alguém a outro canal de voz. Quem muda é o programa dela: aqui só se pede.
-    fn carry(&self, mine: &Rights, other: PublicKey, channel: i64) -> Answer {
+    fn carry(&self, mine: &Rights, other: PublicKey, channel: i64, keep: bool) -> Answer {
         if !mine.can(Power::People) {
             return Err(Trouble::NotAllowed);
         }
@@ -599,7 +635,7 @@ impl Hub {
             return Err(Trouble::Old);
         }
         for seat in found.into_iter().filter(|seat| seat.voice != Some(channel)) {
-            let _ = seat.out.try_send(Tell::Carried { channel, by: by.clone() });
+            let _ = seat.out.try_send(Tell::Carried { channel, by: by.clone(), keep });
             seat.bell.ring();
         }
         Ok(())
@@ -719,7 +755,9 @@ impl Hub {
                 lock(&self.store).hush(other, voice, on).map_err(broken)?;
                 self.show_members();
             }
-            Ask::Carry { key: other, channel } => self.carry(&rights, other, channel)?,
+            Ask::Carry { key: other, channel, keep } => {
+                self.carry(&rights, other, channel, keep)?;
+            }
             Ask::Approval(on) => {
                 needs(Role::Admin)?;
                 let store = lock(&self.store);
@@ -824,6 +862,7 @@ impl Hub {
                 }
                 store.drop_channel(id).map_err(broken)?;
                 drop(store);
+                self.show_signs(|_| true);
                 self.show_channels()?;
                 self.drop_loose();
             }
@@ -928,6 +967,7 @@ impl Hub {
                     return Err(Trouble::Gone);
                 }
                 self.show_voices(|_| true);
+                self.show_signs(|_| true);
                 self.drop_loose();
             }
             Ask::Voice { channel, ticket, doing } => {
@@ -936,8 +976,26 @@ impl Hub {
             Ask::Face(face) => self.face(key, face.as_ref())?,
             Ask::Banner(banner) => self.banner(key, banner.as_ref())?,
             Ask::Image(image) => {
-                needs(Role::Owner)?;
+                needs(Role::Admin)?;
                 self.image(image.as_ref())?;
+            }
+            Ask::Sign { of, picture } => {
+                match of {
+                    Sign::Server => needs(Role::Admin)?,
+                    Sign::Text(id) | Sign::Voice(id) => {
+                        can(Power::Channels)?;
+                        let is_text = matches!(of, Sign::Text(_));
+                        let kind = if is_text { Kind::Text } else { Kind::Voice };
+                        sees(kind, id)?;
+                        self.has_channel(kind, id)?;
+                    }
+                }
+                let store = lock(&self.store);
+                check_face(&store, picture.as_ref())?;
+                store.set_sign(of, picture.as_ref()).map_err(broken)?;
+                drop(store);
+                self.show_signs(|_| true);
+                self.drop_loose();
             }
             Ask::Preview { of, preview } => self.preview(key, &of, preview)?,
             // Já respondido.

@@ -1,5 +1,6 @@
 //! Abre a janela e liga as peças.
 
+use bandolargo_storage::WindowPlace;
 use iced::{Point, Size, window};
 
 use crate::app::App;
@@ -83,19 +84,20 @@ pub fn menu_settings(_: (i32, i32), size: Size) -> window::Settings {
     window::Settings { size, ..window::Settings::default() }
 }
 
-pub fn window_settings() -> window::Settings {
+/// `last`: como a pessoa a deixou.
+pub fn window_settings(last: Option<WindowPlace>) -> window::Settings {
     let settings = window::Settings {
         icon: icon(),
         // A sala precisa se despedir antes de a janela sumir.
         exit_on_close_request: false,
         ..window::Settings::default()
     };
-    placed(settings)
+    placed(settings, last)
 }
 
 /// Abre a janela inteira dentro da área livre da tela.
 #[cfg(windows)]
-fn placed(mut settings: window::Settings) -> window::Settings {
+fn placed(mut settings: window::Settings, last: Option<WindowPlace>) -> window::Settings {
     use iced::window::settings::platform::CornerPreference;
     // A moldura é nossa. Do Windows ficam a sombra e os cantos.
     settings.decorations = false;
@@ -108,15 +110,33 @@ fn placed(mut settings: window::Settings) -> window::Settings {
         settings.min_size = Some(content(window.minimum));
         settings.position = window::Position::Specific(Point::new(window.x, window.y));
         settings.maximized = window.maximized;
+        if let Some(last) = last {
+            settings.maximized = last.maximized;
+            #[allow(clippy::cast_precision_loss)]
+            let size =
+                bandolargo_window::Size { width: last.width as f32, height: last.height as f32 };
+            if let Some(((x, y), size)) = bandolargo_window::reopen((last.x, last.y), size) {
+                settings.size = content(size);
+                settings.position = window::Position::Specific(Point::new(x, y));
+            }
+        }
     }
     settings
 }
 
 #[cfg(not(windows))]
-fn placed(mut settings: window::Settings) -> window::Settings {
+fn placed(mut settings: window::Settings, last: Option<WindowPlace>) -> window::Settings {
     let content = |size: bandolargo_window::Size| Size::new(size.width, size.height);
     settings.size = content(bandolargo_window::IDEAL);
     settings.min_size = Some(content(bandolargo_window::MINIMUM));
+    // O lugar quem escolhe é o sistema: no Wayland um programa nem fica sabendo dele.
+    if let Some(last) = last {
+        let least = bandolargo_window::MINIMUM;
+        #[allow(clippy::cast_precision_loss)]
+        let size = (last.width as f32, last.height as f32);
+        settings.size = Size::new(size.0.max(least.width), size.1.max(least.height));
+        settings.maximized = last.maximized;
+    }
     // Liga a janela ao ícone e ao nome do programa.
     "BandoLargo".clone_into(&mut settings.platform_specific.application_id);
     settings

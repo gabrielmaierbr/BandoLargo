@@ -9,6 +9,7 @@ use iced::{
     Center, Element, Event, Fill, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
 };
 
+use bandolargo_hub::Sign;
 use bandolargo_network::{FileId, PeerId, PublicKey};
 
 use super::button::button;
@@ -22,7 +23,7 @@ use crate::app::{Message, ProfileMessage};
 
 const WIDTH: f32 = 244.0;
 const ITEM: f32 = 34.0;
-const SLIDER: f32 = 50.0;
+const SLIDER: f32 = 62.0;
 const TITLE: f32 = 26.0;
 const GAP: f32 = 2.0;
 const PADDING: f32 = 8.0;
@@ -46,6 +47,8 @@ pub enum Target {
     Servers,
     /// Os canais deste servidor da lista.
     Channels(usize),
+    /// Um canal deste servidor da lista.
+    Channel(usize, Sign),
     /// Alguém em um canal de voz deste servidor da lista.
     Member(usize, PublicKey),
     /// Para que canal de voz levar esta pessoa.

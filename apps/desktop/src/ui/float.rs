@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bandolargo_network::{PeerId, Snapshot};
+use bandolargo_network::Snapshot;
 use bandolargo_session::MuteState;
 use bandolargo_video::Screen;
 use iced::widget::{column, container, mouse_area, row, space, stack, text};
@@ -13,7 +13,7 @@ use super::button::{button, mark};
 use super::frame;
 use super::icons::Icon;
 use super::reach::behind;
-use super::stage::{Face, Owner, Status, Tile, is_talking, voice_of};
+use super::stage::{Face, Heard, Owner, Status, Tile, is_talking, voice_of};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{avatar, shorten};
 use super::{fonts, screen};
@@ -46,7 +46,7 @@ pub struct Float<'a> {
     pub faces: &'a [Face],
     /// O que a pessoa escolheu ver.
     pub shows: Option<Owner>,
-    pub speaking: &'a [PeerId],
+    pub heard: Heard<'a>,
     pub am_speaking: bool,
     pub mute: MuteState,
     pub portraits: &'a Portraits,
@@ -105,7 +105,7 @@ impl<'a> Float<'a> {
         let me = (None, self.nickname, Status::mine(self.mute).voice(self.am_speaking));
         let others = self.snapshot.people.iter();
         let others =
-            others.map(|person| (Some(person.id), &*person.name, voice_of(person, self.speaking)));
+            others.map(|person| (Some(person.id), &*person.name, voice_of(person, self.heard)));
         // Uma sala cheia cabe até na menor janela.
         let (size, gap) = if self.snapshot.people.len() < 10 { (44.0, 10) } else { (28.0, 6) };
         let faces = std::iter::once(me).chain(others).enumerate();
@@ -120,7 +120,8 @@ impl<'a> Float<'a> {
 
     /// Quem está falando, sobre a imagem.
     fn talking(self) -> Element<'a, Message> {
-        let names = self.snapshot.people.iter().filter(|person| is_talking(person, self.speaking));
+        let names =
+            self.snapshot.people.iter().filter(|person| is_talking(person, self.heard.speaking));
         let names: Vec<_> = names.take(3).map(|person| shorten(&person.name, 14)).collect();
         if names.is_empty() {
             return space().into();
@@ -170,6 +171,8 @@ impl<'a> Float<'a> {
 
 #[cfg(test)]
 mod tests {
+    use bandolargo_network::PeerId;
+
     use super::*;
 
     #[test]

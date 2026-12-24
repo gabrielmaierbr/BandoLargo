@@ -27,6 +27,8 @@ use crate::preview::LinkCard;
 
 /// Para o cursor já estar no campo quando o painel abre.
 pub const FIELD: &str = "mensagem";
+/// O da conversa com um amigo, que pode estar à vista ao lado da de um servidor.
+pub const TO_FRIEND: &str = "mensagem-amigo";
 
 #[derive(Clone, Copy)]
 pub struct ChatView<'a> {
@@ -240,7 +242,7 @@ impl<'a> ChatView<'a> {
         let ready = self.chat.ready(self.snapshot).or_else(|| later.and(self.chat.for_later()));
         let ready = ready.map(|_| send(ChatMessage::Send));
         let field = input(t.hint, &self.chat.draft, |draft| send(ChatMessage::Draft(draft)))
-            .id(FIELD)
+            .id(if self.friend.is_some() { TO_FRIEND } else { FIELD })
             .on_submit_maybe(ready.clone());
         let go = button(iced::widget::center(mark(Icon::Send, 16.0)))
             .kind(Kind::Primary)

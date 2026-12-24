@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bandolargo_hub::Sign;
 use bandolargo_network::{Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
 use iced::Rectangle;
 use iced::widget::image::Handle;
@@ -27,8 +28,10 @@ pub enum Shape {
     /// A foto.
     #[default]
     Square,
-    /// A imagem que fica atrás dela no perfil.
+    /// A imagem que fica atrás dela no perfil, e a do alto de um servidor.
     Wide,
+    /// A que fica atrás do nome de um canal.
+    Strip,
 }
 
 impl Shape {
@@ -37,6 +40,7 @@ impl Shape {
         match self {
             Self::Square => 1.0,
             Self::Wide => 2.5,
+            Self::Strip => 4.5,
         }
     }
 
@@ -45,7 +49,7 @@ impl Shape {
     const fn stills(self) -> [u32; 3] {
         match self {
             Self::Square => [224, 160, 128],
-            Self::Wide => [480, 360, 240],
+            Self::Wide | Self::Strip => [480, 360, 240],
         }
     }
 
@@ -53,8 +57,16 @@ impl Shape {
     const fn motions(self) -> [u32; 3] {
         match self {
             Self::Square => [160, 128, 96],
-            Self::Wide => [400, 280, 160],
+            Self::Wide | Self::Strip => [400, 280, 160],
         }
+    }
+}
+
+/// O feitio de cada imagem larga de um servidor.
+pub const fn shape_of(sign: Sign) -> Shape {
+    match sign {
+        Sign::Server => Shape::Wide,
+        Sign::Text(_) | Sign::Voice(_) => Shape::Strip,
     }
 }
 
@@ -82,6 +94,8 @@ pub struct Portraits {
     members: HashMap<PublicKey, Portrait>,
     /// As imagens largas: sem chave, a minha. As outras, só enquanto o perfil está aberto.
     banners: HashMap<Option<PublicKey>, Portrait>,
+    /// As largas dos servidores e dos canais, pela chave do servidor.
+    signs: HashMap<(PublicKey, Sign), Portrait>,
     /// Com outro programa na frente, as animadas param, para não gastar a placa de vídeo.
     pub is_still: bool,
 }
@@ -93,6 +107,18 @@ impl Portraits {
 
     pub fn of_member(&self, key: PublicKey) -> Option<&Handle> {
         self.show(self.members.get(&key)?)
+    }
+
+    pub fn sign(&self, server: PublicKey, of: Sign) -> Option<&Handle> {
+        self.show(self.signs.get(&(server, of))?)
+    }
+
+    pub fn set_sign(&mut self, of: (PublicKey, Sign), look: Look) {
+        put(&mut self.signs, of, look.still, look.motion, shape_of(of.1));
+    }
+
+    pub fn keep_signs(&mut self, wants: impl Fn(&(PublicKey, Sign)) -> bool) {
+        self.signs.retain(|of, _| wants(of));
     }
 
     fn show<'a>(&self, portrait: &'a Portrait) -> Option<&'a Handle> {
@@ -128,7 +154,8 @@ impl Portraits {
 
     /// Alguma se move agora. As dos membros só contam com um servidor à vista.
     pub fn is_moving(&self, has_members: bool) -> bool {
-        let members = self.members.values().filter(|_| has_members);
+        let members = self.members.values().chain(self.signs.values());
+        let members = members.filter(|_| has_members);
         !self.is_still && self.all.values().chain(members).any(|it| it.film.is_some())
     }
 

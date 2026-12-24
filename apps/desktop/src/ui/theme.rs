@@ -45,6 +45,8 @@ pub struct Colors {
     pub muted: Color,
     pub edge: Color,
     pub strong_edge: Color,
+    /// Contorno da barra de volume.
+    pub rail: Color,
     /// Borda de uma chave desligada, e ligada.
     pub switch_off: Color,
     pub switch_on: Color,
@@ -80,6 +82,7 @@ static DARK: Colors = Colors {
     muted: hex(0x8A_8A97),
     edge: hex(0x27_2730),
     strong_edge: hex(0x3A_3A47),
+    rail: hex(0x45_4552),
     switch_off: hex(0x58_5865),
     switch_on: hex(0xC3_2E7C),
     accent: hex(0xFF_389D),
@@ -114,6 +117,7 @@ static LIGHT: Colors = Colors {
     muted: hex(0x76_6B82),
     edge: hex(0xDE_D6E5),
     strong_edge: hex(0xC3_B6CF),
+    rail: hex(0xC7_BDCE),
     switch_off: hex(0x94_869F),
     switch_on: hex(0xCC_0066),
     accent: hex(0xCC_0066),
@@ -149,6 +153,7 @@ static CONTRAST: Colors = Colors {
     muted: hex(0xC8_C8C8),
     edge: hex(0xA0_A0A0),
     strong_edge: hex(0xFF_FFFF),
+    rail: hex(0x88_8888),
     switch_off: hex(0xFF_FFFF),
     switch_on: hex(0xFF_7AC0),
     accent: hex(0xFF_7AC0),
@@ -270,6 +275,8 @@ pub enum Kind {
     Open,
     /// Opção escolhida entre várias.
     Selected,
+    /// Um valor que também se clica, como a porcentagem do volume.
+    Badge,
     /// Bloqueado por outro controle.
     Locked,
     /// Controle da barra da chamada.
@@ -285,6 +292,7 @@ impl Kind {
         match self {
             // Encostados na borda da janela.
             Self::Frame | Self::Close => 0.0,
+            Self::Badge => SMALL_RADIUS,
             _ => RADIUS,
         }
     }
@@ -347,7 +355,7 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             (fill, edge, c.success, c.success)
         }
         Kind::Locked => (c.inset, c.edge, c.muted, c.muted),
-        Kind::Primary | Kind::Selected => {
+        Kind::Primary | Kind::Selected | Kind::Badge => {
             let fill = c.accent.scale_alpha(if hovered { 0.22 } else { 0.14 });
             let edge = c.accent.scale_alpha(if hovered { 0.75 } else { 0.45 });
             (fill, edge, c.accent, c.accent)
@@ -438,6 +446,8 @@ pub enum Voice {
     Muted,
     /// Com o próprio áudio reduzido, e calado agora.
     Reduced,
+    /// Silenciado por mim, e só para mim.
+    Silenced,
 }
 
 impl Voice {
@@ -455,7 +465,7 @@ impl Voice {
             Self::Quiet => quiet,
             Self::Speaking => c.success,
             Self::Muted => c.danger,
-            Self::Reduced => c.warning,
+            Self::Reduced | Self::Silenced => c.warning,
         }
     }
 }
@@ -475,6 +485,19 @@ pub fn seat(voice: Voice) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let edge = voice.edge(colors(theme), Color::TRANSPARENT);
         container::Style { border: frame(edge).width(1), ..container::Style::default() }
+    }
+}
+
+/// Do nada, em cima, ao escuro, embaixo: um texto se lê sobre qualquer imagem, nos dois temas.
+pub fn shade(_: &Theme) -> container::Style {
+    let dark = |alpha| Color::from_rgba(0.0, 0.0, 0.0, alpha);
+    let fall = iced::gradient::Linear::new(iced::Degrees(180.0))
+        .add_stop(0.0, dark(0.0))
+        .add_stop(1.0, dark(0.82));
+    container::Style {
+        text_color: Some(Color::WHITE),
+        border: border::rounded(RADIUS - 2.0),
+        ..container::background(iced::Background::Gradient(fall.into()))
     }
 }
 
@@ -620,6 +643,20 @@ pub fn slide(theme: &Theme, status: slider::Status) -> slider::Style {
             background: handle.into(),
             border_width: 2.0,
             border_color: c.surface,
+        },
+    }
+}
+
+/// A barra de volume tem desenho próprio. Do Iced fica só o tamanho da peça.
+pub fn grip(_: &Theme, _: slider::Status) -> slider::Style {
+    let none = iced::Background::Color(Color::TRANSPARENT);
+    slider::Style {
+        rail: slider::Rail { backgrounds: (none, none), width: 0.0, border: Border::default() },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Rectangle { width: 20, border_radius: 0.into() },
+            background: none,
+            border_width: 0.0,
+            border_color: Color::TRANSPARENT,
         },
     }
 }

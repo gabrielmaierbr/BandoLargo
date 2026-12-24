@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{FILETIME, HWND, POINT, RECT, SYSTEMTIME};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    MonitorFromPoint, MonitorFromRect,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -25,6 +26,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, w};
 
 use crate::{Moment, Size, WorkArea};
+
+/// Daqui em diante, o Windows recusa bibliotecas vindas da rede ou de lugares em que qualquer programa
+/// sem confiança pode escrever. Se uma falha deixasse alguém dar ordens ao programa, trazer mais
+/// código de fora ficaria mais difícil.
+pub fn harden() {
+    use windows::Win32::System::SystemServices::PROCESS_MITIGATION_IMAGE_LOAD_POLICY;
+    use windows::Win32::System::Threading::{
+        PROCESS_MITIGATION_POLICY, SetProcessMitigationPolicy,
+    };
+    /// `NoRemoteImages` e `NoLowMandatoryLabelImages`.
+    const FLAGS: u32 = 0b11;
+    /// `ProcessImageLoadPolicy`.
+    const POLICY: PROCESS_MITIGATION_POLICY = PROCESS_MITIGATION_POLICY(10);
+    let mut policy = PROCESS_MITIGATION_IMAGE_LOAD_POLICY::default();
+    policy.Anonymous.Flags = FLAGS;
+    let size = std::mem::size_of_val(&policy);
+    // SAFETY: a política vive até o fim da chamada, e o tamanho é o dela.
+    let _ = unsafe { SetProcessMitigationPolicy(POLICY, (&raw const policy).cast(), size) };
+}
 
 /// Hora e minuto no relógio da pessoa.
 pub fn local_time() -> Option<(u16, u16)> {
@@ -129,6 +149,44 @@ pub fn primary() -> windows::core::Result<WorkArea> {
     };
     let work = info.rcWork;
     Ok(WorkArea { x: logical(work.left), y: logical(work.top), size: size(work) })
+}
+
+/// O canto da janela, na medida que uma janela nova espera, e o tamanho. `at` em pontos da tela.
+/// Chamar antes de criar qualquer janela, depois de [`primary`].
+pub fn reopen(at: (i32, i32), size: Size) -> Option<((f32, f32), Size)> {
+    let mut info =
+        MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+    let scale_of = |monitor| {
+        let (mut dpi, mut vertical) = (96, 96);
+        // SAFETY: consulta com ponteiros de variáveis locais.
+        unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical).ok()? };
+        Some(dpi as f32 / 96.0)
+    };
+    let end = |start: i32, side: f32| start.saturating_add(side as i32);
+    let rect = RECT {
+        left: at.0,
+        top: at.1,
+        right: end(at.0, size.width),
+        bottom: end(at.1, size.height),
+    };
+    // SAFETY: `rect` e `info` vivem durante as chamadas, e `info` diz o próprio tamanho.
+    let (monitor, main) = unsafe {
+        let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        (monitor, MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY))
+    };
+    let area = info.rcWork;
+    let monitor = crate::Monitor {
+        left: area.left as f32,
+        top: area.top as f32,
+        right: area.right as f32,
+        bottom: area.bottom as f32,
+        scale: scale_of(monitor)?,
+    };
+    let ((x, y), size) = monitor.reopen((at.0 as f32, at.1 as f32), size);
+    // Uma janela nova nasce no monitor principal, e o Windows mede a posição pela escala dele.
+    let main = scale_of(main)?;
+    Some(((x / main, y / main), size))
 }
 
 /// Onde abrir um menu de `width` por `height` para ele ficar ao lado do mouse, que está em `x` e

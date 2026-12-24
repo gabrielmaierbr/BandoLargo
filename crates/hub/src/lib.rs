@@ -17,7 +17,8 @@ pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
     Access, Ask, Attached, Channel, Doing, Edit, Face, Grade, Hello, Limits, LinkPreview, Member,
-    Post, Power, Purpose, Refusal, Role, Said, Tell, Trouble, VERSION, VoiceChannel, clean_title,
+    Post, Power, Purpose, Refusal, Role, Said, Sign, Tell, Trouble, VERSION, VoiceChannel,
+    clean_title,
 };
 
 pub use setup::Setup;

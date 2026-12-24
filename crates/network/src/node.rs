@@ -8,6 +8,7 @@ mod files;
 mod hosting;
 mod video;
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,6 +56,8 @@ pub enum Command {
         data: Vec<u8>,
     },
     Knock(Box<Knock>),
+    /// De quem a voz deve ser descartada.
+    Unheard(HashSet<PeerId>),
     /// Comecei ou parei de falar.
     Speaking(bool),
     /// Voz codificada e quando foi captada.
@@ -146,6 +149,8 @@ pub struct Node {
     pub members: Vec<Member>,
     pub peers: Vec<Peer>,
     pub muted: (bool, bool),
+    /// Quem eu não quero ouvir. Elas não ficam sabendo.
+    pub unheard: HashSet<PeerId>,
     /// Estou falando agora, como contei aos que não me ouvem.
     pub speaking: bool,
     /// Quantas conexões já propus.
@@ -320,6 +325,7 @@ impl Node {
         for peer in &mut self.peers {
             let mut said = Vec::new();
             peer.is_deaf = self.muted.1;
+            peer.is_unheard = self.unheard.contains(&peer.member.id);
             wake = wake.min(peer.poll(&mut self.sockets, now, &mut said));
             notices.extend(said.into_iter().map(|notice| (peer.member.id, notice)));
         }
@@ -684,6 +690,7 @@ impl Node {
                 self.muted = (mic, all);
                 self.broadcast(&Control::Muted { mic, all });
             }
+            Command::Unheard(who) => self.unheard = who,
             Command::Speaking(on) => {
                 self.speaking = on;
                 for peer in self.peers.iter_mut().filter(|peer| peer.deafened) {

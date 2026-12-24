@@ -182,16 +182,51 @@ where
     reach(bar, change).after(crate::app::Message::Persist).into()
 }
 
-/// Volume de 0 a `limit` por cento. Só grava ao soltar.
+/// Volume de 0 a `limit` por cento, com o nome e a porcentagem em cima.
 pub fn volume<'a>(
     label: impl text::IntoFragment<'a>,
     percent: u16,
     limit: u16,
     on_change: impl Fn(u16) -> crate::app::Message + 'a,
 ) -> Element<'a, crate::app::Message> {
-    let bar = slide(0..=limit, percent, 5, on_change);
-    let words = row![caption(label), space::horizontal(), caption(format!("{percent}%"))];
-    column![words, bar].spacing(6).into()
+    let badge = percentage(percent, &on_change);
+    let label = text(label).size(14).style(theme::tinted(|c| c.secondary)).width(Fill);
+    let label = label.wrapping(text::Wrapping::None);
+    column![row![label, badge].spacing(6).align_y(Center), grip(percent, limit, on_change)]
+        .spacing(2)
+        .into()
+}
+
+/// Só a barra de volume. Só grava ao soltar.
+pub fn grip<'a>(
+    percent: u16,
+    limit: u16,
+    on_change: impl Fn(u16) -> crate::app::Message + 'a,
+) -> Element<'a, crate::app::Message> {
+    let on_change = std::rc::Rc::new(on_change);
+    let drag = on_change.clone();
+    let bar = iced::widget::slider(0..=limit, percent, move |now| drag(now))
+        .step(5_u16)
+        .height(super::volume::HEIGHT)
+        .on_release(crate::app::Message::Persist)
+        .style(theme::grip);
+    let change = move |press| {
+        let next = step(percent, press, 5.0, (0, limit))?;
+        num_traits::FromPrimitive::from_f64(next).map(|next: u16| on_change(next))
+    };
+    let bar = super::volume::grip(bar, percent, limit);
+    reach(bar, change).after(crate::app::Message::Persist).into()
+}
+
+/// A porcentagem. Um clique volta a 100%.
+pub fn percentage<'a>(
+    percent: u16,
+    on_change: &impl Fn(u16) -> crate::app::Message,
+) -> Element<'a, crate::app::Message> {
+    let words = text(format!("{percent}%")).size(13).font(fonts::BOLD);
+    let usual = on_change(super::volume::USUAL);
+    let reset = crate::app::Message::Settle(Box::new(usual));
+    button(center(words)).kind(Kind::Badge).padding(0).width(53).height(25).on_press(reset).into()
 }
 
 /// Liga e desliga, com a explicação embaixo do nome.

@@ -153,6 +153,13 @@ impl Sharing {
         }
     }
 
+    /// A mesma transmissão, para uma chamada nova: os outros ainda não sabem dela, e nada do que saía
+    /// para a anterior continua.
+    pub fn moved(self) -> Self {
+        let new = Self::new(self.choice);
+        Self { muted: self.muted, mirror: self.mirror, ..new }
+    }
+
     /// Continua com outra escolha. Só recomeça o que mudou, e a prévia segue com a última imagem até a
     /// próxima chegar.
     pub fn change(&mut self, choice: Choice) {

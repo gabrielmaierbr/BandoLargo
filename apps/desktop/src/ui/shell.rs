@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::{PeerId, Person};
+use bandolargo_network::Person;
 use bandolargo_session::MuteState;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding, Size};
@@ -18,6 +18,7 @@ use super::icons::{self, Icon};
 use super::menu::{Menu, Target, opener};
 use super::motion::enter;
 use super::share::ShareMessage;
+use super::stage::Heard;
 use super::theme::{self, Kind};
 use super::widgets::{caption, shorten};
 use super::{fonts, hint};
@@ -45,8 +46,8 @@ pub struct Mini<'a> {
     pub place: Option<(usize, i64)>,
     /// Maximizada: não aparece aqui de novo.
     pub is_large: bool,
-    /// Quem fala agora, dos outros e eu.
-    pub speaking: &'a [PeerId],
+    pub heard: Heard<'a>,
+    /// Se sou eu quem fala agora.
     pub am_speaking: bool,
 }
 

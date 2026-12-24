@@ -21,10 +21,10 @@ jobs:
           - { arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { key: "${{ matrix.arch }}" }
       - run: cargo test --locked -p bandolargo-server -p bandolargo-hub
       - run: cargo build --release --locked --target ${{ matrix.target }} -p bandolargo-server
@@ -32,7 +32,7 @@ jobs:
           mkdir -p pronto/${{ matrix.arch }}
           cp target/${{ matrix.target }}/release/bandolargo-servidor pronto/${{ matrix.arch }}/
           strip pronto/${{ matrix.arch }}/bandolargo-servidor; ls -la pronto/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "servidor-${{ matrix.arch }}", path: pronto }
   imagem:
     needs: compilar
@@ -41,11 +41,11 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: 'servidor-*', path: apps/server/docker, merge-multiple: true }
       - run: chmod +x apps/server/docker/*/bandolargo-servidor && cp LICENSE THIRD-PARTY-LICENSES.txt apps/server/docker/
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { key: prova }
       - name: Prova com o compose de verdade
         run: |

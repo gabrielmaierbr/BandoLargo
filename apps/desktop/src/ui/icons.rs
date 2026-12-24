@@ -59,6 +59,7 @@ icons! {
     MicOff => r#"<path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8"/>"#,
     More => r#"<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>"#,
     Outside => r#"<path d="M14 3h7v7M21 3l-9.5 9.5M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>"#,
+    Picture => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-9 9"/>"#,
     Pause => r#"<path stroke-width="4" d="M8 5.5v13M16 5.5v13"/>"#,
     Play => r##"<path fill="#fff" d="M8 5l11 7-11 7z"/>"##,
     People => r#"<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>"#,

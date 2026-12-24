@@ -23,12 +23,17 @@ type Voice = (Level, Volume, Volume);
 type Voices = Arc<Mutex<HashMap<PeerId, Voice>>>;
 
 /// Chamada em andamento. Descartar sai da sala e fecha o microfone.
+/// A minha tela e a minha câmera no ar.
+pub type Images = (Option<Sharing>, Option<MyCamera>);
+
 pub struct Call {
     room: Room,
     engine: Engine,
     mute: MuteState,
     /// Se estava falando, na última vez que contei aos que desligaram o áudio total.
     told_speaking: bool,
+    /// De quem a voz é descartada, como a rede já sabe.
+    unheard: HashSet<PeerId>,
     /// A tecla de falar foi solta: a voz sai até aqui, para não cortar o fim da frase.
     talk_until: Option<Instant>,
     voices: Voices,
@@ -144,6 +149,7 @@ impl Call {
             engine,
             mute,
             told_speaking: false,
+            unheard: HashSet::new(),
             talk_until: None,
             voices,
             screens,
@@ -311,6 +317,19 @@ impl Call {
         self.screens.set_away(away);
     }
 
+    /// Tira daqui o que estou mostrando, para continuar em outra chamada. A prévia da câmera, que
+    /// ninguém vê ainda, fica.
+    pub fn take_images(&mut self) -> Images {
+        let camera = self.camera.take_if(|camera| camera.on_air);
+        (self.sharing.take(), camera)
+    }
+
+    pub fn put_images(&mut self, (sharing, camera): Images) {
+        self.sharing = sharing.map(Sharing::moved);
+        self.camera = camera.map(MyCamera::moved);
+        self.follow_share();
+    }
+
     pub fn stop_sharing(&mut self) {
         if self.sharing.take().is_some() {
             self.room.share(Feed::Screen, None, 0);
@@ -396,6 +415,14 @@ impl Call {
         self.engine.set_sending(self.mute.sends_voice());
         self.engine.set_hearing(!deafened);
         self.room.set_muted(self.mute.is_mic_muted(), deafened);
+    }
+
+    /// Quem silenciei, bloqueei ou a administração calou: a voz nem é aberta.
+    pub fn set_unheard(&mut self, who: HashSet<PeerId>) {
+        if self.unheard != who {
+            self.room.set_unheard(who.clone());
+            self.unheard = who;
+        }
     }
 
     pub const fn mute(&self) -> MuteState {

@@ -21,8 +21,8 @@ pub use clipboard::{copy, paste};
 mod desktop;
 #[cfg(windows)]
 pub use desktop::{
-    beside_mouse, downloads, hide_from_capture, local_moment, local_time, open_file, open_link,
-    open_page, primary, reveal, wants_animations, wants_contrast,
+    beside_mouse, downloads, harden, hide_from_capture, local_moment, local_time, open_file,
+    open_link, open_page, primary, reopen, reveal, wants_animations, wants_contrast,
 };
 
 #[cfg(not(windows))]
@@ -184,9 +184,76 @@ impl WorkArea {
     }
 }
 
+/// Um monitor: a área livre, em pontos, e a escala.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Monitor {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub scale: f32,
+}
+
+impl Monitor {
+    /// A janela como estava, com o canto em `x` e `y` pontos. Se o monitor mudou e ela não caberia
+    /// ou não daria para alcançar o topo dela, volta para dentro.
+    #[must_use]
+    pub fn reopen(self, (x, y): (f32, f32), size: Size) -> ((f32, f32), Size) {
+        /// Altura da barra do topo, e quanto dela precisa ficar à vista para se arrastar.
+        const BAR: f32 = 40.0;
+        const REACH: f32 = 160.0;
+        let free = Size {
+            width: (self.right - self.left) / self.scale,
+            height: (self.bottom - self.top) / self.scale,
+        };
+        let wanted =
+            Size { width: size.width.max(MINIMUM.width), height: size.height.max(MINIMUM.height) };
+        let size = wanted.at_most(free);
+        let shown = (x + size.width * self.scale).min(self.right) - x.max(self.left);
+        let is_reachable = shown >= REACH * self.scale
+            && y >= self.top - 1.0
+            && y + BAR * self.scale <= self.bottom;
+        if is_reachable {
+            return ((x, y), size);
+        }
+        let inside =
+            |at: f32, low: f32, high: f32, side: f32| at.min(high - side * self.scale).max(low);
+        let x = inside(x, self.left, self.right, size.width);
+        let y = inside(y, self.top, self.bottom, size.height);
+        ((x, y), size)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_comes_back_where_it_was() {
+        let screen = Monitor { left: 0.0, top: 0.0, right: 1920.0, bottom: 1032.0, scale: 1.0 };
+        let size = |width, height| Size { width, height };
+        let same = [
+            ((300.0, 120.0), size(1000.0, 700.0)),
+            // Um pouco para fora do lado, encostada como o Windows faz, ou na altura toda.
+            ((-200.0, 50.0), size(1280.0, 800.0)),
+            ((960.0, 0.0), size(960.0, 1032.0)),
+        ];
+        for (at, size) in same {
+            assert_eq!(screen.reopen(at, size), (at, size));
+        }
+        // O monitor em que ela estava não existe mais, ou ficou menor.
+        assert_eq!(
+            screen.reopen((2500.0, 200.0), size(1000.0, 700.0)),
+            ((920.0, 200.0), size(1000.0, 700.0))
+        );
+        let (at, small) = screen.reopen((-100.0, -900.0), size(3000.0, 2000.0));
+        assert_eq!((at, small), ((0.0, 0.0), size(1920.0, 1032.0)));
+        assert_eq!(screen.reopen((0.0, 0.0), size(10.0, 10.0)).1, MINIMUM);
+        // Em 150%, à direita do principal.
+        let other = Monitor { left: 1920.0, top: 0.0, right: 4480.0, bottom: 1400.0, scale: 1.5 };
+        let place = ((2000.0, 60.0), size(1280.0, 800.0));
+        assert_eq!(other.reopen(place.0, place.1), place);
+    }
 
     #[test]
     fn local_clock_agrees_with_the_universal_one() {

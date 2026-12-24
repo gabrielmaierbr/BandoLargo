@@ -8,6 +8,7 @@ use bandolargo_window::Firewall;
 
 use super::{App, Goal, Message, Stage, Strange};
 use crate::people::is_namesake;
+use crate::ui::friends::FriendsMessage;
 use crate::ui::icons::Icon;
 use crate::ui::theme::Kind;
 use crate::ui::toast::Toast;
@@ -51,6 +52,17 @@ impl App {
                     .icon(Icon::Friend)
                     .action(f.not_now, Kind::Secondary, answer(false))
                     .action(f.join, Kind::Open, answer(true)),
+            );
+        }
+        // Um por vez. Os outros também estão na lista de amigos.
+        if let Some((_, friend)) = self.circle.fresh.iter().find_map(|code| self.request(code)) {
+            let (code, name) = (friend.code.clone(), shorten(&friend.name, 26));
+            let send = Message::Friends;
+            all.push(
+                Toast::new(|c| c.accent, (t.friends.asked_you)(&name))
+                    .icon(Icon::Friend)
+                    .press(send(FriendsMessage::Consider(code.clone())))
+                    .close(send(FriendsMessage::Later(code))),
             );
         }
         // Um pedido por vez.

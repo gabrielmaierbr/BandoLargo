@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Address, Ask, Attached, Channel, Client, Doing, Edit, Event, Face, Grade, Key,
-    LinkPreview, Phase, Post, Power, Refusal, Role, Setup, State, Trouble, download, fetch, upload,
-    upload_bytes,
+    LinkPreview, Phase, Post, Power, Refusal, Role, Setup, Sign, State, Trouble, download, fetch,
+    upload, upload_bytes,
 };
 use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -452,6 +452,64 @@ fn every_voice_channel_has_a_talk_of_its_own() {
 
 /// Quem cuida das pessoas cala alguém para todos, em um canal ou no servidor, e nem saindo e
 /// voltando isso se desfaz.
+/// Cada imagem larga só é mudada por quem pode, só é vista por quem vê o canal, e some com ele.
+#[test]
+fn signs_belong_to_places_and_follow_who_sees_them() {
+    let place = Place::new("banners");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let known = setup.key().unwrap().public();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::Approval(false));
+    until(&ana, "abrir", |it| it.approval == Some(false));
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "entrar", |it| it.phase == Phase::Open && !it.voices.is_empty());
+    let send =
+        |who: u8, data: &[u8]| upload_bytes((&address(&server), &key(who), known), data).unwrap();
+    let face = |who: u8, mark: u8| Face {
+        still: send(who, &[mark; 900]),
+        motion: Some(send(who, &[mark, 1, 2, 3])),
+    };
+    let voice = ana.with(|it| it.voices[0].id);
+    let places = [Sign::Server, Sign::Text(1), Sign::Voice(voice)];
+    // Sem cargo, nada.
+    for of in places {
+        leo.ask(Ask::Sign { of, picture: Some(face(3, 9)) });
+        assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    }
+    for (mark, of) in (1..).zip(places) {
+        ana.ask(Ask::Sign { of, picture: Some(face(1, mark)) });
+    }
+    until(&leo, "ver os três", |it| it.signs.len() == 3);
+    // Nem de um canal que não existe, nem com um arquivo que não chegou, nem um grande demais.
+    ana.ask(Ask::Sign { of: Sign::Voice(77), picture: Some(face(1, 4)) });
+    assert_eq!(trouble(&ana), Trouble::Gone);
+    let missing = Face { still: "0".repeat(64), motion: None };
+    ana.ask(Ask::Sign { of: Sign::Server, picture: Some(missing) });
+    assert_eq!(trouble(&ana), Trouble::Gone);
+    let big = Face { still: send(1, &vec![5; 30_000]), motion: None };
+    ana.ask(Ask::Sign { of: Sign::Server, picture: Some(big) });
+    assert_eq!(trouble(&ana), Trouble::TooBig);
+    let shown = leo.with(|it| it.sign(Sign::Server).unwrap().still.clone());
+    let get = |hash: &str| fetch((&address(&server), &key(3), known), hash, 100_000);
+    assert_eq!(get(&shown).unwrap(), [1; 900]);
+    // Fechado o canal, a dele some de quem deixou de o ver.
+    let access = Access::Only(Vec::new());
+    ana.ask(Ask::ChangeVoice { id: voice, name: "chefes".into(), access });
+    until(&leo, "perder uma", |it| it.signs.len() == 2 && it.sign(Sign::Voice(voice)).is_none());
+    assert_eq!(ana.with(|it| it.signs.len()), 3);
+    // Apagado o canal, ela vai junto. Tirada, também. O resto sobrevive ao servidor reiniciar.
+    ana.ask(Ask::DropVoice { id: voice });
+    ana.ask(Ask::Sign { of: Sign::Text(1), picture: None });
+    until(&ana, "sobrar uma", |it| it.signs.len() == 1);
+    let port = server.address.port();
+    drop(server);
+    until(&ana, "cair", |it| it.phase == Phase::Lost);
+    let _server = start(&place.0, &Setup { port, ..setup }).unwrap();
+    until(&leo, "voltar", |it| it.phase == Phase::Open && it.sign(Sign::Server).is_some());
+}
+
 /// O texto novo chega a todos com a assinatura de quem escreveu, o antigo fica, e a busca acha o de
 /// agora.
 #[test]
@@ -576,7 +634,7 @@ fn people_are_carried_between_voice_channels() {
     let [first, second, closed] =
         ana.with(|it| [it.voices[0].id, it.voices[1].id, it.voices[2].id]);
     let carry = |by: &Client, who: u8, channel| {
-        by.ask(Ask::Carry { key: key(who).public(), channel });
+        by.ask(Ask::Carry { key: key(who).public(), channel, keep: true });
     };
     carry(&ana, 3, second);
     assert_eq!(trouble(&ana), Trouble::Gone, "Leo não está em canal nenhum");
@@ -594,7 +652,7 @@ fn people_are_carried_between_voice_channels() {
         assert!(start.elapsed() < Duration::from_secs(10), "ninguém avisou Leo");
         thread::sleep(Duration::from_millis(5));
     };
-    assert_eq!(event, Event::Carried(second, "Ana".into()));
+    assert_eq!(event, Event::Carried(second, "Ana".into(), true));
     // Um canal que ele não vê não serve de destino.
     let access = Access::Only(Vec::new());
     ana.ask(Ask::ChangeVoice { id: closed, name: "chefes".into(), access });

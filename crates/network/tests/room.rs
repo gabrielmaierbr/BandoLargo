@@ -93,6 +93,13 @@ fn who_is_deafened_gets_no_sound_at_all() {
     assert!(!ana_as(&leo).speaking, "Leo já ouve, e não precisa do aviso");
     ana.set_speaking(false);
     until("Bia saber que parou", || (!ana_as(&bia).speaking).then_some(()));
+    // Quem Leo silencia também não chega a ele, e o som da tela dela, sim.
+    leo.set_unheard([ana_as(&leo).id].into());
+    talk(4);
+    let before = heard(2);
+    talk(40);
+    until("Leo ouvir só a tela", || (heard(2).1 >= before.1 + 35).then_some(()));
+    assert!(heard(2).0 <= before.0 + 2, "{:?} {before:?}", heard(2));
     // Ao voltar a ouvir, o som vem de novo. Ao desligar, para na hora, mesmo o que já vinha.
     bia.set_muted(true, false);
     until("Ana saber", || {

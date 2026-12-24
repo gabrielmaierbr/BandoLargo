@@ -18,6 +18,7 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::band::{Band, START_BPS};
 use crate::feed::{Each, Feed};
+use crate::flood::Flood;
 use crate::holes::Dig;
 use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
@@ -34,6 +35,12 @@ const FILES: &str = "arquivos";
 /// Fila de saída dos canais. Bem maior que a dos arquivos, para os avisos sempre caberem.
 const SEND_QUEUE: usize = 2 * 1024 * 1024;
 const VOICE_RATE: u64 = 48_000;
+/// Pacotes de som por segundo que se aceitam de cada pessoa. O normal são cem.
+const SOUND_RATE: f64 = 150.0;
+const SOUND_BURST: f64 = 300.0;
+/// O mesmo com os avisos e as mensagens. As fotos animadas chegam em muitos pedaços.
+const NOTE_RATE: f64 = 200.0;
+const NOTE_BURST: f64 = 2000.0;
 const VIDEO_RATE: u64 = 90_000;
 /// De quanto em quanto tempo o motor conta as perdas.
 const STATS_EVERY: Duration = Duration::from_millis(500);
@@ -102,6 +109,10 @@ pub struct Peer {
     pub speaking: bool,
     /// O meu áudio total está desligado: o som que chegar é descartado sem ser aberto.
     pub is_deaf: bool,
+    /// Eu a silenciei ou bloqueei: a voz dela também não é aberta.
+    pub is_unheard: bool,
+    /// Quanto de voz, de som da tela e de avisos se aceita dela.
+    floods: [Flood; 3],
     /// Quantos pacotes de voz e de som da tela foram descartados assim, para não contarem como
     /// perdidos no caminho.
     dropped: (u64, u64),
@@ -193,6 +204,12 @@ impl Peer {
             told_mute: false,
             speaking: false,
             is_deaf: false,
+            is_unheard: false,
+            floods: [
+                Flood::new(SOUND_RATE, SOUND_BURST, now),
+                Flood::new(SOUND_RATE, SOUND_BURST, now),
+                Flood::new(NOTE_RATE, NOTE_BURST, now),
+            ],
             dropped: (0, 0),
             round_trip: Duration::ZERO,
             voice_received: 0,
@@ -435,6 +452,9 @@ impl Peer {
             Event::ChannelData(data) if Some(data.id) != self.channel => {
                 notices.extend(Block::decode(data.data).map(Notice::Block));
             }
+            Event::ChannelData(_) if !self.floods[2].allows(Instant::now()) => {
+                note_once(self.tag(), format_args!("{}: avisos demais, ignorados", self.tag()));
+            }
             Event::ChannelData(data) => match Control::decode(&data.data) {
                 Some(Control::Ping(sent)) => self.send(&Control::Pong(sent, clock::now())),
                 Some(Control::Pong(sent, remote)) => {
@@ -450,7 +470,7 @@ impl Peer {
             },
             Event::MediaData(media) if Some(media.mid) == self.audio => self.hear(&media),
             Event::MediaData(media) if Some(media.mid) == self.sound => {
-                if self.is_deaf {
+                if self.is_deaf || !self.floods[1].allows(Instant::now()) {
                     self.dropped.1 += 1;
                     return;
                 }
@@ -500,8 +520,9 @@ impl Peer {
     }
 
     fn hear(&mut self, media: &MediaData) {
-        // Um programa até a 0.15.3 ainda manda.
-        if self.is_deaf {
+        // Um programa até a 0.15.3 ainda manda a quem não ouve. E nada do que não vai tocar é aberto:
+        // um pacote feito de má-fé só faz mal a quem o abre.
+        if self.is_deaf || self.is_unheard || !self.floods[0].allows(Instant::now()) {
             self.dropped.0 += 1;
             return;
         }

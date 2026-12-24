@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Ask, Face, Key, Member, Phase, fetch, sha256, upload_bytes};
+use bandolargo_hub::{Ask, Face, Key, Member, Phase, Sign, fetch, sha256, upload_bytes};
 use bandolargo_network::{Look, Photo, PublicKey};
 use iced::Task;
 
 use super::{App, HubMessage, Message, in_background};
 use crate::portraits::Made;
-use crate::ui::hubs::{has_banners, has_faces};
+use crate::ui::hubs::{has_banners, has_faces, has_signs};
 
 /// Espera para tentar de novo o que não deu certo.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -21,6 +21,8 @@ enum Kind {
     Photo,
     /// A larga. Só vem quando alguém abre o perfil.
     Banner,
+    /// A larga de um servidor ou de um canal dele.
+    Sign(Sign),
 }
 
 type Of = (Kind, PublicKey);
@@ -55,12 +57,14 @@ fn is_same(one: &Photo, other: &Photo) -> bool {
 }
 
 impl Kind {
+    /// As de uma pessoa.
     const ALL: [Self; 2] = [Self::Photo, Self::Banner];
 
     const fn ask(self, face: Option<Face>) -> Ask {
         match self {
             Self::Photo => Ask::Face(face),
             Self::Banner => Ask::Banner(face),
+            Self::Sign(of) => Ask::Sign { of, picture: face },
         }
     }
 
@@ -68,6 +72,7 @@ impl Kind {
         match self {
             Self::Photo => member.face.as_ref(),
             Self::Banner => member.banner.as_ref(),
+            Self::Sign(_) => None,
         }
     }
 
@@ -75,6 +80,7 @@ impl Kind {
         match self {
             Self::Photo => has_faces(running),
             Self::Banner => has_banners(running),
+            Self::Sign(_) => has_signs(running),
         }
     }
 }
@@ -102,8 +108,8 @@ impl Faces {
 }
 
 impl App {
-    /// Manda a imagem escolhida para este servidor.
-    pub(super) fn send_image(&self, key: PublicKey, made: Made) -> Task<Message> {
+    /// Manda a imagem escolhida para este servidor. Sem `of`, a que o representa.
+    pub(super) fn send_image(&self, key: PublicKey, of: Option<Sign>, made: Made) -> Task<Message> {
         let Some((_, address, me)) = self.hub_place(key) else { return Task::none() };
         in_background(move || {
             let place = (&address, &me, key);
@@ -111,7 +117,7 @@ impl App {
             let motion = made.motion.map(|motion| upload_bytes(place, &motion)).transpose().ok()?;
             Some(Face { still, motion })
         })
-        .map(move |face| Message::Hub(HubMessage::Imaged(key, face.flatten())))
+        .map(move |face| Message::Hub(HubMessage::Imaged(key, of, face.flatten())))
     }
 
     pub(super) fn follow_faces(&mut self) {
@@ -120,6 +126,7 @@ impl App {
             match kind {
                 Kind::Photo => self.portraits.set_member(key, look.still, look.motion),
                 Kind::Banner => _ = self.hub_faces.banners.insert(key, look),
+                Kind::Sign(of) => self.portraits.set_sign((key, of), look),
             }
             self.hub_faces.shown.insert((kind, key), face);
         }
@@ -146,6 +153,7 @@ impl App {
             let mut others = Vec::new();
             // A imagem do servidor vem como a de um membro, pela chave dele.
             others.extend(state.image.as_ref().map(|image| ((Kind::Photo, server), image)));
+            others.extend(state.signs.iter().map(|(of, face)| ((Kind::Sign(*of), server), face)));
             for member in &state.members {
                 if Some(member.key) == me {
                     for (kind, face) in &mine {
@@ -187,7 +195,7 @@ impl App {
                     continue;
                 }
                 wanted.insert(of, face.clone());
-                let is_seen = of.0 == Kind::Photo || self.profile == Some(of.1);
+                let is_seen = of.0 != Kind::Banner || self.profile == Some(of.1);
                 let asked = self.hub_faces.asked.get(&of);
                 let is_waiting = asked.is_some_and(|(it, at)| it == face && at.elapsed() < AGAIN);
                 let is_known = self.hub_faces.shown.get(&of) == Some(face);
@@ -216,6 +224,7 @@ impl App {
         }
         self.hub_faces.shown.retain(|of, _| wanted.contains_key(of));
         self.hub_faces.banners.retain(|key, _| wanted.contains_key(&(Kind::Banner, *key)));
+        self.portraits.keep_signs(|(key, of)| wanted.contains_key(&(Kind::Sign(*of), *key)));
         self.portraits.keep_members(|key| wanted.contains_key(&(Kind::Photo, *key)));
     }
 }

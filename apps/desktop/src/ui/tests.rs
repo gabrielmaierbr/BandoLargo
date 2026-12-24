@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
+use bandolargo_hub::Sign;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     Each, Feed, FileId, Invite, Keeping, Look, Nat, Path, PeerId, Person, Phase, PublicKey, Reach,
@@ -32,7 +33,7 @@ use super::profile::{Place, Profile};
 use super::safety::{self, Safety};
 use super::share::{Choosable, Found, Kinds, Page, Share, ShareMessage, SoundChoice};
 use super::shell::Mini;
-use super::stage::{Owner, StageMessage, Tile};
+use super::stage::{Heard, Owner, StageMessage, Tile};
 use super::theme::{Kind, Tone};
 use super::toast::{self, Toast};
 use super::{fonts, theme};
@@ -80,7 +81,6 @@ fn home(t: &'static Texts) -> Home<'static> {
         portraits: portraits(),
         invite: "BANDO-K7QWMRT4XH2PZN8CASWAVABKXLRHTKY",
         bad_invite: false,
-        welcome: false,
         rooms: &[],
         now: 1_800_000_000,
         forgetting: None,
@@ -93,6 +93,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         servers: &[],
         hubs: no_hubs(),
         mini: None,
+        known: &[],
         online: Some(12),
     }
 }
@@ -532,7 +533,7 @@ fn mini(is_large: bool) -> Mini<'static> {
         is_sharing: false,
         place: Some((0, 1)),
         is_large,
-        speaking: &[],
+        heard: Heard::default(),
         am_speaking: false,
     }
 }
@@ -556,7 +557,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         code: Some("K7QW-MRT4-XH2P"),
         is_owner: true,
         room_name: "Toca do bando",
-        speaking,
+        heard: Heard { speaking, silenced: &[] },
         am_speaking: true,
         has_microphone: true,
         copied: false,
@@ -832,7 +833,7 @@ fn friends_are_reachable() {
             chat.choose(Recipient { id: Some(PeerId(1)), name: "Leo".into() });
             chat.write("bora?");
             let mut screen = simulate(with_friends(t, &all), size);
-            screen.click(iced_test::selector::id(super::chat::FIELD)).unwrap();
+            screen.click(iced_test::selector::id(super::chat::TO_FRIEND)).unwrap();
             let _ = screen.tap_key(iced::keyboard::key::Named::Enter);
             let sent: Vec<_> = screen.into_messages().collect();
             let is_it =
@@ -999,7 +1000,10 @@ fn channels_are_dragged_to_a_new_place() {
     hubs.lives[0].state.approval = Some(true);
     let sent = play(&hubs, &[(first.0, first.1, right)]);
     assert!(
-        matches!(sent[..], [Message::Menu(Some(Menu { target: Target::Channels(0), .. }))]),
+        matches!(
+            sent[..],
+            [Message::Menu(Some(Menu { target: Target::Channel(0, Sign::Text(1)), .. }))]
+        ),
         "{sent:?}"
     );
     let (_, items) = hub_view(t, &servers, &hubs).channel_options(0).unwrap();
@@ -1476,6 +1480,71 @@ fn sharing_opens_its_options_above_the_button() {
         let (button, stop) = (place(t.share.sharing), place(t.share.stop));
         assert!(stop.y + stop.height < button.y - 10.0 && (stop.x - button.x).abs() < 60.0);
     }
+}
+
+/// Quem eu silenciei fica com o contorno laranja, falando ou mudo, e na lista do servidor também.
+#[test]
+fn whom_i_silenced_looks_different() {
+    use super::stage::{Status, voice_of};
+    use super::theme::Voice;
+    let (speaking, silenced) = ([PeerId(1)], [PeerId(1)]);
+    let leo = person(PeerId(1), "Leo");
+    let muted = Person { mic_muted: true, ..leo.clone() };
+    let mine = Heard { speaking: &speaking, silenced: &silenced };
+    let others = Heard { speaking: &speaking, silenced: &[] };
+    assert_eq!([voice_of(&leo, mine), voice_of(&muted, mine)], [Voice::Silenced; 2]);
+    assert_eq!([voice_of(&leo, others), voice_of(&muted, others)], [Voice::Speaking, Voice::Muted]);
+    assert!(Status::of(&leo, mine).mic().is_some() && Status::of(&leo, others).mic().is_none());
+}
+
+/// A lista de amigos abre na tela do servidor, no lugar da de membros, em qualquer tamanho.
+#[test]
+fn friends_open_beside_a_server() {
+    for t in Language::ALL.map(Language::texts) {
+        let (servers, mut hubs) = hub(bandolargo_hub::Role::Member);
+        for size in [SMALLEST, USUAL] {
+            hubs.friends = false;
+            let view = |hubs: &Hubs| {
+                let mut screen = simulate(hub_view(t, &servers, hubs).view(HubPage::Talk(0)), size);
+                [t.friends.your_id, t.hub.members].map(|it| screen.find(it).is_ok())
+            };
+            assert_eq!(view(&hubs), [false, size == USUAL]);
+            let sent = keyboard::sent_by(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), size);
+            assert!(sent.iter().any(|it| matches!(it, Message::Hub(HubMessage::Friends))));
+            hubs.friends = true;
+            assert_eq!(view(&hubs), [true, false]);
+        }
+    }
+}
+
+/// A barra de volume segue o mouse, e a porcentagem volta a 100% com um clique.
+#[test]
+fn the_volume_bar_follows_the_mouse_and_resets() {
+    use iced::mouse::{Button, Event::*};
+    let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
+    let bar = || {
+        let bar = super::widgets::volume("Volume de Leo", 150, 200, |now| {
+            Message::PersonVolume(PeerId(1), now)
+        });
+        iced::widget::container(bar).width(260).into()
+    };
+    let volumes = |sent: &[Message]| -> Vec<u16> {
+        let read = |it: &Message| match it {
+            Message::PersonVolume(_, now) => Some(*now),
+            Message::Settle(it) => match &**it {
+                Message::PersonVolume(_, now) => Some(*now),
+                _ => None,
+            },
+            _ => None,
+        };
+        sent.iter().filter_map(read).collect()
+    };
+    let sent = play(bar(), &[(65.0, 40.0, down), (195.0, 40.0, None), (260.0, 90.0, up)]);
+    assert_eq!(volumes(&sent)[0], 50, "{sent:?}");
+    assert!(volumes(&sent).contains(&150) || volumes(&sent).last() == Some(&200), "{sent:?}");
+    assert!(matches!(sent.last(), Some(Message::Persist)), "{sent:?}");
+    let sent = play(bar(), &[(230.0, 12.0, down), (230.0, 12.0, up)]);
+    assert!(matches!(sent[..], [Message::Settle(_)]) && volumes(&sent) == [100], "{sent:?}");
 }
 
 /// Muita gente assistindo, na menor janela, não empurra o nome da transmissão para fora.
@@ -2551,11 +2620,12 @@ fn main_buttons_are_reachable_in_spanish() {
 }
 
 #[test]
-fn nothing_starts_without_a_nickname_or_while_locked() {
+fn without_a_nickname_the_program_asks_and_locked_is_locked() {
     let t = Language::PortugueseBrazil.texts();
     let nameless = Home { nickname: "  ", ..home(t) };
-    assert!(click(nameless.view(), USUAL, t.home.create).is_empty());
-    assert!(click(nameless.view(), USUAL, t.home.join_room).is_empty());
+    // Os botões atendem, e o programa pergunta o nome antes: ver `app::guide`.
+    let sent = click(nameless.view(), USUAL, t.home.create);
+    assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
     let snapshot = room(2);
     let mut mute = MuteState::default();
     mute.toggle_deafen();
@@ -2734,7 +2804,7 @@ fn photos() {
     photo("larga-chamada", true, WIDE, call(pt, &some, &speaking).view());
     let page = share_page(Kinds::Windows, Some(SourceId::Window(3)));
     photo("larga-tela", true, WIDE, share(pt, &page).view());
-    photo("inicio", true, USUAL, Home { welcome: true, ..home(pt) }.view());
+    photo("inicio", true, USUAL, home(pt).view());
     let ready = Status::Ready("0.3.0".into());
     // Avisos por cima da tela, e uma sala com gente.
     let toasts = || {
@@ -2949,6 +3019,9 @@ fn photos() {
     let menu = crate::ui::menu::view(title, items, Some((160.0, 290.0).into()), USUAL);
     let page = members.view(HubPage::Talk(0));
     photo("servidor-mover-para", true, USUAL, iced::widget::stack![page, menu].into());
+    let live = members.dialog(HubDialog::CarryLive(0, PublicKey([2; 32]), 2), None);
+    let page = members.view(HubPage::Talk(0));
+    photo("servidor-mover-transmitindo", true, USUAL, iced::widget::stack![page, live].into());
     let delete = members.dialog(HubDialog::Delete(2), None);
     let page = members.view(HubPage::Talk(0));
     photo("servidor-apagar", true, USUAL, iced::widget::stack![page, delete].into());
@@ -2974,6 +3047,91 @@ fn photos() {
     photo("servidor-editando", true, USUAL, old.view(HubPage::Talk(0)));
     let small = hub_view(es, &changed.0, &changed.1);
     photo("servidor-editando-min-es", false, SMALLEST, small.view(HubPage::Talk(0)));
+    // Os primeiros passos e o pedido de amizade.
+    let guide = crate::app::Guide::default();
+    let layers = iced::widget::stack![home(pt).view(), guide.view(pt, true, None)];
+    photo("guia-nome", true, USUAL, layers.into());
+    let named = crate::app::Guide::named();
+    let layers = iced::widget::stack![home(pt).view(), named.view(pt, true, None)];
+    photo("guia-comeco", true, USUAL, layers.into());
+    let layers = iced::widget::stack![home(es).view(), named.view(es, false, None)];
+    photo("guia-comeco-min-es", false, SMALLEST, layers.into());
+    let wants = Friend {
+        name: "Marina Prado".into(),
+        code: "9be7-20c4-7f1a-5d33".into(),
+        bond: Bond::Wants,
+        ..Friend::default()
+    };
+    let layers =
+        iced::widget::stack![home(pt).view(), super::friends::request(pt, (1, &wants), None)];
+    photo("pedido-amizade", true, USUAL, layers.into());
+    let told = Toast::new(|c| c.accent, (pt.friends.asked_you)("Marina Prado"))
+        .icon(super::icons::Icon::Friend)
+        .press(Message::DismissNotice)
+        .close(Message::DismissNotice);
+    let layers = iced::widget::stack![home(pt).view()].push(toast::view(vec![told]));
+    photo("pedido-aviso", true, USUAL, layers.into());
+    // Banners, amigos ao lado e quem eu silenciei.
+    let wide = |shape: crate::portraits::Shape, from: [u8; 3], to: [u8; 3]| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let tall = (480.0 / shape.ratio()) as u32;
+        let picture = image::RgbImage::from_fn(480, tall, |x, y| {
+            let part = (x + y) as f32 / (480 + tall) as f32;
+            image::Rgb(std::array::from_fn(|at| {
+                let (one, two) = (f32::from(from[at]), f32::from(to[at]));
+                (one + (two - one) * part) as u8
+            }))
+        });
+        let mut file = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+        bandolargo_network::Look { still: Some(file.into_inner().into()), motion: None }
+    };
+    let mut signed = hub(bandolargo_hub::Role::Admin);
+    signed.1.page = Some(HubPage::Talk(0));
+    signed.1.lives[0].state.running = "0.15.4".into();
+    let key = signed.1.lives[0].state.key.unwrap();
+    let mut faces = Portraits::default();
+    let colors = [([90, 20, 160], [250, 90, 60]), ([20, 60, 120], [240, 180, 40])];
+    let places = [
+        (Sign::Server, colors[0]),
+        (Sign::Voice(1), colors[1]),
+        (Sign::Voice(2), ([10, 90, 60], [160, 230, 90])),
+        (Sign::Text(2), ([200, 200, 220], [250, 250, 255])),
+    ];
+    for (of, (from, to)) in places {
+        faces.set_sign((key, of), wide(crate::portraits::shape_of(of), from, to));
+        let face = bandolargo_hub::Face { still: String::new(), motion: None };
+        signed.1.lives[0].state.signs.push((of, face));
+    }
+    let silenced = [bandolargo_storage::KnownPerson {
+        key: PublicKey([1; 32]).to_string(),
+        silenced: true,
+        ..Default::default()
+    }];
+    let banners = HubView {
+        portraits: &faces,
+        me: Some(PublicKey([3; 32])),
+        home: Home {
+            portraits: &faces,
+            known: &silenced,
+            servers: &signed.0,
+            hubs: &signed.1,
+            ..home(pt)
+        },
+        ..hub_view(pt, &signed.0, &signed.1)
+    };
+    photo("servidor-banners", true, USUAL, banners.view(HubPage::Talk(0)));
+    photo("servidor-banners-gerenciar", true, USUAL, banners.view(HubPage::Manage(0)));
+    signed.1.friends = true;
+    let beside = hub_view(pt, &signed.0, &signed.1);
+    photo("servidor-amigos", true, USUAL, beside.view(HubPage::Talk(0)));
+    let beside = hub_view(es, &signed.0, &signed.1);
+    photo("servidor-amigos-min-es", false, SMALLEST, beside.view(HubPage::Talk(0)));
+    let heard = Heard { speaking: &speaking, silenced: &[PeerId(0)] };
+    let shown = CallView { heard, tiles: &tiles(), ..call(pt, &some, &speaking) };
+    photo("palco-silenciado", true, USUAL, shown.view());
+    let shown = CallView { heard, ..call(pt, &some, &speaking) };
+    photo("chamada-silenciado", true, USUAL, shown.view());
     let mut asking = Hubs { asks_code: true, ..Hubs::default() };
     for (name, asks) in [("servidor-entrar-simples", false), ("servidor-entrar-dono", true)] {
         asking.asks_code = asks;
@@ -3075,7 +3233,7 @@ fn photos() {
         |t, carrying| Preferences { carrying, ..preferences(t, Tab::Profile, &sounds, &devices) };
     photo("pref-perfil-salvo", true, USUAL, page(pt, &carried).view());
     photo("pref-perfil-abrindo-en", false, USUAL, page(en, &opening).view());
-    photo("inicio-sem-nome", true, USUAL, Home { nickname: "", welcome: true, ..home(pt) }.view());
+    photo("inicio-sem-nome", true, USUAL, Home { nickname: "", ..home(pt) }.view());
     let about = preferences(pt, Tab::Updates, &sounds, &devices);
     let about = Preferences { update: &ready, in_call: true, ..about };
     photo("pref-sobre", true, USUAL, about.view());
@@ -3429,6 +3587,17 @@ fn photos() {
         ..staged(leo, &shown)
     };
     photo("palco-opcoes-min", true, SMALLEST, options.view());
+    let mut loud = shown.clone();
+    loud[0].volume = Some(150);
+    let options = |dark, size: Size| {
+        let options = CallView {
+            menu: menu(Target::Tile(Owner::Peer(PeerId(0))), 400.0, 160.0),
+            ..staged(None, &loud)
+        };
+        photo(if dark { "volume" } else { "volume-claro" }, dark, size, options.view());
+    };
+    options(true, USUAL);
+    options(false, USUAL);
     let mut sized = tiles();
     sized[0].size = 2.4;
     let camera = |owner, name: &str| Tile {
@@ -3471,7 +3640,7 @@ fn photos() {
         tiles: &[],
         faces: &[],
         shows: None,
-        speaking: &speaking,
+        heard: Heard { speaking: &speaking, silenced: &[] },
         am_speaking: false,
         mute: quiet,
         portraits: portraits(),

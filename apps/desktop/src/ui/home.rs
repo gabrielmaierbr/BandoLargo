@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use bandolargo_hub::{Channel, Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
-use bandolargo_storage::{Bond, SavedRoom, SavedServer};
+use bandolargo_storage::{Bond, KnownPerson, SavedRoom, SavedServer};
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
@@ -51,7 +51,6 @@ pub struct Home<'a> {
     pub portraits: &'a Portraits,
     pub invite: &'a str,
     pub bad_invite: bool,
-    pub welcome: bool,
     pub rooms: &'a [SavedRoom],
     /// Segundos desde 1970.
     pub now: u64,
@@ -72,6 +71,8 @@ pub struct Home<'a> {
     pub hubs: &'a Hubs,
     /// A chamada em andamento.
     pub mini: Option<Mini<'a>>,
+    /// Quem já esteve comigo, com o volume de cada um.
+    pub known: &'a [KnownPerson],
     /// Quantos estão com o programa aberto, se já se sabe.
     pub online: Option<u32>,
 }
@@ -364,7 +365,7 @@ impl<'a> Home<'a> {
         let detail = caption(shorten(&detail, 24)).wrapping(text::Wrapping::None);
         let line =
             Self::line(icon.into(), shorten(&room.name, 23), detail.into(), is_open.then(live_dot));
-        let line = line.on_press_maybe(self.has_name().then_some(Message::Reopen(index)));
+        let line = line.on_press(Message::Reopen(index));
         let target = Target::Room(index);
         let more = tool(Icon::More, Kind::Quiet)
             .on_press(Message::Menu(Some(menu::Menu { target, at: None })));
@@ -404,8 +405,7 @@ impl<'a> Home<'a> {
 
     fn center(self, width: f32) -> Element<'a, Message> {
         let content = column![]
-            .push(self.welcome.then(|| self.greeting()))
-            .push((!self.has_name() && !self.welcome).then(|| self.nameless()))
+            .push((!self.has_name()).then(|| self.nameless()))
             .push(self.start())
             .push(self.renaming.map(|(index, name)| self.rename(index, name)))
             .push(self.forgetting.and_then(|index| self.forget(index)))
@@ -438,18 +438,6 @@ impl<'a> Home<'a> {
         configure.on_press(Message::OpenProfile).into()
     }
 
-    fn greeting(self) -> Element<'a, Message> {
-        let words = column![
-            text(self.t.home.welcome).size(18).font(fonts::BOLD),
-            widgets::quiet(self.t.home.welcome_text),
-        ]
-        .spacing(4);
-        let head = row![icons::symbol(self.dark, 64.0), words].spacing(16).align_y(Center);
-        // Sem nome não dá para entrar: configurar vira o próximo passo.
-        let next = (!self.has_name()).then(|| footer(space().width(0), self.configure()));
-        card(column![head].push(next).spacing(16)).width(Fill).into()
-    }
-
     fn nameless(self) -> Element<'a, Message> {
         let words = widgets::quiet(self.t.home.nickname_hint).width(Fill);
         card(row![words, self.configure()].spacing(16).align_y(Center)).width(Fill).into()
@@ -458,7 +446,7 @@ impl<'a> Home<'a> {
     /// Entrar com um convite, ou criar uma sala.
     fn start(self) -> Element<'a, Message> {
         let t = &self.t.home;
-        let ready = self.has_invite() && self.has_name();
+        let ready = self.has_invite();
         let invite = row![
             input(t.invite_hint, self.invite, Message::Invite)
                 .on_submit_maybe(ready.then_some(Message::PrepareJoin)),
@@ -476,8 +464,7 @@ impl<'a> Home<'a> {
         };
         let join = action(t.join_room, join, theme::LARGE)
             .on_press_maybe(ready.then_some(Message::PrepareJoin));
-        let create = action(t.create, create, theme::LARGE)
-            .on_press_maybe(self.has_name().then_some(Message::PrepareRoom));
+        let create = action(t.create, create, theme::LARGE).on_press(Message::PrepareRoom);
         let buttons = row![space::horizontal(), join, create].spacing(10);
         let content = column![title(t.join_title), invite].push(warning).push(buttons);
         card(content.spacing(12)).width(Fill).into()
@@ -599,7 +586,7 @@ impl<'a> Home<'a> {
         let head = row![face, container(words).width(Fill).clip(true)].spacing(10);
         let people = container(people).center_y(FACE);
         let join = widgets::small(label, Kind::Open, 0.0).width(Fill);
-        let join = join.on_press_maybe(self.has_name().then_some(press));
+        let join = join.on_press(press);
         let content = column![head.align_y(Center), people, join].spacing(10);
         container(content).padding(10).width(Fill).style(theme::panel).into()
     }
@@ -752,7 +739,7 @@ impl<'a> Home<'a> {
         let is_mine = owner.is_some() && owner == self.me && !is_open;
         let keep = if room.favorite { t.unfavorite } else { t.favorite };
         let mut items = Vec::new();
-        items.extend(self.has_name().then_some(Item::Action(label, Message::Reopen(index))));
+        items.push(Item::Action(label, Message::Reopen(index)));
         items.push(Item::Action(keep, Message::Favorite(index)));
         items.extend(is_mine.then_some(Item::Action(t.rename, Message::AskRename(Some(index)))));
         items.push(Item::Danger(t.forget, Message::AskForget(Some(index))));

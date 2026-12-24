@@ -147,6 +147,18 @@ impl Face {
     pub const MOST_MOTION: u64 = 256 * 1024;
 }
 
+/// Onde fica uma imagem larga do servidor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sign {
+    /// No alto da lista de canais.
+    Server,
+    /// Atrás do nome deste canal de texto.
+    Text(i64),
+    /// Atrás do nome deste canal de voz.
+    Voice(i64),
+}
+
 /// O que alguém está fazendo em um canal de voz, para quem ainda não entrou.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -431,6 +443,9 @@ pub enum Ask {
     Carry {
         key: PublicKey,
         channel: i64,
+        /// A tela e a câmera dela continuam no ar. Desde a 0.15.4.
+        #[serde(default)]
+        keep: bool,
     },
     /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.15.2.
     Hush {
@@ -445,6 +460,11 @@ pub enum Ask {
     },
     /// A imagem do servidor. Os arquivos dela já foram mandados.
     Image(Option<Face>),
+    /// Põe ou tira uma imagem larga. Desde a 0.15.4.
+    Sign {
+        of: Sign,
+        picture: Option<Face>,
+    },
     NewVoice {
         name: String,
     },
@@ -531,12 +551,16 @@ pub enum Tell {
     Grades(Vec<Grade>),
     /// A imagem do servidor.
     Image(Option<Face>),
+    /// As imagens largas do servidor e dos canais que a pessoa vê. Só para quem entende.
+    Signs(Vec<(Sign, Face)>),
     /// Se quem chega precisa ser aceito. Só para quem entende.
     Approval(bool),
     /// Alguém me levou a este canal de voz. Só para quem entende.
     Carried {
         channel: i64,
         by: String,
+        #[serde(default)]
+        keep: bool,
     },
     /// Os bloqueados, a quem pode desbloquear.
     Banned(Vec<Member>),

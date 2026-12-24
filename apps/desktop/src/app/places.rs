@@ -23,6 +23,7 @@ pub struct Place {
     side: Option<Side>,
     friend: Option<PublicKey>,
     hub: Option<HubPage>,
+    friends: bool,
     call: CallPlace,
 }
 
@@ -34,8 +35,8 @@ impl PartialEq for Place {
             _ => false,
         };
         same_lobby
-            && (self.tab, self.side, self.friend, self.hub, self.call)
-                == (other.tab, other.side, other.friend, other.hub, other.call)
+            && (self.tab, self.side, self.friend, self.hub, self.friends, self.call)
+                == (other.tab, other.side, other.friend, other.hub, other.friends, other.call)
     }
 }
 
@@ -57,6 +58,7 @@ impl App {
             side: self.side,
             friend: self.circle.open,
             hub: self.hubs.page,
+            friends: self.hubs.friends,
             call: self.call_place,
         }
     }
@@ -89,6 +91,8 @@ impl App {
     fn has_overlay(&self) -> bool {
         self.menu.is_some()
             || self.report.is_some()
+            || self.guide.is_some()
+            || self.circle.considering.is_some()
             || self.cropping.is_some()
             || self.hubs.dialog.is_some()
             || self.profile.is_some()
@@ -101,9 +105,9 @@ impl App {
             || self.circle.asking.is_some()
             || self.talk.chat.enlarged.is_some()
             || self
-                .visible_other()
-                .and_then(|other| self.talk_of(other))
-                .is_some_and(|talk| talk.chat.enlarged.is_some())
+                .visible_others()
+                .filter_map(|other| self.talk_of(other))
+                .any(|talk| talk.chat.enlarged.is_some())
     }
 
     /// O botão lateral do mouse, de voltar ou de avançar.
@@ -169,6 +173,7 @@ impl App {
         }
         self.call_place = place.call;
         self.side = place.side;
+        self.hubs.friends = place.friends;
         if self.side == Some(Side::Chat) {
             self.talk.chat.read();
         }

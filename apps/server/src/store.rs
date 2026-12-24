@@ -5,7 +5,7 @@ use std::path::Path;
 
 use bandolargo_hub::{
     Access, Attached, Channel, Edit, Face, Grade, LinkPreview, Member, Post, Result, Role, Said,
-    VoiceChannel,
+    Sign, VoiceChannel,
 };
 use bandolargo_protocol::PublicKey;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -79,6 +79,10 @@ CREATE TABLE IF NOT EXISTS faces (
 CREATE TABLE IF NOT EXISTS banners (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
+CREATE TABLE IF NOT EXISTS signs (
+    kind INTEGER NOT NULL, target INTEGER NOT NULL,
+    still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256),
+    PRIMARY KEY (kind, target)) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS learn AFTER INSERT ON messages BEGIN
@@ -345,6 +349,7 @@ impl Store {
     pub fn is_face(&self, sha256: &str) -> Answer<bool> {
         let query = "SELECT EXISTS (SELECT 1 FROM faces WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM banners WHERE still = ?1 OR motion = ?1 \
+            UNION SELECT 1 FROM signs WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM facts WHERE name IN ('imagem', 'imagem-animada') AND value = ?1)";
         self.0.query_row(query, [sha256], |row| row.get(0))
     }
@@ -374,6 +379,36 @@ impl Store {
             ON CONFLICT DO UPDATE SET still = ?2, motion = ?3"
         );
         self.0.execute(&query, params![key, still, motion]).map(drop)
+    }
+
+    /// As imagens largas do servidor e dos canais.
+    pub fn signs(&self) -> Answer<Vec<(Sign, Face)>> {
+        let query = "SELECT kind, target, still, motion FROM signs ORDER BY kind, target";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let of = match row.get::<_, i64>(0)? {
+                0 => Sign::Server,
+                1 => Sign::Text(row.get(1)?),
+                _ => Sign::Voice(row.get(1)?),
+            };
+            Ok((of, Face { still: row.get(2)?, motion: row.get(3)? }))
+        })?;
+        rows.collect()
+    }
+
+    pub fn set_sign(&self, of: Sign, picture: Option<&Face>) -> Answer<()> {
+        let (kind, target) = match of {
+            Sign::Server => (0, 0),
+            Sign::Text(id) => (1, id),
+            Sign::Voice(id) => (2, id),
+        };
+        let Some(Face { still, motion }) = picture else {
+            let query = "DELETE FROM signs WHERE kind = ? AND target = ?";
+            return self.0.execute(query, [kind, target]).map(drop);
+        };
+        let query = "INSERT INTO signs VALUES (?1, ?2, ?3, ?4) \
+            ON CONFLICT DO UPDATE SET still = ?3, motion = ?4";
+        self.0.execute(query, params![kind, target, still, motion]).map(drop)
     }
 
     /// Sem ninguém dentro: quem está em cada um não se grava.
@@ -498,6 +533,7 @@ impl Store {
             self.drop_channel(talk.id)?;
         }
         self.0.execute("DELETE FROM hushed WHERE voice = ?", [id])?;
+        self.set_sign(Sign::Voice(id), None)?;
         Ok(self.0.execute("DELETE FROM voices WHERE id = ?", [id])? > 0)
     }
 
@@ -531,6 +567,7 @@ impl Store {
     }
 
     pub fn drop_channel(&self, id: i64) -> Answer<()> {
+        self.set_sign(Sign::Text(id), None)?;
         // Um por um, para a busca também esquecer.
         self.0.execute("DELETE FROM messages WHERE channel = ?", [id])?;
         self.0.execute("DELETE FROM channels WHERE id = ?", [id]).map(drop)
@@ -739,6 +776,8 @@ impl Store {
             UNION SELECT motion FROM faces WHERE motion IS NOT NULL \
             UNION SELECT still FROM banners \
             UNION SELECT motion FROM banners WHERE motion IS NOT NULL \
+            UNION SELECT still FROM signs \
+            UNION SELECT motion FROM signs WHERE motion IS NOT NULL \
             UNION SELECT picture FROM previews WHERE picture IS NOT NULL \
             UNION SELECT value FROM facts WHERE name IN ('imagem', 'imagem-animada')) \
             RETURNING sha256";

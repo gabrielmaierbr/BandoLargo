@@ -159,6 +159,10 @@ pub struct Circle {
     pub copied: Option<Instant>,
     /// Pedidos que já chegaram a quem eu pedi.
     pub delivered: HashSet<String>,
+    /// Pedidos que chegaram agora e a pessoa ainda não viu, pelo ID.
+    pub fresh: Vec<String>,
+    /// O pedido aberto no meio da tela.
+    pub considering: Option<String>,
     /// Pelo ID.
     pub asking: Option<(String, Doubt)>,
     /// O nome com que me apresento.

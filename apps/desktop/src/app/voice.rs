@@ -53,6 +53,9 @@ impl App {
         if self.voice_place() == Some((index, channel)) {
             return self.place_call(CallPlace::Large);
         }
+        if bandolargo_network::clean_name(&self.settings.interface.nickname).is_empty() {
+            return;
+        }
         let Some(live) = self.hubs.lives.get(index) else { return };
         let state = &live.state;
         let voice = state.voices.iter().find(|voice| voice.id == channel);
@@ -97,18 +100,30 @@ impl App {
         }
     }
 
-    /// Alguém do servidor me levou a outro canal. Só vale para quem já está em um dele, e quem estava
-    /// mudo continua mudo.
-    pub(super) fn carried(&mut self, index: usize, channel: i64, by: &str) {
-        let is_here = self.voice_place().is_some_and(|(at, now)| at == index && now != channel);
-        let Stage::Call(call) = &self.stage else { return };
-        if !is_here {
-            return;
+    /// Alguém do servidor me levou a outro canal. Só vale para quem já está em um dele.
+    pub(super) fn carried(&mut self, index: usize, channel: i64, by: &str, keep: bool) {
+        let has_images = self.move_to(index, channel, keep);
+        let is_there = self.voice_place() == Some((index, channel));
+        let (Some(has_images), true) = (has_images, is_there) else { return };
+        let voices = &self.hubs.lives[index].state.voices;
+        if let Some(voice) = voices.iter().find(|voice| voice.id == channel) {
+            let t = &self.t().hub;
+            let words = if has_images { t.carried_live } else { t.carried };
+            self.news = Some((words(by, &voice.name), Instant::now()));
         }
+    }
+
+    /// Passa para outro canal do servidor em que já estou. Quem estava mudo continua mudo, e com
+    /// `keep` a tela e a câmera continuam no ar. Devolve se havia o que continuar, ou `None` se nada
+    /// mudou.
+    pub(super) fn move_to(&mut self, index: usize, channel: i64, keep: bool) -> Option<bool> {
+        self.voice_place().filter(|(at, now)| *at == index && *now != channel)?;
+        let Stage::Call(call) = &mut self.stage else { return None };
+        let images = if keep { call.take_images() } else { (None, None) };
+        let has_images = images.0.is_some() || images.1.is_some();
         let (before, place, page) = (call.mute(), self.call_place, self.hubs.page);
         self.enter_voice(index, channel);
-        let is_there = self.voice_place() == Some((index, channel));
-        let Stage::Call(call) = &mut self.stage else { return };
+        let Stage::Call(call) = &mut self.stage else { return None };
         if before.chose_silence() != call.mute().chose_silence() {
             call.toggle_mic();
         }
@@ -116,11 +131,9 @@ impl App {
             call.toggle_deafen();
         }
         call.reduce(before.cut());
+        call.put_images(images);
         (self.call_place, self.hubs.page) = (place, page);
-        let voices = &self.hubs.lives[index].state.voices;
-        if let Some(voice) = voices.iter().find(|voice| voice.id == channel).filter(|_| is_there) {
-            self.news = Some(((self.t().hub.carried)(by, &voice.name), Instant::now()));
-        }
+        Some(has_images)
     }
 
     /// Como a chamada se liga. Em um canal, só com os membros, e com o repasse de reserva.

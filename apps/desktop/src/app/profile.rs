@@ -37,6 +37,8 @@ impl App {
         self.hubs.dialog.is_some()
             || self.profile.is_some()
             || self.report.is_some()
+            || self.guide.is_some()
+            || self.circle.considering.is_some()
             || self.cropping.is_some()
             || self.question.is_some()
             || self.camera_page.is_some()

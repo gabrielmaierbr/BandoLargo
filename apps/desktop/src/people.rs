@@ -52,6 +52,13 @@ pub fn is_blocked(people: &[KnownPerson], person: &Person) -> bool {
     find(people, person).is_some_and(|known| known.blocked)
 }
 
+/// Se eu a silenciei, só para mim. Bloqueada é outra coisa.
+pub fn is_silenced(people: &[KnownPerson], key: PublicKey) -> bool {
+    let key = key.to_string();
+    let known = people.iter().find(|known| known.key == key && !known.blocked);
+    known.is_some_and(|known| known.silenced || known.volume == 0)
+}
+
 pub fn is_checked(people: &[KnownPerson], key: PublicKey) -> bool {
     let key = key.to_string();
     people.iter().any(|known| known.checked && known.key == key)

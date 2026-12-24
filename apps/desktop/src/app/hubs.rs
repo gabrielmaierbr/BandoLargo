@@ -9,7 +9,7 @@ use std::time::Instant;
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
     Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Key, Pages, Phase, Post,
-    Role, Said, Setup, State, Trouble, upload,
+    Role, Said, Setup, Sign, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_text,
@@ -27,7 +27,7 @@ use crate::preview;
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
 use crate::ui::files::size;
-use crate::ui::hubs::has_previews;
+use crate::ui::hubs::{carries_live, has_previews};
 use bandolargo_server::copy_data;
 
 /// O que vai junto na pasta exportada, para quem hospeda.
@@ -117,8 +117,11 @@ pub enum HubMessage {
     /// Escolhe a imagem do servidor à vista, ou a tira.
     ChooseImage,
     DropImage,
+    /// O mesmo com uma larga, neste servidor da lista.
+    ChooseSign(usize, Sign),
+    DropSign(usize, Sign),
     /// Os arquivos dela chegaram, ou não.
-    Imaged(PublicKey, Option<Face>),
+    Imaged(PublicKey, Option<Sign>, Option<Face>),
     /// Da tela inicial, entra em um canal de voz deste servidor da lista.
     JoinVoice(usize, i64),
     /// Da tela inicial, abre um canal de texto.
@@ -134,6 +137,8 @@ pub enum HubMessage {
     MoveVoice(i64, Option<i64>),
     /// Leva alguém a este canal de voz do servidor da lista.
     Carry(usize, PublicKey, i64),
+    /// O mesmo, com a transmissão dela no ar ou não.
+    CarryWith(usize, PublicKey, i64, bool),
     /// Cala alguém para todos, neste canal de voz ou em todos, ou desfaz.
     Hush(usize, PublicKey, Option<i64>, bool),
     BanFrom(usize, PublicKey),
@@ -141,6 +146,8 @@ pub enum HubMessage {
     OpenVoiceChat(usize, i64),
     /// O servidor precisa ser atualizado para o que a pessoa quis.
     TooOld,
+    /// Troca a lista de membros pela de amigos, ou volta.
+    Friends,
     SetRole(PublicKey, Role),
     /// Passar a posse não se desfaz sozinho: pergunta antes.
     AskGive(Option<PublicKey>),
@@ -189,6 +196,8 @@ pub enum HubDialog {
     Delete(i64),
     /// Os textos que esta mensagem já teve.
     Edits(i64),
+    /// Levar esta pessoa a este canal com o que ela está mostrando?
+    CarryLive(usize, PublicKey, i64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +245,8 @@ pub struct Hubs {
     /// Na mesma ordem da lista salva.
     pub lives: Vec<Live>,
     pub page: Option<HubPage>,
+    /// A lista de amigos no lugar da de membros.
+    pub friends: bool,
     pub dialog: Option<HubDialog>,
     pub name: String,
     pub address: String,
@@ -530,7 +541,7 @@ impl App {
                 self.news = Some((words, Instant::now()));
                 self.play(Cue::JoinRequest);
             }
-            Event::Carried(channel, by) => self.carried(index, *channel, by),
+            Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
             Event::Trouble(trouble) => {
                 let most = live.state.limits.map_or(0, |limits| limits.file);
                 let words = match trouble {
@@ -926,15 +937,28 @@ impl App {
             HubMessage::Grant(key, grades) => ask(self, Ask::Grant { key, grades }),
             HubMessage::ChooseImage => {
                 let key = shown.and_then(|index| self.hubs.lives[index].state.key);
-                return key.map_or_else(Task::none, |key| self.choose_image(key));
+                return key.map_or_else(Task::none, |key| self.choose_image(key, None));
             }
             HubMessage::DropImage => ask(self, Ask::Image(None)),
-            HubMessage::Imaged(key, Some(face)) => {
-                if let Some(index) = self.hub_index(key) {
-                    self.hubs.lives[index].ask(Ask::Image(Some(face)));
+            HubMessage::ChooseSign(index, of) => {
+                let key = self.hubs.lives.get(index).and_then(|live| live.state.key);
+                return key.map_or_else(Task::none, |key| self.choose_image(key, Some(of)));
+            }
+            HubMessage::DropSign(index, of) => {
+                if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::Sign { of, picture: None });
                 }
             }
-            HubMessage::Imaged(_, None) => {
+            HubMessage::Imaged(key, of, Some(face)) => {
+                if let Some(index) = self.hub_index(key) {
+                    let picture = Some(face);
+                    self.hubs.lives[index].ask(match of {
+                        Some(of) => Ask::Sign { of, picture },
+                        None => Ask::Image(picture),
+                    });
+                }
+            }
+            HubMessage::Imaged(_, _, None) => {
                 self.news = Some((self.t().hub.send_failed.to_owned(), Instant::now()));
             }
             HubMessage::JoinVoice(index, id) => self.enter_voice(index, id),
@@ -969,10 +993,28 @@ impl App {
                 }
             }
             HubMessage::Carry(index, key, channel) => {
+                let is_me = self.identity.as_ref().is_some_and(|it| it.key() == key);
+                let live = self.hubs.lives.get(index);
+                let is_live = live.is_some_and(|live| {
+                    let doing = live.state.voices.iter().map(|voice| voice.doing(key));
+                    let shows = doing.into_iter().any(|it| it.screen || it.camera);
+                    shows && (is_me || carries_live(&live.state.running))
+                });
+                if is_live {
+                    // Quem leva escolhe se a transmissão continua.
+                    self.hubs.dialog = Some(HubDialog::CarryLive(index, key, channel));
+                } else {
+                    return self.hub(HubMessage::CarryWith(index, key, channel, false));
+                }
+            }
+            HubMessage::CarryWith(index, key, channel, keep) => {
+                self.hubs.dialog = None;
                 if self.identity.as_ref().is_some_and(|it| it.key() == key) {
-                    self.enter_voice(index, channel);
+                    if self.move_to(index, channel, keep).is_none() {
+                        self.enter_voice(index, channel);
+                    }
                 } else if let Some(live) = self.hubs.lives.get(index) {
-                    live.ask(Ask::Carry { key, channel });
+                    live.ask(Ask::Carry { key, channel, keep });
                 }
             }
             HubMessage::Hush(index, key, voice, on) => {
@@ -997,6 +1039,7 @@ impl App {
                     return self.hub(HubMessage::OpenChannel(index, talk));
                 }
             }
+            HubMessage::Friends => self.hubs.friends = !self.hubs.friends,
             HubMessage::TooOld => {
                 self.news = Some((self.t().hub.too_old.to_owned(), Instant::now()));
             }
@@ -1677,6 +1720,51 @@ mod tests {
         assert!(leo.home().hub().carry_list(0, key).is_some());
         let _ = ana.update(Message::Leave);
         until([&mut ana, &mut leo], "só Leo", |ana, _| place(ana, first) == [key]);
+        // Transmitindo, quem leva escolhe se ela continua.
+        let share = |app: &mut App| {
+            let Stage::Call(call) = &mut app.stage else { panic!("fora da chamada") };
+            call.share(crate::sharing::Choice {
+                source: bandolargo_video::Source {
+                    id: bandolargo_video::SourceId::Window(1),
+                    name: "Jogo".into(),
+                    size: (1920, 1080),
+                    hertz: 0,
+                    process: None,
+                    is_primary: false,
+                },
+                region: None,
+                quality: bandolargo_video::Quality { height: Some(720), fps: 90 },
+                format: bandolargo_storage::VideoFormat::default(),
+                device: bandolargo_video::Device::Automatic,
+                sound: crate::sharing::Sound::Nothing,
+                upload: 20_000_000,
+                bitrate: 5_000_000,
+                picture: None,
+            });
+        };
+        let sharing = |app: &App| match &app.stage {
+            Stage::Call(call) => call.sharing().map(|it| it.choice.quality.fps),
+            _ => None,
+        };
+        let shows = |ana: &App| {
+            let voices = &ana.hubs.lives[0].state.voices;
+            voices.iter().any(|voice| voice.doing(key).screen)
+        };
+        share(&mut leo);
+        until([&mut ana, &mut leo], "Ana saber da tela", |ana, _| shows(ana));
+        press(&mut ana, HubMessage::Carry(0, key, second));
+        assert_eq!(ana.hubs.dialog, Some(HubDialog::CarryLive(0, key, second)));
+        press(&mut ana, HubMessage::CarryWith(0, key, second, true));
+        assert!(ana.hubs.dialog.is_none());
+        until([&mut ana, &mut leo], "Leo com a tela no segundo", |ana, _| {
+            place(ana, second) == [key] && shows(ana)
+        });
+        assert_eq!(sharing(&leo), Some(90), "a transmissão parou");
+        press(&mut ana, HubMessage::CarryWith(0, key, first, false));
+        until([&mut ana, &mut leo], "Leo sem a tela no primeiro", |ana, _| {
+            place(ana, first) == [key] && !shows(ana)
+        });
+        assert_eq!(sharing(&leo), None);
         press(&mut ana, HubMessage::Carry(0, key, second));
         until([&mut ana, &mut leo], "Leo no segundo", |ana, _| {
             place(ana, second) == [key] && place(ana, first).is_empty()
@@ -1686,8 +1774,51 @@ mod tests {
         assert!(leo.news.as_ref().is_some_and(|(words, _)| words.contains("Ana")));
         // Quem não está em canal nenhum não vai a lugar algum sozinho.
         let _ = leo.update(Message::Leave);
-        leo.carried(0, first, "Ana");
+        leo.carried(0, first, "Ana", true);
         assert!(matches!(leo.stage, Stage::Home));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Um banner chega a quem vê o canal, e a lista de amigos cabe ao lado da conversa.
+    #[test]
+    fn banners_and_friends_live_in_the_server_page() {
+        let (mut ana, mut leo, server, folder) = toca("banner");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        let path = folder.join("banner.png");
+        image::RgbImage::from_pixel(900, 200, image::Rgb([30, 90, 200])).save(&path).unwrap();
+        let draft = crate::portraits::open(&path).unwrap();
+        for of in [Sign::Server, Sign::Voice(voice)] {
+            let cut = crate::portraits::Cut::new(crate::portraits::shape_of(of));
+            let made = crate::portraits::make(&draft, cut).unwrap();
+            let (_, address, me) = ana.hub_place(key).unwrap();
+            let still = bandolargo_hub::upload_bytes((&address, &me, key), &made.photo).unwrap();
+            let face = Some(Face { still, motion: None });
+            press(&mut ana, HubMessage::Imaged(key, Some(of), face));
+        }
+        until([&mut ana, &mut leo], "os banners", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                [Sign::Server, Sign::Voice(voice)]
+                    .iter()
+                    .all(|of| app.portraits.sign(key, *of).is_some())
+            })
+        });
+        // Leo não tem cargo: nem as opções aparecem.
+        assert!(leo.home().hub().sign_options(0, Sign::Voice(voice)).is_none());
+        let (_, items) = ana.home().hub().sign_options(0, Sign::Voice(voice)).unwrap();
+        assert_eq!(items.len(), 3, "escolher, tirar e destravar");
+        drop(items);
+        press(&mut ana, HubMessage::DropSign(0, Sign::Voice(voice)));
+        until([&mut ana, &mut leo], "tirar um", |_, leo| {
+            leo.portraits.sign(key, Sign::Voice(voice)).is_none()
+        });
+        assert!(leo.portraits.sign(key, Sign::Server).is_some());
+
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        assert_eq!(ana.visible_others().count(), 1);
+        press(&mut ana, HubMessage::Friends);
+        assert!(ana.hubs.friends && ana.visible_other() == Some(Other::Hub(key)));
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

@@ -11,6 +11,7 @@ use bandolargo_video::Quality;
 /// Tamanhos por que passa, em linhas.
 const HEIGHTS: [u32; 5] = [2160, 1440, 1080, 720, 480];
 /// Ritmo da última saída, já no menor tamanho.
+const USUAL: u32 = 60;
 const SLOWEST: u32 = 30;
 /// Da taxa ideal, em porcentagem. Abaixo da primeira, desce. Para subir, ou para escolher onde
 /// parar, exige mais, senão ficaria indo e voltando.
@@ -44,7 +45,12 @@ fn steps(chosen: Quality, source: (u32, u32)) -> Vec<Quality> {
     let top = chosen.output(source).1;
     let smaller = HEIGHTS.into_iter().filter(|height| *height < top);
     let mut steps = vec![chosen];
-    steps.extend(smaller.map(|height| Quality { height: Some(height), fps: chosen.fps }));
+    // Acima do usual, os quadros a mais são os primeiros a sair: a nitidez faz mais falta.
+    let fps = chosen.fps.min(USUAL);
+    if chosen.fps > USUAL {
+        steps.push(Quality { fps, ..chosen });
+    }
+    steps.extend(smaller.map(|height| Quality { height: Some(height), fps }));
     if chosen.fps > SLOWEST {
         let height = steps.last().and_then(|last| last.height);
         steps.push(Quality { height, fps: SLOWEST });
@@ -183,6 +189,10 @@ mod tests {
     fn small_and_slow_choices_have_fewer_steps() {
         let chosen = Quality { height: Some(720), fps: 30 };
         assert_eq!(steps(chosen, SOURCE), [chosen, Quality { height: Some(480), fps: 30 }]);
+        let fast = Quality { height: Some(720), fps: 90 };
+        let [usual, small] = [Some(720), Some(480)].map(|height| Quality { height, fps: 60 });
+        let last = Quality { height: Some(480), fps: 30 };
+        assert_eq!(steps(fast, SOURCE), [fast, usual, small, last]);
         let tiny = Quality { height: None, fps: 15 };
         assert_eq!(steps(tiny, (640, 400)), [tiny]);
     }

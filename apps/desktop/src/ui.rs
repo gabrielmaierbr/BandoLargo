@@ -36,6 +36,7 @@ pub mod switch;
 pub mod theme;
 pub mod toast;
 pub mod tray;
+pub mod volume;
 pub mod widgets;
 
 #[cfg(test)]

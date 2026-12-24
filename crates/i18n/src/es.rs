@@ -1,7 +1,7 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CueTexts, EndTexts, FileTexts, FriendTexts,
-    HomeTexts, HubTexts, KeyTexts, LobbyTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts,
-    Texts, TrayTexts, UpdateTexts,
+    GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, RoomTexts, SafetyTexts, SettingsTexts,
+    ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -37,7 +37,19 @@ pub(crate) static TEXTS: Texts = Texts {
         days_ago: |a0| format!("hace {a0} días"),
         bad_invite: "Esto no es una invitación de sala. Código de servidor: usa el + en Servidores. ID de un amigo: usa Añadir, en Amigos.",
         welcome: "Te damos la bienvenida a BandoLargo",
-        welcome_text: "Sin cuenta ni registro. Elige un apodo y crea una sala, o pega la invitación que recibiste.",
+    },
+    guide: GuideTexts {
+        step: |a0| format!("{a0} de 2"),
+        name_title: "Elige un nombre",
+        next: "Continuar",
+        later: "Ahora no",
+        where_title: "¿Por dónde empezar?",
+        join: "Entrar en un servidor",
+        join_text: "Con la dirección que te enviaron",
+        create: "Crear un servidor",
+        create_text: "El lugar de tu grupo, con canales",
+        room: "Crear una sala",
+        room_text: "Una llamada rápida, por invitación",
     },
     lobby: LobbyTexts {
         title: "Antes de entrar",
@@ -605,6 +617,13 @@ pub(crate) static TEXTS: Texts = Texts {
         first_version: "Original",
         ban_ask: |a0| format!("¿Expulsar a {a0}?"),
         ban_text: "Sale al instante y no vuelve hasta que alguien la desbloquee en Gestionar.",
+        sign_choose: "Elegir banner",
+        sign_drop: "Quitar banner",
+        carried_live: |a0, a1| format!("{a0} te movió a {a1}. Tu transmisión sigue activa."),
+        carry_ask: |a0, a1| format!("¿Mover a {a0} a {a1}?"),
+        carry_live_text: "Hay una transmisión activa.",
+        carry_keep: "Mover y seguir la transmisión",
+        carry_stop: "Mover y detener la transmisión",
         carried: |a0, a1| format!("{a0} te movió a {a1}."),
         knocked: |a0, a1| format!("{a0} quiere entrar en {a1}."),
         empty: "Aún no hay mensajes.",

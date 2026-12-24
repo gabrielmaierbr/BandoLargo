@@ -22,7 +22,7 @@ use super::shell::{GAP, SIDE, block};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
-    select, shorten, slide, small, title,
+    select, shorten, slide, small, title, volume,
 };
 use crate::app::{Carry, CarryMessage, Message, PhotoMessage};
 use crate::portraits::{Portraits, Shape};
@@ -299,15 +299,9 @@ impl<'a> Preferences<'a> {
         let t = &self.t.settings;
         let switch =
             option(t.play_sounds, t.play_sounds_hint, self.sounds.enabled, Message::SoundsEnabled);
-        let volume = column![
-            row![
-                caption(t.volume),
-                space::horizontal(),
-                caption(format!("{}%", self.sounds.volume))
-            ],
-            slide(0..=100, self.sounds.volume, 5, Message::SoundsVolume),
-        ]
-        .spacing(8);
+        let volume = volume(t.volume, self.sounds.volume.into(), 100, |now| {
+            Message::SoundsVolume(u8::try_from(now).unwrap_or(100))
+        });
         let c = &self.t.cues;
         let cues = [
             (Cue::MicOff, c.mic_off),

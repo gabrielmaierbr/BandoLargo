@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_hotkeys::Combo;
+use bandolargo_hub::Sign;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
@@ -45,7 +46,7 @@ use crate::people::{
 };
 use crate::pictures::{self, Picture, is_picture, load, load_light, pixels};
 use crate::ping::Pings;
-use crate::portraits::{self, Cut, Draft, Made, Portraits, Shape};
+use crate::portraits::{self, Cut, Draft, Made, Portraits, Shape, shape_of};
 use crate::preview;
 use crate::report;
 use crate::sharing::Trouble;
@@ -53,7 +54,7 @@ use crate::shortcuts::{Action, active, assign, listen};
 use crate::tray;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
-use crate::ui::chat::FIELD;
+use crate::ui::chat::{FIELD, TO_FRIEND};
 use crate::ui::crop;
 use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
@@ -67,7 +68,7 @@ use crate::ui::reach::{behind, walk};
 use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
 use crate::ui::share::{self, Page, Share, ShareMessage, SoundChoice};
 use crate::ui::shell::Mini;
-use crate::ui::stage::{Face, Owner, StageMessage, Tile};
+use crate::ui::stage::{Face, Heard, Owner, StageMessage, Tile};
 use crate::ui::theme::{self, Tone};
 use crate::ui::toast;
 use crate::ui::tray as ui_tray;
@@ -76,16 +77,23 @@ use crate::ui::widgets::shorten;
 use crate::update::{self, ADOPT, Status};
 use crate::watching::next_picture;
 
+#[cfg(test)]
+pub use guide::Guide;
+pub use guide::GuideMessage;
+pub use window_place::Seen;
+
 mod alerts;
 mod carry;
 mod circle;
 mod faces;
+mod guide;
 mod hosting;
 mod hubs;
 mod places;
 mod profile;
 mod shelf;
 mod voice;
+mod window_place;
 
 use voice::Seat;
 
@@ -295,6 +303,11 @@ pub enum Message {
     SoundsVolume(u8),
     TryCue(Cue),
     Persist,
+    /// Muda e já grava, sem esperar soltar nada.
+    Settle(Box<Message>),
+    Guide(GuideMessage),
+    /// A janela parou de mudar. `None`: hora de conferir.
+    WindowSettled(Option<Seen>),
     Escape,
     PlaceCall(CallPlace),
     Tick,
@@ -358,6 +371,8 @@ enum ImageFor {
     /// A larga, atrás da minha foto.
     Banner,
     Server(PublicKey),
+    /// Uma larga, de um servidor ou de um canal dele.
+    Sign(PublicKey, Sign),
 }
 
 #[derive(Clone)]
@@ -475,6 +490,8 @@ pub struct App {
     /// Aberta para o Windows perguntar, e desde quando.
     firewall_ask: Option<(TcpListener, Instant)>,
     speaking: Vec<PeerId>,
+    /// Quem está na chamada e eu silenciei, só para mim.
+    silenced: Vec<PeerId>,
     cues: Option<Cues>,
     /// Escolhendo o que compartilhar.
     page: Option<Page>,
@@ -562,7 +579,10 @@ pub struct App {
     /// Alguém na sala tem outra versão: vale procurar já.
     outdated: bool,
     /// Ainda sem apelido gravado.
-    welcome: bool,
+    /// Os primeiros passos, ou a pergunta do nome antes de entrar em algum lugar.
+    guide: Option<guide::Guide>,
+    /// A janela mudou, e o novo tamanho ainda vai ser salvo.
+    window_moved: Option<Instant>,
     /// O nome de outra conta, ao lado deste programa.
     other_account: Option<String>,
 }
@@ -588,7 +608,10 @@ impl App {
         // Aberto pelo sistema, só o ícone aparece. Sem lugar para ele, a janela é a única porta.
         let is_hidden = std::env::args().skip(1).any(|word| word == bandolargo_window::HIDDEN);
         let visible = !(is_hidden && tray.is_some());
-        let (main, opening) = window::open(window::Settings { visible, ..window_settings() });
+        let (main, opening) = window::open(window::Settings {
+            visible,
+            ..window_settings(settings.interface.window)
+        });
         let start = [
             opening.map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme().map(Message::SystemTheme),
@@ -605,6 +628,9 @@ impl App {
         app.focused = visible;
         app.away = !visible;
         app.portraits.is_still = !visible;
+        if app.settings.interface.terms >= TERMS {
+            app.begin_guide();
+        }
         app.talk.journal = Journal::open(app.servers.clone());
         if let Some(path) = app.connection_log() {
             let when = bandolargo_window::local_moment(now()).map_or_else(String::new, |it| {
@@ -614,7 +640,8 @@ impl App {
         }
         let back = app.resume();
         let past = app.recall();
-        (app, Task::batch([Task::batch(start).chain(back), past]))
+        let name = app.focus_name();
+        (app, Task::batch([Task::batch(start).chain(back).chain(name), past]))
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
@@ -630,7 +657,8 @@ impl App {
         let chosen = settings.interface.language.as_deref().and_then(Language::from_locale);
         Self {
             language: chosen.unwrap_or_else(Language::detect),
-            welcome: settings.interface.nickname.is_empty(),
+            guide: None,
+            window_moved: None,
             other_account: None,
             settings,
             store,
@@ -687,6 +715,7 @@ impl App {
             firewall_watch: None,
             firewall_ask: None,
             speaking: Vec::new(),
+            silenced: Vec::new(),
             cues,
             page: None,
             cards: Vec::new(),
@@ -796,6 +825,9 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if self.needs_name(&message) {
+            return self.ask_name(message);
+        }
         match message {
             Message::Nickname(name) => self.settings.interface.nickname = name,
             Message::Invite(text) => (self.invite, self.bad_invite) = (text, false),
@@ -894,7 +926,12 @@ impl App {
             Message::Carry(message) => return self.carry(message),
             Message::Hub(message) => return self.hub(message),
             Message::Profile(message) => return self.profile(message),
-            Message::Frosted(number, frost) => self.frosted(number, frost),
+            Message::Frosted(number, frost) => {
+                self.frosted(number, frost);
+                return self.focus_name();
+            }
+            Message::Guide(message) => return self.guide(message),
+            Message::WindowSettled(last) => return self.window_settled(last),
             Message::NatChecked(nat) => self.nat = Some(NatTest::Done(nat)),
             Message::Back => self.stage = Stage::Home,
             Message::Go(forward) => return self.go(forward),
@@ -1226,6 +1263,9 @@ impl App {
                     let size = self.float_place.map_or(float::USUAL, |(_, size)| size);
                     self.float_place = Some((point, size));
                 }
+                if self.main == Some(id) {
+                    return self.window_changed();
+                }
             }
             Message::Resized(id, size) => {
                 if self.float == Some(id)
@@ -1234,8 +1274,9 @@ impl App {
                     place.1 = size;
                 }
                 if self.main == Some(id) {
-                    return window::is_minimized(id)
+                    let away = window::is_minimized(id)
                         .map(|is_minimized| Message::Away(is_minimized.unwrap_or(false)));
+                    return Task::batch([away, self.window_changed()]);
                 }
             }
             Message::Away(away) => self.away = away,
@@ -1288,6 +1329,11 @@ impl App {
                 if let Some(cues) = &mut self.cues {
                     cues.play(cue);
                 }
+            }
+            Message::Settle(message) => {
+                let task = self.update(*message);
+                self.persist();
+                return task;
             }
             Message::Persist => self.persist(),
             Message::Escape => return self.escape(),
@@ -1363,6 +1409,10 @@ impl App {
             }
             Message::CloseWindow(id) if self.tray_window == Some(id) => {
                 return self.close_tray_menu();
+            }
+            // Mexeu nela e fechou logo em seguida: antes, salva.
+            Message::CloseWindow(id) if self.window_moved.take().is_some() => {
+                return window_place::look(id).chain(Task::done(Message::CloseWindow(id)));
             }
             Message::CloseWindow(_) => return self.close_window(),
         }
@@ -1764,11 +1814,13 @@ impl App {
     }
 
     fn write(&mut self, message: ChatMessage) -> Task<Message> {
+        let is_friend = matches!(self.talking, Some(Other::Friend(_)));
+        let field = if is_friend { TO_FRIEND } else { FIELD };
         match message {
             ChatMessage::Draft(draft) => self.talk.chat.write(&draft),
             ChatMessage::To(recipient) => {
                 self.talk.chat.choose(recipient);
-                return operation::focus(FIELD);
+                return operation::focus(field);
             }
             ChatMessage::Send if matches!(self.talking, Some(Other::Hub(_))) => {
                 return self.send_in_hub();
@@ -1837,9 +1889,9 @@ impl App {
                     });
                     self.talk.chat.draft.clear();
                     sent.into_iter().for_each(|what| self.note(what));
-                    return Task::batch([looks, operation::focus(FIELD), self.open_pictures()]);
+                    return Task::batch([looks, operation::focus(field), self.open_pictures()]);
                 }
-                return operation::focus(FIELD);
+                return operation::focus(field);
             }
             ChatMessage::Copy(index) => {
                 if let Some(text) = self.talk.chat.copy(index) {
@@ -1929,7 +1981,7 @@ impl App {
                     })
                 };
                 let sketches = Task::batch(sketches.into_iter().take(MOST_FILES).map(sketch));
-                return Task::batch([sketches, operation::focus(FIELD)]);
+                return Task::batch([sketches, operation::focus(field)]);
             }
             ChatMessage::Sketched(path, picture) => {
                 for file in self.talk.chat.files.iter_mut().filter(|file| file.path == path) {
@@ -2325,6 +2377,7 @@ impl App {
             SafetyMessage::AcceptTerms => {
                 self.settings.interface.terms = TERMS;
                 self.persist();
+                self.begin_guide();
             }
             SafetyMessage::RefuseTerms => return self.quit(),
         }
@@ -2582,7 +2635,11 @@ impl App {
             self.menu = None;
             return Task::none();
         }
-        if self.report.take().is_some() || self.cropping.take().is_some() {
+        if self.report.take().is_some()
+            || self.guide.take().is_some()
+            || self.circle.considering.take().is_some()
+            || self.cropping.take().is_some()
+        {
             return Task::none();
         }
         if self.hubs.dialog.take().is_some() || self.hubs.arranging.take().is_some() {
@@ -2601,8 +2658,7 @@ impl App {
         if self.leave_friend() {
             return Task::none();
         }
-        if let Some(Other::Hub(key)) = self.visible_other()
-            && let Some(index) = self.hub_index(key)
+        if let Some(index) = self.visible_hub()
             && self.hubs.lives[index].talk.chat.enlarged.take().is_some()
         {
             return Task::none();
@@ -2637,7 +2693,6 @@ impl App {
     fn close_settings(&mut self) {
         self.stop_recording();
         self.tab = None;
-        self.welcome &= self.settings.interface.nickname.trim().is_empty();
         self.servers_test = None;
         self.carrying = Carry::Idle;
         self.logs = None;
@@ -2699,6 +2754,10 @@ impl App {
         call.snapshot.invite.as_ref().is_some_and(|here| here.secret == invite.secret)
     }
 
+    fn heard(&self) -> Heard<'_> {
+        Heard { speaking: &self.speaking, silenced: &self.silenced }
+    }
+
     /// A chamada ocupa a tela, em vez de estar no canto.
     fn is_call_large(&self) -> bool {
         matches!(self.stage, Stage::Call(_)) && self.call_place == CallPlace::Large
@@ -2732,7 +2791,7 @@ impl App {
             is_sharing: call.sharing().is_some(),
             place: self.voice_place(),
             is_large: self.call_place == CallPlace::Large,
-            speaking: &self.speaking,
+            heard: self.heard(),
             am_speaking: call.am_speaking(),
         })
     }
@@ -2758,7 +2817,6 @@ impl App {
             portraits: &self.portraits,
             invite: &self.invite,
             bad_invite: self.bad_invite,
-            welcome: self.welcome,
             rooms: &self.settings.rooms,
             now: now(),
             forgetting: self.forgetting,
@@ -2769,6 +2827,7 @@ impl App {
             friends: self.friends_view(),
             only_friends: self.settings.interface.only_friends,
             mini: self.mini(),
+            known: &self.settings.people,
             online: self.online.as_ref().and_then(Online::count),
         }
     }
@@ -2864,8 +2923,8 @@ impl App {
     }
 
     /// Escolhe a imagem de um servidor, com o mesmo recorte da foto de perfil.
-    fn choose_image(&mut self, key: PublicKey) -> Task<Message> {
-        self.image_for = ImageFor::Server(key);
+    fn choose_image(&mut self, key: PublicKey, of: Option<Sign>) -> Task<Message> {
+        self.image_for = of.map_or(ImageFor::Server(key), |of| ImageFor::Sign(key, of));
         self.photo(PhotoMessage::Choose)
     }
 
@@ -2886,8 +2945,11 @@ impl App {
             }
             PhotoMessage::Opened(Some(draft)) => {
                 self.bad_photo = false;
-                let is_wide = self.image_for == ImageFor::Banner;
-                let shape = if is_wide { Shape::Wide } else { Shape::Square };
+                let shape = match self.image_for {
+                    ImageFor::Me | ImageFor::Server(_) => Shape::Square,
+                    ImageFor::Banner => Shape::Wide,
+                    ImageFor::Sign(_, of) => shape_of(of),
+                };
                 self.cropping = Some((draft, Cut::new(shape)));
             }
             PhotoMessage::Cut(cut) => {
@@ -2906,7 +2968,8 @@ impl App {
                 self.news = Some((self.t().settings.photo_bad.to_owned(), Instant::now()));
             }
             PhotoMessage::Made(Some(made)) => match self.image_for {
-                ImageFor::Server(key) => return self.send_image(key, made),
+                ImageFor::Server(key) => return self.send_image(key, None, made),
+                ImageFor::Sign(key, of) => return self.send_image(key, Some(of), made),
                 ImageFor::Me => self.change_photo(Some(made)),
                 ImageFor::Banner => self.change_banner(Some(made)),
             },
@@ -3125,7 +3188,6 @@ impl App {
             return;
         }
         self.persist();
-        self.welcome = false;
         let Stage::Lobby(waiting) = std::mem::replace(&mut self.stage, Stage::Home) else {
             return;
         };
@@ -3200,6 +3262,7 @@ impl App {
         self.talk = Talk::new(journal);
         self.news = None;
         self.speaking.clear();
+        self.silenced.clear();
         self.menu = None;
         self.order.clear();
         self.sizes.clear();
@@ -3305,6 +3368,7 @@ impl App {
         let video = &self.settings.video;
         let camera_trouble = call.follow_camera(video.upload * 1_000_000, &share::device(video));
         self.speaking.clear();
+        self.silenced.clear();
         let people = &call.snapshot.people;
         self.talk.journal.follow(&call.snapshot.room, people);
         self.pings.follow(people, Instant::now());
@@ -3331,6 +3395,7 @@ impl App {
                 self.news = Some((text, Instant::now()));
             }
         }
+        let mut unheard = HashSet::new();
         for person in people {
             // Quem entra já chega no volume de sempre. Calado pela administração, ninguém o ouve.
             let is_hushed = person.identity.is_some_and(|key| hushed.contains(&key));
@@ -3340,8 +3405,15 @@ impl App {
                 volume_of(&self.settings.people, &self.settings.audio, person)
             };
             call.set_voice_volume(person.id, volume);
+            if volume == 0 {
+                unheard.insert(person.id);
+                if !is_hushed && !is_blocked(&self.settings.people, person) {
+                    self.silenced.push(person.id);
+                }
+            }
         }
         self.speaking.extend(people.iter().map(|p| p.id).filter(|id| call.is_speaking(*id)));
+        call.set_unheard(unheard);
         if has_new {
             let known = self.known();
             self.with_room(|room| room.set_known(known.clone()));
@@ -3697,7 +3769,7 @@ impl App {
                 tiles: &self.tiles,
                 faces: &self.faces,
                 shows: self.float_shows,
-                speaking: &self.speaking,
+                heard: self.heard(),
                 am_speaking: call.am_speaking(),
                 mute: call.mute(),
                 hovered: self.float_hovered,
@@ -3718,6 +3790,12 @@ impl App {
             Some(safety::terms(self.t(), self.tone().is_dark()))
         } else if let Some(draft) = &self.report {
             Some(safety::report(self.t(), draft, frost))
+        } else if let Some(guide) = &self.guide {
+            Some(guide.view(self.t(), self.tone().is_dark(), frost))
+        } else if let Some(wants) =
+            self.circle.considering.as_ref().and_then(|code| self.request(code))
+        {
+            Some(crate::ui::friends::request(self.t(), wants, frost))
         } else {
             self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut, frost))
         };
@@ -3822,7 +3900,7 @@ impl App {
             room_name: &self.room_name,
             mute: call.mute(),
             shortcuts: &self.settings.shortcuts,
-            speaking: &self.speaking,
+            heard: self.heard(),
             am_speaking: call.am_speaking(),
             has_microphone: call.engine().has_microphone(),
             copied: self.copied.is_some(),
@@ -4235,7 +4313,7 @@ pub mod tests {
         assert_eq!(add(&mut ana, &format!(" {} ", id.to_lowercase())), None);
         assert_eq!(add(&mut ana, &id), Some(friends::Trouble::Already));
         until([&mut ana, &mut leo], "pedido", |_, leo| leo.settings.friends.len() == 1);
-        assert!(leo.settings.friends[0].name == "Ana" && leo.news.is_some());
+        assert!(leo.settings.friends[0].name == "Ana" && leo.circle.fresh.len() == 1);
         let code = ana.code.clone().unwrap();
         let _ = leo.update(Message::Friends(Said::Answer(code.clone(), true)));
         let online = |app: &App, key| app.circle.lives.get(&key).is_some_and(|it| it.is_online());

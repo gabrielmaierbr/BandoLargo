@@ -72,38 +72,63 @@ pub fn is_talking(person: &Person, speaking: &[PeerId]) -> bool {
     can && speaking.contains(&person.id)
 }
 
-pub fn voice_of(person: &Person, speaking: &[PeerId]) -> Voice {
-    Status::of(person).voice(is_talking(person, speaking))
+/// O que esta chamada sabe do som de cada um, além do que cada um conta.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Heard<'a> {
+    /// Quem fala agora.
+    pub speaking: &'a [PeerId],
+    /// Quem eu silenciei, só para mim.
+    pub silenced: &'a [PeerId],
 }
 
-/// O que cada pessoa fez com o próprio som.
+pub fn voice_of(person: &Person, heard: Heard<'_>) -> Voice {
+    Status::of(person, heard).voice(is_talking(person, heard.speaking))
+}
+
+/// O que cada pessoa fez com o próprio som, e o que eu fiz com o dela.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Status {
     pub muted: bool,
     pub deafened: bool,
     /// Em porcentagem.
     pub reduced: u8,
+    /// Eu a silenciei, só para mim.
+    pub silenced: bool,
 }
 
 impl Status {
-    pub const fn of(person: &Person) -> Self {
+    pub fn of(person: &Person, heard: Heard<'_>) -> Self {
         let Person { mic_muted: muted, deafened, reduced, .. } = *person;
-        Self { muted, deafened, reduced }
+        Self { muted, deafened, reduced, silenced: heard.silenced.contains(&person.id) }
     }
 
     pub const fn mine(mute: MuteState) -> Self {
-        Self { muted: mute.is_mic_muted(), deafened: mute.is_deafened(), reduced: mute.cut() }
+        let (muted, deafened) = (mute.is_mic_muted(), mute.is_deafened());
+        Self { muted, deafened, reduced: mute.cut(), silenced: false }
     }
 
     pub const fn voice(self, speaking: bool) -> Voice {
+        // O que eu fiz aparece antes: é o que só eu posso desfazer.
+        if self.silenced {
+            return Voice::Silenced;
+        }
         Voice::of(speaking, self.muted || self.deafened, self.reduced > 0)
+    }
+
+    /// A cor do microfone cortado, se houver: laranja para quem eu silenciei, e vermelho para quem se
+    /// silenciou. Sem ouvir, a pessoa também não fala.
+    pub fn mic(self) -> Option<Pick> {
+        if self.silenced {
+            Some(|c| c.warning)
+        } else {
+            (self.muted || self.deafened).then_some(|c| c.danger)
+        }
     }
 
     /// Ícone de mudo e quanto foi reduzido, em uma linha pequena.
     pub fn marks<'a>(self) -> Option<Element<'a, Message>> {
         let mark = |icon| icons::icon(icon, 14.0, |c| c.danger);
-        // Sem ouvir, a pessoa também não fala.
-        let mic = (self.muted || self.deafened).then(|| mark(Icon::MicOff));
+        let mic = self.mic().map(|color| icons::icon(Icon::MicOff, 14.0, color));
         let all = self.deafened.then(|| mark(Icon::HeadphonesOff));
         let reduced = (self.reduced > 0).then(|| {
             caption(format!("−{}%", self.reduced))
@@ -173,7 +198,7 @@ pub struct Stage<'a> {
     pub t: &'a Texts,
     pub nickname: &'a str,
     pub snapshot: &'a Snapshot,
-    pub speaking: &'a [PeerId],
+    pub heard: Heard<'a>,
     pub mine_voice: Voice,
     pub mute: MuteState,
     pub portraits: &'a Portraits,
@@ -228,8 +253,8 @@ impl<'a> Stage<'a> {
         let send = move |percent| Message::Stage(StageMessage::Volume(id, percent));
         row![
             icons::icon(Icon::Sound, 18.0, |c| c.secondary),
-            container(widgets::slide(0..=self.limit, percent, 5, send)).width(140),
-            container(caption(format!("{percent}%"))).width(38),
+            container(widgets::grip(percent, self.limit, send)).width(130),
+            widgets::percentage(percent, &send),
         ]
         .spacing(8)
         .align_y(Center)
@@ -249,7 +274,7 @@ impl<'a> Stage<'a> {
     fn voice(self, id: Option<PeerId>) -> Voice {
         match id {
             None => self.mine_voice,
-            Some(_) => self.person(id).map_or(Voice::Quiet, |it| voice_of(it, self.speaking)),
+            Some(_) => self.person(id).map_or(Voice::Quiet, |it| voice_of(it, self.heard)),
         }
     }
 
@@ -310,7 +335,7 @@ impl<'a> Stage<'a> {
         let status = match owner {
             Owner::Camera(None) | Owner::Person(None) => Status::mine(self.mute),
             Owner::Camera(id) | Owner::Person(id) => {
-                self.person(id).map(Status::of).unwrap_or_default()
+                self.person(id).map(|it| Status::of(it, self.heard)).unwrap_or_default()
             }
             Owner::Me | Owner::Peer(_) => Status::default(),
         };
@@ -444,8 +469,8 @@ impl<'a> Stage<'a> {
         let each = ((width + STRIP_GAP) / count - STRIP_GAP).min(180.0);
         let me = (None, self.nickname, self.mine_voice, Status::mine(self.mute));
         let others = self.snapshot.people.iter().map(|person| {
-            let voice = voice_of(person, self.speaking);
-            (Some(person.id), person.name.as_str(), voice, Status::of(person))
+            let voice = voice_of(person, self.heard);
+            (Some(person.id), person.name.as_str(), voice, Status::of(person, self.heard))
         });
         let people = std::iter::once(me).chain(others).enumerate();
         let cards = people.map(|(index, (id, name, voice, status))| {

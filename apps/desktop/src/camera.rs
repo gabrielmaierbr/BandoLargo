@@ -33,6 +33,17 @@ impl std::fmt::Debug for MyCamera {
 }
 
 impl MyCamera {
+    /// A mesma câmera, ainda aberta, para uma chamada nova.
+    pub fn moved(self) -> Self {
+        Self {
+            publisher: None,
+            announced: None,
+            bitrate: 0,
+            keyframes: Keyframes::default(),
+            ..self
+        }
+    }
+
     /// Liga a câmera, só para a própria pessoa.
     pub fn open(id: String, quality: Quality) -> Self {
         let screen = Arc::<Screen>::default();
