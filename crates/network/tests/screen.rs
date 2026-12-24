@@ -114,6 +114,9 @@ fn screen_goes_only_to_who_is_watching() {
     assert_eq!(bia.snapshot().video_limit, Each::default());
     host.watch(Feed::Screen, bia_id, true);
     until("espectadora", || person(&bia, ana_id)?.watches_me.screen.then_some(()));
+    // Leo, que não assiste, sabe quem assiste. Ana sabe que é ela.
+    until("quem assiste", || (person(&leo, bia_id)?.watchers == [Some(ana_id)]).then_some(()));
+    until("sou eu", || (person(&host, bia_id)?.watchers == [None]).then_some(()));
     until("pedido de imagem", || {
         std::iter::from_fn(|| bia.poll())
             .any(|e| e == Event::KeyframeWanted(Feed::Screen))
@@ -152,7 +155,10 @@ fn screen_goes_only_to_who_is_watching() {
     // Sem espectadores, nada mais é enviado. No fim, todos são avisados.
     host.watch(Feed::Screen, bia_id, false);
     until("sem espectadores", || {
-        (bia.snapshot().video_limit.screen.is_none() && !person(&bia, ana_id)?.watches_me.screen)
+        let is_known = person(&leo, bia_id)?.watchers.is_empty();
+        (bia.snapshot().video_limit.screen.is_none()
+            && is_known
+            && !person(&bia, ana_id)?.watches_me.screen)
             .then_some(())
     });
     bia.share(Feed::Screen, None, 0);

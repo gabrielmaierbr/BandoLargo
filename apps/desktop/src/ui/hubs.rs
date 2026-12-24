@@ -385,7 +385,8 @@ impl<'a> HubView<'a> {
         });
         let Some((saved, live, talk)) = found else { return space().into() };
         let name = text(shorten(&talk.name, 26)).size(14).font(fonts::BOLD);
-        let close = tool(Icon::Close, Kind::Quiet);
+        let close = button(iced::widget::center(mark(Icon::Close, 10.0)));
+        let close = close.kind(Kind::Quiet).padding(0).width(30).height(30);
         let close = close.on_press(Message::ToggleSide(super::call::Side::Chat));
         let icon = super::icons::icon(Icon::Chat, 16.0, |c| c.secondary);
         let head = row![icon, name.width(Fill), close].spacing(10).align_y(Center);

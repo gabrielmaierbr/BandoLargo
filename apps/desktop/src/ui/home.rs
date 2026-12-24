@@ -7,7 +7,6 @@ use bandolargo_hub::{Channel, Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{Bond, SavedRoom, SavedServer};
-use iced::widget::image::Handle;
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
@@ -20,7 +19,7 @@ use super::menu::{self, Item, Target};
 use super::motion::enter;
 use super::shell::{GAP, Mini, Shell, clock};
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, avatar, caption, card, footer, input, shorten, title};
+use super::widgets::{action, avatar, caption, card, faces, footer, input, shorten, title};
 use super::{fonts, hint, widgets};
 use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message};
 use crate::chat::Author;
@@ -135,23 +134,6 @@ fn names<'a>(all: impl Iterator<Item = &'a str>) -> String {
     let more = all.len().saturating_sub(SHOWN);
     let more = if more > 0 { format!(" +{more}") } else { String::new() };
     format!("{}{more}", shown.join(", "))
-}
-
-/// As fotos de quem está em um lugar, com o nome ao parar o mouse. Se não couberem todas, a última
-/// diz quantas faltam.
-fn faces<'a>(all: Vec<(&'a str, usize, Option<&'a Handle>)>) -> Element<'a, Message> {
-    let shown = if all.len() > MOST_FACES { MOST_FACES - 1 } else { all.len() };
-    let more = (all.len() > shown).then(|| {
-        let names: Vec<_> = all[shown..].iter().map(|(name, ..)| shorten(name, 24)).collect();
-        let count = text(format!("+{}", names.len())).size(11).font(fonts::BOLD);
-        let count = container(count).center(FACE).style(theme::inset);
-        hint::hint(count, names.join(", "), hint::Side::Above)
-    });
-    let faces = all.into_iter().take(shown).map(|(name, index, photo)| {
-        let face = avatar(name, index, FACE, Voice::Quiet, photo);
-        hint::hint(face, shorten(name, 24), hint::Side::Above)
-    });
-    row(faces).push(more).spacing(6).into()
 }
 
 impl<'a> Home<'a> {
@@ -529,7 +511,7 @@ impl<'a> Home<'a> {
             (person.name.as_str(), index + 1, self.portraits.of(Some(person.id)))
         });
         let people = std::iter::once((self.t.room.you, 0, self.portraits.of(None))).chain(others);
-        let people = faces(people.collect());
+        let people = faces(people.collect(), FACE, MOST_FACES);
         let (face, name, detail) = if let Some((index, saved)) = place {
             (self.server_face(index, saved, LARGE), saved.name.as_str(), shorten(room, 20))
         } else {
@@ -560,7 +542,11 @@ impl<'a> Home<'a> {
                 let press = Message::Hub(HubMessage::JoinVoice(index, voice.id));
                 let face = self.server_face(index, saved, LARGE);
                 let words = (face, saved.name.as_str(), shorten(&voice.name, 20));
-                places.push(self.now(words, faces(people.collect()), (join, press)));
+                places.push(self.now(
+                    words,
+                    faces(people.collect(), FACE, MOST_FACES),
+                    (join, press),
+                ));
             }
         }
         for (index, room) in self.rooms.iter().enumerate() {

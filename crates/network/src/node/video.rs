@@ -1,5 +1,6 @@
 //! Tela e câmera: as que eu envio, para quem quer ver, e as que eu quero ver.
 
+use crate::peer::Peer;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -27,6 +28,8 @@ pub struct MyVideo {
     mine: Each<Mine>,
     /// Pessoas cuja imagem eu quero receber.
     pub watching: Each<HashSet<PeerId>>,
+    /// Quem assiste à minha tela, como os outros já sabem.
+    watchers: Vec<PeerId>,
 }
 
 const fn announcement(feed: Feed, stream: Option<Stream>) -> Control {
@@ -55,6 +58,21 @@ impl Node {
             if self.video.watching[feed].contains(&id) {
                 self.send(id, &wish(feed, true));
             }
+        }
+        if !self.video.watchers.is_empty() {
+            self.send(id, &Control::Watchers(self.video.watchers.clone()));
+        }
+    }
+
+    /// Conta a todos quem assiste à minha tela, quando muda. Só eu sei: cada um pede só a mim.
+    pub(super) fn tell_watchers(&mut self) {
+        let is_sharing = self.video.mine.screen.stream.is_some();
+        let watches = |peer: &&Peer| is_sharing && peer.connected && peer.watches_me.screen;
+        let mut now: Vec<_> = self.peers.iter().filter(watches).map(|it| it.member.id).collect();
+        now.sort_unstable_by_key(|id| id.0);
+        if now != self.video.watchers {
+            self.broadcast(&Control::Watchers(now.clone()));
+            self.video.watchers = now;
         }
     }
 
@@ -89,6 +107,7 @@ impl Node {
         match (was, stream.is_some()) {
             (false, true) => self.board.tell(Event::ShareStarted(feed, from)),
             (true, false) => {
+                peer.watchers.clear();
                 self.video.watching[feed].remove(&from);
                 self.board.tell(Event::ShareEnded(feed, from));
             }

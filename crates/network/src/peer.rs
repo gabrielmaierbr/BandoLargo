@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
-use bandolargo_protocol::{Block, Codec, Control, Member, PublicKey, Stream};
+use bandolargo_protocol::{Block, Codec, Control, Member, PeerId, PublicKey, Stream};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::ChannelId;
@@ -106,6 +106,8 @@ pub struct Peer {
     pub stream: Each<Option<Stream>>,
     /// Ela quer receber o que eu envio.
     pub watches_me: Each<bool>,
+    /// Quem assiste à tela dela.
+    pub watchers: Vec<PeerId>,
     pub plays: Vec<Codec>,
     pub photo: Photo,
     pub motion: Photo,
@@ -186,6 +188,7 @@ impl Peer {
             address: None,
             stream: Each::default(),
             watches_me: Each::default(),
+            watchers: Vec::new(),
             plays: Vec::new(),
             photo: None,
             motion: None,

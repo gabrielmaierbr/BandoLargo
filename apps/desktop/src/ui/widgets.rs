@@ -323,6 +323,27 @@ pub fn avatar<'a, Message: 'a>(
     container(face).center(size).padding(padding).style(theme::avatar(index, voice)).into()
 }
 
+/// As fotos de quem está em um lugar, com o nome ao parar o mouse. Se não couberem todas, a última
+/// diz quantas faltam.
+pub fn faces<'a, Message: 'a>(
+    all: Vec<(&'a str, usize, Option<&'a Handle>)>,
+    size: f32,
+    most: usize,
+) -> Element<'a, Message> {
+    let shown = if all.len() > most { most - 1 } else { all.len() };
+    let more = (all.len() > shown).then(|| {
+        let names: Vec<_> = all[shown..].iter().map(|(name, ..)| shorten(name, 24)).collect();
+        let count = text(format!("+{}", names.len())).size(11).font(fonts::BOLD);
+        let count = container(count).center(size).style(theme::inset);
+        super::hint::hint(count, names.join(", "), super::hint::Side::Above)
+    });
+    let faces = all.into_iter().take(shown).map(|(name, index, photo)| {
+        let face = avatar(name, index, size, Voice::Quiet, photo);
+        super::hint::hint(face, shorten(name, 24), super::hint::Side::Above)
+    });
+    row(faces).push(more).spacing(6).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -60,6 +60,8 @@ pub struct Person {
     pub watched: Each<bool>,
     /// Ela está recebendo de mim.
     pub watches_me: Each<bool>,
+    /// Quem assiste à tela dela, se o programa dela já conta. `None` sou eu.
+    pub watchers: Vec<Option<PeerId>>,
     /// Formatos que o computador dela mostra.
     pub plays: Vec<Codec>,
     /// A chave que ela provou ter. `None` até provar, ou em versões que não têm.

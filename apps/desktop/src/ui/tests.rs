@@ -457,6 +457,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         stream: Each::default(),
         watched: Each::default(),
         watches_me: Each::default(),
+        watchers: Vec::new(),
         plays: Vec::new(),
         identity: None,
         unproven: false,
@@ -1919,6 +1920,7 @@ fn tiles() -> Vec<Tile> {
         screen,
         picture: (owner == Owner::Me).then(|| picture((480, 270))),
         viewers: 0,
+        watchers: Vec::new(),
         reduced: false,
         volume: screen_volume(owner),
         size: 1.0,
@@ -2723,6 +2725,72 @@ fn photos() {
     state.voices.push(third);
     let many = Home { servers: &crowd.0, hubs: &crowd.1, ..there(pt) };
     photo("inicio-grade", true, USUAL, many.view());
+    // A conversa de um canal de voz ao lado da chamada, com o menu de alguém.
+    let mut voiced = hub(bandolargo_hub::Role::Owner);
+    let live = &mut voiced.1.lives[0];
+    live.state.running = "0.14.3".into();
+    live.state.approval = Some(true);
+    live.state.members[1].hushed = vec![1];
+    let talk = bandolargo_hub::Channel {
+        id: 50,
+        name: "voz".into(),
+        keep_days: None,
+        last: 9,
+        access: None,
+    };
+    live.state.voices[0].talk = Some(talk.clone());
+    live.state.voices[1].talk =
+        Some(bandolargo_hub::Channel { id: 51, name: "jogos".into(), last: 4, ..talk });
+    let pages = live.state.pages.remove(&1).unwrap();
+    live.state.pages.insert(50, pages);
+    live.channel = Some(50);
+    live.arrange(Some(PublicKey([1; 32])));
+    let people = Snapshot {
+        people: room(2)
+            .people
+            .into_iter()
+            .zip([2, 3])
+            .map(|(person, key)| Person { identity: Some(PublicKey([key; 32])), ..person })
+            .collect(),
+        ..room(2)
+    };
+    for (name, t, size, target) in [
+        ("voz-com-chat", pt, USUAL, None),
+        ("voz-com-chat-menu", pt, USUAL, Some(Target::Person(PeerId(1)))),
+        ("voz-com-chat-min-es", es, SMALLEST, None),
+    ] {
+        let place = Some((0, 1));
+        let home = Home {
+            servers: &voiced.0,
+            hubs: &voiced.1,
+            mini: Some(Mini { place, ..mini(true) }),
+            ..home(t)
+        };
+        let menu = target.map(|target| Menu { target, at: Some((420.0, 180.0).into()) });
+        let view = CallView {
+            home,
+            server: Some(0),
+            side: Some(crate::ui::call::Side::Chat),
+            menu,
+            ..call(t, &people, &[])
+        };
+        photo(name, size != SMALLEST, size, view.view());
+    }
+    let members = hub_view(pt, &voiced.0, &voiced.1);
+    let items = members.member_options(0, PublicKey([2; 32]));
+    let items = std::iter::once(Item::Profile(PublicKey([2; 32]))).chain(items).collect();
+    let menu = crate::ui::menu::view("Leo".into(), items, Some((1000.0, 200.0).into()), USUAL);
+    let page = members.view(HubPage::Talk(0));
+    photo("servidor-membro-menu", true, USUAL, iced::widget::stack![page, menu].into());
+    let ban = members.dialog(HubDialog::Ban(0, PublicKey([2; 32])), None);
+    let page = members.view(HubPage::Talk(0));
+    photo("servidor-banir", true, USUAL, iced::widget::stack![page, ban].into());
+    let mut asking = Hubs { asks_code: true, ..Hubs::default() };
+    for (name, asks) in [("servidor-entrar-simples", false), ("servidor-entrar-dono", true)] {
+        asking.asks_code = asks;
+        let dialog = hub_view(pt, &voiced.0, &asking).dialog(HubDialog::Enter, None);
+        photo(name, true, USUAL, iced::widget::stack![home(pt).view(), dialog].into());
+    }
     photo("inicio-grade-min-es", false, SMALLEST, Home { t: es, ..many }.view());
     let base = |snapshot| {
         let home = Home { mini: Some(mini(true)), ..there(pt) };
@@ -3145,9 +3213,11 @@ fn photos() {
     linux.update(ShareMessage::Sound(SoundChoice::Programs));
     photo("tela-linux", true, USUAL, share(pt, &linux).view());
     photo("tela-regiao", true, Size::new(1264.0, 1500.0), share(pt, &page).view());
-    let shown = tiles();
+    let mut shown = tiles();
+    shown[0].watchers = vec![None, Some(PeerId(1))];
     let mut watched = tiles();
     watched[2].viewers = 2;
+    watched[2].watchers = vec![Some(PeerId(0)), Some(PeerId(1))];
     let staged = |focus, shown| CallView {
         tiles: shown,
         focus,

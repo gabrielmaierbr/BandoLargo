@@ -439,6 +439,8 @@ impl<'a> CallView<'a> {
         {
             items.extend(self.home.hub(None).member_options(index, key));
         }
+        // As que tiram alguém ficam por último.
+        items.sort_by_key(|item| matches!(item, Item::Danger(..)));
         items
     }
 

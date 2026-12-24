@@ -1773,9 +1773,12 @@ mod tests {
         hub(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
         say(&mut leo, "da chamada");
         until([&mut ana, &mut leo], "a mensagem", |_, leo| texts(leo) == ["da chamada"]);
-        // Ela fica em cima da conversa, no canto, ou some atrás de outra tela, sem nunca acabar.
-        assert!(leo.is_call_seen() && !leo.is_call_large());
+        // Ela fica no canto, em cima da conversa se a pessoa puser, ou some atrás de outra tela, sem
+        // nunca acabar.
+        assert!(!leo.is_call_seen() && leo.call_place == CallPlace::Small);
         let place = |app: &mut App, place| drop(app.update(Message::PlaceCall(place)));
+        place(&mut leo, CallPlace::Beside);
+        assert!(leo.is_call_seen() && !leo.is_call_large());
         place(&mut leo, CallPlace::Small);
         assert!(!leo.is_call_seen() && leo.hubs.page == Some(HubPage::Talk(0)));
         hub(&mut leo, HubMessage::Go(None));

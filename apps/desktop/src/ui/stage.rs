@@ -136,6 +136,8 @@ pub struct Tile {
     pub picture: Option<Handle>,
     /// Quantas pessoas assistem à minha.
     pub viewers: usize,
+    /// Quem assiste. `None` sou eu.
+    pub watchers: Vec<Option<PeerId>>,
     /// A minha saiu menor que o escolhido, para a conexão acompanhar.
     pub reduced: bool,
     /// Volume da voz ou do som da tela, em porcentagem. `None` quando não há o que ouvir.
@@ -159,6 +161,10 @@ impl Tile {
         }
     }
 }
+
+/// De quem assiste, embaixo da imagem, e quantas cabem.
+const WATCHER: f32 = 22.0;
+const MOST_WATCHERS: usize = 5;
 
 #[derive(Clone, Copy)]
 pub struct Stage<'a> {
@@ -272,6 +278,7 @@ impl<'a> Stage<'a> {
         let hint = is_focused.then(|| caption(self.t.share.focus_hint));
         let words = row![container(title).width(Fill).clip(true)]
             .push(hint)
+            .push(self.watchers(tile))
             .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))
             .push(mark)
             .push(sound)
@@ -296,6 +303,25 @@ impl<'a> Stage<'a> {
             _ => None,
         })
         .into()
+    }
+
+    /// As fotos de quem assiste a esta tela.
+    fn watchers(self, tile: &Tile) -> Option<Element<'a, Message>> {
+        let known = |id: &Option<PeerId>| match id {
+            None => Some((self.t.room.you, 0, self.portraits.of(None))),
+            Some(_) => {
+                let name = self.person(*id)?.name.as_str();
+                Some((name, self.index(*id), self.portraits.of(*id)))
+            }
+        };
+        let all: Vec<_> = tile.watchers.iter().filter_map(known).collect();
+        (!all.is_empty()).then(|| {
+            let icon = icons::icon(Icon::Eye, 14.0, |c| c.secondary);
+            row![icon, widgets::faces(all, WATCHER, MOST_WATCHERS)]
+                .spacing(6)
+                .align_y(Center)
+                .into()
+        })
     }
 
     fn detail(self, tile: &Tile, is_focused: bool) -> Option<String> {

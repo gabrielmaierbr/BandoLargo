@@ -565,6 +565,16 @@ pub struct App {
     other_account: Option<String>,
 }
 
+/// Quem assiste à tela desta pessoa. Se o programa dela ainda não conta, pelo menos eu sei de mim.
+fn watching(person: &Person, by_me: bool) -> Vec<Option<PeerId>> {
+    let mut all = person.watchers.clone();
+    all.retain(Option::is_some);
+    if by_me {
+        all.insert(0, None);
+    }
+    all
+}
+
 impl App {
     pub fn open() -> (Self, Task<Message>) {
         bandolargo_window::follow_folder();
@@ -2480,6 +2490,7 @@ impl App {
             screen: None,
             picture: None,
             viewers: 0,
+            watchers: Vec::new(),
             reduced: false,
             volume: None,
             size: self.sizes.get(&owner).copied().unwrap_or(1.0),
@@ -2490,17 +2501,26 @@ impl App {
             let has_sound = stream.has_sound && screen.is_some();
             let volume =
                 has_sound.then(|| self.screen_volumes.get(&person.id).copied().unwrap_or(100));
-            Some(Tile { screen, volume, ..usual(Owner::Peer(person.id), &person.name, stream) })
+            let watchers = watching(person, screen.is_some());
+            Some(Tile {
+                screen,
+                volume,
+                watchers,
+                ..usual(Owner::Peer(person.id), &person.name, stream)
+            })
         }));
         if let Some((sharing, (stream, reduced))) =
             call.sharing().and_then(|it| Some((it, it.actual()?)))
         {
-            let viewers = people.iter().filter(|person| person.watches_me.screen).count();
+            let watchers = people.iter().filter(|person| person.watches_me.screen);
+            let watchers: Vec<_> = watchers.map(|person| Some(person.id)).collect();
+            let viewers = watchers.len();
             self.tiles.push(Tile {
                 screen: Some(sharing.mirror.clone())
                     .filter(|mirror| viewers > 0 && mirror.latest().is_some()),
                 picture: sharing.choice.picture.clone(),
                 viewers,
+                watchers,
                 reduced,
                 ..usual(Owner::Me, "", stream)
             });

@@ -42,6 +42,8 @@ const PUMP: Duration = Duration::from_millis(2);
 /// Com arquivo saindo, os ecos dizem cedo se a conexão está enchendo.
 const PING_WHILE_SENDING: Duration = Duration::from_millis(100);
 /// Tempo para alguém provar quem é, depois de conectado.
+/// Quantas pessoas assistindo a uma tela se acompanham, digam o que disserem.
+const MOST_WATCHERS: usize = 64;
 const PROOF_LIMIT: Duration = Duration::from_secs(10);
 /// Tempo para a despedida chegar a todos.
 const FAREWELL: Duration = Duration::from_millis(250);
@@ -255,6 +257,7 @@ impl Node {
         }
         self.introduce_myself();
         self.tune_video(now);
+        self.tell_watchers();
         if self.is_host() {
             self.review_arrivals(now);
         }
@@ -490,6 +493,12 @@ impl Node {
                     && let Some(motion) = peer.arriving_banner.take(part, of, &data)
                 {
                     peer.banner.motion = Some(motion);
+                }
+            }
+            Control::Watchers(mut all) => {
+                all.truncate(MOST_WATCHERS);
+                if let Some(peer) = self.peer(from) {
+                    peer.watchers = all;
                 }
             }
             Control::Plays(codecs) => {
@@ -776,6 +785,10 @@ impl Node {
                     camera: self.video.watching.camera.contains(&member.id),
                 },
                 watches_me: peer.map_or_else(Each::default, |peer| peer.watches_me),
+                watchers: peer.map_or_else(Vec::new, |peer| {
+                    let mine = self.me.id;
+                    peer.watchers.iter().map(|id| Some(*id).filter(|id| *id != mine)).collect()
+                }),
                 plays: peer.map_or_else(Vec::new, |peer| peer.plays.clone()),
                 identity: peer.and_then(|peer| peer.identity),
                 unproven: peer.is_some_and(|peer| {
