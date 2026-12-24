@@ -16,8 +16,8 @@ pub use client::{Client, Event, Pages, Phase, State, download, fetch, upload, up
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
-    Access, Ask, Attached, Channel, Face, Grade, Hello, Limits, LinkPreview, Member, Post, Power,
-    Purpose, Refusal, Role, Said, Tell, Trouble, VERSION, VoiceChannel, clean_title,
+    Access, Ask, Attached, Channel, Doing, Face, Grade, Hello, Limits, LinkPreview, Member, Post,
+    Power, Purpose, Refusal, Role, Said, Tell, Trouble, VERSION, VoiceChannel, clean_title,
 };
 
 pub use setup::Setup;

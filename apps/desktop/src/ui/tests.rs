@@ -185,6 +185,14 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         access: None,
         allowed: Vec::new(),
         people: people.iter().map(|key| PublicKey([*key; 32])).collect(),
+        doing: people
+            .iter()
+            .enumerate()
+            .map(|(at, key)| {
+                let doing = Doing { screen: at == 0, camera: at == 0, muted: at == 1 };
+                (PublicKey([*key; 32]), doing)
+            })
+            .collect(),
     };
     let mut state = State {
         phase: Phase::Open,

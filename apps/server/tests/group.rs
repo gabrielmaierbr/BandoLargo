@@ -6,8 +6,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Access, Address, Ask, Attached, Channel, Client, Event, Face, Grade, Key, LinkPreview, Phase,
-    Post, Power, Refusal, Role, Setup, State, Trouble, download, fetch, upload, upload_bytes,
+    Access, Address, Ask, Attached, Channel, Client, Doing, Event, Face, Grade, Key, LinkPreview,
+    Phase, Post, Power, Refusal, Role, Setup, State, Trouble, download, fetch, upload,
+    upload_bytes,
 };
 use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -373,13 +374,21 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
 
     let tickets = [(); 3].map(|()| Ticket::random().unwrap());
     let sit = |client: &Client, channel, ticket: Ticket| {
-        client.ask(Ask::Voice { channel, ticket: ticket.to_string() });
+        client.ask(Ask::Voice { channel, ticket: ticket.to_string(), doing: Doing::default() });
     };
     sit(&ana, Some(first), tickets[0]);
     sit(&bia, Some(first), tickets[1]);
     sit(&leo, Some(second), tickets[2]);
     let people = |it: &State| it.voices.iter().map(|it| it.people.len()).collect::<Vec<_>>();
     until(&leo, "ver quem está em cada um", |it| people(it) == [2, 1]);
+    // Quem está de fora vê quem transmite, e quando para.
+    let screen = Doing { screen: true, ..Doing::default() };
+    let show =
+        |doing| ana.ask(Ask::Voice { channel: Some(first), ticket: tickets[0].to_string(), doing });
+    show(screen);
+    until(&leo, "ver a transmissão", |it| it.voices[0].doing == [(key(1).public(), screen)]);
+    show(Doing::default());
+    until(&leo, "ver que acabou", |it| it.voices[0].doing.is_empty() && people(it) == [2, 1]);
     sit(&leo, Some(99), tickets[2]);
     assert_eq!(trouble(&leo), Trouble::Gone);
 
@@ -566,7 +575,11 @@ fn grades_decide_who_sees_and_who_does_what() {
     is_refused(&leo, Ask::Say { ticket: 1, post }, Trouble::Gone);
     is_refused(&leo, Ask::Delete { id: said }, Trouble::Gone);
     let ticket = Ticket::random().unwrap().to_string();
-    is_refused(&leo, Ask::Voice { channel: Some(voice), ticket }, Trouble::Gone);
+    is_refused(
+        &leo,
+        Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() },
+        Trouble::Gone,
+    );
     leo.ask(Ask::Search { text: "abacaxi".into() });
     until(&leo, "buscar", |it| it.found.as_ref().is_some_and(|(text, _)| text == "abacaxi"));
     assert!(leo.with(|it| it.found.as_ref().unwrap().1.is_empty() && it.pages.is_empty()));
@@ -577,7 +590,7 @@ fn grades_decide_who_sees_and_who_does_what() {
 
     // Perdeu o cargo: sai da voz na hora, e a senha muda.
     let ticket = Ticket::random().unwrap().to_string();
-    bia.ask(Ask::Voice { channel: Some(voice), ticket });
+    bia.ask(Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() });
     until(&ana, "Bia na voz", |it| it.voices[0].people.len() == 1);
     let old = ana.with(|it| it.voices[0].secret.clone());
     ana.ask(Ask::Grant { key: key(2).public(), grades: vec![keepers] });
@@ -685,7 +698,11 @@ fn a_running_server_answers() {
     // O repasse da voz, pela porta em UDP.
     until(&ana, "ver o canal de voz", |it| !it.voices.is_empty());
     let (channel, ticket) = (ana.with(|it| it.voices[0].id), Ticket::random().unwrap());
-    ana.ask(Ask::Voice { channel: Some(channel), ticket: ticket.to_string() });
+    ana.ask(Ask::Voice {
+        channel: Some(channel),
+        ticket: ticket.to_string(),
+        doing: Doing::default(),
+    });
     until(&ana, "entrar na voz", |it| it.voices[0].people.len() == 1);
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();

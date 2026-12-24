@@ -304,7 +304,16 @@ impl Store {
         let rows = query.query_map([], |row| {
             let (id, name, secret, pass) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
             let (people, allowed) = (Vec::new(), Vec::new());
-            Ok(VoiceChannel { id, name, secret, pass, people, allowed, access: None })
+            Ok(VoiceChannel {
+                id,
+                name,
+                secret,
+                pass,
+                people,
+                allowed,
+                access: None,
+                doing: Vec::new(),
+            })
         })?;
         let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
         for voice in &mut all {

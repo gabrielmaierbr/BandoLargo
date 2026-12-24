@@ -348,7 +348,15 @@ impl<'a> HubView<'a> {
         let people = people.map(|(index, member)| {
             let face = self.face(index, member.key, &member.name, 22.0);
             let name = text(shorten(&member.name, 18)).size(12).wrapping(text::Wrapping::None);
-            row![face, name].spacing(8).align_y(Center).into()
+            let doing = voice.doing(member.key);
+            let mark = |icon, color| super::icons::icon(icon, 13.0, color);
+            row![face, name, space::horizontal()]
+                .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
+                .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
+                .push(doing.muted.then(|| mark(Icon::MicOff, |c| c.danger)))
+                .spacing(6)
+                .align_y(Center)
+                .into()
         });
         let people = column(people).spacing(4).padding(Padding::ZERO.left(28).bottom(4));
         let has_people = !voice.people.is_empty();

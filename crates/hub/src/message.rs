@@ -129,6 +129,15 @@ impl Face {
     pub const MOST_MOTION: u64 = 256 * 1024;
 }
 
+/// O que alguém está fazendo em um canal de voz, para quem ainda não entrou.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Doing {
+    pub screen: bool,
+    pub camera: bool,
+    pub muted: bool,
+}
+
 /// Um canal de voz. As senhas abrem a chamada, que vai direto entre os programas.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceChannel {
@@ -144,6 +153,16 @@ pub struct VoiceChannel {
     /// dos cargos: qualquer membro.
     #[serde(default)]
     pub allowed: Vec<PublicKey>,
+    /// Só quem está fazendo algo.
+    #[serde(default)]
+    pub doing: Vec<(PublicKey, Doing)>,
+}
+
+impl VoiceChannel {
+    pub fn doing(&self, who: PublicKey) -> Doing {
+        let found = self.doing.iter().find(|(key, _)| *key == who);
+        found.map(|(_, doing)| *doing).unwrap_or_default()
+    }
 }
 
 impl std::fmt::Debug for VoiceChannel {
@@ -351,6 +370,8 @@ pub enum Ask {
     Voice {
         channel: Option<i64>,
         ticket: String,
+        #[serde(default)]
+        doing: Doing,
     },
     /// O que há no link da mensagem com esta assinatura, que eu escrevi.
     Preview {

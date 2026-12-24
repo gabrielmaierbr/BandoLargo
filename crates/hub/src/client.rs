@@ -15,9 +15,9 @@ use bandolargo_protocol::PublicKey;
 
 use crate::line::Packet;
 use crate::{
-    Address, Ask, Attached, Bell, Channel, Face, Grade, Hello, Key, Limits, Line, Member, Post,
-    Power, Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel, connect,
-    sha256,
+    Address, Ask, Attached, Bell, Channel, Doing, Face, Grade, Hello, Key, Limits, Line, Member,
+    Post, Power, Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel,
+    connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -84,7 +84,7 @@ pub struct State {
     /// O servidor repassa a voz quando a ligação direta não se forma.
     pub relay: bool,
     /// O canal de voz em que estou, e o meu bilhete. Conta de novo quando a ligação volta.
-    pub voice: Option<(i64, String)>,
+    pub voice: Option<(i64, String, Doing)>,
     pub members: Vec<Member>,
     pub waiting: Vec<Member>,
     pub pages: HashMap<i64, Pages>,
@@ -175,8 +175,8 @@ impl Client {
             state.version += 1;
             state.unsent.push((*ticket, post.clone()));
         }
-        if let Ask::Voice { channel, ticket } = &ask {
-            lock(&self.state).voice = channel.map(|channel| (channel, ticket.clone()));
+        if let Ask::Voice { channel, ticket, doing } = &ask {
+            lock(&self.state).voice = channel.map(|channel| (channel, ticket.clone(), *doing));
         }
         let _ = self.asks.send(ask);
         self.ring();
@@ -316,8 +316,8 @@ impl Worker {
                 for (ticket, post) in state.unsent.clone() {
                     line.send(&Ask::Say { ticket, post })?;
                 }
-                if let Some((channel, ticket)) = state.voice.clone() {
-                    line.send(&Ask::Voice { channel: Some(channel), ticket })?;
+                if let Some((channel, ticket, doing)) = state.voice.clone() {
+                    line.send(&Ask::Voice { channel: Some(channel), ticket, doing })?;
                 }
             }
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),

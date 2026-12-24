@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Ask, Bell, Channel, Face, Grade, Limits, LinkPreview, Post, Power, Result, Role, Setup, Switch,
-    Tell, Trouble, VoiceChannel, clean_title,
+    Ask, Bell, Channel, Doing, Face, Grade, Limits, LinkPreview, Post, Power, Result, Role, Setup,
+    Switch, Tell, Trouble, VoiceChannel, clean_title,
 };
 use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters, random_secret};
 
@@ -44,6 +44,7 @@ pub struct Seat {
     pub knows_voice: bool,
     /// O canal de voz em que está.
     pub voice: Option<i64>,
+    pub doing: Doing,
 }
 
 /// De onde vem um pacote do repasse: a porta daqui em que chegou, e o endereço.
@@ -309,12 +310,16 @@ impl Hub {
             let voice = all.iter_mut().find(|voice| Some(voice.id) == seat.voice);
             if let Some(voice) = voice.filter(|voice| !voice.people.contains(&seat.key)) {
                 voice.people.push(seat.key);
+                if seat.doing != Doing::default() {
+                    voice.doing.push((seat.key, seat.doing));
+                }
             }
         }
         let rights = self.rights();
         for voice in &mut all {
             // A ordem não muda a cada aviso.
             voice.people.sort_unstable_by_key(|key| key.0);
+            voice.doing.sort_unstable_by_key(|(key, _)| key.0);
             let allowed = rights.iter().filter(|it| it.sees(voice.access.as_ref()));
             voice.allowed = allowed.map(|it| it.key).collect();
         }
@@ -393,7 +398,13 @@ impl Hub {
         self.show_voices(|other| other != key);
     }
 
-    fn voice(&self, (id, key): (u64, PublicKey), channel: Option<i64>, ticket: &str) -> Answer {
+    fn voice(
+        &self,
+        (id, key): (u64, PublicKey),
+        channel: Option<i64>,
+        ticket: &str,
+        doing: Doing,
+    ) -> Answer {
         let allowed = self.allowed();
         let may = |id| allowed.iter().any(|(known, who)| *known == id && who.contains(&key));
         if channel.is_some_and(|id| !may(id)) {
@@ -407,6 +418,7 @@ impl Hub {
         }
         if let Some(seat) = lock(&self.seats).get_mut(&id) {
             seat.voice = channel;
+            seat.doing = doing;
         }
         self.show_voices(|_| true);
         Ok(())
@@ -736,7 +748,9 @@ impl Hub {
                 }
                 self.show_voices(|_| true);
             }
-            Ask::Voice { channel, ticket } => self.voice((seat, key), channel, &ticket)?,
+            Ask::Voice { channel, ticket, doing } => {
+                self.voice((seat, key), channel, &ticket, doing)?;
+            }
             Ask::Face(face) => self.face(key, face.as_ref())?,
             Ask::Image(image) => {
                 needs(Role::Owner)?;

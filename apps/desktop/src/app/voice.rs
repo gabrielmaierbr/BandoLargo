@@ -1,8 +1,8 @@
 //! Canais de voz de um servidor: a chamada de sempre, com a porta aberta aos membros.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Address, Ask, Phase, State, VoiceChannel};
+use bandolargo_hub::{Address, Ask, Doing, Phase, State, VoiceChannel};
 use bandolargo_network::{
     About, Invite, Keeping, Key as RoomKey, Network, PublicKey, RelayPass, Ticket,
 };
@@ -19,7 +19,13 @@ pub struct Seat {
     only: Vec<PublicKey>,
     secret: String,
     relay: Option<RelayPass>,
+    /// O que o servidor já sabe de mim, e quando contei.
+    doing: Doing,
+    told: Instant,
 }
+
+/// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
+const TELL_EVERY: Duration = Duration::from_millis(700);
 
 /// Também em IPv6, com a porta sempre à mostra.
 fn relay_address(Address { host, port }: &Address) -> String {
@@ -64,9 +70,21 @@ impl App {
             self.close_call(false);
         }
         // Antes de ligar: o servidor precisa conhecer o bilhete.
-        self.hubs.lives[index]
-            .ask(Ask::Voice { channel: Some(channel), ticket: ticket.to_string() });
-        self.voice = Some(Seat { server, channel, ticket, only, secret: secret.clone(), relay });
+        self.hubs.lives[index].ask(Ask::Voice {
+            channel: Some(channel),
+            ticket: ticket.to_string(),
+            doing: Doing::default(),
+        });
+        self.voice = Some(Seat {
+            server,
+            channel,
+            ticket,
+            only,
+            secret: secret.clone(),
+            relay,
+            doing: Doing::default(),
+            told: Instant::now(),
+        });
         let invite =
             Invite { addresses: Vec::new(), secret, server: self.servers.first().cloned() };
         let about = About { owner: None, keeping: Keeping::Nobody, ..name.as_str().into() };
@@ -96,7 +114,11 @@ impl App {
         let place = self.voice_place();
         let Some(seat) = self.voice.take() else { return };
         let Some((index, _)) = place else { return };
-        self.hubs.lives[index].ask(Ask::Voice { channel: None, ticket: seat.ticket.to_string() });
+        self.hubs.lives[index].ask(Ask::Voice {
+            channel: None,
+            ticket: seat.ticket.to_string(),
+            doing: Doing::default(),
+        });
         self.hubs.page.get_or_insert(HubPage::Talk(index));
     }
 
@@ -110,6 +132,16 @@ impl App {
             self.voice = None;
             return self.close_call(false);
         };
+        let doing = Doing {
+            screen: call.sharing().is_some(),
+            camera: call.camera().is_some_and(|camera| camera.on_air),
+            muted: call.mute().is_mic_muted(),
+        };
+        if seat.doing != doing && seat.told.elapsed() > TELL_EVERY {
+            (seat.doing, seat.told) = (doing, Instant::now());
+            let ticket = seat.ticket.to_string();
+            self.hubs.lives[index].ask(Ask::Voice { channel: Some(channel), ticket, doing });
+        }
         let state = &self.hubs.lives[index].state;
         if state.phase.is_over() {
             return self.close_call(false);
