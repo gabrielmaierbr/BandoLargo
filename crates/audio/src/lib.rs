@@ -6,13 +6,14 @@
 pub mod block;
 mod cleaner;
 mod clip;
-mod codec;
+pub mod codec;
 mod cues;
 mod engine;
 mod gate;
 mod keeper;
 mod level;
 mod microphone;
+pub mod outside;
 mod platform;
 mod player;
 mod sound;

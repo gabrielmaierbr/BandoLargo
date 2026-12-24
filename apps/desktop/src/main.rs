@@ -28,6 +28,11 @@ mod watching;
 use bandolargo_storage::place;
 
 fn main() -> iced::Result {
+    // A cópia presa, que só abre o som dos outros. Antes de qualquer outra coisa.
+    if std::env::args().nth(1).as_deref() == Some(bandolargo_audio::outside::WORD) {
+        bandolargo_audio::outside::serve();
+        return Ok(());
+    }
     #[cfg(windows)]
     bandolargo_window::harden();
     graphics::prefer_x11();
@@ -38,6 +43,7 @@ fn main() -> iced::Result {
     // Antes de ler qualquer coisa. Se não der, o que já estava continua valendo.
     let _ = place::settle(std::env::args().skip(1).any(|word| word == update::ADOPT));
     graphics::prefer_direct3d12();
+    bandolargo_audio::outside::enable();
     let result = bootstrap::run();
     bandolargo_video::settle(std::time::Duration::from_secs(3));
     journal::settle(std::time::Duration::from_secs(3));

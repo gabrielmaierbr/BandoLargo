@@ -3,6 +3,7 @@
 use opus::{Application, Bitrate, Channels, Decoder, Encoder};
 
 use crate::block::{Block, SAMPLE_RATE};
+use crate::outside::{Heard, Stream};
 
 /// Maior pacote que cabe em um datagrama comum.
 const MAX_PACKET: usize = 1_200;
@@ -41,33 +42,70 @@ impl VoiceEncoder {
 }
 
 pub struct VoiceDecoder {
-    decoder: Decoder,
+    /// Abre o pacote do lado de fora. Ver [`crate::outside`].
+    outside: Option<Stream>,
+    /// O mesmo aqui dentro, para onde o sistema não deixa.
+    decoder: Option<Decoder>,
     channels: usize,
+}
+
+/// Quem abriu o pacote pode estar tomado, e um valor estranho estragaria a mistura de todos.
+fn tame(block: &mut Block) {
+    for sample in &mut block.samples[..block.len] {
+        *sample = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
+    }
 }
 
 impl VoiceDecoder {
     /// `channels` é 1 para voz e 2 para o som da tela.
     pub fn new(channels: usize) -> opus::Result<Self> {
-        let kind = if channels == 2 { Channels::Stereo } else { Channels::Mono };
-        Ok(Self { decoder: Decoder::new(SAMPLE_RATE, kind)?, channels })
+        let mut made = Self { outside: Stream::new(channels), decoder: None, channels };
+        if made.outside.is_none() {
+            made.inside()?;
+        }
+        Ok(made)
+    }
+
+    fn inside(&mut self) -> opus::Result<&mut Decoder> {
+        let kind = if self.channels == 2 { Channels::Stereo } else { Channels::Mono };
+        match &mut self.decoder {
+            Some(decoder) => Ok(decoder),
+            none => Ok(none.insert(Decoder::new(SAMPLE_RATE, kind)?)),
+        }
     }
 
     /// Decodifica um pacote captado em `captured_at`.
     pub fn decode(&mut self, packet: &[u8], captured_at: u64) -> opus::Result<Block> {
-        let mut block = Block { captured_at, ..Block::empty() };
-        block.len = self.decoder.decode_float(packet, &mut block.samples, false)? * self.channels;
-        // Um pacote feito de má-fé pode dar em valores que estragariam a mistura de todos.
-        for sample in &mut block.samples[..block.len] {
-            *sample = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
-        }
+        let heard = self.outside.as_mut().map(|it| it.decode(packet, captured_at));
+        let mut block = match heard.unwrap_or(Heard::Inside) {
+            Heard::Sound(block) => block,
+            Heard::Nothing => Block { captured_at, ..Block::empty() },
+            Heard::Inside => {
+                let mut block = Block { captured_at, ..Block::empty() };
+                let len = self.inside()?.decode_float(packet, &mut block.samples, false)?;
+                block.len = len * self.channels;
+                block
+            }
+        };
+        tame(&mut block);
         Ok(block)
     }
 
     /// Disfarça um quadro perdido de `len` amostras por canal a partir dos anteriores.
     pub fn conceal(&mut self, len: usize, captured_at: u64) -> opus::Result<Block> {
-        let mut block = Block { captured_at, ..Block::empty() };
-        let samples = &mut block.samples[..len * self.channels];
-        block.len = self.decoder.decode_float(&[], samples, false)? * self.channels;
+        let heard = self.outside.as_mut().map(|it| it.conceal(len, captured_at));
+        let mut block = match heard.unwrap_or(Heard::Inside) {
+            Heard::Sound(block) => block,
+            Heard::Nothing => Block { captured_at, ..Block::empty() },
+            Heard::Inside => {
+                let mut block = Block { captured_at, ..Block::empty() };
+                let samples = &mut block.samples[..len * self.channels];
+                let len = self.inside()?.decode_float(&[], samples, false)?;
+                block.len = len * self.channels;
+                block
+            }
+        };
+        tame(&mut block);
         Ok(block)
     }
 }

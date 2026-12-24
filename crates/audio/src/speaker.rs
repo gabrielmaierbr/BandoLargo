@@ -61,7 +61,9 @@ impl Speaker {
 
     fn push(&mut self, block: opus::Result<Block>) {
         // Um pacote estragado não pode derrubar a chamada.
-        if let Ok(mut block) = block {
+        if let Ok(mut block) = block
+            && block.len > 0
+        {
             // Para o medidor e o ganho, vale a voz como ela seria sem a redução.
             let kept = self.kept.get().max(0.01);
             block.scale(1.0 / kept);
