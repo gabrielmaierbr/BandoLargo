@@ -257,6 +257,12 @@ impl App {
         Some(lent)
     }
 
+    /// O canal de voz é de um servidor no computador de alguém, talvez neste.
+    pub(super) fn is_voice_at_home(&self) -> bool {
+        let place = self.voice_place().and_then(|(index, _)| self.place_of(index));
+        place.is_some_and(|it| it.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+    }
+
     /// Conta que saí, e volta à página do servidor.
     pub(super) fn leave_voice(&mut self) {
         let place = self.voice_place();

@@ -64,7 +64,7 @@ impl Server {
         let mut failure = None;
         for &ip in places {
             let port = address.map_or(setup.port, |it: SocketAddr| it.port());
-            let listener = match TcpListener::bind(SocketAddr::new(ip, port)) {
+            let listener = match listen(SocketAddr::new(ip, port), setup.relay) {
                 Ok(listener) => listener,
                 Err(error) => {
                     failure = Some(error);
@@ -113,6 +113,21 @@ impl Server {
             thread::park();
         }
     }
+}
+
+/// Com a porta sorteada, só serve uma que também esteja livre em UDP: é por ela que vai a voz.
+fn listen(address: SocketAddr, relay: bool) -> std::io::Result<TcpListener> {
+    const TRIES: usize = 16;
+    let mut listener = TcpListener::bind(address)?;
+    if address.port() == 0 && relay {
+        for _ in 0..TRIES {
+            if UdpSocket::bind(listener.local_addr()?).is_ok() {
+                break;
+            }
+            listener = TcpListener::bind(address)?;
+        }
+    }
+    Ok(listener)
 }
 
 /// A mesma porta, em UDP. Sem ela, o resto do servidor continua.

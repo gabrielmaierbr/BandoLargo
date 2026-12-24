@@ -246,6 +246,8 @@ pub struct EndTexts {
     pub path_theirs_blocked: &'static str,
     pub path_both_strict: &'static str,
     pub path_same_address: &'static str,
+    pub path_outdated: &'static str,
+    pub path_no_answer: &'static str,
     pub path_no_relay: &'static str,
     pub path_server: &'static str,
     pub failed: fn(&str) -> String,
