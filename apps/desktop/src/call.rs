@@ -281,6 +281,18 @@ impl Call {
         }
     }
 
+    /// Taxa fixa da minha tela, em bits por segundo.
+    pub fn set_bitrate(&mut self, bitrate: Option<u32>) {
+        if let Some(sharing) = &mut self.sharing {
+            sharing.choice.bitrate = bitrate;
+        }
+    }
+
+    /// Com a janela fora da vista, as imagens dos outros não são decodificadas. O som continua.
+    pub fn set_away(&self, away: bool) {
+        self.screens.set_away(away);
+    }
+
     pub fn stop_sharing(&mut self) {
         if self.sharing.take().is_some() {
             self.room.share(Feed::Screen, None, 0);

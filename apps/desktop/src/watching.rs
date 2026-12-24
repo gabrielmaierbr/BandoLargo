@@ -1,6 +1,7 @@
 //! Telas e câmeras dos outros: recebe, decodifica e guarda para a janela desenhar.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,8 @@ struct Watched {
     active: bool,
     /// Desde quando espera a primeira imagem, ou o último pedido dela.
     since: Option<Instant>,
+    /// Algo chegou e não foi visto: a próxima imagem já não continua a última.
+    skipped: bool,
 }
 
 /// Clonar compartilha as mesmas telas.
@@ -36,6 +39,8 @@ pub struct Screens {
     all: Arc<Mutex<HashMap<(Feed, PeerId), Watched>>>,
     /// Só se conhece depois de a sala existir.
     media: Arc<OnceLock<MediaSender>>,
+    /// Ninguém está vendo a janela.
+    away: Arc<AtomicBool>,
 }
 
 impl Screens {
@@ -46,6 +51,11 @@ impl Screens {
     pub fn connect(&self, media: MediaSender) {
         Screen::on_publish(|| ARRIVED.notify_one());
         let _ = self.media.set(media);
+    }
+
+    /// Fora da vista, nada é decodificado. Na volta, cada pessoa manda uma imagem completa.
+    pub fn set_away(&self, away: bool) {
+        self.away.store(away, Ordering::Relaxed);
     }
 
     /// Começa ou para de decodificar. Parado, não gasta placa nem memória.
@@ -65,7 +75,7 @@ impl Screens {
         let mut all = self.lock();
         let late = all.iter_mut().filter_map(|(id, watched)| {
             let since = watched.since.filter(|_| watched.active)?;
-            if watched.screen.latest().is_some() {
+            if watched.skipped || watched.screen.latest().is_some() {
                 watched.since = None;
             } else if since.elapsed() > ASK_AGAIN {
                 watched.since = Some(Instant::now());
@@ -92,6 +102,11 @@ impl Screens {
         let Some(watched) = all.get_mut(&(feed, person)).filter(|watched| watched.active) else {
             return;
         };
+        if self.away.load(Ordering::Relaxed) {
+            watched.skipped = true;
+            return;
+        }
+        let has_all = !std::mem::take(&mut watched.skipped);
         let viewer = watched.viewer.get_or_insert_with(|| {
             let media = self.media.clone();
             Viewer::start(watched.screen.clone(), move || {
@@ -104,7 +119,7 @@ impl Screens {
             codec: picture.codec,
             data: picture.data,
             is_keyframe: picture.is_keyframe,
-            contiguous: picture.contiguous,
+            contiguous: picture.contiguous && has_all,
             captured_at: picture.captured_at,
         });
     }

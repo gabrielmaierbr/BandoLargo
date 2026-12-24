@@ -159,6 +159,8 @@ pub enum Message {
     /// As salas salvas com gente agora.
     RoomsOpen(HashSet<String>),
     CheckNat,
+    /// A janela foi minimizada ou escondida, ou voltou.
+    Away(bool),
     /// Mostra o arquivo com o registro das conexões.
     ConnectionLog,
     NatChecked(Nat),
@@ -434,6 +436,8 @@ pub struct App {
     /// Volume do som de cada tela, em porcentagem. Só os que mudaram.
     screen_volumes: HashMap<PeerId, u16>,
     /// A nossa janela está na frente.
+    /// Minimizada ou na bandeja.
+    away: bool,
     focused: bool,
     /// Chegou mensagem com outro programa na frente.
     is_calling: bool,
@@ -502,6 +506,7 @@ impl App {
         app.main = Some(main);
         app.tray = tray;
         app.focused = visible;
+        app.away = !visible;
         app.portraits.is_still = !visible;
         app.talk.journal = Journal::open(app.servers.clone());
         if let Some(path) = app.connection_log() {
@@ -597,6 +602,7 @@ impl App {
             order: Vec::new(),
             sizes: HashMap::new(),
             screen_volumes: HashMap::new(),
+            away: false,
             focused: true,
             is_calling: false,
             recording: None,
@@ -1064,7 +1070,12 @@ impl App {
                 {
                     place.1 = size;
                 }
+                if self.main == Some(id) {
+                    return window::is_minimized(id)
+                        .map(|is_minimized| Message::Away(is_minimized.unwrap_or(false)));
+                }
             }
+            Message::Away(away) => self.away = away,
             // Clicar em qualquer outro lugar fecha o menu.
             Message::Focused(id, false) if self.tray_window == Some(id) => {
                 return self.close_tray_menu();
@@ -1195,11 +1206,13 @@ impl App {
         // Escolher fecha o menu, e pedir de novo o abre em outro lugar.
         let close = self.close_tray_menu();
         let then = match event {
-            TrayEvent::Open => Task::done(self.main).and_then(|main| {
-                window::set_mode(main, window::Mode::Windowed)
-                    .chain(window::minimize(main, false))
-                    .chain(window::gain_focus(main))
-            }),
+            TrayEvent::Open => {
+                Task::done(Message::Away(false)).chain(Task::done(self.main).and_then(|main| {
+                    window::set_mode(main, window::Mode::Windowed)
+                        .chain(window::minimize(main, false))
+                        .chain(window::gain_focus(main))
+                }))
+            }
             TrayEvent::Menu(x, y) => {
                 self.follow_tray();
                 let size = ui_tray::size(&self.tray_menu);
@@ -1248,6 +1261,7 @@ impl App {
         }
         let leave = self.set_full_screen(false);
         let hide = |main| window::set_mode(main, window::Mode::Hidden);
+        self.away = true;
         leave.chain(Task::done(self.main).and_then(hide))
     }
 
@@ -1357,6 +1371,13 @@ impl App {
                 // Vale já para o que está no ar.
                 if let Stage::Call(call) = &mut self.stage {
                     call.set_upload(limit * 1_000_000);
+                }
+            }
+            ShareMessage::Bitrate(rate) => {
+                video.bitrate = rate;
+                let rate = share::fixed(video);
+                if let Stage::Call(call) = &mut self.stage {
+                    call.set_bitrate(rate);
                 }
             }
             ShareMessage::Start => {
@@ -2882,6 +2903,8 @@ impl App {
         }
         let Stage::Call(call) = &mut self.stage else { return };
         call.follow_key();
+        // A janelinha flutuante também mostra as imagens.
+        call.set_away(self.away && self.float.is_none());
         let events = call.refresh();
         let known = &self.settings.people;
         let hidden = call.snapshot.people.iter().filter(|person| is_blocked(known, person));
@@ -4267,6 +4290,30 @@ pub mod tests {
             assert!(mine.fps > 20.0 && mine.size.1 <= 720, "{mine:?}");
         }
         photo(&ana, "enviando");
+
+        // Minimizada, quem assiste não decodifica nada. Na volta, a imagem continua dali.
+        let latest = |leo: &App| {
+            leo.tiles[0].screen.as_ref().and_then(|screen| Some(screen.latest()?.captured_at))
+        };
+        let _ = leo.update(Message::Away(true));
+        let since = Instant::now();
+        until([&mut ana, &mut leo], "parar", |_, _| since.elapsed() > TICK * 10);
+        let (stopped, since) = (latest(&leo), Instant::now());
+        until([&mut ana, &mut leo], "parada", |_, _| since.elapsed() > TICK * 30);
+        assert_eq!(latest(&leo), stopped, "decodificou sem ninguém ver");
+        let _ = leo.update(Message::Away(false));
+        let since = Instant::now();
+        until([&mut ana, &mut leo], "de volta à vista", |_, leo| latest(leo) != stopped);
+        println!("de volta à vista em {:?}", since.elapsed());
+
+        // Uma taxa baixa escolhida pela pessoa não reduz a resolução.
+        send(&mut ana, ShareMessage::Bitrate(3));
+        let since = Instant::now();
+        until([&mut ana, &mut leo], "taxa fixa", |ana, _| {
+            assert!(!ana.tiles[0].reduced, "reduziu sem precisar");
+            since.elapsed() > Duration::from_secs(6)
+        });
+        send(&mut ana, ShareMessage::Bitrate(0));
 
         // Com pouco envio, a imagem diminui em vez de borrar. Com folga, volta.
         let seen = |leo: &App| leo.tiles[0].screen.as_ref().unwrap().stats().size.1;

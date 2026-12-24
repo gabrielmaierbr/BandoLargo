@@ -413,7 +413,9 @@ impl<'a> Preferences<'a> {
         ]
         .spacing(8);
         let format = share::format(self.t, self.video);
-        let picture = card(share::quality(self.t, self.video));
+        let picture =
+            column![share::quality(self.t, self.video), share::bitrate(self.t, self.video)];
+        let picture = card(picture.spacing(16));
         let encoding = column![format, share::encoder(self.t, self.video, self.cards)].spacing(16);
         let cards = [vec![picture.into(), card(upload).into()], vec![card(encoding).into()]];
         Self::page(title(t.settings), is_wide, cards)

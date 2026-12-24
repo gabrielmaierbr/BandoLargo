@@ -45,6 +45,8 @@ pub struct Choice {
     pub sound: Sound,
     /// Limite de envio, em bits por segundo.
     pub upload: u32,
+    /// Taxa fixa, em bits por segundo. `None` acompanha a qualidade.
+    pub bitrate: Option<u32>,
     /// Imagem parada, para a própria pessoa reconhecer.
     pub picture: Option<Handle>,
 }
@@ -57,7 +59,12 @@ impl Choice {
     /// Quantas pessoas cabem no limite de envio.
     pub fn capacity(&self) -> u32 {
         let codec = if self.format == VideoFormat::H264 { Codec::H264 } else { Codec::Av1 };
-        capacity(self.upload, self.quality.bitrate(self.size(), codec))
+        capacity(self.upload, self.target(codec))
+    }
+
+    /// A taxa desejada, por pessoa.
+    fn target(&self, codec: Codec) -> u32 {
+        self.bitrate.unwrap_or_else(|| self.quality.bitrate(self.size(), codec))
     }
 }
 
@@ -206,7 +213,7 @@ impl Sharing {
         self.send_keyframe();
         let codecs = common(self.choice.format, &watching);
         let used = self.stats().and_then(|stats| stats.codec).unwrap_or(codecs[0]);
-        let target = self.choice.quality.bitrate(self.choice.size(), used);
+        let target = self.choice.target(used);
         self.announce(room, target);
         if !watching.is_empty() {
             self.alone = None;
@@ -228,13 +235,18 @@ impl Sharing {
         if self.publisher.is_some() {
             let (chosen, size) = (self.choice.quality, self.choice.size());
             let now = Instant::now();
-            self.fit.follow(chosen, size, used, (available, watching.len()), now);
+            let ideal = chosen.bitrate(size, used);
+            let room = in_proportion(available, target, ideal);
+            self.fit.follow(chosen, size, used, (room, watching.len()), now);
         }
         let quality = self.quality();
         if quality != before {
             self.publisher = None;
         }
-        let bitrate = available.min(quality.bitrate(self.choice.size(), used));
+        let most = quality.bitrate(self.choice.size(), used);
+        // Fixa, vale o número da pessoa, a menos que a conexão tenha obrigado a reduzir.
+        let is_free = self.choice.bitrate.is_some() && !self.fit.is_reduced();
+        let bitrate = if is_free { available } else { available.min(most) };
         match &self.publisher {
             Some((publisher, current)) if *current == codecs => {
                 if is_noticeable(self.bitrate, bitrate) {
@@ -336,6 +348,15 @@ fn open(sound: Sound, room: &Room) -> Receiver<Result<ScreenSound, String>> {
     received
 }
 
+/// Quem escolhe uma taxa baixa quer a resolução assim mesmo. Só a falta de conexão a reduz.
+fn in_proportion(available: u32, target: u32, ideal: u32) -> u32 {
+    if target >= ideal {
+        return available;
+    }
+    let scaled = u64::from(available) * u64::from(ideal) / u64::from(target.max(1));
+    u32::try_from(scaled).unwrap_or(u32::MAX)
+}
+
 pub const fn is_noticeable(before: u32, now: u32) -> bool {
     before.abs_diff(now) > before / 100 * NOTICEABLE
 }
@@ -376,6 +397,14 @@ mod tests {
         // Chegou cedo: espera a vez, sem precisar de outro pedido.
         assert!(!at(true, 300) && !at(true, 600) && !at(false, 900));
         assert!(at(false, 1000) && !at(false, 2500) && at(true, 2600));
+    }
+
+    #[test]
+    fn a_low_fixed_rate_is_not_a_bad_connection() {
+        // Pediu 3 onde o ideal é 8: com os 3 chegando, nada falta. Com metade, falta metade.
+        assert_eq!(in_proportion(3_000_000, 3_000_000, 8_000_000), 8_000_000);
+        assert_eq!(in_proportion(1_500_000, 3_000_000, 8_000_000), 4_000_000);
+        assert_eq!(in_proportion(10_000_000, 20_000_000, 8_000_000), 10_000_000);
     }
 
     #[test]

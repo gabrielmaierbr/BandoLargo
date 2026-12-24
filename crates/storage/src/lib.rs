@@ -229,6 +229,8 @@ pub struct Video {
     pub encoder: Encoder,
     /// Limite de envio do vídeo, em Mbps, somando todos que assistem.
     pub upload: u32,
+    /// Taxa da tela, em Mbps. Zero deixa o programa escolher.
+    pub bitrate: u32,
     pub sound: SharedSound,
     /// Identificador da webcam. `None` usa a primeira.
     pub camera: Option<String>,
@@ -243,6 +245,7 @@ impl Video {
     pub const HEIGHTS: [u32; 5] = [0, 2160, 1440, 1080, 720];
     pub const RATES: [u32; 3] = [60, 30, 15];
     pub const UPLOAD: std::ops::RangeInclusive<u32> = 5..=200;
+    pub const BITRATE: std::ops::RangeInclusive<u32> = 1..=80;
 
     /// Troca pelo padrão o que alguém tenha escrito errado no arquivo.
     fn checked(mut self) -> Self {
@@ -259,6 +262,7 @@ impl Video {
         if Self::CAMERA_RATES.iter().all(|(fps, _)| *fps != self.camera_fps) {
             self.camera_fps = default.camera_fps;
         }
+        self.bitrate = self.bitrate.min(*Self::BITRATE.end());
         self.upload = self.upload.clamp(*Self::UPLOAD.start(), *Self::UPLOAD.end());
         self
     }
@@ -272,6 +276,7 @@ impl Default for Video {
             format: VideoFormat::default(),
             encoder: Encoder::default(),
             upload: 40,
+            bitrate: 0,
             sound: SharedSound::default(),
             camera: None,
             camera_height: 720,

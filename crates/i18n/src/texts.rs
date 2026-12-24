@@ -350,6 +350,8 @@ pub struct ShareTexts {
     pub resolution: &'static str,
     pub native: &'static str,
     pub rate: &'static str,
+    pub bitrate: &'static str,
+    pub fixed: &'static str,
     pub encoder: &'static str,
     pub encoder_auto: &'static str,
     pub encoder_cpu: &'static str,
