@@ -23,6 +23,7 @@ use super::{App, CallPlace, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
 use crate::friends::{Other, Talk};
 use crate::journal;
+use crate::ui::call::Side;
 use crate::ui::files::size;
 use crate::ui::hubs::has_previews;
 use bandolargo_server::copy_data;
@@ -125,6 +126,11 @@ pub enum HubMessage {
     MoveVoice(i64, Option<i64>),
     /// Leva alguém a este canal de voz do servidor da lista.
     Carry(usize, PublicKey, i64),
+    /// Cala alguém para todos, neste canal de voz ou em todos, ou desfaz.
+    Hush(usize, PublicKey, Option<i64>, bool),
+    BanFrom(usize, PublicKey),
+    /// Abre a conversa escrita deste canal de voz.
+    OpenVoiceChat(usize, i64),
     /// O servidor precisa ser atualizado para o que a pessoa quis.
     TooOld,
     SetRole(PublicKey, Role),
@@ -169,6 +175,8 @@ pub enum HubDialog {
     Enter,
     /// Onde ficam os dados de um que vai funcionar neste computador.
     Host,
+    /// Banir esta pessoa deste servidor da lista?
+    Ban(usize, PublicKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,9 +309,17 @@ fn write_kit_files(folder: &Path, setup: &Setup, data: Option<&Path>) -> std::io
 }
 
 impl App {
+    /// O servidor com a conversa do canal de voz aberta ao lado da chamada.
+    fn voice_chat(&self) -> Option<usize> {
+        let is_open = self.side == Some(Side::Chat) && self.is_call_large() && self.tab.is_none();
+        let (index, talk, _) = self.home().voice_talk().filter(|_| is_open)?;
+        (self.hubs.lives[index].channel == Some(talk.id)).then_some(index)
+    }
+
     /// O servidor à vista.
     fn shown(&self) -> Option<usize> {
-        match self.hubs.page? {
+        let Some(page) = self.hubs.page else { return self.voice_chat() };
+        match page {
             HubPage::Talk(index) | HubPage::Manage(index) => {
                 Some(index).filter(|index| *index < self.hubs.lives.len())
             }
@@ -312,6 +328,9 @@ impl App {
 
     /// A conversa à vista, mesmo com outro programa na frente.
     pub(super) fn visible_hub(&self) -> Option<usize> {
+        if let Some(index) = self.voice_chat() {
+            return Some(index);
+        }
         let Some(HubPage::Talk(index)) = self.hubs.page else { return None };
         Some(index).filter(|index| self.is_hub_shown() && *index < self.hubs.lives.len())
     }
@@ -398,7 +417,8 @@ impl App {
         if let Some(key) = live.state.key.filter(|_| live.state.phase == Phase::Open) {
             saved.key = key.to_string();
         }
-        let ids = || live.state.channels.iter().map(|channel| channel.id);
+        let talks = || live.state.voices.iter().filter_map(|voice| voice.talk.as_ref());
+        let ids = || live.state.channels.iter().chain(talks()).map(|channel| channel.id);
         if live.channel.is_none_or(|id| ids().all(|known| known != id)) {
             live.channel = ids().next();
         }
@@ -410,7 +430,7 @@ impl App {
                 live.ask(Ask::History { channel: id, before: None });
                 live.opened.push(id);
             }
-            let last = live.state.channels.iter().find(|it| it.id == id).map_or(0, |it| it.last);
+            let last = live.state.channel(id).map_or(0, |it| it.last);
             if saved.seen.get(&id.to_string()).copied().unwrap_or(0) < last {
                 saved.seen.insert(id.to_string(), last);
             }
@@ -529,11 +549,16 @@ impl App {
             }
             HubMessage::Go(page) => {
                 self.hubs.dialog = None;
-                // Para ver outra coisa, a chamada dá lugar.
+                // Para ver outra coisa, a chamada dá lugar. Em cima da conversa, só se a pessoa puser.
                 if self.call_place == CallPlace::Large {
-                    self.call_place = CallPlace::Beside;
+                    self.call_place = CallPlace::Small;
                 }
                 self.hubs.page = page;
+                // A conversa do canal de voz é da chamada: na página, volta uma de texto.
+                for live in &mut self.hubs.lives {
+                    let is_voice = |id: &i64| live.state.voice_of(*id).is_some();
+                    live.channel = live.channel.filter(|id| !is_voice(id));
+                }
                 self.hubs.arranging = self.hubs.arranging.filter(|it| self.shown() == Some(*it));
                 (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
                 (self.hubs.giving, self.hubs.editing) = (None, None);
@@ -868,6 +893,28 @@ impl App {
                     self.enter_voice(index, channel);
                 } else if let Some(live) = self.hubs.lives.get(index) {
                     live.ask(Ask::Carry { key, channel });
+                }
+            }
+            HubMessage::Hush(index, key, voice, on) => {
+                if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::Hush { key, voice, on });
+                }
+            }
+            HubMessage::BanFrom(index, key) => {
+                self.hubs.dialog = None;
+                if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::Ban { key, on: true });
+                }
+            }
+            HubMessage::OpenVoiceChat(index, voice) => {
+                if self.voice_place() == Some((index, voice)) {
+                    self.place_call(CallPlace::Large);
+                    return self.update(Message::ToggleSide(Side::Chat));
+                }
+                let live = self.hubs.lives.get(index);
+                let voice = live.and_then(|it| it.state.voices.iter().find(|it| it.id == voice));
+                if let Some(talk) = voice.and_then(|voice| voice.talk.as_ref()).map(|it| it.id) {
+                    return self.hub(HubMessage::OpenChannel(index, talk));
                 }
             }
             HubMessage::TooOld => {
@@ -1321,6 +1368,102 @@ mod tests {
         press(&mut ana, HubMessage::Arrange(Some(0)));
         press(&mut ana, HubMessage::Go(None));
         assert_eq!(ana.hubs.arranging, None);
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Os dois no canal de voz: a conversa dele abre ao lado da chamada, fica no servidor, e abrir um
+    /// canal de texto minimiza a chamada.
+    #[test]
+    fn a_voice_channel_has_its_own_chat_beside_the_call() {
+        use crate::app::Stage;
+        let (mut ana, mut leo, server, folder) = toca("conversa");
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        let talk = ana.hubs.lives[0].state.voices[0].talk.clone().unwrap().id;
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::JoinVoice(0, voice));
+        }
+        until([&mut ana, &mut leo], "a chamada", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let Stage::Call(call) = &app.stage else { return false };
+                call.snapshot.people.iter().any(|person| person.identity.is_some())
+            })
+        });
+        press(&mut leo, HubMessage::OpenVoiceChat(0, voice));
+        assert!(leo.is_call_large() && leo.visible_other() == Some(Other::Hub(key)));
+        until([&mut ana, &mut leo], "abrir", |_, leo| {
+            leo.hubs.lives[0].state.pages.get(&talk).is_some_and(|it| it.ready)
+        });
+        let write =
+            |app: &mut App, message| drop(app.handle(Message::Hub(HubMessage::Chat(key, message))));
+        write(&mut leo, ChatMessage::Draft("começou".into()));
+        write(&mut leo, ChatMessage::Send);
+        // Quem não está com ela aberta vê que há algo novo.
+        until([&mut ana, &mut leo], "a novidade", |ana, _| {
+            ana.home().voice_talk().is_some_and(|(.., is_new)| is_new)
+        });
+        let _ = ana.update(Message::ToggleSide(Side::Chat));
+        until([&mut ana, &mut leo], "ler", |ana, _| {
+            let live = &ana.hubs.lives[0];
+            live.talk.chat.lines.iter().any(|line| line.text == "começou")
+                && ana.home().voice_talk().is_some_and(|(.., is_new)| !is_new)
+        });
+        // Um canal de texto abre na página, e a chamada vai para o canto.
+        let text = ana.hubs.lives[0].state.channels[0].id;
+        press(&mut ana, HubMessage::OpenChannel(0, text));
+        assert_eq!(ana.call_place, CallPlace::Small);
+        assert_eq!(ana.hubs.lives[0].channel, Some(text));
+        // De fora do canal, a mesma conversa abre na página.
+        let _ = leo.update(Message::Leave);
+        press(&mut leo, HubMessage::OpenVoiceChat(0, voice));
+        assert_eq!(
+            (leo.hubs.page, leo.hubs.lives[0].channel),
+            (Some(HubPage::Talk(0)), Some(talk))
+        );
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "voltar ao de texto", |_, leo| {
+            leo.hubs.lives[0].channel == Some(text)
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Calado pela administração, Leo não fala nem querendo, e o programa de Ana também o ignora.
+    #[test]
+    fn someone_hushed_is_heard_by_nobody() {
+        use crate::app::Stage;
+        let (mut ana, mut leo, server, folder) = toca("calado");
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::JoinVoice(0, voice));
+        }
+        let key = leo.identity.as_ref().unwrap().key();
+        let mute = |app: &App| match &app.stage {
+            Stage::Call(call) => call.mute(),
+            _ => panic!("fora da chamada"),
+        };
+        until([&mut ana, &mut leo], "Leo no canal", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people.contains(&key)
+        });
+        press(&mut ana, HubMessage::Hush(0, key, Some(voice), true));
+        until([&mut ana, &mut leo], "calar", |ana, leo| {
+            mute(leo).is_hushed() && ana.hushed() == [key]
+        });
+        let _ = leo.update(Message::ToggleMic);
+        assert!(!mute(&leo).sends_voice() && mute(&leo).is_mic_muted());
+        assert!(!mute(&ana).is_hushed());
+        press(&mut ana, HubMessage::Hush(0, key, Some(voice), false));
+        until([&mut ana, &mut leo], "liberar", |ana, leo| {
+            mute(leo).sends_voice() && ana.hushed().is_empty()
+        });
+        // Pelo menu, banir pergunta antes, e aí a pessoa sai da chamada.
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Ban(0, key))));
+        assert!(ana.hubs.lives[0].state.members.len() == 2 && ana.hubs.dialog.is_some());
+        press(&mut ana, HubMessage::BanFrom(0, key));
+        until([&mut ana, &mut leo], "banir", |ana, leo| {
+            matches!(leo.stage, Stage::Home) && ana.hubs.lives[0].state.members.len() == 1
+        });
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

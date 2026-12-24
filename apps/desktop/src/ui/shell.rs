@@ -85,12 +85,14 @@ pub fn voice_tools<'a>(t: &'a Texts, mute: MuteState) -> [(Button<'a, Message>, 
     let r = &t.room;
     let (icon, kind, label) = if mute.is_deafened() {
         (Icon::MicOff, Kind::Locked, r.mic_locked)
+    } else if mute.is_hushed() {
+        (Icon::MicOff, Kind::Locked, r.hushed_hint)
     } else if mute.is_mic_muted() {
         (Icon::MicOff, Kind::Muted, r.mic_muted)
     } else {
         (Icon::Mic, Kind::Secondary, r.mic)
     };
-    let press = (!mute.is_deafened()).then_some(Message::ToggleMic);
+    let press = (!mute.is_deafened() && !mute.is_hushed()).then_some(Message::ToggleMic);
     let mic = (tool(icon, kind).on_press_maybe(press), label);
     let (icon, kind, label) = if mute.is_deafened() {
         (Icon::HeadphonesOff, Kind::Muted, r.all_muted)

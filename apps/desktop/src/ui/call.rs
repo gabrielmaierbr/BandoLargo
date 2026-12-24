@@ -60,6 +60,8 @@ const GAP: f32 = 12.0;
 const CHEVRON: f32 = 36.0;
 /// Painel de pessoas ou do chat.
 const PANEL: f32 = 300.0;
+/// A conversa de um canal de voz, com quem escreveu e a hora de cada mensagem.
+const VOICE_CHAT: f32 = 360.0;
 /// “Participantes” não cabe no tamanho dos outros.
 const PEOPLE: f32 = 130.0;
 /// Abaixo disto o botão dos amigos fica só com o ícone, para o nome da sala caber.
@@ -431,6 +433,12 @@ impl<'a> CallView<'a> {
             Item::Action(label, Message::Checked(key, !is_checked))
         }));
         items.extend(self.safety_options(person));
+        // No canal de um servidor, também o que quem cuida dele pode fazer.
+        if let (Some((index, _)), Some(key)) =
+            (self.home.mini.and_then(|it| it.place), person.identity)
+        {
+            items.extend(self.home.hub(None).member_options(index, key));
+        }
         items
     }
 
@@ -604,7 +612,9 @@ impl<'a> CallView<'a> {
                 .on_press(Message::ToggleSide(side))
                 .into()
         };
+        let has_news = self.home.voice_talk().is_some_and(|(.., is_new)| is_new);
         let chat = match self.chat.unread {
+            _ if has_news => format!("{} •", self.t.chat.button),
             0 => self.t.chat.button.to_owned(),
             unread @ 1..=9 => format!("{} ({unread})", self.t.chat.button),
             _ => format!("{} (9+)", self.t.chat.button),
@@ -751,6 +761,8 @@ impl<'a> CallView<'a> {
         let deafened = self.mute.is_deafened();
         let mic = if deafened {
             hinted(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.locked_hint)
+        } else if self.mute.is_hushed() {
+            hinted(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.hushed_hint)
         } else if !self.has_microphone {
             media(Icon::MicOff, t.mic_missing, Kind::Muted).on_press(Message::OpenVoice).into()
         } else if let Some(held) = self.mute.push_to_talk().filter(|_| !self.mute.is_mic_muted()) {
@@ -883,6 +895,12 @@ impl<'a> CallView<'a> {
         let content = match side {
             Side::People => self.list(),
             Side::Friends => return self.friends.view(),
+            // Em um canal de voz, a conversa é a dele, que fica no servidor.
+            Side::Chat if self.home.voice_talk().is_some() => {
+                let talk = self.home.hub(None).voice_chat();
+                let talk = container(talk).width(VOICE_CHAT).height(Fill).clip(true);
+                return talk.style(theme::block).into();
+            }
             Side::Chat => {
                 let Self { t, chat, snapshot, showing, .. } = self;
                 ChatView {

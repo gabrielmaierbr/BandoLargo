@@ -109,7 +109,7 @@ impl App {
         self.enter_voice(index, channel);
         let is_there = self.voice_place() == Some((index, channel));
         let Stage::Call(call) = &mut self.stage else { return };
-        if before.is_mic_muted() != call.mute().is_mic_muted() {
+        if before.chose_silence() != call.mute().chose_silence() {
             call.toggle_mic();
         }
         if before.is_deafened() != call.mute().is_deafened() {
@@ -179,12 +179,40 @@ impl App {
             self.news = Some((self.t().hub.gone.to_owned(), Instant::now()));
             return self.close_call(false);
         };
+        let mine = self.identity.as_ref().map(|it| it.key());
+        let me = state.members.iter().find(|member| Some(member.key) == mine);
+        let is_hushed = me.is_some_and(|me| me.is_hushed(channel));
         let only = allowed(state, voice);
         let shown = call.snapshot.invite.as_ref().filter(|_| call.snapshot.is_host);
         let is_old = shown.is_some_and(|invite| invite.secret != voice.secret);
         if is_old || seat.only != only || seat.secret != voice.secret {
             (seat.only, seat.secret) = (only.clone(), voice.secret.clone());
             call.room().set_only(only, voice.secret.clone());
+        }
+        if let Stage::Call(call) = &mut self.stage
+            && call.set_hushed(is_hushed)
+        {
+            let t = &self.t().room;
+            let words = if is_hushed { t.hushed_hint } else { t.unhushed };
+            self.news = Some((words.to_owned(), Instant::now()));
+        }
+    }
+
+    /// Quem a administração calou no canal de voz em que estou. Os programas de todos os ignoram:
+    /// não basta o de quem foi calado obedecer.
+    pub(super) fn hushed(&self) -> Vec<PublicKey> {
+        let Some((index, channel)) = self.voice_place() else { return Vec::new() };
+        let members = self.hubs.lives[index].state.members.iter();
+        members.filter(|member| member.is_hushed(channel)).map(|member| member.key).collect()
+    }
+
+    /// Ao lado da chamada, a conversa é a do canal de voz em que estou.
+    pub(super) fn open_voice_chat(&mut self) {
+        let talk = self.home().voice_talk().map(|(index, talk, _)| (index, talk.id));
+        if let Some((index, id)) = talk {
+            let live = &mut self.hubs.lives[index];
+            (live.channel, live.state.found) = (Some(id), None);
+            self.follow_hubs();
         }
     }
 }

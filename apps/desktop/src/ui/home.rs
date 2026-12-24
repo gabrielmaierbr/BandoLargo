@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use bandolargo_hub::{Member, Phase, VoiceChannel};
+use bandolargo_hub::{Channel, Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{Bond, SavedRoom, SavedServer};
@@ -122,6 +122,11 @@ fn live_dot<'a>() -> Element<'a, Message> {
     container(space()).width(10).height(10).style(theme::dot(true)).into()
 }
 
+/// A última mensagem que vi neste canal.
+pub fn seen(saved: &SavedServer, channel: i64) -> i64 {
+    saved.seen.get(&channel.to_string()).copied().unwrap_or(0)
+}
+
 /// Os nomes que cabem, e quantos faltam.
 fn names<'a>(all: impl Iterator<Item = &'a str>) -> String {
     const SHOWN: usize = 4;
@@ -187,6 +192,15 @@ impl<'a> Home<'a> {
 
     fn unread(self, index: usize, saved: &SavedServer) -> usize {
         self.hubs.lives.get(index).map_or(0, |live| live.unread(saved))
+    }
+
+    /// A conversa escrita do canal de voz em que estou: o servidor, o canal, e se há algo por ler.
+    pub fn voice_talk(self) -> Option<(usize, &'a Channel, bool)> {
+        let (index, voice) = self.mini?.place?;
+        let live = self.hubs.lives.get(index)?;
+        let voice = live.state.voices.iter().find(|it| it.id == voice)?;
+        let talk = voice.talk.as_ref()?;
+        Some((index, talk, talk.last > seen(self.servers.get(index)?, talk.id)))
     }
 
     /// Quem está neste canal de voz, com o lugar de cada um entre os membros.

@@ -1310,6 +1310,46 @@ fn people_are_dragged_between_voice_channels() {
     }
 }
 
+/// No botão direito sobre um membro, só quem cuida do servidor pode calar e banir, e nunca a quem
+/// manda tanto quanto ele.
+#[test]
+fn members_have_options_for_who_runs_the_server() {
+    use bandolargo_hub::Role;
+    let t = Language::PortugueseBrazil.texts();
+    let [gabriel, leo, bia] = [1, 2, 3].map(|key| PublicKey([key; 32]));
+    let labels = |role, who| -> Vec<String> {
+        let (servers, mut hubs) = hub(role);
+        hubs.lives[0].state.running = "0.14.3".into();
+        let items = hub_view(t, &servers, &hubs).member_options(0, who);
+        let name = |item| match item {
+            Item::Action(label, _) | Item::Danger(label, _) => Some(label.to_owned()),
+            _ => None,
+        };
+        items.into_iter().filter_map(name).collect()
+    };
+    // Leo está em um canal de voz, e Bia não.
+    assert_eq!(labels(Role::Owner, leo), [t.hub.hush_here, t.hub.hush_all, t.hub.ban_here]);
+    assert_eq!(labels(Role::Owner, bia), [t.hub.hush_all, t.hub.ban_here]);
+    assert_eq!(labels(Role::Admin, bia), [t.hub.hush_all, t.hub.ban_here]);
+    assert!(labels(Role::Admin, leo).is_empty(), "outro administrador");
+    assert!(labels(Role::Owner, gabriel).is_empty(), "eu mesmo");
+    assert!(labels(Role::Member, bia).is_empty());
+    let (servers, hubs) = hub(Role::Owner);
+    let view = || hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+    let mut screen = simulate(view(), USUAL);
+    let at = screen.find(t.hub.admin).unwrap().visible_bounds().unwrap().center();
+    let right = Some(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right));
+    let sent = play(view(), &[(at.x, at.y, right)]);
+    assert!(
+        matches!(sent[..], [Message::Menu(Some(Menu { target: Target::Member(0, who), .. }))]
+            if who == leo),
+        "{sent:?}"
+    );
+    let dialog = hub_view(t, &servers, &hubs).dialog(HubDialog::Ban(0, leo), None);
+    let sent = click(dialog, USUAL, t.hub.ban_here);
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::BanFrom(0, who))] if who == leo));
+}
+
 /// Clicar em alguém da chamada, ou no nome em cima das opções, abre o perfil.
 #[test]
 fn a_click_on_someone_opens_the_profile() {

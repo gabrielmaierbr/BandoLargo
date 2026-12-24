@@ -458,7 +458,7 @@ impl Store {
     /// Se este canal é a conversa de um canal de voz.
     pub fn is_talk(&self, channel: i64) -> Answer<bool> {
         let query = "SELECT 1 FROM talks WHERE channel = ?";
-        Ok(self.0.prepare_cached(query)?.exists([channel])?)
+        self.0.prepare_cached(query)?.exists([channel])
     }
 
     /// Cala alguém em um canal de voz, ou em todos, ou desfaz. Sair do servidor e voltar não desfaz.

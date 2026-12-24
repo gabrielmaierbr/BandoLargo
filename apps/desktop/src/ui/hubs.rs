@@ -300,6 +300,7 @@ impl<'a> HubView<'a> {
             HubDialog::Create => self.create(),
             HubDialog::Enter => self.enter(),
             HubDialog::Host => self.host_folder(),
+            HubDialog::Ban(index, key) => self.confirm_ban(index, key),
         };
         dialog::over(frost, card(content).max_width(480), Some(send(HubMessage::Open(None))))
     }
@@ -364,6 +365,34 @@ impl<'a> HubView<'a> {
         column![title(t.join), fields, footer(self.cancel(), enter)].spacing(20).into()
     }
 
+    /// Banir tira a pessoa na hora: pergunta antes.
+    fn confirm_ban(self, index: usize, key: PublicKey) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let members = self.hubs.lives.get(index).map(|live| &live.state.members);
+        let member = members.and_then(|all| all.iter().find(|member| member.key == key));
+        let name = member.map_or_else(|| code(key), |member| shorten(&member.name, 24));
+        let ban = action(t.ban_here, Kind::Danger, theme::LARGE);
+        let ban = ban.on_press(send(HubMessage::BanFrom(index, key)));
+        let words = quiet(t.ban_text);
+        let ask = text((t.ban_ask)(&name)).size(18).font(fonts::BOLD);
+        column![ask, words, footer(self.cancel(), ban)].spacing(16).into()
+    }
+
+    /// A conversa do canal de voz em que estou, ao lado da chamada.
+    pub fn voice_chat(self) -> Element<'a, Message> {
+        let found = self.home.voice_talk().and_then(|(index, talk, _)| {
+            Some((self.servers.get(index)?, self.hubs.lives.get(index)?, talk))
+        });
+        let Some((saved, live, talk)) = found else { return space().into() };
+        let name = text(shorten(&talk.name, 26)).size(14).font(fonts::BOLD);
+        let close = tool(Icon::Close, Kind::Quiet);
+        let close = close.on_press(Message::ToggleSide(super::call::Side::Chat));
+        let icon = super::icons::icon(Icon::Chat, 16.0, |c| c.secondary);
+        let head = row![icon, name.width(Fill), close].spacing(10).align_y(Center);
+        let head = container(head).padding(Padding::from([8, 8]).left(16));
+        column![head, line(), self.messages(saved, live), line(), self.compose(live)].into()
+    }
+
     fn talk_head(
         self,
         index: usize,
@@ -418,9 +447,14 @@ impl<'a> HubView<'a> {
         if live.state.channels.is_empty() {
             return block(self.waiting(saved, live, true));
         }
-        let name = live.state.channels.iter().find(|channel| Some(channel.id) == live.channel);
+        let name = live.channel.and_then(|id| live.state.channel(id));
         let name = name.map(|channel| {
-            let name = text(format!("# {}", shorten(&channel.name, 40))).size(14).font(fonts::BOLD);
+            let is_voice = live.state.voice_of(channel.id).is_some();
+            let sound = is_voice.then(|| super::icons::icon(Icon::Sound, 15.0, |c| c.secondary));
+            let mark = if is_voice { "" } else { "# " };
+            let name = format!("{mark}{}", shorten(&channel.name, 40));
+            let name = text(name).size(14).font(fonts::BOLD);
+            let name = row![].push(sound).push(name).spacing(8).align_y(Center);
             column![container(name).padding([12, 16]), line()]
         });
         let words = column![].push(name).push(self.messages(saved, live)).push(line());
@@ -538,6 +572,45 @@ impl<'a> HubView<'a> {
             && live.state.can(self.me, Power::People)
     }
 
+    /// O que dá para fazer com alguém do servidor: levar a outro canal, calar para todos e banir.
+    pub fn member_options(self, index: usize, key: PublicKey) -> Vec<Item<'a>> {
+        let mut items = self.carry_options(index, key);
+        let Some(live) = self.hubs.lives.get(index) else { return items };
+        let member = live.state.members.iter().find(|member| member.key == key);
+        let Some(member) = member.filter(|member| self.can_rule(live, member)) else {
+            return items;
+        };
+        let t = &self.t.hub;
+        if version(&live.state.running) >= CARRIES {
+            let hush = |voice, on| send(HubMessage::Hush(index, key, voice, on));
+            let is_everywhere = member.hushed.contains(&Member::EVERYWHERE);
+            let here = live.state.voices.iter().find(|voice| voice.people.contains(&key));
+            if let Some(voice) = here.filter(|_| !is_everywhere) {
+                let is_on = member.hushed.contains(&voice.id);
+                let label = if is_on { t.unhush_here } else { t.hush_here };
+                items.push(Item::Action(label, hush(Some(voice.id), !is_on)));
+            }
+            let label = if is_everywhere { t.unhush_all } else { t.hush_all };
+            items.push(Item::Action(label, hush(None, !is_everywhere)));
+        }
+        let ban = HubMessage::Open(Some(HubDialog::Ban(index, key)));
+        items.push(Item::Danger(t.ban_here, send(ban)));
+        items
+    }
+
+    /// Se cuido das pessoas deste servidor e estou acima desta. Ele também confere.
+    fn can_rule(self, live: &HubLive, member: &Member) -> bool {
+        let role = live.state.role;
+        let has_power = |it: &Member| grades_of(live, it).any(|it| !it.powers.is_empty());
+        let is_below = if role >= Role::Admin {
+            member.role < role
+        } else {
+            member.role == Role::Member && !has_power(member)
+        };
+        let can = live.state.phase == Phase::Open && live.state.can(self.me, Power::People);
+        can && is_below && Some(member.key) != self.me
+    }
+
     /// Para que canais esta pessoa pode ir.
     pub fn carry_options(self, index: usize, key: PublicKey) -> Vec<Item<'a>> {
         let Some(live) = self.hubs.lives.get(index) else { return Vec::new() };
@@ -595,13 +668,30 @@ impl<'a> HubView<'a> {
         let line = row![].push(grip(is_free)).spacing(6);
         let line = line.push(super::icons::icon(Icon::Sound, 14.0, color)).push(name);
         let line = line.push(lock(voice.access.as_ref()));
-        button(container(line.align_y(Center)).center_y(Fill))
+        let talk = voice.talk.as_ref();
+        let is_new = talk
+            .zip(self.servers.get(index))
+            .is_some_and(|(talk, saved)| talk.last > super::home::seen(saved, talk.id));
+        let dot = is_new.then(|| container(space()).width(8).height(8).style(theme::dot(true)));
+        let enter = button(container(line.push(dot).align_y(Center)).center_y(Fill))
             .kind(if is_mine { Kind::Selected } else { Kind::Quiet })
             .padding([0, 10])
             .width(Fill)
             .height(theme::CONTROL_SMALL)
-            .on_press(send(HubMessage::JoinVoice(index, voice.id)))
-            .into()
+            .on_press(send(HubMessage::JoinVoice(index, voice.id)));
+        if talk.is_none() || is_free {
+            return enter.into();
+        }
+        // Só com o mouse em cima do canal, como as outras coisas que quase não se usam.
+        let open = button(iced::widget::center(mark(Icon::Chat, 14.0)))
+            .kind(Kind::Secondary)
+            .padding(0)
+            .width(26)
+            .height(26)
+            .on_press(send(HubMessage::OpenVoiceChat(index, voice.id)));
+        let open = hinted(open, self.t.hub.open_chat);
+        let open = container(open).align_right(Fill).center_y(theme::CONTROL_SMALL);
+        iced::widget::hover(enter, open.padding(Padding::ZERO.right(3)))
     }
 
     /// Alguém em um canal de voz. Clicar abre o perfil, e o botão direito, as opções.
@@ -619,7 +709,10 @@ impl<'a> HubView<'a> {
         let line = row![face, name, space::horizontal()]
             .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
             .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
-            .push(doing.muted.then(|| mark(Icon::MicOff, |c| c.danger)))
+            .push(
+                (doing.muted || member.is_hushed(voice.id))
+                    .then(|| mark(Icon::MicOff, |c| c.danger)),
+            )
             .spacing(6)
             .align_y(Center);
         let person = button(line).kind(Kind::Quiet).padding([3, 8]).width(Fill);
@@ -711,7 +804,7 @@ impl<'a> HubView<'a> {
         if let Some((_, found)) = &live.state.found {
             let count = (t.found)(&found.len().to_string());
             let rows = found.iter().enumerate().map(|(at, said)| {
-                let channel = live.state.channels.iter().find(|it| it.id == said.post.channel);
+                let channel = live.state.channel(said.post.channel);
                 self.said(live, (at, said), channel.map(|channel| channel.name.as_str()))
             });
             let list = column![caption(count)].extend(rows).spacing(8);
@@ -882,13 +975,19 @@ impl<'a> HubView<'a> {
         let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
         let words = column![name].push(role.map(caption)).push(grades).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(member.online));
-        let line = row![self.face(index, member.key, &member.name, FACE), words.width(Fill), dot];
-        button(line.spacing(10).align_y(Center))
+        let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
+        let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.danger));
+        let line = row![self.face(index, member.key, &member.name, FACE), words.width(Fill)];
+        let line = line.push(hushed).push(dot);
+        let line = button(line.spacing(10).align_y(Center))
             .kind(Kind::Quiet)
             .padding([5, 8])
             .width(Fill)
-            .on_press(profile_of(member.key))
-            .into()
+            .on_press(profile_of(member.key));
+        match self.hubs.lives.iter().position(|it| std::ptr::eq(it, live)) {
+            Some(place) => menu::spot(line, Target::Member(place, member.key)),
+            None => line.into(),
+        }
     }
 
     /// Quem espera para entrar. Só aparece para quem pode aceitar.
@@ -1168,15 +1267,7 @@ impl<'a> HubView<'a> {
                 small(label, Kind::Secondary, theme::MEDIUM)
                     .on_press(send(HubMessage::SetRole(key, next)))
             });
-            // O servidor também confere.
-            let has_power = |it: &Member| grades_of(live, it).any(|it| !it.powers.is_empty());
-            let is_below = if role >= Role::Admin {
-                member.role < role
-            } else {
-                member.role == Role::Member && !has_power(member)
-            };
-            let can_ban = live.state.can(self.me, Power::People) && Some(key) != self.me;
-            let ban = (can_ban && is_below).then(|| {
+            let ban = self.can_rule(live, member).then(|| {
                 let ban = tool(Icon::Forbidden, Kind::Quiet);
                 hinted(ban.on_press(send(HubMessage::Ban(key))), t.ban)
             });

@@ -1079,6 +1079,7 @@ impl App {
                 }
                 if self.side == Some(Side::Chat) {
                     self.talk.chat.read();
+                    self.open_voice_chat();
                     return operation::focus(FIELD);
                 }
             }
@@ -3249,7 +3250,7 @@ impl App {
         if self.news.as_ref().is_some_and(|(_, at)| at.elapsed() > NEWS) {
             self.news = None;
         }
-        let is_seen = self.is_call_seen() && !self.away;
+        let (is_seen, hushed) = (self.is_call_seen() && !self.away, self.hushed());
         let Stage::Call(call) = &mut self.stage else { return };
         call.follow_key();
         // A janelinha flutuante também mostra as imagens.
@@ -3295,8 +3296,9 @@ impl App {
             }
         }
         for person in people {
-            // Quem entra já chega no volume de sempre.
-            let volume = if is_blocked(&self.settings.people, person) {
+            // Quem entra já chega no volume de sempre. Calado pela administração, ninguém o ouve.
+            let is_hushed = person.identity.is_some_and(|key| hushed.contains(&key));
+            let volume = if is_hushed || is_blocked(&self.settings.people, person) {
                 0
             } else {
                 volume_of(&self.settings.people, &self.settings.audio, person)

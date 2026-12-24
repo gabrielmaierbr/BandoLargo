@@ -339,6 +339,15 @@ impl Call {
         change
     }
 
+    /// Quem cuida do servidor me calou, ou desfez. Falso se nada mudou.
+    pub fn set_hushed(&mut self, on: bool) -> bool {
+        let has_changed = self.mute.set_hushed(on);
+        if has_changed {
+            self.apply();
+        }
+        has_changed
+    }
+
     /// Reduz o que ouço e o que falo. Os outros ficam sabendo.
     pub fn reduce(&mut self, cut: u8) {
         self.mute.reduce(cut);

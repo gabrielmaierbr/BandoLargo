@@ -760,8 +760,14 @@ impl App {
             let person = view.snapshot.people.iter().find(|it| it.identity == Some(key))?;
             view.option_list(Target::Person(person.id))
         });
-        let mut items = here.map_or_else(|| vec![Item::Profile(key)], |(_, items)| items);
-        items.extend(self.home().hub(None).carry_options(index, key));
+        // Na chamada, elas já vêm com o que é do servidor.
+        let items = here.map_or_else(
+            || {
+                let more = self.home().hub(None).member_options(index, key);
+                std::iter::once(Item::Profile(key)).chain(more).collect()
+            },
+            |(_, items)| items,
+        );
         Some((shorten(&member.name, 24), items))
     }
 
