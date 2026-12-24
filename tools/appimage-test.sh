@@ -28,15 +28,15 @@ echo "== abre e traz os dados que estavam ao lado"
 place="$home/Meu Bando"; mkdir -p "$place"; cp "$real" "$place/Bando.AppImage"
 mkdir -p "$place/Data/Settings"
 # Sem ninguém para aceitar quem chega depois.
-printf 'version = 2\nterms = 2\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
+printf 'version = 2\nterms = 3\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
     > "$place/Data/Settings/interface.toml"
 "$place/Bando.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
 timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma janela"
 sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
 id=$(window); xdotool windowfocus --sync "$id" || true
-# Oito controles até “Criar nova sala”. Prova também o teclado.
-for _ in 1 2 3 4 5 6 7 8; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
+# Dez controles até “Criar nova sala”. Prova também o teclado.
+for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
 join; sleep 8; photo sala
 own="$home/.local/share/BandoLargo"; ls -la "$own/Settings"
 [ -s "$own/Settings/identity.toml" ] || fail "não guardou a identidade"
@@ -56,7 +56,7 @@ echo "== outra pessoa entra na mesma sala"
 press 1210 26; invite=$(xclip -selection clipboard -o)
 [[ "$invite" == BANDO-* ]] || fail "não copiou o convite"
 other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"; touch "$other/portatil.txt"
-printf 'version = 2\nterms = 2\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
+printf 'version = 2\nterms = 3\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
 # É outra pessoa, que na vida real estaria em outro computador.
 BANDO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
@@ -79,7 +79,7 @@ fi
 
 echo "== troca a si mesmo"
 swap="$home/troca"; mkdir -p "$swap/Data/Settings"; cp "$old" "$swap/Outro nome.AppImage"; touch "$swap/portatil.txt"
-printf 'version = 2\nterms = 2\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"
+printf 'version = 2\nterms = 3\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"
 cmp -s "$old" "$real" && fail "as duas versões são iguais"
 python3 "$root/tools/release-server.py" "$release" "$version" & server=$!
 trap 'kill $server' EXIT; sleep 1
@@ -97,7 +97,7 @@ pkill -f "Outro nome.AppImage" || true; sleep 2
 
 echo "== troca no meio de uma chamada, e volta a ela"
 call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Bando.AppImage"; touch "$call/portatil.txt"
-printf 'version = 2\nterms = 2\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"
+printf 'version = 2\nterms = 3\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"
 "$call/Bando.AppImage" &
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/BandoLargo-atualizacao/update.json" ] && break; sleep 0.5; done
