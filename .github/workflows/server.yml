@@ -3,7 +3,7 @@ name: Servidor
 on:
   push:
     branches: [linux]
-    paths: ['apps/server/**', 'crates/hub/**', 'crates/protocol/**', 'Cargo.lock', '.github/workflows/server.yml']
+    paths: ['apps/server/**', 'crates/hub/**', 'crates/protocol/**', 'crates/updater/**', 'Cargo.lock', '.github/workflows/server.yml']
   workflow_dispatch:
     inputs:
       publish:
@@ -62,6 +62,19 @@ jobs:
           test | tee saida; grep -q 'mensagens de antes: 1' saida
           docker exec bandolargo /servidor saude
           docker images "$image"; docker stats --no-stream bandolargo; sudo ls -la dados
+      - name: Prova sem Docker
+        run: |
+          (cd prova && docker compose down)
+          # Os dados do Docker continuam em uma máquina sem ele.
+          mkdir solto && cp apps/server/docker/amd64/bandolargo-servidor apps/server/docker/*.sh solto/
+          sudo cp -r prova/dados solto/
+          cd solto && sudo sh instalar.sh && systemctl status bandolargo --no-pager
+          (cd .. && BANDO_SERVIDOR=127.0.0.1:47800 cargo test --locked -q -p bandolargo-server a_running -- --ignored --nocapture) | tee saida
+          grep -q 'mensagens de antes: 2' saida
+          sh atualizar.sh
+          sleep 3; ./bandolargo-servidor saude
+          sudo sh instalar.sh remover; ls dados/servidor.db
+          ! ./bandolargo-servidor saude 2> /dev/null
       - name: Publicar
         if: ${{ inputs.publish }}
         run: |

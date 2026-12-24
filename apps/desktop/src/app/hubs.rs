@@ -31,6 +31,7 @@ use bandolargo_server::copy_data;
 const COMPOSE: &str = include_str!("../../../server/docker/compose.yml");
 const READ_ME: &str = include_str!("../../../server/docker/LEIA-ME.txt");
 const UPDATE_SH: &str = include_str!("../../../server/docker/atualizar.sh");
+const INSTALL_SH: &str = include_str!("../../../server/docker/instalar.sh");
 const UPDATE_BAT: &str = include_str!("../../../server/docker/atualizar.bat");
 
 /// Canais de cada servidor que a tela inicial espia.
@@ -248,6 +249,7 @@ fn write_kit_files(folder: &Path, setup: &Setup, data: Option<&Path>) -> std::io
     // O Bloco de Notas antigo só separa as linhas assim.
     std::fs::write(folder.join("LEIA-ME.txt"), READ_ME.replace('\n', "\r\n"))?;
     std::fs::write(folder.join("atualizar.sh"), UPDATE_SH)?;
+    std::fs::write(folder.join("instalar.sh"), INSTALL_SH)?;
     std::fs::write(folder.join("atualizar.bat"), UPDATE_BAT.replace('\n', "\r\n"))?;
     Ok(folder.join("compose.yml"))
 }

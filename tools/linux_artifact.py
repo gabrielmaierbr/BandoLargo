@@ -1,6 +1,7 @@
-"""Baixa o AppImage que o GitHub compilou e provou a partir do commit atual.
+"""Baixa o que o GitHub compilou e provou para Linux a partir do commit atual.
 
-Uso: python tools/linux_artifact.py <destino>
+Uso: python tools/linux_artifact.py <destino>             o AppImage
+     python tools/linux_artifact.py <destino> servidor    o servidor de grupo
 Só aceita uma execução em que tudo passou. Usa a credencial que o Git já tem, sem mostrá-la.
 """
 
@@ -46,11 +47,17 @@ def main():
     commit = git("rev-parse", "HEAD").strip()
     runs = ask(f"/actions/runs?head_sha={commit}&status=success")["workflow_runs"]
     # O servidor tem a execução dele, no mesmo commit.
-    runs = [run for run in runs if run["name"] == "Linux"]
+    is_server = sys.argv[2:] == ["servidor"]
+    name, artifact, inside = (
+        ("Servidor", "servidor-amd64", "amd64/bandolargo-servidor")
+        if is_server
+        else ("Linux", f"linux-{commit}", "BandoLargo.AppImage")
+    )
+    runs = [run for run in runs if run["name"] == name]
     if not runs:
-        sys.exit(f"Nenhuma execução aprovada no GitHub para o commit {commit[:7]}. Envie-o e espere.")
+        sys.exit(f"Nenhuma execução de {name} aprovada no GitHub para o commit {commit[:7]}. Envie-o e espere.")
     found = ask(f"/actions/runs/{runs[0]['id']}/artifacts")["artifacts"]
-    artifact = next(it for it in found if it["name"] == f"linux-{commit}")
+    artifact = next(it for it in found if it["name"] == artifact)
     request = urllib.request.Request(artifact["archive_download_url"], headers=headers)
     try:
         urllib.request.build_opener(Stay).open(request)
@@ -60,7 +67,7 @@ def main():
     with urllib.request.urlopen(address) as answer:
         package = zipfile.ZipFile(io.BytesIO(answer.read()))
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(package.read("BandoLargo.AppImage"))
+    target.write_bytes(package.read(inside))
     print(f"{target} de {commit[:7]}, {target.stat().st_size} bytes")
 
 

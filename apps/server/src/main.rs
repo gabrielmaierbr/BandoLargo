@@ -36,10 +36,14 @@ fn check(port: Option<u16>) -> Result<()> {
     connect(&address, &me, None).map(|line| line.close())
 }
 
-#[cfg(windows)]
+/// Dentro do Docker, o programa não se troca: a pasta dele é só de leitura.
+fn updater() -> Option<bandolargo_updater::Updater> {
+    let is_docker = std::env::var_os("BANDO_DADOS").is_some();
+    if is_docker { None } else { bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION")) }
+}
+
 fn update() -> Result<()> {
-    let updater = bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION"));
-    let updater = updater.ok_or("esta cópia não se atualiza sozinha")?;
+    let updater = updater().ok_or("no Docker, rode atualizar.sh na pasta do compose.yml")?;
     println!("Procurando…");
     match updater.fetch(&|_, _| {})? {
         Some(version) => {
@@ -51,30 +55,20 @@ fn update() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn update() -> Result<()> {
-    Err("no Docker, rode atualizar.sh na pasta do compose.yml".into())
-}
-
 /// Conta, ao ligar e uma vez por dia, que há uma versão nova. Quem hospeda decide quando trocar.
-#[cfg(windows)]
 fn look_for_updates() {
-    let Some(updater) = bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION")) else {
-        return;
-    };
+    let Some(updater) = updater() else { return };
+    let script = if cfg!(windows) { "atualizar.bat" } else { "atualizar.sh" };
     updater.clean_up();
     std::thread::spawn(move || {
         loop {
             if let Ok(Some(version)) = updater.check() {
-                println!("Há uma versão nova, a {version}. Para trocar, abra o atualizar.bat.");
+                println!("Há uma versão nova, a {version}. Para trocar, use o {script}.");
             }
             std::thread::sleep(Duration::from_secs(24 * 3600));
         }
     });
 }
-
-#[cfg(not(windows))]
-const fn look_for_updates() {}
 
 fn run(folder: Option<PathBuf>) -> Result<()> {
     let folder = folder.or_else(|| std::env::var_os("BANDO_DADOS").map(PathBuf::from));

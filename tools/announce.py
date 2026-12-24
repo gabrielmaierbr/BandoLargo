@@ -36,6 +36,7 @@ for name, package in (
     (f"BandoLargo-{version}-windows-x64.zip", manifest["package"]),
     (f"BandoLargo-{version}-linux-x64.zip", manifest["linux"]["package"]),
     (f"BandoLargo-Servidor-{version}-windows-x64.zip", manifest["server"]["package"]),
+    (f"BandoLargo-Servidor-{version}-linux-x64.zip", manifest["linux_server"]["package"]),
 ):
     with urllib.request.urlopen(f"{RELEASES}/v{version}/{name}") as answer:
         data = answer.read()

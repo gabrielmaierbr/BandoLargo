@@ -38,8 +38,10 @@ pub use package::pack;
 pub enum System {
     Windows,
     Linux,
-    /// O servidor de grupo, no Windows. No Docker, quem atualiza é ele.
+    /// O servidor de grupo, no Windows.
     Server,
+    /// O mesmo, em um Linux sem Docker. Com Docker, quem atualiza é ele.
+    LinuxServer,
 }
 
 impl System {
@@ -49,7 +51,7 @@ impl System {
     pub const fn folder(self) -> &'static str {
         match self {
             Self::Windows | Self::Linux => "BandoLargo",
-            Self::Server => "BandoLargo-Servidor",
+            Self::Server | Self::LinuxServer => "BandoLargo-Servidor",
         }
     }
 
@@ -59,6 +61,7 @@ impl System {
             Self::Windows => "BandoLargo.exe",
             Self::Linux => "BandoLargo.AppImage",
             Self::Server => "bandolargo-servidor.exe",
+            Self::LinuxServer => "bandolargo-servidor",
         }
     }
 
@@ -66,7 +69,7 @@ impl System {
     pub fn package(self, version: &str) -> String {
         let name = match self {
             Self::Windows | Self::Server => "windows",
-            Self::Linux => "linux",
+            Self::Linux | Self::LinuxServer => "linux",
         };
         format!("{}-{version}-{name}-x64.zip", self.folder())
     }
@@ -151,6 +154,9 @@ pub struct Manifest {
     /// O servidor de grupo para Windows, a partir da 0.12.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Release>,
+    /// E para Linux sem Docker, a partir da 0.15.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_server: Option<Release>,
 }
 
 /// O que um sistema baixa: o programa, e o pacote em que ele vai.
@@ -175,9 +181,10 @@ impl Manifest {
         windows: Release,
         linux: Option<Release>,
         server: Option<Release>,
+        linux_server: Option<Release>,
     ) -> Self {
         let (program, package) = (windows.program, Some(windows.package));
-        Self { version: version.to_owned(), program, package, linux, server }
+        Self { version: version.to_owned(), program, package, linux, server, linux_server }
     }
 
     /// A parte deste sistema.
@@ -186,6 +193,7 @@ impl Manifest {
             System::Windows => Some((&self.program, self.package.as_ref()?)),
             System::Linux => self.linux.as_ref().map(|linux| (&linux.program, &linux.package)),
             System::Server => self.server.as_ref().map(|it| (&it.program, &it.package)),
+            System::LinuxServer => self.linux_server.as_ref().map(|it| (&it.program, &it.package)),
         }
     }
 
@@ -249,15 +257,15 @@ impl Updater {
             // O arquivo que a pessoa abriu. Sem ele, o programa veio de outro jeito, e quem o
             // instalou é quem atualiza.
             System::Linux => PathBuf::from(std::env::var_os("APPIMAGE")?),
-            System::Server => return None,
+            System::Server | System::LinuxServer => return None,
         };
         Self::here(current, System::HERE, program)
     }
 
-    /// Do servidor de grupo, só no Windows. Quem o atualiza é a pessoa, quando quiser.
+    /// Do servidor de grupo, fora do Docker. Quem o atualiza é a pessoa, quando quiser.
     pub fn server(current: &str) -> Option<Self> {
-        let program = std::env::current_exe().ok().filter(|_| cfg!(windows))?;
-        Self::here(current, System::Server, program)
+        let system = if cfg!(windows) { System::Server } else { System::LinuxServer };
+        Self::here(current, system, std::env::current_exe().ok()?)
     }
 
     fn here(current: &str, system: System, program: PathBuf) -> Option<Self> {
@@ -414,7 +422,8 @@ impl Updater {
         let manifest: Manifest = serde_json::from_slice(text)?;
         let is_known = Version::parse(&manifest.version).is_some();
         let makes_sense = {
-            let others = manifest.linux.iter().chain(&manifest.server);
+            let others =
+                manifest.linux.iter().chain(&manifest.server).chain(&manifest.linux_server);
             let others = others.flat_map(|it| [&it.program, &it.package]);
             let mut all = [&manifest.program].into_iter().chain(&manifest.package).chain(others);
             all.all(Contents::makes_sense)
@@ -664,7 +673,7 @@ mod tests {
         let (windows, for_windows) = build(System::Windows, b"programa novo");
         let (linux, for_linux) = build(System::Linux, b"appimage novo");
         let promised = if system == System::Windows { for_windows } else { for_linux };
-        let manifest = Manifest::new(version, windows, Some(linux), None);
+        let manifest = Manifest::new(version, windows, Some(linux), None, None);
         let delivered =
             if delivered == GOOD { fs::read(&promised).unwrap() } else { delivered.to_vec() };
         let text = serde_json::to_vec(&manifest).unwrap();
@@ -818,7 +827,7 @@ mod tests {
             package(updater.program.parent().unwrap(), System::Windows, b"novo");
         let release = Release::of(&program, &package).unwrap();
         let manifest =
-            Manifest::new("0.4.0", release.clone(), Some(release.clone()), Some(release));
+            Manifest::new("0.4.0", release.clone(), Some(release.clone()), Some(release), None);
         let old: Old = serde_json::from_slice(&serde_json::to_vec(&manifest).unwrap()).unwrap();
         assert_eq!((old.version.as_str(), old.size), ("0.4.0", 4));
         assert_eq!(old.sha256, digest(&program).unwrap());

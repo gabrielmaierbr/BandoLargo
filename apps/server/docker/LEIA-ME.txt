@@ -3,6 +3,7 @@ SERVIDOR DO BANDOLARGO
 O que há aqui
   compose.yml            como o Docker liga o servidor
   atualizar              troca pela versão mais nova: .sh no Linux, .bat no Windows
+  instalar.sh            no Linux sem Docker, deixa o servidor sempre ligado
   dados/servidor.toml    a identidade e a configuração deste servidor
 
 Guarde uma cópia da pasta "dados". Quem tiver o servidor.toml pode se passar pelo servidor: não
@@ -19,10 +20,21 @@ LIGAR SEM DOCKER NO WINDOWS
   Ponha nesta pasta o que vem em BandoLargo-Servidor-…-windows-x64.zip e abra o
   bandolargo-servidor.exe. A janela precisa ficar aberta.
 
-NO DIA A DIA
+LIGAR SEM DOCKER NO LINUX (64 bits comum, com systemd)
+  1. Ponha nesta pasta o que vem em BandoLargo-Servidor-…-linux-x64.zip.
+  2. Abra um terminal nela e rode:   sudo sh instalar.sh
+  3. Libere a porta 47800, em TCP e em UDP, como acima.
+  Ver as mensagens: journalctl -u bandolargo      Desligar: sudo systemctl stop bandolargo
+
+TRAZER UM SERVIDOR QUE JÁ FUNCIONA EM OUTRO LUGAR
+  No BandoLargo, em Gerenciar, use "Levar para outro lugar". A pasta já vem com tudo em "dados":
+  canais, mensagens, arquivos, cargos e membros. Ligue aqui e troque o endereço em Gerenciar. Cada
+  amigo entra uma vez pelo endereço novo. Não deixe os dois ligados: cada um seguiria um caminho.
+
+NO DIA A DIA (com Docker)
   Ver se está ligado     docker compose ps
   Ver as mensagens       docker compose logs
-  Atualizar              sh atualizar.sh   ou, no Windows, dois cliques em atualizar.bat
+  Atualizar              sh atualizar.sh   (com ou sem Docker) ou, no Windows, dois cliques em atualizar.bat
   Desligar               docker compose down
 
 BACKUP

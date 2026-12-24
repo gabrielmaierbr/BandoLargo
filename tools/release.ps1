@@ -1,7 +1,7 @@
 ﻿# Prepara um lançamento. Em dist\release, o que a pessoa baixa:
 #   BandoLargo-<versão>-windows-x64.zip   a pasta BandoLargo, com o programa e as licenças
 #   BandoLargo-<versão>-linux-x64.zip     o mesmo, com o AppImage
-#   BandoLargo-Servidor-<versão>-…         o servidor de grupo, para Windows e para Docker
+#   BandoLargo-Servidor-<versão>-…         o servidor de grupo, para Windows, para Linux e para Docker
 # Em dist\atualizacoes, update.json e update.json.sig: a descrição assinada, que os programas leem
 # de um ramo do repositório. Ver tools\announce.py.
 # Uso: powershell -ExecutionPolicy Bypass -File tools\release.ps1
@@ -25,6 +25,8 @@ Invoke-Step python tools\licenses.py --check
 # O do Linux é compilado e provado pelo GitHub, a partir deste mesmo commit.
 $appimage = Join-Path $root 'target\lancamento\BandoLargo.AppImage'
 Invoke-Step python tools\linux_artifact.py $appimage
+$linuxServer = Join-Path $root 'target\lancamento\linux\bandolargo-servidor'
+Invoke-Step python tools\linux_artifact.py $linuxServer servidor
 Invoke-Step cargo test --workspace --quiet
 # Sem isto, os caminhos deste computador, com o nome de quem compila, vão dentro do programa.
 # A pasta é outra para não refazer as compilações do dia a dia.
@@ -48,12 +50,12 @@ Remove-Item Env:CARGO_ENCODED_RUSTFLAGS, Env:CL
 $out = Join-Path $root 'dist\release'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
-Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program $appimage $server LICENSE THIRD-PARTY-LICENSES.txt
+Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- sign $Key $version $out $program $appimage $server $linuxServer LICENSE THIRD-PARTY-LICENSES.txt
 $kit = 'apps\server\docker'
 Invoke-Step cargo run --quiet --release -p bandolargo-updater --example release -- docker (Join-Path $out "BandoLargo-Servidor-$version-docker.zip") $kit\compose.yml $kit\LEIA-ME.txt $kit\atualizar.sh $kit\atualizar.bat LICENSE THIRD-PARTY-LICENSES.txt
 $news = Join-Path $root 'dist\atualizacoes'
 New-Item -ItemType Directory -Force $news | Out-Null
 Move-Item (Join-Path $out 'update.json*') $news -Force
 Write-Host "`nVersão $version pronta em $out"
-Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe os quatro zips, depois de publicar a imagem do Docker."
+Write-Host "No GitHub, crie o lançamento com a etiqueta v$version e anexe os cinco zips, depois de publicar a imagem do Docker."
 Write-Host "Depois, avise os programas: python tools\announce.py"
