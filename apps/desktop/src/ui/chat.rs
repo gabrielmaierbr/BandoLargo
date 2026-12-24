@@ -36,6 +36,8 @@ pub struct ChatView<'a> {
     pub showing: Option<&'a Showing>,
     /// Entre dois amigos, o nome do outro: não há a quem mais escrever.
     pub friend: Option<&'a str>,
+    /// Com o outro fora, a mensagem espera por ele. O que dizer sobre isso.
+    pub later: Option<fn(&str) -> String>,
     /// O máximo que uma imagem ou prévia ocupa.
     pub width: f32,
 }
@@ -225,7 +227,10 @@ impl<'a> ChatView<'a> {
         let chosen = self.chat.to.clone().unwrap_or(everyone);
         let to = select(options, Some(chosen), |recipient| send(ChatMessage::To(recipient)));
 
-        let ready = self.chat.ready(self.snapshot).map(|_| send(ChatMessage::Send));
+        let is_alone = self.snapshot.people.is_empty();
+        let later = self.later.filter(|_| is_alone);
+        let ready = self.chat.ready(self.snapshot).or_else(|| later.and(self.chat.for_later()));
+        let ready = ready.map(|_| send(ChatMessage::Send));
         let field = input(t.hint, &self.chat.draft, |draft| send(ChatMessage::Draft(draft)))
             .id(FIELD)
             .on_submit_maybe(ready.clone());
@@ -243,20 +248,19 @@ impl<'a> ChatView<'a> {
             .on_press(send(ChatMessage::Attach));
         let clip = hinted(clip, self.t.files.attach);
         let warning = match self.chat.lost_recipient(self.snapshot) {
-            _ if self.friend.is_some() => {
-                let is_alone = self.snapshot.people.is_empty();
-                self.friend.filter(|_| is_alone).map(self.t.friends.talk_offline)
-            }
+            _ if self.friend.is_some() => None,
             Some(name) => Some((t.recipient_left)(name)),
             None if self.snapshot.people.is_empty() => Some(t.alone.to_owned()),
             None => None,
         };
         let warning = warning.map(|words| caption(words).style(theme::tinted(|c| c.warning)));
+        let note = later.zip(self.friend).map(|(words, name)| caption(words(name)));
         column![]
             .push((!self.chat.files.is_empty()).then(|| self.attachments(room)))
             .push(self.friend.is_none().then(|| row![caption(t.to), to].spacing(8).align_y(Center)))
             .push(row![clip, field, go].spacing(8).align_y(Center))
             .push(warning)
+            .push(note)
             .spacing(8)
             .padding(12)
             .into()

@@ -13,7 +13,7 @@ use iced::{Element, Task, clipboard};
 
 use super::alerts::Called;
 use super::{App, HubMessage, Message, ProfileMessage, Stage, TERMS, line};
-use crate::chat::{Author, ChatMessage, Recipient};
+use crate::chat::{Author, ChatMessage, Line, Recipient};
 use crate::friends::{Doubt, Live, Other, Talk, Trouble};
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
@@ -49,6 +49,22 @@ pub fn to_other(other: Other, message: Message) -> Message {
             Message::Chosen(Box::new(to_other(other, *message)))
         }
         (Other::Hub(_), message) => message,
+    }
+}
+
+/// Uma mensagem que espera pela outra pessoa.
+fn waiting_line(text: String, name: String, time: Option<(u16, u16)>) -> Line {
+    Line {
+        author: Author::Me(0),
+        waits_for: Some(name.clone()),
+        name,
+        private: true,
+        text,
+        time,
+        at: Instant::now(),
+        files: Vec::new(),
+        number: 0,
+        preview: None,
     }
 }
 
@@ -166,11 +182,24 @@ impl App {
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             friends: friends.clone(),
         };
-        self.circle.lives.retain(|key, _| friends.iter().any(|(friend, _)| friend == key));
-        for (key, _) in friends {
-            let journal = self.talk.journal.another();
-            let new = || Live { talk: Talk::new(journal), ..Live::default() };
-            self.circle.lives.entry(key).or_insert_with(new);
+        // Também quem ainda não aceitou, e quem só está com a conversa aberta.
+        let asked = all.iter().filter(|friend| friend.bond == Bond::Asked).filter_map(key_of);
+        let stranger = self.circle.stranger.as_ref().map(|(key, _)| *key);
+        let keys: Vec<_> =
+            friends.iter().map(|(key, _)| *key).chain(asked).chain(stranger).collect();
+        self.circle.lives.retain(|key, _| keys.contains(key));
+        for key in keys {
+            if self.circle.lives.contains_key(&key) {
+                continue;
+            }
+            let mut talk = Talk::new(self.talk.journal.another());
+            let friend = self.settings.friends.iter().find(|friend| key_of(friend) == Some(key));
+            // O que ficou esperando da última vez que o programa esteve aberto.
+            for text in friend.into_iter().flat_map(|friend| &friend.waiting) {
+                let name = friend.map(|friend| friend.name.clone()).unwrap_or_default();
+                talk.chat.add(waiting_line(text.clone(), name, None));
+            }
+            self.circle.lives.insert(key, Live { talk, ..Live::default() });
         }
         self.circle.open = self.circle.open.filter(|key| self.circle.lives.contains_key(key));
         if let Some(desk) = &self.circle.desk {
@@ -329,6 +358,86 @@ impl App {
             line.number = room.say(Some(person.id), line.text.clone());
             line.author = Author::Me(line.number);
         }
+        let mut all = self.settings.friends.iter_mut();
+        if let Some(friend) = all.find(|it| it.key == hex && !it.waiting.is_empty()) {
+            friend.waiting.clear();
+            self.persist();
+        }
+    }
+
+    /// A conversa aberta é com um amigo que não está aqui agora, ou com quem ainda não aceitou.
+    pub(super) fn is_writing_ahead(&self) -> bool {
+        let Some(Other::Friend(key)) = self.talking else { return false };
+        self.circle.lives.get(&key).is_some_and(|live| live.snapshot.people.is_empty())
+    }
+
+    /// Guarda a mensagem até os dois se ligarem. Para quem não é amigo, manda também o pedido.
+    pub(super) fn say_later(&mut self) -> Task<Message> {
+        let (Some(Other::Friend(key)), Some(text)) = (self.talking, self.talk.chat.for_later())
+        else {
+            return Task::none();
+        };
+        let id = code(key);
+        let bond = |app: &Self| {
+            let mut all = app.settings.friends.iter();
+            all.find(|friend| friend.code == id).map(|friend| friend.bond)
+        };
+        if !matches!(bond(self), Some(Bond::Friends | Bond::Asked)) {
+            if let Some(Trouble::Full) = self.ask_friend(id.clone()) {
+                self.news = Some((self.t().friends.full.to_owned(), Instant::now()));
+                return Task::none();
+            }
+            self.know_friend(key);
+        }
+        let friend = self.settings.friends.iter_mut().find(|friend| friend.code == id);
+        let Some(friend) = friend.filter(|it| it.waiting.len() < Friend::MOST_WAITING) else {
+            self.news = Some((self.t().friends.too_many.to_owned(), Instant::now()));
+            return Task::none();
+        };
+        friend.waiting.push(text.clone());
+        let line = waiting_line(text, friend.name.clone(), bandolargo_window::local_time());
+        self.talk.chat.add(line);
+        self.talk.chat.draft.clear();
+        self.persist();
+        operation::focus(FIELD)
+    }
+
+    /// De quem está em um servidor comigo, já se sabe a chave e o nome antes de aceitar.
+    fn know_friend(&mut self, key: PublicKey) {
+        let name = self.known_name(key).unwrap_or_default();
+        let id = code(key);
+        let friend = self.settings.friends.iter_mut().find(|friend| friend.code == id);
+        if let Some(friend) = friend.filter(|friend| friend.key.is_empty()) {
+            (friend.key, friend.name) = (key.to_string(), name);
+        }
+        self.circle.stranger = self.circle.stranger.take().filter(|(it, _)| *it != key);
+        self.sync_friends();
+        self.persist();
+    }
+
+    /// Abre a conversa com qualquer pessoa de um servidor.
+    pub(super) fn talk_to(&mut self, key: PublicKey) -> Task<Message> {
+        let id = code(key);
+        // Quem já tinha pedido pelo ID ainda não tem a chave na lista.
+        let is_asked =
+            self.settings.friends.iter().any(|it| it.code == id && it.bond == Bond::Asked);
+        if is_asked {
+            self.know_friend(key);
+        }
+        if !self.circle.lives.contains_key(&key) {
+            let name = self.known_name(key).unwrap_or(id);
+            self.circle.stranger = Some((key, name));
+            self.sync_friends();
+        }
+        self.friends(FriendsMessage::Open(key))
+    }
+
+    /// Fecha a conversa. A de quem não está na lista acaba aqui.
+    fn close_talk(&mut self) {
+        self.circle.open = None;
+        if self.circle.stranger.take().is_some() {
+            self.sync_friends();
+        }
     }
 
     fn wanted_by(&mut self, contact: &Contact) {
@@ -348,6 +457,7 @@ impl App {
             mailbox: contact.mailbox.to_string(),
             name: contact.name.clone(),
             bond: Bond::Wants,
+            waiting: Vec::new(),
         });
         self.persist();
         self.news = Some(((self.t().friends.asked_you)(&contact.name), Instant::now()));
@@ -373,6 +483,14 @@ impl App {
     /// Pede amizade a quem tem o ID escrito.
     fn add_friend(&mut self) -> Option<Trouble> {
         let Some(code) = read_code(&self.circle.draft) else { return Some(Trouble::BadId) };
+        let trouble = self.ask_friend(code);
+        if trouble.is_none() {
+            self.circle.draft.clear();
+        }
+        trouble
+    }
+
+    fn ask_friend(&mut self, code: String) -> Option<Trouble> {
         if self.code.as_ref() == Some(&code) {
             return Some(Trouble::OwnId);
         }
@@ -395,7 +513,6 @@ impl App {
                 self.settings.friends.push(asked);
             }
         }
-        self.circle.draft.clear();
         self.sync_friends();
         self.persist();
         None
@@ -408,11 +525,10 @@ impl App {
             }
             FriendsMessage::Add => self.circle.trouble = self.add_friend(),
             FriendsMessage::AddKey(key) => {
-                let draft = std::mem::replace(&mut self.circle.draft, code(key));
-                if self.add_friend().is_none() {
+                if self.ask_friend(code(key)).is_none() {
+                    self.know_friend(key);
                     self.news = Some((self.t().friends.asked.to_owned(), Instant::now()));
                 }
-                self.circle.draft = draft;
             }
             FriendsMessage::CopyId => {
                 if let Some(code) = &self.code {
@@ -429,16 +545,19 @@ impl App {
                 self.persist();
             }
             FriendsMessage::Open(key) => {
+                if self.circle.stranger.as_ref().is_some_and(|(stranger, _)| *stranger != key) {
+                    self.close_talk();
+                }
                 self.circle.open = Some(key).filter(|key| self.circle.lives.contains_key(key));
                 if let Some(live) = self.circle.lives.get_mut(&key) {
                     live.talk.chat.read();
                 }
                 return operation::focus(FIELD);
             }
-            FriendsMessage::Close => self.circle.open = None,
+            FriendsMessage::Close => self.close_talk(),
             FriendsMessage::Ask(doubt) => {
                 // A pergunta fica na lista.
-                self.circle.open = None;
+                self.close_talk();
                 self.circle.asking = doubt;
             }
             FriendsMessage::Remove(code) => {
@@ -477,7 +596,7 @@ impl App {
         };
         let live = self.circle.lives.get_mut(&key);
         if live.is_none_or(|live| live.talk.chat.enlarged.take().is_none()) {
-            self.circle.open = None;
+            self.close_talk();
         }
         true
     }

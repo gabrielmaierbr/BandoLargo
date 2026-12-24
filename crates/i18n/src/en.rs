@@ -449,7 +449,13 @@ pub(crate) static TEXTS: Texts = Texts {
         yes_remove: "Remove",
         block_text: |a0| format!("Block {a0}? They also leave your friends."),
         talk_empty: "No messages yet. What you write goes directly from one computer to the other.",
-        talk_offline: |a0| format!("You can write when {a0} is online."),
+        talk_offline: |a0| {
+            format!("{a0} is offline. The message arrives when you are both online.")
+        },
+        talk_asked: |a0| format!("The message arrives when {a0} accepts your request."),
+        talk_stranger: |a0| format!("Sending also sends {a0} a friend request."),
+        stranger: "Not in your friends",
+        too_many: "Too many messages are already waiting for this person.",
         wrote: |a0, a1| format!("{a0} wrote: {a1}"),
         asked_you: |a0| format!("{a0} wants to be your friend."),
         now_friends: |a0| format!("{a0} is now on your friends list."),

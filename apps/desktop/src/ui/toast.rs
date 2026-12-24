@@ -6,6 +6,7 @@ use iced::{Center, Element, Fill, Padding};
 use super::button::{button, mark};
 use super::fonts;
 use super::icons::{self, Icon};
+use super::loader::loader;
 use super::theme::{self, Kind, Pick};
 use super::widgets::small;
 use crate::app::Message;
@@ -19,6 +20,8 @@ const MOST: usize = 3;
 pub struct Toast<'a> {
     pub color: Pick,
     pub icon: Icon,
+    /// Algo está sendo tentado: o gato no lugar do ícone.
+    pub is_busy: bool,
     pub text: String,
     /// O que dá para fazer, do menos ao mais provável.
     pub actions: Vec<(&'a str, Kind, Message)>,
@@ -28,11 +31,17 @@ pub struct Toast<'a> {
 
 impl<'a> Toast<'a> {
     pub fn new(color: Pick, text: impl Into<String>) -> Self {
-        Self { color, icon: Icon::Warning, text: text.into(), actions: Vec::new(), close: None }
+        let (icon, actions) = (Icon::Warning, Vec::new());
+        Self { color, icon, is_busy: false, text: text.into(), actions, close: None }
     }
 
     pub const fn icon(mut self, icon: Icon) -> Self {
         self.icon = icon;
+        self
+    }
+
+    pub const fn busy(mut self) -> Self {
+        self.is_busy = true;
         self
     }
 
@@ -56,7 +65,12 @@ impl<'a> Toast<'a> {
                 .on_press(message)
         });
         let words = text(self.text).size(13).font(fonts::MEDIUM).width(Fill);
-        let head = row![icons::icon(self.icon, 16.0, self.color), words].push(close);
+        let icon = if self.is_busy {
+            loader(36.0)
+        } else {
+            icons::icon(self.icon, 16.0, self.color).into()
+        };
+        let head = row![icon, words].push(close);
         let actions = (!self.actions.is_empty()).then(|| {
             let buttons = self.actions.into_iter().map(|(label, kind, message)| {
                 small(label, kind, theme::MEDIUM).on_press(message).into()

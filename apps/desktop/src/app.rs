@@ -1669,6 +1669,7 @@ impl App {
             ChatMessage::Send if matches!(self.talking, Some(Other::Hub(_))) => {
                 return self.send_in_hub();
             }
+            ChatMessage::Send if self.is_writing_ahead() => return self.say_later(),
             ChatMessage::Send => {
                 self.witness();
                 let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
@@ -4009,6 +4010,83 @@ pub mod tests {
         let _ = ana.update(Message::Friends(Said::Remove(id)));
         until([&mut ana, &mut leo], "removido", |_, leo| !online(leo, a));
         assert!(ana.settings.friends.is_empty() && ana.circle.lives.is_empty());
+        drop((ana, leo));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Escrever a quem ainda não é amigo: a mensagem leva o pedido, espera a pessoa aceitar e chega
+    /// uma vez só. Fechar o programa no meio disso não a perde.
+    #[test]
+    fn a_message_waits_until_the_person_accepts() {
+        use bandolargo_storage::Bond;
+
+        use crate::ui::friends::FriendsMessage as Said;
+        let home = std::env::temp_dir().join(format!("bando-espera-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        ana.store = Some(Store::at(&home));
+        for app in [&mut ana, &mut leo] {
+            let _ = app.update(Message::Friends(Said::Enable(true)));
+        }
+        let key = |app: &App| app.identity.as_ref().unwrap().key();
+        let (a, l) = (key(&ana), key(&leo));
+        let write = |app: &mut App, to, text: &str| {
+            let _ = app.update(Message::Friend(to, ChatMessage::Draft(text.into())));
+            let _ = app.update(Message::Friend(to, ChatMessage::Send));
+        };
+        // Só abrir a conversa não manda nada, e fechá-la não deixa rastro.
+        let _ = ana.talk_to(l);
+        assert!(ana.circle.open == Some(l) && ana.settings.friends.is_empty());
+        let _ = ana.update(Message::Friends(Said::Close));
+        assert!(ana.circle.lives.is_empty() && ana.circle.stranger.is_none());
+        let _ = ana.talk_to(l);
+        write(&mut ana, l, "  ");
+        assert!(ana.settings.friends.is_empty());
+        write(&mut ana, l, "oi, posso te adicionar?");
+        write(&mut ana, l, "sou do servidor");
+        let friend = |app: &App| app.settings.friends[0].clone();
+        assert_eq!((friend(&ana).bond, friend(&ana).waiting.len()), (Bond::Asked, 2));
+        let lines = |app: &App, key| {
+            let lines = app.circle.lives[&key].talk.chat.lines.iter();
+            lines.map(|line| (line.text.clone(), line.waits_for.is_some())).collect::<Vec<_>>()
+        };
+        assert!(lines(&ana, l).iter().all(|(_, waits)| *waits));
+        // No arquivo, não dá para ler. Aberto de novo, elas continuam esperando.
+        let file = std::fs::read_to_string(home.join("friends.toml"));
+        let file = file.or_else(|_| std::fs::read_to_string(home.join("Settings/friends.toml")));
+        assert!(!file.unwrap().contains("adicionar"));
+        assert_eq!(Store::at(&home).load().friends[0].waiting, friend(&ana).waiting);
+        ana.circle.lives.clear();
+        ana.sync_friends();
+        assert_eq!(lines(&ana, l).len(), 2);
+
+        until([&mut ana, &mut leo], "pedido", |_, leo| leo.settings.friends.len() == 1);
+        assert!(leo.circle.lives.is_empty(), "antes de aceitar, nada aparece");
+        let code = ana.code.clone().unwrap();
+        let _ = leo.update(Message::Friends(Said::Answer(code, true)));
+        until([&mut ana, &mut leo], "chegar", |ana, leo| {
+            leo.circle.lives.get(&a).is_some_and(|live| live.talk.chat.lines.len() == 2)
+                && lines(ana, l).iter().all(|(_, waits)| !waits)
+        });
+        assert_eq!(lines(&leo, a)[0].0, "oi, posso te adicionar?");
+        assert!(friend(&ana).waiting.is_empty() && friend(&ana).bond == Bond::Friends);
+
+        // Com o amigo fora, também espera.
+        leo.circle.close().into_iter().for_each(|thread| thread.join().unwrap());
+        for _ in 0..400 {
+            let _ = ana.update(Message::Tick);
+            if !ana.circle.lives[&l].is_online() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        write(&mut ana, l, "até amanhã");
+        assert_eq!(friend(&ana).waiting, ["até amanhã"]);
+        until([&mut ana, &mut leo], "chegar depois", |ana, leo| {
+            let talk = leo.circle.lives.get(&a).map(|live| &live.talk.chat.lines);
+            talk.is_some_and(|lines| lines.iter().any(|line| line.text == "até amanhã"))
+                && friend(ana).waiting.is_empty()
+        });
         drop((ana, leo));
         std::fs::remove_dir_all(home).unwrap();
     }

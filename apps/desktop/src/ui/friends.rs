@@ -209,8 +209,13 @@ impl<'a> FriendsView<'a> {
             .width(theme::CONTROL_SMALL)
             .height(theme::CONTROL_SMALL)
             .on_press(send(FriendsMessage::Remove(friend.code.clone())));
-        let words = column![self.name(&friend.code), caption(status)].spacing(2);
-        row![words.width(Fill), hinted(give_up, self.t.actions.cancel)]
+        // De quem só se tem o ID, não há nome nem como escrever antes de ela aceitar.
+        let name = if friend.name.is_empty() { &friend.code } else { &friend.name };
+        let words = column![self.name(name), caption(status)].spacing(2);
+        let talk = self.live(friend).map(|(key, _)| self.talk_with(key));
+        row![words.width(Fill)]
+            .push(talk)
+            .push(hinted(give_up, self.t.actions.cancel))
             .spacing(8)
             .padding(8)
             .align_y(Center)
@@ -245,15 +250,7 @@ impl<'a> FriendsView<'a> {
         let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), is_online);
         let content = row![face, words].push(unread).spacing(10).align_y(Center);
         let open = key.map(|key| Message::Profile(ProfileMessage::Open(key)));
-        let talk = live.map(|(key, _)| {
-            let talk = button(iced::widget::center(mark(Icon::Chat, 15.0)))
-                .kind(Kind::Quiet)
-                .padding(0)
-                .width(theme::CONTROL_SMALL)
-                .height(theme::CONTROL_SMALL)
-                .on_press(send(FriendsMessage::Open(key)));
-            hinted(talk, t.message)
-        });
+        let talk = live.map(|(key, _)| self.talk_with(key));
         let entry = button(container(content).center_y(Fill))
             .kind(Kind::Quiet)
             .padding([0, 8])
@@ -266,6 +263,16 @@ impl<'a> FriendsView<'a> {
             None => entry.into(),
         };
         row![entry].push(talk).push(invite).spacing(4).align_y(Center).into()
+    }
+
+    fn talk_with(self, key: PublicKey) -> Element<'a, Message> {
+        let talk = button(iced::widget::center(mark(Icon::Chat, 15.0)))
+            .kind(Kind::Quiet)
+            .padding(0)
+            .width(theme::CONTROL_SMALL)
+            .height(theme::CONTROL_SMALL)
+            .on_press(send(FriendsMessage::Open(key)));
+        hinted(talk, self.t.friends.message)
     }
 
     fn invite(self, key: PublicKey) -> Element<'a, Message> {
@@ -301,9 +308,16 @@ impl<'a> FriendsView<'a> {
         let t = &self.t.friends;
         let hex = key.to_string();
         let index = self.friends.iter().position(|friend| friend.key == hex).unwrap_or(0);
-        let name = self.friends.get(index).map_or("", |friend| friend.name.as_str());
+        let friend = self.friends.iter().find(|friend| friend.key == hex);
+        let stranger = self.circle.stranger.as_ref().map_or("", |(_, name)| name.as_str());
+        let name = friend.map_or(stranger, |friend| friend.name.as_str());
         let is_online = live.is_online();
-        let status = caption(if is_online { t.online } else { t.offline });
+        let (away, later) = match friend.map(|friend| friend.bond) {
+            Some(Bond::Friends) => (t.offline, t.talk_offline),
+            Some(Bond::Asked) => (t.waiting_answer, t.talk_asked),
+            _ => (t.stranger, t.talk_stranger),
+        };
+        let status = caption(if is_online { t.online } else { away });
         let status = if is_online { status.style(theme::tinted(|c| c.success)) } else { status };
         let back = button(iced::widget::center(mark(Icon::Back, 15.0)))
             .kind(Kind::Quiet)
@@ -325,6 +339,7 @@ impl<'a> FriendsView<'a> {
             snapshot: &live.snapshot,
             showing: live.talk.showing.as_ref(),
             friend: Some(name),
+            later: Some(later),
             width: super::files::WIDTH,
         };
         let chat = chat.view().map(move |message| to_friend(key, message));

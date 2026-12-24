@@ -25,9 +25,13 @@ pub fn enable(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }
 
+pub fn is_on() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
 /// De 0 a 1, rápido no começo e macio no fim, como na referência visual.
 pub fn progress(since: Instant, duration: Duration) -> f32 {
-    if !ENABLED.load(Ordering::Relaxed) {
+    if !is_on() {
         return 1.0;
     }
     let time = (since.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.0);

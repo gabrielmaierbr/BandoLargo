@@ -958,6 +958,35 @@ fn names_in_a_server_open_the_profile() {
     );
 }
 
+/// Do perfil dá para escrever a qualquer pessoa, menos a quem bloqueei.
+#[test]
+fn anyone_can_be_written_to_from_the_profile() {
+    for language in Language::ALL {
+        let t = language.texts();
+        let profile = |bond, is_blocked| Profile {
+            t,
+            key: PublicKey([2; 32]),
+            name: "Bia".into(),
+            index: 2,
+            photo: None,
+            banner: None,
+            is_me: false,
+            is_online: false,
+            places: Vec::new(),
+            bond,
+            has_friends: true,
+            is_blocked,
+            copied: false,
+        };
+        for bond in [None, Some(Bond::Friends), Some(Bond::Asked), Some(Bond::Wants)] {
+            let sent = click(profile(bond, false).view(), USUAL, t.friends.message);
+            assert!(matches!(sent[..], [Message::Profile(ProfileMessage::Talk)]), "{sent:?}");
+        }
+        let mut screen = simulate(profile(None, true).view(), USUAL);
+        assert!(screen.find(t.friends.message).is_err());
+    }
+}
+
 /// O quadro toma os cliques: dentro dele nada fecha, e fora dele, só ele.
 #[test]
 fn a_dialog_closes_only_from_outside() {
@@ -2054,6 +2083,10 @@ fn photos() {
         Element::from(iced::widget::stack![screen, dialog])
     };
     let frost = Box::leak(Box::new(blurred(home(pt).view())));
+    let (list, mut waiting) = hub(bandolargo_hub::Role::Member);
+    waiting.lives[0].state = bandolargo_hub::State::default();
+    let waiting = hub_view(pt, &list, &waiting).view(HubPage::Talk(0));
+    photo("servidor-ligando", true, USUAL, waiting);
     for (name, dialog) in [("entrar", HubDialog::Enter), ("criar", HubDialog::Create)] {
         let dialog = hub_view(pt, &servers, &hubs).dialog(dialog, Some(&*frost));
         photo(&format!("servidor-{name}"), true, USUAL, above(home(pt).view(), dialog));
@@ -2075,6 +2108,7 @@ fn photos() {
         }],
         bond,
         has_friends: true,
+        is_blocked: false,
         copied: false,
     };
     for (name, t, dark, size, profile) in [

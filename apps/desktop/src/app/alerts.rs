@@ -98,7 +98,7 @@ impl App {
         let other = || (t.choose_other, Kind::Secondary, Message::OpenVoice);
         if call.snapshot.phase == Phase::Reconnecting {
             let words = words(t.reconnecting_title, t.reconnecting_text);
-            all.push((None, Toast::new(|c| c.warning, words)));
+            all.push((None, Toast::new(|c| c.warning, words).busy()));
         }
         if !call.engine().has_microphone() {
             let mut toast = Toast::new(|c| c.danger, words(t.missing_title, t.missing_text));

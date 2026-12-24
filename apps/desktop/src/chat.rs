@@ -228,6 +228,12 @@ impl Chat {
         (can && !(text.is_empty() && self.files.is_empty())).then_some(text)
     }
 
+    /// O texto que pode esperar por quem não está. Um arquivo não espera: ele sai do lugar.
+    pub fn for_later(&self) -> Option<String> {
+        let text = clean_text(&self.draft);
+        (self.files.is_empty() && !text.is_empty()).then_some(text)
+    }
+
     pub fn file(&self, id: FileId) -> Option<&FileCard> {
         self.lines.iter().flat_map(|line| &line.files).find(|file| file.id == id)
     }

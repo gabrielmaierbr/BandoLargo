@@ -12,6 +12,7 @@ use super::fonts;
 use super::frame::bar;
 use super::friends::FriendsMessage;
 use super::icons::Icon;
+use super::loader::loader;
 use super::lobby::{self, Lobby};
 use super::motion::enter;
 use super::profile;
@@ -539,7 +540,11 @@ impl<'a> Preferences<'a> {
         let is_ready = matches!(self.update, Status::Ready(_));
         let comes_back = (is_ready && self.in_call).then(|| caption(t.comes_back));
         let updates = column![version]
-            .push(status.map(|status| text(status).size(14)))
+            .push(status.map(|status| {
+                let is_busy = matches!(self.update, Status::Checking | Status::Downloading(..));
+                let cat = is_busy.then(|| loader(44.0));
+                row![].push(cat).push(text(status).size(14)).spacing(12).align_y(Center)
+            }))
             .push(match self.update {
                 Status::Downloading(_, percent) => Some(
                     progress_bar(0.0..=100.0, f32::from(*percent)).girth(6).style(theme::meter),

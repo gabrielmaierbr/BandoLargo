@@ -451,7 +451,15 @@ pub(crate) static TEXTS: Texts = Texts {
         yes_remove: "Quitar",
         block_text: |a0| format!("¿Bloquear a {a0}? También sale de tus amigos."),
         talk_empty: "Ningún mensaje todavía. Lo que escriban va directo de un equipo al otro.",
-        talk_offline: |a0| format!("Podrás escribir cuando {a0} esté en línea."),
+        talk_offline: |a0| {
+            format!("{a0} no está en línea. El mensaje llegará cuando los dos estén en línea.")
+        },
+        talk_asked: |a0| format!("El mensaje llegará cuando {a0} acepte tu solicitud."),
+        talk_stranger: |a0| {
+            format!("Al enviar, también le mandas a {a0} una solicitud de amistad.")
+        },
+        stranger: "No está entre tus amigos",
+        too_many: "Ya hay demasiados mensajes esperando a esta persona.",
         wrote: |a0, a1| format!("{a0} escribió: {a1}"),
         asked_you: |a0| format!("{a0} quiere ser tu amigo."),
         now_friends: |a0| format!("{a0} ahora está en tus amigos."),

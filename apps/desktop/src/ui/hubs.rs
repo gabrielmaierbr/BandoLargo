@@ -15,11 +15,12 @@ use super::call::{CallView, hinted};
 use super::chat::ChatView;
 use super::dialog;
 use super::files::size;
+use super::frame::CONTROLS;
 use super::friends::FriendsMessage;
 use super::home::Home;
 use super::icons::Icon;
+use super::loader::loader;
 use super::motion::enter;
-use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
@@ -35,6 +36,13 @@ use crate::friends::Other;
 use crate::portraits::Portraits;
 
 const PEOPLE: f32 = 280.0;
+/// Os três botões da janela, e a margem da barra do topo ao lado deles.
+const CONTROLS_AT_MOST: f32 = 138.0;
+const BAR_MARGIN: f32 = 16.0;
+/// Gerenciar, do começo da lista de membros até os botões da janela.
+const MANAGE: f32 = PEOPLE + GAP - BAR_MARGIN - CONTROLS_AT_MOST;
+/// O gato, enquanto o servidor não responde.
+const LOADER: f32 = 104.0;
 const FACE: f32 = 34.0;
 /// O máximo que uma imagem ocupa da conversa.
 const WIDE: f32 = 400.0;
@@ -218,7 +226,7 @@ impl<'a> HubView<'a> {
             let shell = Shell { home, server: index, roomy, is_start: false };
             match found {
                 Some((index, saved, live)) if is_talk => {
-                    let head = self.talk_head(index, saved, live);
+                    let head = self.talk_head(index, saved, live, size.width >= ROOMY);
                     let talk = self.talk(live, saved, beside, size.width);
                     shell.around(size, head, enter(PAGES + 2 * index as u64, talk))
                 }
@@ -289,6 +297,7 @@ impl<'a> HubView<'a> {
         index: usize,
         saved: &'a SavedServer,
         live: &'a HubLive,
+        has_people: bool,
     ) -> Element<'a, Message> {
         let t = &self.t.hub;
         let members = live.state.members.iter().filter(|member| member.online).count();
@@ -309,14 +318,19 @@ impl<'a> HubView<'a> {
             t.manage,
             (12.0, 6.0),
             Kind::Secondary,
-            (theme::MEDIUM, theme::CONTROL_SMALL),
+            (if has_people { MANAGE } else { theme::MEDIUM }, theme::CONTROL_SMALL),
         );
+        // Com a lista de membros à vista, Gerenciar começa onde ela começa, e a busca termina onde
+        // a conversa termina. O Linux tem os botões da janela em outro lugar.
+        let rest = CONTROLS_AT_MOST - CONTROLS;
+        let rest = (has_people && rest > 0.0).then(|| space().width(rest - GAP));
         let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
         let face = avatar(&saved.name, index + 1, 32.0, Voice::Quiet, photo);
         row![face, column![name, below], space::horizontal()]
             .push(search)
             .push(manage.on_press(send(HubMessage::Go(Some(HubPage::Manage(index))))))
-            .spacing(10)
+            .push(rest)
+            .spacing(GAP)
             .align_y(Center)
             .into()
     }
@@ -330,16 +344,14 @@ impl<'a> HubView<'a> {
         width: f32,
     ) -> Element<'a, Message> {
         if live.state.channels.is_empty() {
-            let connecting = self.t.hub.connecting;
-            let words = status(self.t, saved, Some(live)).map_or(connecting, |(words, _)| words);
-            return block(container(quiet(words).center()).padding(24).center(Fill));
+            return block(self.waiting(saved, live));
         }
         let name = live.state.channels.iter().find(|channel| Some(channel.id) == live.channel);
         let name = name.map(|channel| {
             let name = text(format!("# {}", shorten(&channel.name, 40))).size(14).font(fonts::BOLD);
             column![container(name).padding([12, 16]), line()]
         });
-        let words = column![].push(name).push(self.messages(live)).push(line());
+        let words = column![].push(name).push(self.messages(saved, live)).push(line());
         let words = container(block(words.push(self.compose(live))));
         let call = beside.map(|call| container(call.beside()).height(iced::FillPortion(4)));
         let words = words.height(iced::FillPortion(5));
@@ -415,16 +427,20 @@ impl<'a> HubView<'a> {
             let name = text(shorten(&member.name, 18)).size(12).wrapping(text::Wrapping::None);
             let doing = voice.doing(member.key);
             let mark = |icon, color| super::icons::icon(icon, 13.0, color);
-            let who = row![face, name].spacing(6).align_y(Center);
-            row![known_by(who, member.key), space::horizontal()]
+            let line = row![face, name, space::horizontal()]
                 .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
                 .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
                 .push(doing.muted.then(|| mark(Icon::MicOff, |c| c.danger)))
                 .spacing(6)
-                .align_y(Center)
+                .align_y(Center);
+            button(line)
+                .kind(Kind::Quiet)
+                .padding([3, 8])
+                .width(Fill)
+                .on_press(profile_of(member.key))
                 .into()
         });
-        let people = column(people).spacing(4).padding(Padding::ZERO.left(28).bottom(4));
+        let people = column(people).padding(Padding::ZERO.left(20).bottom(4));
         column![enter].push(has_people.then_some(people)).spacing(4).into()
     }
 
@@ -437,7 +453,18 @@ impl<'a> HubView<'a> {
         avatar(name, index + 1, size, Voice::Quiet, photo)
     }
 
-    fn messages(self, live: &'a HubLive) -> Element<'a, Message> {
+    /// Enquanto não há o que mostrar: como está a ligação, e o gato se ela ainda pode vir.
+    fn waiting(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
+        let words = status(self.t, saved, Some(live));
+        let words = words.map_or(self.t.hub.connecting, |(words, _)| words);
+        let is_trying = !saved.address.is_empty()
+            && matches!(live.state.phase, Phase::Open | Phase::Connecting | Phase::Lost);
+        let cat = is_trying.then(|| loader(LOADER));
+        let content = column![].push(cat).push(quiet(words).center()).spacing(14).align_x(Center);
+        container(content).padding(24).center(Fill).into()
+    }
+
+    fn messages(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
         if let Some((_, found)) = &live.state.found {
             let count = (t.found)(&found.len().to_string());
@@ -461,8 +488,10 @@ impl<'a> HubView<'a> {
             .collect();
         let all = pages.map_or(&[][..], |pages| &pages.all);
         if all.is_empty() && unsent.is_empty() {
-            let words = if pages.is_some_and(|pages| pages.ready) { t.empty } else { t.connecting };
-            return container(quiet(words)).center(Fill).into();
+            if pages.is_none_or(|pages| !pages.ready) {
+                return self.waiting(saved, live);
+            }
+            return container(quiet(t.empty)).center(Fill).into();
         }
         let older = pages.is_some_and(|pages| pages.more).then(|| {
             let older = small(t.older, Kind::Secondary, theme::MEDIUM);
@@ -543,6 +572,7 @@ impl<'a> HubView<'a> {
             snapshot: &live.shelf.snapshot,
             showing: live.talk.showing.as_ref(),
             friend: Some(""),
+            later: None,
             width: WIDE,
         }
     }
@@ -580,9 +610,11 @@ impl<'a> HubView<'a> {
         all.sort_by_key(|(_, member)| (!member.online, member.name.to_lowercase()));
         let rows = all.into_iter().map(|(index, member)| self.member(index, live, member));
         let head = text(self.t.hub.members).size(12).font(fonts::BOLD);
-        let head = head.style(theme::tinted(|c| c.secondary));
-        let list = column![].push(self.knocking(live)).push(head).extend(rows).spacing(10);
-        container(scroll(container(list).padding(16)))
+        let head = container(head.style(theme::tinted(|c| c.secondary)));
+        let head = head.padding(Padding::from([0, 8]).bottom(4));
+        let list = column![head].extend(rows).spacing(2);
+        let list = column![].push(self.knocking(live)).push(list).spacing(10);
+        container(scroll(container(list).padding([12, 8])))
             .width(PEOPLE)
             .height(Fill)
             .clip(true)
@@ -609,8 +641,12 @@ impl<'a> HubView<'a> {
         let words = column![name].push(role.map(caption)).push(grades).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(member.online));
         let line = row![self.face(index, member.key, &member.name, FACE), words.width(Fill), dot];
-        // Também pelo teclado, porque aqui são poucos.
-        toggle(known_by(line.spacing(10).align_y(Center), member.key), profile_of(member.key))
+        button(line.spacing(10).align_y(Center))
+            .kind(Kind::Quiet)
+            .padding([5, 8])
+            .width(Fill)
+            .on_press(profile_of(member.key))
+            .into()
     }
 
     /// Quem espera para entrar. Só aparece para quem pode aceitar.
@@ -623,11 +659,11 @@ impl<'a> HubView<'a> {
             let answer = |yes| send(HubMessage::Admit(member.key, yes));
             let name = text(shorten(&member.name, 24)).size(13).font(fonts::BOLD);
             let words = column![name, caption(code(member.key))].spacing(2);
-            let width = super::friends::ANSWER;
-            let buttons = footer(
-                small(f.refuse, Kind::Secondary, width).on_press(answer(false)),
-                small(f.accept, Kind::Primary, width).on_press(answer(true)),
-            );
+            let buttons = row![
+                small(f.refuse, Kind::Secondary, 0.0).width(Fill).on_press(answer(false)),
+                small(f.accept, Kind::Primary, 0.0).width(Fill).on_press(answer(true)),
+            ]
+            .spacing(8);
             let content = column![words, buttons].spacing(8);
             container(content).padding(10).width(Fill).style(theme::panel).into()
         });
@@ -658,8 +694,7 @@ impl<'a> HubView<'a> {
             let about = container(block(container(about).padding(20))).width(ABOUT);
             let members = self.manage_members(live);
             let rest: Element<'a, Message> = if !is_open {
-                let words = status(self.t, saved, Some(live)).map_or("", |(words, _)| words);
-                block(container(quiet(words).center()).padding(24).center(Fill))
+                block(self.waiting(saved, live))
             } else if cards.is_empty() {
                 // Quem só participa vê as pessoas, na altura toda.
                 block(scroll(container(members).padding(20)))

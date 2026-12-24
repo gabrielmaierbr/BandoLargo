@@ -24,6 +24,7 @@ use super::hint::{self, hint};
 use super::home::Home;
 use super::hubs::tool;
 use super::icons::{self, Icon};
+use super::loader::loader;
 use super::menu::{self, Item, Menu, Target, spot, with_menu};
 use super::motion::{enter, unfold};
 use super::reach::behind;
@@ -47,6 +48,8 @@ const NARROW: f32 = 860.0;
 /// Abaixo desta, a barra de controles estreita, e a câmera fica só com o ícone.
 const WIDE_DOCK: f32 = 940.0;
 const LOW: f32 = 420.0;
+/// O gato, enquanto se entra na sala.
+const LOADER: f32 = 128.0;
 /// A coluna dos servidores inteira, ao lado da chamada, a partir desta largura da janela.
 const WHOLE_SIDE: f32 = 1240.0;
 /// Da barra de controles, com a folga até o palco.
@@ -492,7 +495,7 @@ impl<'a> CallView<'a> {
 
     fn waiting(self) -> Element<'a, Message> {
         column![
-            icons::symbol(self.dark, 72.0),
+            loader(LOADER),
             title(if self.snapshot.phase == Phase::Waiting {
                 self.t.room.waiting
             } else {
@@ -847,8 +850,16 @@ impl<'a> CallView<'a> {
             Side::Friends => return self.friends.view(),
             Side::Chat => {
                 let Self { t, chat, snapshot, showing, .. } = self;
-                ChatView { t, chat, snapshot, showing, friend: None, width: super::files::WIDTH }
-                    .view()
+                ChatView {
+                    t,
+                    chat,
+                    snapshot,
+                    showing,
+                    friend: None,
+                    later: None,
+                    width: super::files::WIDTH,
+                }
+                .view()
             }
         };
         container(content).width(PANEL).height(Fill).clip(true).style(theme::block).into()

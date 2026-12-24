@@ -378,15 +378,22 @@ pub enum Bond {
 pub struct Friend {
     /// O ID, que sai da chave.
     pub code: String,
-    /// Chaves públicas, em hexadecimal. Vazias até a pessoa aceitar o pedido.
+    /// Chaves públicas, em hexadecimal. Vazias até a pessoa aceitar o pedido, a não ser a primeira
+    /// quando o pedido saiu de um servidor em que estamos os dois.
     pub key: String,
     pub mailbox: String,
     /// O último apelido. Vazio enquanto só se conhece o ID.
     pub name: String,
     pub bond: Bond,
+    /// O que escrevi e ainda espera por ela. Cifrado no arquivo.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
 }
 
 impl Friend {
+    /// Mensagens que podem esperar por alguém.
+    pub const MOST_WAITING: usize = 20;
+
     /// Contando os pedidos. Cada um custa uma consulta ao servidor ao abrir o programa.
     pub const MOST: usize = 100;
 }
@@ -526,7 +533,7 @@ impl Store {
             shortcuts: self.read("hotkeys"),
             rooms: self.read_rooms(),
             people: self.read::<PeopleFile>("people").people,
-            friends: self.read::<FriendsFile>("friends").friends,
+            friends: self.read_friends(),
             servers: self.read_servers(),
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
@@ -548,7 +555,7 @@ impl Store {
             self.write("people", &PeopleFile { people: settings.people.clone() })?;
         }
         if !settings.friends.is_empty() || self.path("friends", "toml").exists() {
-            self.write("friends", &FriendsFile { friends: settings.friends.clone() })?;
+            self.write_friends(&settings.friends)?;
         }
         self.write_servers(&settings.servers)?;
         self.write_rooms(&settings.rooms)
@@ -631,6 +638,32 @@ impl Store {
             None if path.exists() => fs::remove_file(path),
             None => Ok(()),
         }
+    }
+
+    fn read_friends(&self) -> Vec<Friend> {
+        let FriendsFile { mut friends } = self.read("friends");
+        for friend in &mut friends {
+            let open = friend.waiting.iter().map(|text| secret::unprotect(text));
+            friend.waiting = open.filter(|text| !text.is_empty()).collect();
+        }
+        friends
+    }
+
+    fn write_friends(&self, friends: &[Friend]) -> io::Result<()> {
+        // A cifra só muda quando a mensagem muda.
+        let saved =
+            self.read::<FriendsFile>("friends").friends.into_iter().flat_map(|it| it.waiting);
+        let saved: Vec<_> = saved.map(|hidden| (secret::unprotect(&hidden), hidden)).collect();
+        let hide = |text: &String| {
+            let known = saved.iter().find(|(open, _)| open == text);
+            known.map_or_else(|| secret::protect(text), |(_, hidden)| hidden.clone())
+        };
+        let hidden = friends.iter().map(|friend| {
+            // Sem um cofre do sistema, ela só espera enquanto o programa estiver aberto.
+            let waiting = friend.waiting.iter().map(hide).filter(|text| !text.is_empty());
+            Friend { waiting: waiting.collect(), ..friend.clone() }
+        });
+        self.write("friends", &FriendsFile { friends: hidden.collect() })
     }
 
     /// Sem as que vieram de outro computador, que aqui não abrem.
@@ -819,6 +852,7 @@ mod tests {
                 mailbox: "bb".into(),
                 name: "Bia".into(),
                 bond: Bond::Wants,
+                waiting: vec!["até “amanhã”".into()],
             }],
         };
         fs::create_dir_all(&store.0).unwrap();

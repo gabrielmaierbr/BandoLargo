@@ -144,6 +144,8 @@ pub struct Circle {
     pub lives: HashMap<PublicKey, Live>,
     /// A conversa aberta.
     pub open: Option<PublicKey>,
+    /// Alguém fora da lista com quem abri uma conversa. Só entra nela quando eu escrever.
+    pub stranger: Option<(PublicKey, String)>,
     /// O ID que a pessoa está escrevendo.
     pub draft: String,
     pub trouble: Option<Trouble>,

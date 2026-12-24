@@ -16,6 +16,7 @@ pub mod hint;
 pub mod home;
 pub mod hubs;
 pub mod icons;
+pub mod loader;
 pub mod lobby;
 pub mod menu;
 pub mod mosaic;

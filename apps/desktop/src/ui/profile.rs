@@ -47,6 +47,7 @@ pub struct Profile<'a> {
     pub bond: Option<Bond>,
     /// A lista de amigos está ligada.
     pub has_friends: bool,
+    pub is_blocked: bool,
     pub copied: bool,
 }
 
@@ -130,25 +131,29 @@ impl<'a> Profile<'a> {
             .into()
     }
 
-    /// O que dá para fazer com esta pessoa.
+    /// O que dá para fazer com esta pessoa. Escrever vale para todos.
     fn last(&self) -> Option<Element<'a, Message>> {
         let f = &self.t.friends;
-        let wide = |label, message| {
-            Some(action(label, Kind::Primary, 0.0).width(Fill).on_press(message).into())
-        };
+        let wide = |label, kind, message| action(label, kind, 0.0).width(Fill).on_press(message);
         if self.is_me {
-            return wide(self.t.settings.configure, Message::OpenProfile);
+            let configure = self.t.settings.configure;
+            return Some(wide(configure, Kind::Primary, Message::OpenProfile).into());
         }
         if !self.has_friends {
             return None;
         }
-        match self.bond {
-            Some(Bond::Friends) => wide(f.message, send(ProfileMessage::Talk)),
+        let add = |label| {
+            let add = Message::Friends(FriendsMessage::AddKey(self.key));
+            wide(label, Kind::Secondary, add).into()
+        };
+        let bond: Option<Element<'a, Message>> = match self.bond {
+            Some(Bond::Friends) => None,
             Some(Bond::Asked) => Some(caption(f.waiting_answer).into()),
-            Some(Bond::Wants) => wide(f.accept, Message::Friends(FriendsMessage::AddKey(self.key))),
-            Some(Bond::Refused) | None => {
-                wide(f.befriend, Message::Friends(FriendsMessage::AddKey(self.key)))
-            }
-        }
+            Some(Bond::Wants) => Some(add(f.accept)),
+            Some(Bond::Refused) | None => Some(add(f.befriend)),
+        };
+        let talk = wide(f.message, Kind::Primary, send(ProfileMessage::Talk));
+        let talk = (!self.is_blocked).then_some(talk);
+        Some(column![].push(bond).push(talk).spacing(8).into())
     }
 }

@@ -10,7 +10,6 @@ use iced::{Task, clipboard, window};
 use super::{App, HubMessage, Message, Stage, in_background};
 use crate::pictures::frosted;
 use crate::ui::call::Side;
-use crate::ui::friends::FriendsMessage;
 use crate::ui::profile::{Place, Profile};
 
 /// O que estava na tela, como um menu, some antes da foto do fundo.
@@ -104,7 +103,7 @@ impl App {
                 } else {
                     self.hub(HubMessage::Go(None))
                 };
-                return Task::batch([page, self.friends(FriendsMessage::Open(key))]);
+                return Task::batch([page, self.talk_to(key)]);
             }
         }
         Task::none()
@@ -138,6 +137,17 @@ impl App {
         self.portraits.set_banner(Some(key), look.unwrap_or_else(Look::default));
     }
 
+    /// O nome desta pessoa, de onde ela for conhecida.
+    pub(super) fn known_name(&self, key: PublicKey) -> Option<String> {
+        let friend = Some(self.name_of(key)).filter(|name| !name.is_empty());
+        let member = || {
+            let mut all = self.hubs.lives.iter().flat_map(|live| &live.state.members);
+            Some(all.find(|member| member.key == key)?.name.clone())
+        };
+        let person = || Some(self.in_call(key)?.name.clone());
+        friend.or_else(member).or_else(person)
+    }
+
     pub(super) fn profile_view(&self) -> Option<Profile<'_>> {
         let key = self.profile?;
         let t = self.t();
@@ -155,12 +165,8 @@ impl App {
                 Some((live, saved, members.find(|member| member.key == key)?))
             })
             .collect();
-        let named = friend.map(|friend| friend.name.as_str()).filter(|name| !name.is_empty());
-        let name = if is_me { Some(self.settings.interface.nickname.as_str()) } else { named };
-        let name = name
-            .or_else(|| shared.first().map(|(.., member)| member.name.as_str()))
-            .or_else(|| person.map(|person| person.name.as_str()))
-            .map_or_else(|| id.clone(), str::to_owned);
+        let mine = is_me.then(|| self.settings.interface.nickname.clone());
+        let name = mine.or_else(|| self.known_name(key)).unwrap_or(id);
         let peers = [live.and_then(|live| live.peer), person.map(|person| person.id)];
         let photo = if is_me {
             self.portraits.of(None)
@@ -194,6 +200,7 @@ impl App {
             places: places.collect(),
             bond: friend.map(|friend| friend.bond),
             has_friends: self.settings.interface.friends,
+            is_blocked: self.blocked.iter().any(|(blocked, _)| *blocked == key),
             copied: self.circle.is_copied(),
         })
     }
@@ -204,6 +211,7 @@ mod tests {
     use super::super::HubDialog;
     use super::super::tests::app;
     use super::*;
+    use crate::ui::friends::FriendsMessage;
     use crate::ui::preferences::Tab;
 
     #[test]

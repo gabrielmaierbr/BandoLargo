@@ -72,7 +72,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.loc
 
 - **Preferências:** nome, foto, banner, idioma, tema, aparelhos de som e qualidade.
 - **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
-- **Amigos:** ID, chaves públicas e último nome.
+- **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
 - **Pessoas com quem você falou:** último apelido, data, volume, código e se está bloqueada.
 - **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 6 meses.

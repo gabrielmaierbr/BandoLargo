@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="28 40 224 224">
+<g transform="translate(42 42)" stroke-linecap="round" stroke-linejoin="round">
+<path fill="#FFFFFF" d="M34 68C22 68 19 72 19 85L19 96Q19 108 30 109ZM158 68C170 68 173 72 173 85L173 96Q173 108 162 109Z"/>
+    <path fill="none" stroke="#0D0D12" stroke-width="8" d="M152 109V112Q152 123 141 123H127"/>
+    <path fill="#0D0D12" stroke="#0D0D12" stroke-width="3.5" d="M117 117H125A6.5 6.5 0 0 1 125 130H117A6.5 6.5 0 0 1 117 117Z"/>
+    <path fill="none" stroke="#FFFFFF" stroke-width="4.6" d="M152 109V112Q152 123 141 123H127"/>
+    <path fill="#FFFFFF" d="M117 117H125A6.5 6.5 0 0 1 125 130H117A6.5 6.5 0 0 1 117 117Z"/>
+</g>
+</svg>
