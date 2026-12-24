@@ -369,18 +369,65 @@ fn cameras() -> &'static CameraPage {
     &ALL
 }
 
-/// Uma tela pronta, como ela fica atrás de um quadro.
-fn blurred(screen: Element<'_, Message>) -> Handle {
-    let mut screen = simulate(screen, USUAL);
+/// Quanto o gato se afasta do caminho dele, em pontos da tela, a cada passo da volta. Um olho
+/// fechado muda o centro, então só vale até piscar.
+#[test]
+#[ignore = "mede o movimento do Loader"]
+fn the_cat_moves_without_shaking() {
+    const SIZE: f32 = 128.0;
+    let mut worst = 0.0_f32;
+    let mut before: Option<(f32, f32)> = None;
+    let mut steps = Vec::new();
+    for step in 0_u8..44 {
+        let now = f32::from(step) / 80.0;
+        let cat = iced::widget::container(super::loader::still(SIZE, now)).center(iced::Fill);
+        let picture = pixels(cat.into(), Size::new(200.0, 200.0));
+        let (mut x, mut y, mut all) = (0.0, 0.0, 0.0);
+        for (column, row, point) in picture.enumerate_pixels() {
+            // As partes brancas: a cor mais clara conta mais.
+            let white = f32::from(point[0].min(point[1]).min(point[2])) / 255.0;
+            if white > 0.1 {
+                x += white * column as f32;
+                y += white * row as f32;
+                all += white;
+            }
+        }
+        let here = (x / all, y / all);
+        if let Some(before) = before {
+            steps.push((here.0 - before.0, here.1 - before.1));
+        }
+        before = Some(here);
+    }
+    // O passo muda aos poucos. Um tremor aparece como um passo muito diferente dos vizinhos.
+    for near in steps.windows(3) {
+        let middle = |part: fn(&(f32, f32)) -> f32| {
+            (part(&near[1]) - (part(&near[0]) + part(&near[2])) / 2.0).abs()
+        };
+        worst = worst.max(middle(|it| it.0)).max(middle(|it| it.1));
+    }
+    println!("maior salto: {worst:.3} ponto");
+    assert!(worst < 0.15, "{worst}");
+}
+
+fn pixels(screen: Element<'_, Message>, size: Size) -> image::RgbaImage {
+    let mut screen = simulate(screen, size);
     let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
-    let place = std::env::temp_dir().join(format!("bando-desfoque-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let place = std::env::temp_dir().join(format!("bando-pontos-{}-{next}-", std::process::id()));
     let _ = shot.matches_image(&place);
-    let file = std::fs::read_dir(place.parent().unwrap()).unwrap().flatten().find(|it| {
-        it.file_name().to_string_lossy().starts_with(&*place.file_name().unwrap().to_string_lossy())
-    });
-    let file = file.unwrap().path();
+    let start = place.file_name().unwrap().to_string_lossy().into_owned();
+    let files = std::fs::read_dir(place.parent().unwrap()).unwrap().flatten();
+    let mut files = files.filter(|it| it.file_name().to_string_lossy().starts_with(&start));
+    let file = files.next().unwrap().path();
     let picture = image::open(&file).unwrap().to_rgba8();
     std::fs::remove_file(file).unwrap();
+    picture
+}
+
+/// Uma tela pronta, como ela fica atrás de um quadro.
+fn blurred(screen: Element<'_, Message>) -> Handle {
+    let picture = pixels(screen, USUAL);
     crate::pictures::frosted(&picture, picture.dimensions()).unwrap()
 }
 

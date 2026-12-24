@@ -48,7 +48,7 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 
 Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
 
-- Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto. O programa avisa antes de você entrar.
+- Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
 - Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera vão direto entre os computadores. Quando duas redes não se ligam, passam pelo servidor, já cifradas, e nada disso fica salvo nele.
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.
