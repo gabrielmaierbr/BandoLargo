@@ -86,7 +86,7 @@ fn unpack_into(settings: &mut Settings, luggage: &mut Luggage) {
 
 /// O que é deste computador fica nele.
 fn away(server: SavedServer) -> SavedServer {
-    SavedServer { here: false, ..server }
+    SavedServer { here: false, folder: None, ..server }
 }
 
 impl App {

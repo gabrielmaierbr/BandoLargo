@@ -432,6 +432,9 @@ pub struct SavedServer {
     /// Fica neste computador, e funciona enquanto o programa estiver aberto.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub here: bool,
+    /// Onde estão os dados dele, se já ficou neste computador. Sem ela, na pasta do programa.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
     /// A última mensagem lida de cada canal.
     pub seen: BTreeMap<String, i64>,
 }
@@ -860,6 +863,7 @@ mod tests {
             servers: vec![SavedServer {
                 address: "bando.exemplo.com".into(),
                 here: true,
+                folder: Some("D:\\Toca “X”".into()),
                 name: "Toca".into(),
                 key: "ab".into(),
                 setup: "key = \"segredo\"\n".into(),

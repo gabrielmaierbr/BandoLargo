@@ -17,7 +17,7 @@ use bandolargo_network::{
 use bandolargo_storage::SavedServer;
 use iced::Task;
 
-use super::hosting::{Hosted, code_of, read_place};
+use super::hosting::{Broken, Hosted, Move, code_of, prepare, read_place};
 use super::shelf::Shelf;
 use super::{App, CallPlace, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
@@ -49,8 +49,18 @@ pub enum HubMessage {
     SaveAddress,
     Code(String),
     Enter,
-    /// Liga ou desliga, neste computador, o servidor à vista.
-    Host(bool),
+    /// Escolhe em que pasta fica o servidor à vista.
+    ChooseFolder,
+    /// Dentro desta, em uma com o nome dele.
+    Folder(PathBuf),
+    /// Passa a hospedar na pasta escolhida, ou muda para ela.
+    Host,
+    /// A pasta está pronta, ou não deu.
+    Settled(Box<Move>, bool),
+    /// Deixa de hospedar. Os dados ficam onde estão.
+    StopHosting,
+    /// Mostra a pasta em que ele está.
+    ShowFolder,
     /// Copia o código dele.
     CopyCode,
     Export,
@@ -133,6 +143,8 @@ pub enum HubDialog {
     Create,
     /// Entrar em um que já existe.
     Enter,
+    /// Onde ficam os dados de um que vai funcionar neste computador.
+    Host,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,7 +171,9 @@ pub struct Live {
     /// O caminho até ele, se estiver no computador de alguém.
     pub way: Option<Way>,
     /// É daqui, e não ligou.
-    pub is_broken: bool,
+    pub broken: Option<Broken>,
+    /// A pasta em que está.
+    pub folder: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -185,7 +199,11 @@ pub struct Hubs {
     /// Os que estão ligados aqui, pela chave.
     pub hosted: HashMap<String, Hosted>,
     /// Os que não ligaram, e por quê.
-    pub broken: HashMap<String, String>,
+    pub broken: HashMap<String, Broken>,
+    /// A pasta oferecida para o servidor à vista.
+    pub folder: Option<PathBuf>,
+    /// Parado enquanto os dados mudam de pasta.
+    pub moving: Option<String>,
     /// Pelo código.
     pub tunnels: HashMap<String, Tunnel>,
 }
@@ -288,9 +306,11 @@ impl App {
         for index in 0..count {
             let (saved, place) = (&self.settings.servers[index], self.place_of(index));
             let way = self.way_of(saved);
-            let broken = self.hubs.broken.contains_key(&saved.key);
+            let broken = self.hubs.broken.get(&saved.key).copied();
+            let folder = || saved.folder.clone().or_else(|| self.hosting_folder(saved));
+            let folder = saved.here.then(folder).flatten();
             let live = &mut self.hubs.lives[index];
-            (live.way, live.is_broken) = (way, broken);
+            (live.way, live.broken, live.folder) = (way, broken, folder);
             let (None, Some(address), Some(seed)) = (&live.client, place, self.seed) else {
                 continue;
             };
@@ -465,9 +485,17 @@ impl App {
         };
         match message {
             HubMessage::Open(dialog) => {
-                self.hubs.dialog = dialog;
-                (self.hubs.name, self.hubs.address) = Default::default();
-                self.hubs.code.clear();
+                let before = std::mem::replace(&mut self.hubs.dialog, dialog);
+                self.hubs.folder = None;
+                if dialog == Some(HubDialog::Host) {
+                    let saved = shown.and_then(|index| self.settings.servers.get(index));
+                    // Com a pasta sumida, a certa é a pessoa que sabe.
+                    let saved = saved.filter(|it| !self.hubs.broken.contains_key(&it.key));
+                    self.hubs.folder = saved.and_then(|saved| self.folder_for(saved, None));
+                } else if before != Some(HubDialog::Host) {
+                    (self.hubs.name, self.hubs.address) = Default::default();
+                    self.hubs.code.clear();
+                }
             }
             HubMessage::Go(page) => {
                 self.hubs.dialog = None;
@@ -560,16 +588,75 @@ impl App {
                 return in_background(move || write_kit(&folder, &setup, data.as_deref()).is_ok())
                     .map(|done| Message::Hub(HubMessage::Exported(done)));
             }
-            HubMessage::Host(on) => {
+            HubMessage::ChooseFolder => {
+                let chosen = dialog(self.main, |dialog| dialog.pick_folder());
+                return chosen.and_then(|folder| {
+                    Task::done(Message::Hub(HubMessage::Folder(folder.path().to_owned())))
+                });
+            }
+            HubMessage::Folder(base) => {
+                let saved = shown.and_then(|index| self.settings.servers.get(index));
+                self.hubs.folder = saved.and_then(|saved| self.folder_for(saved, Some(&base)));
+            }
+            HubMessage::Host => {
+                let saved = shown.and_then(|index| self.settings.servers.get(index));
+                let Some(plan) = saved.and_then(|saved| self.plan_move(saved)) else {
+                    return Task::none();
+                };
+                if saved.is_some_and(|saved| saved.folder.is_some()) && !plan.has_data() {
+                    // Ali começaria outro, vazio, com o mesmo nome.
+                    self.news = Some((self.t().hub.folder_empty.to_owned(), Instant::now()));
+                    return Task::none();
+                }
+                (self.hubs.dialog, self.hubs.folder) = (None, None);
+                // Parado, nada se escreve na pasta antiga enquanto ela é copiada.
+                self.hubs.hosted.remove(&plan.key);
+                self.hubs.moving = Some(plan.key.clone());
+                let going = plan.clone();
+                return in_background(move || {
+                    prepare(&going.folder, &going.code, going.from.as_deref()).is_ok()
+                })
+                .map(move |done| {
+                    Message::Hub(HubMessage::Settled(Box::new(plan.clone()), done == Some(true)))
+                });
+            }
+            HubMessage::Settled(plan, is_ready) => {
+                self.hubs.moving = None;
+                let mut servers = self.settings.servers.iter();
+                let Some(index) = servers.position(|saved| saved.key == plan.key) else {
+                    return Task::none();
+                };
+                if is_ready && self.settle_in(index, &plan) {
+                    if shown == Some(index) {
+                        self.hubs.address.clone_from(&plan.code);
+                    }
+                } else {
+                    self.news = Some((self.t().hub.host_failed.to_owned(), Instant::now()));
+                }
+                if let Some(live) = self.hubs.lives.get_mut(index) {
+                    *live = Live::default();
+                }
+                self.persist();
+                self.follow_hubs();
+            }
+            HubMessage::StopHosting => {
                 if let Some(index) = shown {
+                    let is_gone = self.hubs.broken.contains_key(&self.settings.servers[index].key);
                     let saved = &mut self.settings.servers[index];
-                    saved.here = on;
-                    saved.address = code_of(saved).filter(|_| on).unwrap_or_default();
-                    self.hubs.address.clone_from(&saved.address);
-                    self.hubs.broken.remove(&saved.key);
+                    saved.here = false;
+                    saved.address.clear();
+                    // Quem desiste de achar a pasta pode começar de novo em outra.
+                    saved.folder = saved.folder.take().filter(|_| !is_gone);
+                    self.hubs.address.clear();
                     self.hubs.lives[index] = Live::default();
                     self.persist();
                     self.follow_hubs();
+                }
+            }
+            HubMessage::ShowFolder => {
+                let saved = shown.and_then(|index| self.settings.servers.get(index));
+                if let Some(folder) = saved.and_then(|saved| self.hosting_folder(saved)) {
+                    bandolargo_window::reveal(&folder.join(bandolargo_server::DATABASE));
                 }
             }
             HubMessage::CopyCode => {
@@ -961,7 +1048,19 @@ mod tests {
         ana.store = Some(bandolargo_storage::Store::at(&folder.join("ana")));
         press(&mut ana, HubMessage::Name("Toca".into()));
         press(&mut ana, HubMessage::Create);
-        press(&mut ana, HubMessage::Host(true));
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Host)));
+        // Sem escolher, seria ao lado do programa. Escolhida uma, é dentro dela, com o nome dele.
+        assert!(ana.hubs.folder.as_ref().unwrap().ends_with("Toca"));
+        let settle = |ana: &mut App, base: &Path| {
+            press(ana, HubMessage::Folder(base.to_owned()));
+            let plan = ana.plan_move(&ana.settings.servers[0]).unwrap();
+            press(ana, HubMessage::Host);
+            assert!(ana.hubs.dialog.is_none() && ana.hubs.hosted.is_empty());
+            prepare(&plan.folder, &plan.code, plan.from.as_deref()).unwrap();
+            press(ana, HubMessage::Settled(Box::new(plan), true));
+        };
+        settle(&mut ana, &folder.join("casa"));
+        assert!(folder.join("casa/Toca").join(bandolargo_server::DATABASE).exists());
         let code = ana.settings.servers[0].address.clone();
         assert_eq!(bandolargo_network::read_code(&code).as_ref(), Some(&code));
         until([&mut ana, &mut leo], "abrir aqui", |ana, _| {
@@ -1005,6 +1104,44 @@ mod tests {
         leo.say_in_hub(server, channel, "o mapa".into(), vec![sent.clone()]);
         until([&mut ana, &mut leo], "arquivo", |ana, _| texts(ana).len() == 2);
 
+        // Muda de pasta, com tudo, e a antiga some. Outra com o mesmo nome não é tocada.
+        std::fs::create_dir_all(folder.join("nova/Toca")).unwrap();
+        std::fs::write(folder.join("nova/Toca/foto.txt"), "minha").unwrap();
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Host)));
+        settle(&mut ana, &folder.join("nova"));
+        assert_eq!(ana.settings.servers[0].folder.as_deref(), Some(&*folder.join("nova/Toca 2")));
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "mudar de pasta", |ana, _| {
+            ana.hubs.lives[0].state.phase == Phase::Open && texts(ana).len() == 2
+        });
+        until([&mut ana, &mut leo], "limpar", |_, _| !folder.join("casa/Toca").exists());
+        assert!(folder.join("nova/Toca/foto.txt").exists());
+        // Se a pasta sumir, o programa não começa outro servidor vazio no lugar.
+        ana.stop_hosting();
+        let away = folder.join("guardada");
+        until([&mut ana, &mut leo], "soltar", |_, _| {
+            std::fs::rename(folder.join("nova/Toca 2"), &away).is_ok()
+        });
+        ana.hubs.hosted.clear();
+        ana.follow_hubs();
+        assert_eq!(ana.hubs.lives[0].broken, Some(Broken::Missing));
+        assert!(!folder.join("nova/Toca 2").exists());
+        // Nem se a pessoa apontar uma pasta em que ele não está.
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Host)));
+        assert!(ana.hubs.folder.is_none());
+        press(&mut ana, HubMessage::Folder(folder.join("casa")));
+        press(&mut ana, HubMessage::Host);
+        assert!(ana.hubs.dialog.is_some() && ana.hubs.moving.is_none());
+        // Apontada onde está agora, volta como era.
+        settle(&mut ana, &away);
+        assert_eq!(ana.settings.servers[0].folder.as_ref(), Some(&away));
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "voltar", |ana, _| {
+            ana.hubs.lives[0].state.phase == Phase::Open && texts(ana).len() == 2
+        });
+
         // Vai para outro lugar com tudo, e o daqui continua no ar enquanto isso.
         let setup = ana.setup_of(0).unwrap();
         let data = ana.hosting_folder(&ana.settings.servers[0]).unwrap();
@@ -1015,7 +1152,7 @@ mod tests {
         let read = Setup::read(&place).unwrap();
         assert!(read.relay && read.port == bandolargo_hub::PORT);
         press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
-        press(&mut ana, HubMessage::Host(false));
+        press(&mut ana, HubMessage::StopHosting);
         assert!(ana.hubs.hosted.is_empty() && ana.settings.servers[0].address.is_empty());
         assert!(data.join(bandolargo_server::DATABASE).exists(), "o daqui não some");
         let new = Setup { port: 0, ..read };

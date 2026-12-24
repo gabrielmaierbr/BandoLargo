@@ -29,8 +29,8 @@ use super::widgets::{
 };
 use super::{fonts, hint};
 use crate::app::{
-    Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, ProfileMessage,
-    read_place, to_other,
+    Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message,
+    ProfileMessage, read_place, to_other,
 };
 use crate::chat::ChatMessage;
 use crate::friends::Other;
@@ -198,8 +198,10 @@ pub fn status<'a>(
     if saved.address.is_empty() {
         return Some((t.no_address, |c| c.warning));
     }
-    if live.is_some_and(|live| live.is_broken) {
-        return Some((t.host_failed, |c| c.danger));
+    match live.and_then(|live| live.broken) {
+        Some(Broken::Missing) => return Some((t.folder_missing, |c| c.danger)),
+        Some(Broken::Failed) => return Some((t.host_failed, |c| c.danger)),
+        None => {}
     }
     let phase = live.map_or(Phase::Connecting, |live| live.state.phase);
     let is_away = matches!(phase, Phase::Connecting | Phase::Lost);
@@ -283,6 +285,7 @@ impl<'a> HubView<'a> {
         let content = match dialog {
             HubDialog::Create => self.create(),
             HubDialog::Enter => self.enter(),
+            HubDialog::Host => self.host_folder(),
         };
         dialog::over(frost, card(content).max_width(480), Some(send(HubMessage::Open(None))))
     }
@@ -305,6 +308,21 @@ impl<'a> HubView<'a> {
         column![title(t.create), field(t.name, name), footer(self.cancel(), create)]
             .spacing(20)
             .into()
+    }
+
+    /// Antes de hospedar, ou para mudar de lugar o que já está aqui.
+    fn host_folder(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let folder = self.hubs.folder.as_ref();
+        let place = folder.map(|folder| folder.display().to_string()).unwrap_or_default();
+        let place = text(place).size(13).wrapping(text::Wrapping::WordOrGlyph);
+        let place = container(place).padding(12).width(Fill).style(theme::inset);
+        let choose = small(t.choose_folder, Kind::Secondary, 0.0).width(Fill);
+        let choose = choose.on_press(send(HubMessage::ChooseFolder));
+        let ready = action(t.use_folder, Kind::Primary, theme::LARGE)
+            .on_press_maybe(folder.map(|_| send(HubMessage::Host)));
+        let fields = column![place, choose, caption(t.folder_note)].spacing(10);
+        column![title(t.host_where), fields, footer(self.cancel(), ready)].spacing(20).into()
     }
 
     fn enter(self) -> Element<'a, Message> {
@@ -490,7 +508,7 @@ impl<'a> HubView<'a> {
     ) -> Element<'a, Message> {
         let words = status(self.t, saved, Some(live));
         let words = words.map_or(self.t.hub.connecting, |(words, _)| words);
-        let is_stuck = live.is_broken
+        let is_stuck = live.broken.is_some()
             || live.state.is_silent
             || live.way.is_some_and(|way| !matches!(way, Way::Connecting | Way::Open));
         let is_trying = !saved.address.is_empty()
@@ -507,7 +525,7 @@ impl<'a> HubView<'a> {
 
     fn host(self) -> Button<'a, Message> {
         action(self.t.hub.host_here, Kind::Primary, theme::LARGE)
-            .on_press(send(HubMessage::Host(true)))
+            .on_press(send(HubMessage::Open(Some(HubDialog::Host))))
     }
 
     /// Onde o servidor fica, para quem o criou: neste computador ou em outro.
@@ -521,6 +539,21 @@ impl<'a> HubView<'a> {
             return None;
         }
         let is_reachable = self.hubs.hosted.get(&saved.key).is_some_and(Hosted::is_reachable);
+        let change = |label, kind| {
+            let change = small(label, kind, 0.0).width(Fill);
+            change.on_press(send(HubMessage::Open(Some(HubDialog::Host))))
+        };
+        if live.broken.is_some() {
+            let stop = small(t.host_stop, Kind::Secondary, 0.0).width(Fill);
+            let stop = stop.on_press(send(HubMessage::StopHosting));
+            return Some(column![change(t.choose_folder, Kind::Primary), stop].spacing(8).into());
+        }
+        let folder = live.folder.as_ref().map(|folder| {
+            caption(folder.display().to_string()).wrapping(text::Wrapping::WordOrGlyph)
+        });
+        let show = small(self.t.safety.open_folder, Kind::Secondary, 0.0).width(Fill);
+        let show = show.on_press(send(HubMessage::ShowFolder));
+        let folders = row![show, change(t.change_folder, Kind::Secondary)].spacing(8);
         let head = (live.state.phase == Phase::Open).then(|| {
             // Sem internet, funciona só para quem está neste computador.
             let (words, color): (_, Pick) =
@@ -530,8 +563,9 @@ impl<'a> HubView<'a> {
         let copy = small(t.copy_code, Kind::Primary, 0.0).width(Fill);
         let copy = copy.on_press(send(HubMessage::CopyCode));
         let stop = small(t.host_stop, Kind::Secondary, 0.0).width(Fill);
-        let stop = stop.on_press(send(HubMessage::Host(false)));
-        let content = column![].push(head).push(copy).push(caption(t.host_note)).push(stop);
+        let stop = stop.on_press(send(HubMessage::StopHosting));
+        let content = column![].push(head).push(copy).push(caption(t.host_note));
+        let content = content.push(folder).push(folders).push(stop);
         Some(content.spacing(8).into())
     }
 

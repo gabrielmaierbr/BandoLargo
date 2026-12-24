@@ -2108,6 +2108,20 @@ fn photos() {
     view(es, &mine, &at_home, HubPage::Manage(1), "hospedar-novo-min-es", SMALLEST);
     (mine[0].here, mine[0].address) = (true, "K7QW-MRT4-XH2P".into());
     at_home.address = mine[0].address.clone();
+    let place = r"C:\Users\Leo\Documents\BandoLargo\Somente os de verdade";
+    at_home.lives[0].folder = Some(place.into());
+    at_home.folder = Some(place.into());
+    for (name, t, size) in [("hospedar-pasta", pt, USUAL), ("hospedar-pasta-min-es", es, SMALLEST)]
+    {
+        let hub = hub_view(t, &mine, &at_home);
+        let ask = hub.dialog(HubDialog::Host, None);
+        photo(
+            name,
+            size != SMALLEST,
+            size,
+            iced::widget::stack![hub.view(HubPage::Manage(0)), ask].into(),
+        );
+    }
     view(pt, &mine, &at_home, HubPage::Manage(0), "hospedar-aqui", Size::new(1280.0, 1000.0));
     (mine[1].address, mine[1].seen) = (address, Default::default());
     at_home.lives[1].state.is_silent = true;

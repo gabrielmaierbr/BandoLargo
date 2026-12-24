@@ -54,7 +54,7 @@ Qualquer participante pode gerar, pelo programa, um arquivo HTML com a conversa,
 
 ## Servidores de grupo
 
-Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta `Servers`, ao lado de `Record`.
+Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta que essa pessoa escolheu. Em geral, uma com o nome do servidor, ao lado do programa, com os arquivos `servidor.db` e `codigo.txt`.
 
 ## Pedidos ao autor
 

@@ -93,7 +93,7 @@ pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 use faces::Faces;
-pub use hosting::{Hosted, read_place};
+pub use hosting::{Broken, Hosted, read_place};
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use profile::ProfileMessage;
 pub use shelf::HUB;

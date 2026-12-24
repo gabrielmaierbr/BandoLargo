@@ -7,15 +7,114 @@ use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+use std::{env, fs, thread};
 
 use bandolargo_hub::{Address, Phase, Setup};
 use bandolargo_network::{
-    Admission, Gate, Identity, Look, Network, PublicKey, Tunnel, Way, clean_name, code, read_code,
+    Admission, Gate, Identity, Look, Network, PublicKey, Tunnel, Way, clean_file_name, clean_name,
+    code, read_code,
 };
-use bandolargo_server::{Server, Standing};
+use bandolargo_server::{DATABASE, Server, Standing, copy_data};
 use bandolargo_storage::SavedServer;
 
 use super::App;
+
+/// Diz de que servidor é a pasta, para o programa e para quem a encontrar.
+const MARK: &str = "codigo.txt";
+/// Pastas que já têm dono, ao lado do programa.
+const TAKEN: [&str; 3] = ["Data", "dados", "BandoLargo-atualizacao"];
+
+fn has_data(folder: &Path) -> bool {
+    folder.join(DATABASE).is_file()
+}
+
+/// Os dados que estão nesta pasta são do servidor deste código.
+fn is_of(folder: &Path, code: &str) -> bool {
+    let mark = fs::read_to_string(folder.join(MARK)).unwrap_or_default();
+    has_data(folder) && mark.lines().next() == Some(code)
+}
+
+/// Ao lado do programa ou, se ali não der para gravar, junto dos outros dados.
+fn beside(data: &Path) -> PathBuf {
+    let image = env::var_os("APPIMAGE").map(PathBuf::from);
+    let program = image.or_else(|| env::current_exe().ok());
+    let folder = program.and_then(|program| Some(program.parent()?.to_owned()));
+    let can_write = |folder: &PathBuf| {
+        let probe = folder.join(format!("bando-{}.tmp", std::process::id()));
+        let written = fs::write(&probe, b"").is_ok();
+        let _ = fs::remove_file(probe);
+        written
+    };
+    folder.filter(can_write).unwrap_or_else(|| data.join("Servers"))
+}
+
+/// A pasta deste servidor dentro de `base`, com o nome dele. Se `base` já for a dele, é ela mesma.
+/// Uma que tenha outra coisa não é usada.
+fn folder_in(base: &Path, name: &str, code: &str) -> PathBuf {
+    if is_of(base, code) {
+        return base.to_owned();
+    }
+    let name = clean_file_name(name);
+    let is_taken = TAKEN.iter().any(|taken| taken.eq_ignore_ascii_case(&name));
+    let name = if is_taken { format!("{name} (servidor)") } else { name };
+    let is_free = |folder: &PathBuf| {
+        let is_empty = || fs::read_dir(folder).is_ok_and(|mut all| all.next().is_none());
+        !folder.exists() || is_of(folder, code) || is_empty()
+    };
+    let others = (2..100).map(|number| format!("{name} {number}"));
+    let mut all = std::iter::once(name.clone()).chain(others).map(|name| base.join(name));
+    all.find(is_free).unwrap_or_else(|| base.join(format!("{name} {code}")))
+}
+
+/// Deixa a pasta pronta, com o que o servidor já tinha em `from`. Ele precisa estar parado.
+pub fn prepare(folder: &Path, code: &str, from: Option<&Path>) -> bandolargo_hub::Result<()> {
+    fs::create_dir_all(folder)?;
+    if let Some(from) = from.filter(|_| !has_data(folder)) {
+        copy_data(from, folder)?;
+    }
+    let words = "Aqui ficam as mensagens, os arquivos e os membros de um servidor do BandoLargo.\r\n\
+                 Se apagar esta pasta, tudo isso se perde.";
+    fs::write(folder.join(MARK), format!("{code}\r\n{words}\r\n"))?;
+    Ok(())
+}
+
+/// Apaga o que ficou para trás depois de uma mudança. Só o que é do servidor, e nada mais que
+/// esteja ali.
+fn clear(folder: PathBuf) {
+    thread::spawn(move || {
+        for _ in 0..20 {
+            // Alguém ainda pode estar se despedindo.
+            thread::sleep(Duration::from_secs(1));
+            if fs::remove_file(folder.join(DATABASE)).is_ok() || !has_data(&folder) {
+                break;
+            }
+        }
+        if has_data(&folder) {
+            return;
+        }
+        for name in
+            [format!("{DATABASE}-wal"), format!("{DATABASE}-shm"), MARK.into(), Setup::FILE.into()]
+        {
+            let _ = fs::remove_file(folder.join(name));
+        }
+        for name in ["arquivos", "chegando"] {
+            let _ = fs::remove_dir_all(folder.join(name));
+        }
+        // Só some se não sobrou nada.
+        let _ = fs::remove_dir(folder);
+    });
+}
+
+/// O que falta para um servidor ficar em uma pasta.
+#[derive(Debug, Clone)]
+pub struct Move {
+    pub key: String,
+    pub code: String,
+    pub folder: PathBuf,
+    /// Onde os dados estão agora, se for outro lugar.
+    pub from: Option<PathBuf>,
+}
 
 /// Um servidor ligado aqui. A porta fecha antes dele.
 pub struct Hosted {
@@ -28,6 +127,21 @@ impl Hosted {
     pub fn is_reachable(&self) -> bool {
         self.gate.as_ref().is_some_and(Gate::is_open)
     }
+}
+
+impl Move {
+    /// Há o que mostrar na pasta escolhida, ou o que levar para ela.
+    pub fn has_data(&self) -> bool {
+        self.from.is_some() || has_data(&self.folder)
+    }
+}
+
+/// Por que um servidor daqui não está no ar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Broken {
+    /// A pasta dele não está onde estava.
+    Missing,
+    Failed,
 }
 
 /// O código deste servidor, para quem o hospeda dar aos outros.
@@ -48,7 +162,6 @@ fn seed_of(setup: &Setup) -> Option<Arc<Identity>> {
 fn start(folder: &Path, setup: &Setup, network: Network) -> bandolargo_hub::Result<Hosted> {
     // Só daqui: nenhuma porta se abre para fora, e a voz já vai direto entre as pessoas.
     let setup = Setup { port: 0, relay: false, ..setup.clone() };
-    std::fs::create_dir_all(folder)?;
     let server = Server::start(folder, &setup, &[Ipv4Addr::LOCALHOST.into()])?;
     let mut judge = server.judge();
     let identity = Some(seed_of(&setup).ok_or("sem chave")?);
@@ -65,8 +178,44 @@ fn start(folder: &Path, setup: &Setup, network: Network) -> bandolargo_hub::Resu
 impl App {
     /// Onde ficam os dados deste servidor, se ele for daqui.
     pub(super) fn hosting_folder(&self, saved: &SavedServer) -> Option<PathBuf> {
-        let folder = self.store.as_ref()?.folder()?;
-        Some(folder.join("Servers").join(code_of(saved)?))
+        let (data, code) = (self.store.as_ref()?.folder()?, code_of(saved)?);
+        let Some(folder) = &saved.folder else { return Some(data.join("Servers").join(code)) };
+        if !folder.exists() {
+            // A pasta do programa pode ter mudado de lugar, com a do servidor dentro.
+            let moved = beside(&data).join(folder.file_name()?);
+            if is_of(&moved, &code) {
+                return Some(moved);
+            }
+        }
+        Some(folder.clone())
+    }
+
+    /// Onde o servidor à vista ficaria, a partir de `base` ou, sem ela, ao lado do programa.
+    pub(super) fn folder_for(&self, saved: &SavedServer, base: Option<&Path>) -> Option<PathBuf> {
+        let data = self.store.as_ref()?.folder()?;
+        let base = base.map_or_else(|| beside(&data), Path::to_owned);
+        Some(folder_in(&base, &saved.name, &code_of(saved)?))
+    }
+
+    pub(super) fn plan_move(&self, saved: &SavedServer) -> Option<Move> {
+        let folder = self.hubs.folder.clone()?;
+        let from = self.hosting_folder(saved).filter(|from| *from != folder && has_data(from));
+        Some(Move { key: saved.key.clone(), code: code_of(saved)?, folder, from })
+    }
+
+    /// A pasta está pronta: o servidor passa a funcionar nela. Falso se ele não ligou.
+    pub(super) fn settle_in(&mut self, index: usize, done: &Move) -> bool {
+        let Some(setup) = self.setup_of(index) else { return false };
+        let Ok(hosted) = start(&done.folder, &setup, self.bare_network()) else { return false };
+        self.hubs.hosted.insert(done.key.clone(), hosted);
+        self.hubs.broken.remove(&done.key);
+        let saved = &mut self.settings.servers[index];
+        (saved.here, saved.folder) = (true, Some(done.folder.clone()));
+        saved.address.clone_from(&done.code);
+        if let Some(from) = done.from.clone() {
+            clear(from);
+        }
+        true
     }
 
     /// Para as portas e os túneis: sem foto nem repasse, que são de uma pessoa.
@@ -84,6 +233,7 @@ impl App {
         for index in 0..servers.len() {
             let saved = &self.settings.servers[index];
             if !saved.here
+                || self.hubs.moving.as_ref() == Some(&saved.key)
                 || self.hubs.hosted.contains_key(&saved.key)
                 || self.hubs.broken.contains_key(&saved.key)
             {
@@ -94,9 +244,14 @@ impl App {
                 continue;
             };
             let key = saved.key.clone();
+            // Sem a pasta, começar outro do zero esconderia o que havia nele.
+            if !has_data(&folder) {
+                self.hubs.broken.insert(key, Broken::Missing);
+                continue;
+            }
             match start(&folder, &setup, self.bare_network()) {
                 Ok(hosted) => _ = self.hubs.hosted.insert(key, hosted),
-                Err(error) => _ = self.hubs.broken.insert(key, error.to_string()),
+                Err(_) => _ = self.hubs.broken.insert(key, Broken::Failed),
             }
         }
         let name = clean_name(&self.settings.interface.nickname);
@@ -142,5 +297,43 @@ impl App {
     pub(super) fn stop_hosting(&mut self) {
         self.hubs.hosted.clear();
         self.hubs.tunnels.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pasta tem o nome do servidor, e nenhuma que já sirva a outra coisa é usada.
+    #[test]
+    fn the_folder_has_the_name_of_the_server() {
+        let base = env::temp_dir().join(format!("bando-pastas-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("Cheia")).unwrap();
+        fs::create_dir_all(base.join("Vazia")).unwrap();
+        fs::write(base.join("Cheia/foto.png"), "x").unwrap();
+        let choose = |name| folder_in(&base, name, "ABCD-EFGH-JKLM");
+        assert_eq!(choose("Somente os de verdade"), base.join("Somente os de verdade"));
+        assert_eq!((choose("Vazia"), choose("Cheia")), (base.join("Vazia"), base.join("Cheia 2")));
+        for name in ["Data", "data", "BandoLargo-atualizacao"] {
+            assert_eq!(choose(name), base.join(format!("{name} (servidor)")));
+        }
+        // Um nome que o sistema não aceita, ou que sairia dali.
+        for name in ["../fora", "a/b:c", "..", "CON"] {
+            let folder = choose(name);
+            assert_eq!(folder.parent(), Some(&*base), "{folder:?}");
+            fs::create_dir(&folder).unwrap();
+        }
+        // A que já é deste servidor vale de novo, mesmo escolhida por dentro.
+        let mine = base.join("Cheia 2");
+        prepare(&mine, "ABCD-EFGH-JKLM", None).unwrap();
+        fs::write(mine.join(DATABASE), "x").unwrap();
+        assert_eq!(
+            (choose("Cheia"), folder_in(&mine, "Outro", "ABCD-EFGH-JKLM")),
+            (mine.clone(), mine)
+        );
+        assert_eq!(folder_in(&base, "Cheia", "OUTR-OCOD-IGOO"), base.join("Cheia 3"));
+        assert_ne!(beside(&base), base);
+        fs::remove_dir_all(base).unwrap();
     }
 }
