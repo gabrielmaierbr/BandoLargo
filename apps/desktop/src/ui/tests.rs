@@ -1145,6 +1145,62 @@ fn a_screen_grows_into_the_whole_stage() {
     assert!(ends[0] > small + 20.0 && (ends[1] - small).abs() < 0.01, "{small} {ends:?}");
 }
 
+/// Minimizar fica no canto da chamada, e só aparece com o mouse nela. A janela flutuante fica na barra
+/// de baixo, com o nome.
+#[test]
+fn minimizing_waits_for_the_mouse_and_floating_has_a_name() {
+    use super::float::FloatMessage;
+    for language in Language::ALL {
+        let t = language.texts();
+        let snapshot = room(2);
+        let view = || CallView { sharing: Some(Some(false)), ..call(t, &snapshot, &[]) }.view();
+        let sent = click(view(), USUAL, t.room.float);
+        assert!(matches!(sent[..], [Message::Float(FloatMessage::Toggle)]), "{sent:?}");
+        // Pelo teclado, sempre dá para chegar aos dois.
+        for size in [SMALLEST, USUAL] {
+            let sent = keyboard::sent_by(view(), size);
+            let has = |is_it: &dyn Fn(&Message) -> bool| sent.iter().filter(|it| is_it(it)).count();
+            assert_eq!(has(&|it| matches!(it, Message::PlaceCall(CallPlace::Small))), 1);
+            assert_eq!(has(&|it| matches!(it, Message::Float(FloatMessage::Toggle))), 1);
+        }
+    }
+    let t = Language::PortugueseBrazil.texts();
+    let snapshot = room(2);
+    let view = || call(t, &snapshot, &[]).view();
+    let (down, up) = (
+        Some(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
+        Some(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)),
+    );
+    let corner = (326.0, 74.0);
+    let sent = play(view(), &[(corner.0, corner.1, down), (corner.0, corner.1, up)]);
+    assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Small)]), "{sent:?}");
+}
+
+/// Como `photos`, com o mouse na chamada e fora dela.
+#[test]
+#[ignore = "grava imagens em target/telas"]
+fn photo_of_the_call_with_the_mouse_over_it() {
+    let snapshot = room(2);
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    let (pt, es) = (Language::PortugueseBrazil.texts(), Language::Spanish.texts());
+    for (name, t, size, at) in [
+        ("chamada-com-mouse", pt, USUAL, (700.0, 300.0)),
+        ("chamada-sem-mouse", pt, USUAL, (700.0, 780.0)),
+        ("chamada-com-mouse-min-es", es, SMALLEST, (400.0, 200.0)),
+        ("chamada-com-mouse-larga", pt, Size::new(1600.0, 900.0), (900.0, 300.0)),
+    ] {
+        let view = CallView { sharing: Some(Some(false)), ..call(t, &snapshot, &[]) }.view();
+        let mut screen = simulate(view, size);
+        let at = iced::Point::new(at.0, at.1);
+        screen.point_at(at);
+        let _ =
+            screen.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: at })]);
+        let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+        let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+        assert!(shot.matches_image(folder.join(name)).unwrap());
+    }
+}
+
 /// Como `photos`, com um canal na mão.
 #[test]
 #[ignore = "grava imagens em target/telas"]
@@ -1964,9 +2020,13 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
                 let sharing = Some(Some(false));
                 CallView { tiles: &tiles, focus, sharing, ..call(t, &snapshot, &[]) }.view()
             };
-            for label in [t.share.sharing, t.room.mic, t.room.leave] {
+            for label in [t.room.mic, t.room.leave] {
                 assert_eq!(click(view(None), size, label).len(), 1, "{label}");
             }
+            // Na menor janela, compartilhar fica só com o ícone.
+            assert_eq!(simulate(view(None), size).find(t.share.sharing).is_ok(), size != SMALLEST);
+            let shares = |it: &Message| matches!(it, Message::Share(ShareMessage::Open));
+            assert!(keyboard::sent_by(view(None), size).iter().any(shares));
             let sent = click(view(None), size, t.share.watch);
             assert!(
                 matches!(
@@ -2251,9 +2311,11 @@ fn every_label_fits_its_fixed_button() {
         labels.extend(media.map(|label| (label, theme::MEDIA_NARROW, 13.0, SEMIBOLD, 25.0)));
         let cam = &t.camera;
         labels.extend(
-            [r.settings, cam.button, cam.button_on]
-                .map(|label| (label, theme::MEDIA, 13.0, SEMIBOLD, 25.0)),
+            [cam.button, cam.button_on]
+                .map(|label| (label, theme::MEDIA_NARROW, 13.0, SEMIBOLD, 25.0)),
         );
+        labels.push((r.settings, theme::MEDIA, 13.0, SEMIBOLD, 25.0));
+        labels.push((r.float, super::call::FLOAT_NARROW, 13.0, SEMIBOLD, 25.0));
         labels.push((cam.start, theme::LARGE, 14.0, BOLD, 0.0));
         let f = &t.files;
         labels.push((f.accept, super::files::ACCEPT, 12.0, BOLD, 0.0));

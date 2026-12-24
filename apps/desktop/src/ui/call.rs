@@ -45,8 +45,6 @@ use crate::shortcuts::{Action as Shortcut, name};
 
 /// Abaixo desta largura o painel do lado passa por cima do palco.
 const NARROW: f32 = 860.0;
-/// Abaixo desta, a barra de controles estreita, e a câmera fica só com o ícone.
-const WIDE_DOCK: f32 = 940.0;
 const LOW: f32 = 420.0;
 /// O gato, enquanto se entra na sala.
 const LOADER: f32 = 128.0;
@@ -55,7 +53,7 @@ const WHOLE_SIDE: f32 = 1240.0;
 /// Da barra de controles, com a folga até o palco.
 const DOCK: f32 = theme::CONTROL_LARGE + 18.0 + SPACE;
 /// Sair, na barra estreita.
-const LEAVE_NARROW: f32 = 96.0;
+const LEAVE_NARROW: f32 = 94.0;
 const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
 /// Botão do menu ao lado de Sair.
@@ -66,6 +64,58 @@ const PANEL: f32 = 300.0;
 const PEOPLE: f32 = 130.0;
 /// Abaixo disto o botão dos amigos fica só com o ícone, para o nome da sala caber.
 const ROOMY: f32 = 960.0;
+
+/// “Janela flutuante”, na barra estreita.
+pub const FLOAT_NARROW: f32 = 142.0;
+/// Entre os botões da barra de controles, e antes de Sair.
+const APART: f32 = 8.0;
+
+/// Os tamanhos da barra de controles. O nome de um botão some antes de algum sair da tela.
+#[derive(Clone, Copy)]
+struct Dock {
+    media: f32,
+    share: f32,
+    camera: f32,
+    float: f32,
+    leave: f32,
+}
+
+impl Dock {
+    const ICON: f32 = theme::CONTROL_LARGE;
+    const ALL: [Self; 4] = [
+        Self {
+            media: theme::MEDIA,
+            share: theme::MEDIA,
+            camera: theme::MEDIA,
+            float: theme::MEDIA,
+            leave: theme::SMALL,
+        },
+        Self { camera: theme::MEDIA_NARROW, float: FLOAT_NARROW, ..Self::NARROW },
+        Self::NARROW,
+        Self { share: Self::ICON, ..Self::NARROW },
+    ];
+    const NARROW: Self = Self {
+        media: theme::MEDIA_NARROW,
+        share: theme::SHARE_NARROW,
+        camera: Self::ICON,
+        float: Self::ICON,
+        leave: LEAVE_NARROW,
+    };
+
+    /// O maior que cabe com tudo à vista. Assim, transmitir ou alguém chegar não muda os botões.
+    fn of(size: Size) -> Self {
+        let fits = |it: &Self| it.width(true, true) + 18.0 <= size.width;
+        Self::ALL.into_iter().find(fits).unwrap_or(Self::ALL[3])
+    }
+
+    fn width(self, has_sound: bool, can_end: bool) -> f32 {
+        let sound = if has_sound { theme::CONTROL_LARGE + Joint::GAP } else { 0.0 };
+        let end = if can_end { CHEVRON + APART } else { 0.0 };
+        let audio = 2.0 * self.media + CHEVRON + Joint::GAP;
+        let others = self.camera + self.share + sound + self.float + APART + self.leave + end;
+        audio + others + 6.0 * APART
+    }
+}
 
 /// O que está aberto ao lado do palco.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +227,11 @@ impl<'a> CallView<'a> {
     /// O palco, o que está aberto ao lado e a barra de controles.
     fn page(self, size: Size) -> Element<'a, Message> {
         let middle = stack![self.middle(size)].push(self.chat.preview().map(preview));
+        // Só com o mouse sobre a chamada, ou com o teclado nele.
+        let small = tool(Icon::Minimize, Kind::Secondary);
+        let small = small.on_press(Message::PlaceCall(CallPlace::Small));
+        let small = hint(small, self.t.room.minimize, hint::Side::Below);
+        let middle = iced::widget::hover(middle, container(small).padding(6));
         // Sem espaço ao lado, o painel passa por cima do palco. O que abre e fecha entra sempre
         // depois do que já estava: se a árvore mudasse de forma, o palco inteiro piscaria.
         let is_narrow = size.width < NARROW;
@@ -462,17 +517,15 @@ impl<'a> CallView<'a> {
     /// Compartilhar, e o som da tela ao lado enquanto ele estiver sendo enviado.
     fn share(self, width: f32) -> Element<'a, Message> {
         let t = &self.t.share;
-        let width = width.max(theme::SHARE_NARROW);
         let (label, kind) = if self.sharing.is_some() {
             (t.sharing, Kind::Selected)
         } else {
             (t.button, Kind::Media)
         };
-        let share =
-            with_icon(Icon::Screen, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
-                .on_press(Message::Share(ShareMessage::Open));
-        let has_sound = self.sharing.flatten().is_some();
-        let share = share.joint(if has_sound { Joint::Start } else { Joint::Alone });
+        let joint = if self.sharing.flatten().is_some() { Joint::Start } else { Joint::Alone };
+        let share = named(Icon::Screen, label, kind, width, |button| {
+            button.joint(joint).on_press(Message::Share(ShareMessage::Open))
+        });
         // Mesclado ao outro, mas de outra cor: um mexe na transmissão, e o outro, só no som dela.
         let sound = self.sharing.flatten().map(|muted| {
             let (icon, kind, why) = if muted {
@@ -532,7 +585,6 @@ impl<'a> CallView<'a> {
             hint(place, label, hint::Side::Below)
         };
         let split = self.server.map(|_| place(Icon::Split, CallPlace::Beside, self.t.hub.beside));
-        let small = place(Icon::Minimize, CallPlace::Small, t.minimize);
         let side = |icon, label: String, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
             let width = if side == Side::People { PEOPLE } else { theme::SMALL };
@@ -549,18 +601,10 @@ impl<'a> CallView<'a> {
             unread @ 1..=9 => format!("{} ({unread})", self.t.chat.button),
             _ => format!("{} (9+)", self.t.chat.button),
         };
-        let float = button(iced::widget::center(mark(Icon::Float, 15.0)))
-            .kind(if self.floating { Kind::Selected } else { Kind::Secondary })
-            .padding(0)
-            .width(theme::CONTROL_SMALL)
-            .height(theme::CONTROL_SMALL)
-            .on_press(Message::Float(FloatMessage::Toggle));
         let (is_friends, open) =
             (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));
         row![self.name(), space::horizontal()]
-            .push(small)
             .push(split)
-            .push(hint(float, t.float, hint::Side::Below))
             .push(side(Icon::Chat, chat, Side::Chat))
             .push(side(Icon::People, t.people_button.to_owned(), Side::People))
             .push(friends::toggle(self.t, self.friends.circle, is_friends, is_roomy, open))
@@ -691,8 +735,8 @@ impl<'a> CallView<'a> {
 
     fn dock(self, size: Size) -> Element<'a, Message> {
         let t = &self.t.room;
-        let is_wide = size.width >= WIDE_DOCK;
-        let width = if is_wide { theme::MEDIA } else { theme::MEDIA_NARROW };
+        let dock = Dock::of(size);
+        let width = dock.media;
         let media = |icon, label, kind| {
             with_icon(icon, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
         };
@@ -734,33 +778,26 @@ impl<'a> CallView<'a> {
             if self.audio_menu { more.into() } else { hinted(more, t.reduce_more) };
         let all = all.joint(Joint::Start).on_press(Message::ToggleDeafen);
         let all = row![all, more].spacing(Joint::GAP);
-        // Sem espaço, fica só com o ícone, e o nome aparece com o mouse em cima.
-        let extra = |icon, label, kind, message| {
-            if is_wide {
-                return Element::from(media(icon, label, kind).on_press(message));
-            }
-            let face = iced::widget::center(mark(icon, 17.0));
-            let small = button(face)
-                .kind(kind)
-                .padding(0)
-                .width(theme::CONTROL_LARGE)
-                .height(theme::CONTROL_LARGE)
-                .on_press(message);
-            hinted(small, label)
-        };
         let (camera, kind) = if self.camera_on {
             (self.t.camera.button_on, Kind::Selected)
         } else {
             (self.t.camera.button, Kind::Media)
         };
-        let leave = if is_wide { theme::SMALL } else { LEAVE_NARROW };
-        let leave = action(t.leave, Kind::Danger, leave).height(theme::CONTROL_LARGE);
+        let camera = named(Icon::Camera, camera, kind, dock.camera, |button| {
+            button.on_press(Message::Camera(CameraMessage::Toggle))
+        });
+        let kind = if self.floating { Kind::Selected } else { Kind::Media };
+        let float = named(Icon::Float, t.float, kind, dock.float, |button| {
+            button.on_press(Message::Float(FloatMessage::Toggle))
+        });
+        let leave = action(t.leave, Kind::Danger, dock.leave).height(theme::CONTROL_LARGE);
         let controls = row![
             mic,
             all,
-            extra(Icon::Camera, camera, kind, Message::Camera(CameraMessage::Toggle)),
-            self.share(width),
-            space::horizontal().width(8),
+            camera,
+            self.share(dock.share),
+            float,
+            space::horizontal().width(APART),
             leave.on_press(Message::Leave),
         ]
         .push(self.can_end().then(|| {
@@ -772,7 +809,7 @@ impl<'a> CallView<'a> {
                 .height(theme::CONTROL_LARGE)
                 .on_press(Message::LeaveMenu)
         }))
-        .spacing(8)
+        .spacing(APART)
         .align_y(Center);
         container(controls).padding(9).center_x(Fill).style(theme::block).into()
     }
@@ -802,24 +839,7 @@ impl<'a> CallView<'a> {
 
     /// A barra de controles, para alinhar um menu com um botão dela.
     fn dock_width(self, size: Size) -> f32 {
-        let is_wide = size.width >= WIDE_DOCK;
-        let media = if is_wide { theme::MEDIA } else { theme::MEDIA_NARROW };
-        let extra = if is_wide { theme::MEDIA } else { theme::CONTROL_LARGE };
-        let sound = match self.sharing.flatten() {
-            Some(_) => theme::CONTROL_LARGE + Joint::GAP,
-            None => 0.0,
-        };
-        let end = if self.can_end() { CHEVRON + 8.0 } else { 0.0 };
-        2.0 * media
-            + CHEVRON
-            + Joint::GAP
-            + extra
-            + media.max(theme::SHARE_NARROW)
-            + sound
-            + 8.0
-            + if is_wide { theme::SMALL } else { LEAVE_NARROW }
-            + end
-            + 5.0 * 8.0
+        Dock::of(size).width(self.sharing.flatten().is_some(), self.can_end())
     }
 
     /// Reduzir o áudio total sem silenciar, logo acima dele.
@@ -842,7 +862,7 @@ impl<'a> CallView<'a> {
         });
         let usual = (cut > 0).then(|| item(t.reduce_off.to_owned(), Kind::Quiet, 0));
         let list = column(choices.into_iter().chain(usual)).spacing(2);
-        let media = if size.width >= WIDE_DOCK { theme::MEDIA } else { theme::MEDIA_NARROW };
+        let media = Dock::of(size).media;
         let width = media + Joint::GAP + CHEVRON;
         let menu = container(list).padding(6).width(width).style(theme::panel);
         let menu = opaque(unfold(1.0, menu));
@@ -1051,6 +1071,23 @@ fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
 }
 
 /// Botão com explicação ao passar o mouse.
+/// Um botão da barra de controles. Sem espaço, fica só com o ícone, e o nome aparece com o mouse em
+/// cima.
+fn named<'a>(
+    icon: Icon,
+    label: &'a str,
+    kind: Kind,
+    width: f32,
+    finish: impl FnOnce(Button<'a, Message>) -> Button<'a, Message>,
+) -> Element<'a, Message> {
+    if width > Dock::ICON {
+        let size = (width, theme::CONTROL_LARGE);
+        return finish(with_icon(icon, label, (13.0, 8.0), kind, size)).into();
+    }
+    let small = button(iced::widget::center(mark(icon, 17.0))).kind(kind).padding(0);
+    hinted(finish(small.width(Dock::ICON).height(Dock::ICON)), label)
+}
+
 pub fn hinted<'a>(
     button: Button<'a, Message>,
     why: impl text::IntoFragment<'a>,

@@ -73,7 +73,13 @@ impl<'a> Keyboard<'a> {
     fn press(&mut self, key: Named) -> Vec<Message> {
         let mut sent = Vec::new();
         let _ = self.screen.update(
-            &[press_key(Key::Named(key), None)],
+            &[
+                // Como na janela, que se redesenha a cada Tab.
+                iced::Event::Window(
+                    iced::window::Event::RedrawRequested(std::time::Instant::now()),
+                ),
+                press_key(Key::Named(key), None),
+            ],
             Cursor::Unavailable,
             &mut self.renderer,
             &mut clipboard::Null,
