@@ -22,7 +22,7 @@ use super::home::Home;
 use super::icons::Icon;
 use super::loader::loader;
 use super::menu::{self, Item, Target};
-use super::motion::enter;
+use super::motion::{enter, glide};
 use super::order::Order;
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
@@ -414,7 +414,8 @@ impl<'a> HubView<'a> {
         let edits = edits.iter().map(|edit| version(when(edit.at), &edit.text));
         let list = column![].extend(first).extend(edits).spacing(8);
         let list = scrollable(container(list).padding(Padding::ZERO.right(12)));
-        let list = container(list.anchor_bottom().style(theme::scroll).width(Fill)).max_height(360);
+        let list =
+            container(glide(list.anchor_bottom().style(theme::scroll).width(Fill))).max_height(360);
         let close = action(self.t.actions.dismiss, Kind::Secondary, theme::MEDIUM);
         let close = close.on_press(send(HubMessage::Open(None)));
         let close = container(close).align_right(Fill);
@@ -918,12 +919,8 @@ impl<'a> HubView<'a> {
         let rows = all.iter().enumerate().map(|(at, said)| self.said(live, (at, said), None));
         let list = column![].push(older).extend(rows).extend(unsent).spacing(8);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
-        scrollable(container(list).padding(16))
-            .anchor_bottom()
-            .style(theme::scroll)
-            .width(Fill)
-            .height(Fill)
-            .into()
+        let list = scrollable(container(list).padding(16));
+        glide(list.anchor_bottom().style(theme::scroll).width(Fill).height(Fill))
     }
 
     fn said(

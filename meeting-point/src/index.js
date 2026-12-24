@@ -41,12 +41,22 @@ const OWNER = /^[0-9a-f]{64}$/;
 /** De quem é o pedido. O mesmo remetente tem sempre um só, e o número não diz quem ele é. */
 const LETTER = /^[0-9a-f]{64}$/;
 
+/** Quantos programas estão abertos agora. Cada um deixa uma ligação aqui, sem dizer de quem é. */
+const ONLINE = "/v1/online";
+/** Várias mudanças seguidas viram um aviso só. */
+const TELL_AFTER = 30 * 1000;
+/** De tempos em tempos, desconta quem sumiu sem se despedir. */
+const RECOUNT = 5 * 60 * 1000;
+/** O programa dá sinal a cada 25 segundos. */
+const SILENCE = 90 * 1000;
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     const path = PATH.exec(pathname);
     const hash = STAMP.exec(pathname);
-    if ((!path && !hash) || request.headers.get("Upgrade") !== "websocket") {
+    const isCount = pathname === ONLINE && env.ONLINE !== undefined;
+    if ((!path && !hash && !isCount) || request.headers.get("Upgrade") !== "websocket") {
       return new Response("Ponto de encontro do BandoLargo\n", { status: path ? 426 : 200 });
     }
     // A Cloudflare sempre informa o endereço. Só em testes neste computador ele é local.
@@ -56,6 +66,7 @@ export default {
       return new Response(null, { status: 429 });
     }
     if (hash) return stamp(env, hash[1]);
+    if (isCount) return env.ONLINE.get(env.ONLINE.idFromName("todos")).fetch(request);
     return env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(request);
   },
 };
@@ -79,6 +90,74 @@ async function stamp(env, hash) {
       .join("");
   }
   return new Response(null, { status: 404, headers });
+}
+
+/**
+ * Conta as ligações abertas e diz o total a cada uma. Não guarda de quem são: só o último total
+ * avisado. Dorme entre um aviso e outro.
+ */
+export class Online extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  async fetch() {
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment(Date.now());
+    server.send(String(this.present().length));
+    await this.tellIn(TELL_AFTER);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  present() {
+    return this.ctx.getWebSockets().filter((socket) => {
+      if (socket.readyState !== WebSocket.OPEN) return false;
+      const heard = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime();
+      return Date.now() - (heard ?? socket.deserializeAttachment()) < SILENCE;
+    });
+  }
+
+  async tellIn(delay) {
+    const at = Date.now() + delay;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > at) await this.ctx.storage.setAlarm(at);
+  }
+
+  /** Aqui ninguém tem o que dizer. */
+  async webSocketMessage(socket) {
+    close(socket, TOO_MUCH);
+  }
+
+  async webSocketClose(socket) {
+    close(socket, 1000);
+    await this.tellIn(TELL_AFTER);
+  }
+
+  async webSocketError() {
+    await this.tellIn(TELL_AFTER);
+  }
+
+  async alarm() {
+    const present = this.present();
+    for (const socket of this.ctx.getWebSockets()) {
+      if (!present.includes(socket)) close(socket, EXPIRED);
+    }
+    const total = present.length;
+    if (total === 0) return this.ctx.storage.deleteAll();
+    if ((await this.ctx.storage.get("told")) !== total) {
+      for (const socket of present) {
+        try {
+          socket.send(String(total));
+        } catch {
+          // Saiu agora: a próxima conta desconta.
+        }
+      }
+      await this.ctx.storage.put("told", total);
+    }
+    await this.tellIn(RECOUNT);
+  }
 }
 
 export class Room extends DurableObject {

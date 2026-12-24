@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use bandolargo_meeting_point::Server;
-use bandolargo_network::check_meeting;
+use bandolargo_network::{Online, check_meeting};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Error, Message, WebSocket, connect};
@@ -114,6 +114,37 @@ fn preferences_test_tells_right_from_wrong_servers() {
     assert!(check_meeting(&server()));
     assert!(!check_meeting("127.0.0.1:9"));
     assert!(!check_meeting("não é um servidor"));
+}
+
+/// O de verdade junta as mudanças de 30 segundos em um aviso.
+#[test]
+fn everyone_online_is_counted_and_nobody_is_named() {
+    let wait = |online: &Online, wanted| {
+        let start = std::time::Instant::now();
+        while online.count() != Some(wanted) {
+            assert!(
+                start.elapsed() < Duration::from_secs(45),
+                "{:?} e não {wanted}",
+                online.count()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let ana = Online::open(server());
+    wait(&ana, 1);
+    let leo = Online::open(server());
+    // Quem chega sabe na hora.
+    wait(&leo, 2);
+    wait(&ana, 2);
+    drop(leo);
+    wait(&ana, 1);
+    // Quem fala qualquer coisa ali é desligado.
+    let (mut odd, _) = connect(format!("ws://{}/v1/online", server())).unwrap();
+    assert!(odd.read().unwrap().is_text());
+    odd.send(Message::text("oi")).unwrap();
+    let is_over = (0..3).any(|_| !matches!(odd.read(), Ok(Message::Text(_))));
+    assert!(is_over, "continuou ligado");
+    assert_eq!(Online::open("127.0.0.1:9".into()).count(), None);
 }
 
 fn write(room: &str, letter: &str, data: &[u8]) -> u16 {

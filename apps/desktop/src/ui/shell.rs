@@ -15,6 +15,7 @@ use super::frame::bar;
 use super::home::Home;
 use super::hubs::{HubView, tool};
 use super::icons::{self, Icon};
+use super::menu::{Menu, Target, opener};
 use super::motion::enter;
 use super::share::ShareMessage;
 use super::theme::{self, Kind};
@@ -105,13 +106,19 @@ pub fn voice_tools<'a>(t: &'a Texts, mute: MuteState) -> [(Button<'a, Message>, 
     [mic, (tool(icon, kind).on_press(Message::ToggleDeafen), label)]
 }
 
-pub fn share_tool<'a>(t: &'a Texts, is_sharing: bool) -> (Button<'a, Message>, &'a str) {
+/// Já no ar, oferece mudar ou parar.
+fn share_tool<'a>(t: &'a Texts, is_sharing: bool) -> (Button<'a, Message>, &'a str) {
     let (kind, label) = if is_sharing {
         (Kind::Selected, t.share.sharing)
     } else {
         (Kind::Secondary, t.share.button)
     };
-    (tool(Icon::Screen, kind).on_press(Message::Share(ShareMessage::Open)), label)
+    let press = if is_sharing {
+        Message::Menu(Some(Menu { target: Target::Sharing, at: None }))
+    } else {
+        Message::Share(ShareMessage::Open)
+    };
+    (tool(Icon::Screen, kind).on_press(press), label)
 }
 
 #[derive(Clone, Copy)]
@@ -153,7 +160,8 @@ impl<'a> Shell<'a> {
         let start: Element<'a, Message> = if self.is_start && size.width >= self.roomy {
             let left = (START - icons::CAT) / 2.0 + icons::CAT_TO_NAME;
             let name = container(icons::name(self.home.dark)).padding(Padding::ZERO.left(left));
-            iced::widget::stack![cat.width(START).height(START), name.center_y(START)].into()
+            // O nome embaixo: é ele que dá a largura. Ao contrário, ficaria espremido na do gato.
+            iced::widget::stack![name.center_y(START), cat.width(START).height(START)].into()
         } else {
             let start = button(cat).kind(Kind::Quiet).padding(0).width(START).height(START);
             let start = start.on_press(Message::Hub(HubMessage::Go(None)));
@@ -214,12 +222,14 @@ impl<'a> Shell<'a> {
         let head = row![words, hinted(expand, t.hub.back_to_call)].spacing(6).align_y(Center);
         let [mic, all] = voice_tools(t, mini.mute);
         let leave = tool(Icon::Exit, Kind::Danger).on_press(Message::Leave);
-        let tools = [mic, all, share_tool(t, mini.is_sharing), (leave, t.room.leave)];
-        let tools = tools.map(|(tool, label)| {
-            // Todos do mesmo tamanho, do começo ao fim da linha.
+        // Todos do mesmo tamanho, do começo ao fim da linha.
+        let wide = |(tool, label): (Button<'a, Message>, &'a str)| -> Element<'a, Message> {
             container(hinted(tool.width(Fill), label)).width(Fill).into()
-        });
-        let content = column![head, row(tools).spacing(6)].spacing(8);
+        };
+        let share = wide(share_tool(t, mini.is_sharing));
+        let share = if mini.is_sharing { opener(share, Target::Sharing) } else { share };
+        let tools = row![wide(mic), wide(all), share, wide((leave, t.room.leave))].spacing(6);
+        let content = column![head, tools].spacing(8);
         container(content).padding(9).width(Fill).style(theme::block).into()
     }
 }

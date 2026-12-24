@@ -41,7 +41,7 @@ pub use feed::{Each, Feed};
 pub use friends::{Book, Contact, Door, FriendEvent, Friends, read_code};
 pub use identity::{Identity, code};
 pub use luggage::{pack, unpack};
-pub use meeting::{check as check_meeting, is_open};
+pub use meeting::{Online, check as check_meeting, is_open};
 pub use stamp::{STAMP_KEY, Stamp, hash, link, stamp};
 
 pub use proof::{Content, Proof, Statement};

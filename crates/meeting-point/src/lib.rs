@@ -25,8 +25,12 @@ const MAX_LETTER: usize = 4 * 1024;
 const MAX_LETTERS: usize = 32;
 const TURN: Duration = Duration::from_millis(5);
 
+/// A “sala” em que cada programa aberto deixa uma ligação, para serem contados.
+const ONLINE: &str = "online";
+
 enum Out {
     Data(Vec<u8>),
+    Count(usize),
     Close(u16),
 }
 
@@ -54,6 +58,13 @@ impl Room {
     fn tell(&self, number: u32, data: &[u8]) {
         if let Some(host) = &self.host {
             let _ = host.out.send(Out::Data([&number.to_be_bytes()[..], data].concat()));
+        }
+    }
+
+    /// Conta quem está aqui, e diz a todos.
+    fn count(&self) {
+        for guest in self.guests.values() {
+            let _ = guest.send(Out::Count(self.guests.len()));
         }
     }
 
@@ -144,6 +155,14 @@ fn refuse(status: StatusCode) -> ErrorResponse {
 fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, StatusCode> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if request.uri().path() == "/v1/online" {
+        let mut rooms = lock(rooms);
+        let place = rooms.entry(ONLINE.to_owned()).or_default();
+        place.guests.insert(id, out);
+        place.count();
+        let room = ONLINE.to_owned();
+        return Ok(Visitor { room, id, is_host: false, letter: None, is_writer: false });
+    }
     let room = request.uri().path().strip_prefix("/v1/room/").unwrap_or_default();
     if room.len() != 64 {
         return Err(StatusCode::UPGRADE_REQUIRED);
@@ -212,6 +231,7 @@ fn serve(
         for out in to_send.try_iter() {
             let done = match out {
                 Out::Data(data) => socket.send(Message::binary(data)),
+                Out::Count(count) => socket.send(Message::text(count.to_string())),
                 Out::Close(code) => {
                     let frame = CloseFrame { code: code.into(), reason: "".into() };
                     let _ = socket.close(Some(frame));
@@ -228,6 +248,7 @@ fn serve(
                 let _ = socket.send(Message::text("pong"));
                 continue;
             }
+            Ok(Message::Text(_)) if visitor.room == ONLINE => return hang_up(socket, TOO_MUCH),
             Ok(Message::Binary(data)) => data,
             Ok(Message::Close(_)) => return,
             Ok(_) => continue,
@@ -260,6 +281,9 @@ fn hang_up(socket: &mut WebSocket<TcpStream>, code: u16) {
 
 /// Devolve com que código desligar, quando acabou.
 fn pass(visitor: &Visitor, rooms: &Rooms, data: &[u8]) -> Option<u16> {
+    if visitor.room == ONLINE {
+        return Some(TOO_MUCH);
+    }
     let mut rooms = lock(rooms);
     let room = rooms.get_mut(&visitor.room)?;
     if let Some(letter) = visitor.letter.as_ref().filter(|_| visitor.is_writer || data.is_empty()) {
@@ -295,6 +319,9 @@ fn leave(visitor: &Visitor, rooms: &Rooms) {
     }
     if !visitor.is_host {
         room.guests.remove(&visitor.id);
+        if visitor.room == ONLINE {
+            return room.count();
+        }
         if let Some(host) = &room.host {
             let _ = host.out.send(Out::Data(visitor.id.to_be_bytes().to_vec()));
         }

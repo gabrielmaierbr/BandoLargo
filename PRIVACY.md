@@ -22,6 +22,8 @@ Dois servidores, um principal e um de reserva, apresentam quem tem o convite a q
 
 Os servidores também **carimbam a hora** do registro das conversas. O seu computador manda só um resumo (SHA-256), que não revela o conteúdo, e recebe a hora assinada. Nada disso fica salvo neles.
 
+Com a lista de amigos ligada, o programa aberto também deixa uma ligação no servidor principal, só para **contar quantas pessoas estão online**. Ela não leva nome, ID nem nada que diga de quem é, e só o último total fica salvo. Quem desliga a lista de amigos não é contado e não vê o número.
+
 ## Outros serviços
 
 - **Cloudflare:** hospeda os dois servidores e responde ao seu computador qual é o seu IP público, para a ligação direta funcionar.

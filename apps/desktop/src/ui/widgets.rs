@@ -260,13 +260,6 @@ pub fn alert<'a, Message: Clone + 'a>(
     container(content).padding([8, 14]).width(Fill).style(theme::alert(color)).into()
 }
 
-/// Confirma que está tudo bem.
-pub fn good<'a, Message: 'a>(detail: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    let mark = icons::icon(Icon::Check, 18.0, |c| c.success);
-    let content = row![mark, text(detail).size(14).width(Fill)].spacing(12).align_y(Center);
-    container(content).padding([8, 14]).width(Fill).style(theme::alert(|c| c.success)).into()
-}
-
 /// Corta nomes longos demais para o cartão.
 pub fn shorten(name: &str, most: usize) -> String {
     if name.chars().count() <= most {
@@ -287,7 +280,7 @@ pub fn footer<'a, Message: 'a>(
 pub fn scroll<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     // A barra fica ao lado do conteúdo, e só quando há o que rolar.
     let bar = iced::widget::scrollable(content).spacing(4).style(theme::scroll);
-    bar.width(Fill).height(Fill).into()
+    super::motion::glide(bar.width(Fill).height(Fill))
 }
 
 /// Até duas iniciais do nome.

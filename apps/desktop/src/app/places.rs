@@ -97,6 +97,7 @@ impl App {
             || self.question.is_some()
             || self.leave_menu
             || self.audio_menu
+            || self.share_menu
             || self.circle.asking.is_some()
             || self.talk.chat.enlarged.is_some()
             || self

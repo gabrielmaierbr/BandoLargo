@@ -93,6 +93,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         servers: &[],
         hubs: no_hubs(),
         mini: None,
+        online: Some(12),
     }
 }
 
@@ -562,6 +563,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         frost: None,
         leave_menu: false,
         audio_menu: false,
+        share_menu: false,
         side: None,
         friends: friends(t, Box::leak(Box::default())),
         chat: silent_chat(),
@@ -1260,6 +1262,26 @@ fn the_cat_on_top_never_moves() {
         drawn += u32::from(one.0[0] > 200);
     }
     assert!(drawn > 200, "o gato sumiu");
+    // Ao lado dele, no início, o nome inteiro, que já ficou espremido até virar um traço.
+    let bright = |x: u32| (10 * scale..44 * scale).any(|y| start.get_pixel(x, y).0[1] > 120);
+    let name = (54 * scale..150 * scale).filter(|x| bright(*x)).count() as u32;
+    assert!(name > 50 * scale, "{name}");
+}
+
+/// O total de pessoas online fica no alto do início, e some quando não se sabe.
+#[test]
+fn the_start_shows_how_many_are_online() {
+    for language in Language::ALL {
+        let t = language.texts();
+        let words = (t.hub.online)("12");
+        for size in [SMALLEST, USUAL] {
+            let mut screen = simulate(home(t).view(), size);
+            let at = screen.find(words.as_str()).unwrap().visible_bounds().unwrap();
+            assert!(at.y < 50.0 && at.x < 340.0, "{at:?}");
+            let mut screen = simulate(Home { online: None, ..home(t) }.view(), size);
+            assert!(screen.find(words.as_str()).is_err());
+        }
+    }
 }
 
 /// Segurar alguém de um canal de voz e soltar em outro o leva, só para quem pode.
@@ -1428,6 +1450,31 @@ fn messages_can_be_changed_and_deleted_with_care() {
     let dialog = hub_view(t, &servers, &hubs).dialog(HubDialog::Delete(2), None);
     let sent = click(dialog, USUAL, t.hub.delete);
     assert!(matches!(sent[..], [Message::Hub(HubMessage::Delete(2))]), "{sent:?}");
+}
+
+/// Compartilhando, o botão abre as opções acima dele. Sem compartilhar, vai direto à tela.
+#[test]
+fn sharing_opens_its_options_above_the_button() {
+    let snapshot = room(2);
+    for t in Language::ALL.map(Language::texts) {
+        let live = |share_menu| {
+            CallView { sharing: Some(Some(false)), share_menu, ..call(t, &snapshot, &[]) }.view()
+        };
+        let sent = click(live(false), USUAL, t.share.sharing);
+        assert!(matches!(sent[..], [Message::ShareMenu]), "{sent:?}");
+        let sent = click(call(t, &snapshot, &[]).view(), USUAL, t.share.button);
+        assert!(matches!(sent[..], [Message::Share(ShareMessage::Open)]), "{sent:?}");
+        for size in [SMALLEST, USUAL] {
+            let sent = click(live(true), size, t.share.change);
+            assert!(matches!(sent[..], [Message::Share(ShareMessage::Open)]), "{sent:?}");
+            let sent = click(live(true), size, t.share.stop);
+            assert!(matches!(sent[..], [Message::Share(ShareMessage::Stop)]), "{sent:?}");
+        }
+        let mut screen = simulate(live(true), USUAL);
+        let mut place = |label: &str| screen.find(label).unwrap().visible_bounds().unwrap();
+        let (button, stop) = (place(t.share.sharing), place(t.share.stop));
+        assert!(stop.y + stop.height < button.y - 10.0 && (stop.x - button.x).abs() < 60.0);
+    }
 }
 
 /// Muita gente assistindo, na menor janela, não empurra o nome da transmissão para fora.
@@ -2309,7 +2356,8 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
             let page = share_page(Kinds::Windows, Some(SourceId::Window(4)));
             let press = |label| click(share(t, &page).view(), size, label);
             assert!(matches!(press(t.share.update)[..], [Message::Share(ShareMessage::Start)]));
-            assert!(matches!(press(t.share.stop)[..], [Message::Share(ShareMessage::Stop)]));
+            // Parar fica nas opções do botão, na chamada.
+            assert!(simulate(share(t, &page).view(), size).find(t.share.stop).is_err());
             assert!(matches!(press(t.actions.cancel)[..], [Message::Share(ShareMessage::Close)]));
             let sent = press(t.share.region);
             assert!(matches!(sent[..], [Message::Share(ShareMessage::Kinds(Kinds::Region))]));
@@ -2326,7 +2374,7 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
             }
             // Na menor janela, compartilhar fica só com o ícone.
             assert_eq!(simulate(view(None), size).find(t.share.sharing).is_ok(), size != SMALLEST);
-            let shares = |it: &Message| matches!(it, Message::Share(ShareMessage::Open));
+            let shares = |it: &Message| matches!(it, Message::ShareMenu);
             assert!(keyboard::sent_by(view(None), size).iter().any(shares));
             let sent = click(view(None), size, t.share.watch);
             assert!(
@@ -2396,7 +2444,7 @@ fn main_buttons_are_reachable(language: Language) {
     for size in [SMALLEST, USUAL] {
         let sent = click(home(t).view(), size, t.home.create);
         assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
-        let sent = click(home(t).view(), size, t.home.join);
+        let sent = click(home(t).view(), size, t.home.join_room);
         assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
         let saved = saved_rooms();
         let view = |forgetting| Home { rooms: &saved, forgetting, ..home(t) }.view();
@@ -2416,7 +2464,7 @@ fn main_buttons_are_reachable(language: Language) {
         assert!(matches!(sent[..], [Message::Forget(0)]), "{sent:?}");
         // Sem convite, só dá para criar.
         let uninvited = || Home { invite: "", ..home(t) }.view();
-        assert!(click(uninvited(), size, t.home.join).is_empty());
+        assert!(click(uninvited(), size, t.home.join_room).is_empty());
         assert!(matches!(click(uninvited(), size, t.home.create)[..], [Message::PrepareRoom]));
         for snapshot in [&alone, &full] {
             let view = || call(t, snapshot, &[]).view();
@@ -2506,7 +2554,7 @@ fn nothing_starts_without_a_nickname_or_while_locked() {
     let t = Language::PortugueseBrazil.texts();
     let nameless = Home { nickname: "  ", ..home(t) };
     assert!(click(nameless.view(), USUAL, t.home.create).is_empty());
-    assert!(click(nameless.view(), USUAL, t.home.join).is_empty());
+    assert!(click(nameless.view(), USUAL, t.home.join_room).is_empty());
     let snapshot = room(2);
     let mut mute = MuteState::default();
     mute.toggle_deafen();
@@ -3078,6 +3126,10 @@ fn photos() {
     mute.reduce(50);
     let sharing = Some(Some(false));
     let tiles_now = tiles();
+    let view = CallView { sharing, share_menu: true, ..call(pt, &lower, &[]) };
+    photo("compartilhar-opcoes", true, USUAL, view.view());
+    let view = CallView { sharing, share_menu: true, ..call(es, &lower, &[]) };
+    photo("compartilhar-opcoes-min-es", true, SMALLEST, view.view());
     let view = CallView { mute, sharing, audio_menu: true, ..call(pt, &lower, &[]) };
     photo("audio-reduzido", true, USUAL, view.view());
     let view = CallView { mute, sharing, tiles: &tiles_now, ..call(pt, &lower, &[]) };

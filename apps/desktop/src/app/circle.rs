@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_network::{
-    Book, Contact, End, Event, FriendEvent, Friends, Invite, Person, PublicKey, Room, clean_name,
-    code, read_code,
+    Book, Contact, End, Event, FriendEvent, Friends, Invite, Online, Person, PublicKey, Room,
+    clean_name, code, read_code,
 };
 use bandolargo_storage::{Bond, Friend};
 use iced::widget::{operation, responsive, space, stack};
@@ -25,6 +25,7 @@ use crate::ui::friends::{FriendsMessage, FriendsView};
 use crate::ui::menu::{self, Item, Menu, Target};
 use crate::ui::reach::behind;
 use crate::ui::safety::SafetyMessage;
+use crate::ui::share::ShareMessage;
 use crate::ui::widgets::shorten;
 
 /// Pedidos à espera de resposta. Quem tem o meu ID poderia mandar sem parar.
@@ -253,6 +254,12 @@ impl App {
 
     /// Fica online, se for para ficar, e acompanha cada conversa.
     pub(super) fn follow_friends(&mut self) -> Task<Message> {
+        // Quem não quer ficar online também não é contado.
+        if !self.wants_circle() {
+            self.online = None;
+        } else if self.online.is_none() {
+            self.online = self.servers.first().cloned().map(Online::open);
+        }
         if !self.wants_circle() {
             if self.circle.desk.is_some() {
                 self.circle.close();
@@ -693,7 +700,8 @@ impl App {
             | Target::Servers
             | Target::Channels(_)
             | Target::Member(..)
-            | Target::Carry(..) => true,
+            | Target::Carry(..)
+            | Target::Sharing => true,
             Target::File(_) => self.visible_other().is_some(),
             _ => false,
         })
@@ -731,6 +739,12 @@ impl App {
             Target::Channels(index) => self.home().hub().channel_options(index),
             Target::Member(index, key) => self.member_options(index, key),
             Target::Carry(index, key) => self.home().hub().carry_list(index, key),
+            Target::Sharing => {
+                let t = &self.t().share;
+                let change = Item::Action(t.change, Message::Share(ShareMessage::Open));
+                let stop = Item::Danger(t.stop, Message::Share(ShareMessage::Stop));
+                Some((t.my_screen.to_owned(), vec![change, stop]))
+            }
             Target::File(id) => {
                 let other = self.visible_other()?;
                 let files = self.files_of(other)?;

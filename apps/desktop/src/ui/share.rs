@@ -20,8 +20,8 @@ use super::reach::toggle;
 use super::shell::GAP;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, footer, good, quiet, scroll, segmented, select, shorten,
-    slide, small, title,
+    action, alert, caption, card, field, footer, quiet, scroll, segmented, select, shorten, slide,
+    small, title,
 };
 use super::{fonts, lobby, region};
 use crate::app::Message;
@@ -602,39 +602,34 @@ impl<'a> Share<'a> {
     }
 
     /// Cabe na conexão? Mostrar antes, e não depois de travar.
-    fn capacity(self) -> Element<'a, Message> {
+    /// Só quando a internet não dá para todos. Se dá, não há o que avisar.
+    fn capacity(self) -> Option<Element<'a, Message>> {
         let t = &self.t.share;
         // Sem nada escolhido, conta com a resolução pedida.
-        let fits = self.page.choice(self.video).map(|choice| choice.capacity());
+        let fits = self.page.choice(self.video).map(|choice| choice.capacity())?;
+        if usize::try_from(fits).unwrap_or(0) >= self.others.max(1) {
+            return None;
+        }
         let limit = self.video.upload.to_string();
-        let Some(fits) = fits else { return iced::widget::space().into() };
         let words = match fits {
             0 => (t.fits_none)(&limit),
             1 => (t.fits_one)(&limit),
             fits => (t.fits)(&limit, &fits.min(99).to_string()),
         };
-        let is_enough = usize::try_from(fits).unwrap_or(0) >= self.others.max(1);
-        let words = if is_enough { words } else { format!("{words} {}", t.too_many) };
-        if is_enough { good(words) } else { alert(|c| c.warning, "", words, None) }
+        Some(alert(|c| c.warning, "", format!("{words} {}", t.too_many), None))
     }
 
     fn dock(self) -> Element<'a, Message> {
         let t = &self.t.share;
         let send = Message::Share;
-        let others =
-            row![
-                action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
-                    .on_press(send(ShareMessage::Close))
-            ]
-            .push(self.live.then(|| {
-                action(t.stop, Kind::Danger, theme::LARGE).on_press(send(ShareMessage::Stop))
-            }))
-            .spacing(8);
+        let cancel = action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
+            .on_press(send(ShareMessage::Close));
         let label = if self.live { t.update } else { t.start };
         let ready = self.page.choice(self.video).is_some();
         let main = action(label, Kind::Primary, theme::LARGE)
             .on_press_maybe(ready.then_some(send(ShareMessage::Start)));
-        let content = column![self.capacity(), footer(others, main)].spacing(10).max_width(WIDEST);
+        let content = column![].push(self.capacity()).push(footer(cancel, main));
+        let content = content.spacing(10).max_width(WIDEST);
         let dock = container(container(content).center_x(Fill)).padding([12, 14]);
         container(dock.style(theme::block)).padding(GAP).into()
     }

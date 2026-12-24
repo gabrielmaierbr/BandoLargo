@@ -10,9 +10,15 @@
   "preview_urls": false,
   "routes": [{ "pattern": "bandolargo-reserva.gmaier.com.br", "custom_domain": true }],
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "ONLINE", "class_name": "Online" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Online"] }
+  ],
   "ratelimits": [
     { "name": "LIMIT", "namespace_id": "4781", "simple": { "limit": 60, "period": 60 } }
   ],

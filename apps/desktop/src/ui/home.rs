@@ -72,6 +72,8 @@ pub struct Home<'a> {
     pub hubs: &'a Hubs,
     /// A chamada em andamento.
     pub mini: Option<Mini<'a>>,
+    /// Quantos estão com o programa aberto, se já se sabe.
+    pub online: Option<u32>,
 }
 
 /// Conversas à mostra, duas por linha.
@@ -148,9 +150,19 @@ impl<'a> Home<'a> {
             let is_talking = !has_friends && self.friends.circle.open.is_some();
             let friends = (has_friends || is_talking).then(|| self.friends.view());
             let middle = (!is_talking).then(|| enter(1_u64, middle));
-            shell.around(size, space(), row![].push(middle).push(friends).spacing(GAP))
+            shell.around(size, self.counter(), row![].push(middle).push(friends).spacing(GAP))
         });
         body.into()
+    }
+
+    /// Quantos estão com o programa aberto agora. Só o número.
+    fn counter(self) -> Element<'a, Message> {
+        let Some(count) = self.online else { return space().into() };
+        let dot = container(space()).width(10).height(10).style(theme::dot(true));
+        let words = widgets::caption((self.t.hub.online)(&count.to_string()));
+        let words = words.wrapping(text::Wrapping::None);
+        let counter = row![dot, widgets::level(words)].spacing(7).align_y(Center);
+        super::hint::hint(counter, self.t.home.people_online, super::hint::Side::Below)
     }
 
     /// As páginas de servidor, com o que esta tela já sabe.
@@ -462,12 +474,13 @@ impl<'a> Home<'a> {
         } else {
             (Kind::Secondary, Kind::Primary)
         };
-        let join = action(t.join, join, theme::MEDIUM)
+        let join = action(t.join_room, join, theme::LARGE)
             .on_press_maybe(ready.then_some(Message::PrepareJoin));
         let create = action(t.create, create, theme::LARGE)
             .on_press_maybe(self.has_name().then_some(Message::PrepareRoom));
         let buttons = row![space::horizontal(), join, create].spacing(10);
-        card(column![invite].push(warning).push(buttons).spacing(12)).width(Fill).into()
+        let content = column![title(t.join_title), invite].push(warning).push(buttons);
+        card(content.spacing(12)).width(Fill).into()
     }
 
     fn rename(self, index: usize, name: &'a str) -> Element<'a, Message> {

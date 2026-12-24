@@ -13,9 +13,9 @@ use bandolargo_hotkeys::Combo;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
-    MEETING_POINTS, Nat, Network, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN, STUN_TOO,
-    Snapshot, Stream, TransferState, Why, check_meeting, check_nat, clean_file_name, clean_name,
-    code, is_open, size_of, trace_to,
+    MEETING_POINTS, Nat, Network, Online, PeerId, Person, Proof, PublicKey, Refusal, Room, STUN,
+    STUN_TOO, Snapshot, Stream, TransferState, Why, check_meeting, check_nat, clean_file_name,
+    clean_name, code, is_open, size_of, trace_to,
 };
 use bandolargo_session::Change;
 use bandolargo_storage::{
@@ -226,6 +226,7 @@ pub enum Message {
     /// Abre ou fecha o menu ao lado de Sair.
     LeaveMenu,
     AudioMenu,
+    ShareMenu,
     /// Ctrl está apertado, ou não.
     Ctrl(bool),
     Previews(bool),
@@ -423,6 +424,7 @@ pub struct App {
     /// Onde a chamada aparece.
     call_place: CallPlace,
     audio_menu: bool,
+    share_menu: bool,
     ctrl: bool,
     /// Painel à vista ao lado do palco.
     side: Option<Side>,
@@ -464,6 +466,8 @@ pub struct App {
     news: Option<(String, Instant)>,
     /// Pontos de encontro. Os testes usam outros.
     servers: Vec<String>,
+    /// Quantos estão com o programa aberto, pelo servidor principal.
+    online: Option<Online>,
     servers_test: Option<ServersTest>,
     firewall: Firewall,
     /// Vale acompanhar o firewall: a pessoa vai se ligar a alguém. Desde a última consulta.
@@ -653,6 +657,7 @@ impl App {
             leave_menu: false,
             call_place: CallPlace::Large,
             audio_menu: false,
+            share_menu: false,
             ctrl: false,
             side: None,
             talk: Talk::default(),
@@ -676,6 +681,7 @@ impl App {
             dropping: false,
             news: None,
             servers: MEETING_POINTS.map(str::to_owned).to_vec(),
+            online: None,
             servers_test: None,
             firewall: Firewall::default(),
             firewall_watch: None,
@@ -1058,6 +1064,7 @@ impl App {
                 self.persist();
             }
             Message::AudioMenu => self.audio_menu = !self.audio_menu,
+            Message::ShareMenu => self.share_menu = !self.share_menu,
             Message::Reduce(cut) => {
                 self.audio_menu = false;
                 if let Stage::Call(call) = &mut self.stage {
@@ -1285,7 +1292,10 @@ impl App {
             Message::Persist => self.persist(),
             Message::Escape => return self.escape(),
             Message::Tick => return self.tick(),
-            Message::Share(message) => return self.share(message),
+            Message::Share(message) => {
+                self.share_menu = false;
+                return self.share(message);
+            }
             Message::Camera(message) => return self.camera(message),
             Message::Stage(message) => return self.stage(message),
             Message::Frame(message) => return self.frame(message),
@@ -2606,6 +2616,7 @@ impl App {
             || self.question.take().is_some()
             || std::mem::take(&mut self.leave_menu)
             || std::mem::take(&mut self.audio_menu)
+            || std::mem::take(&mut self.share_menu)
             || self.side.take().is_some()
         {
             return Task::none();
@@ -2701,7 +2712,8 @@ impl App {
     /// Amplia ou minimiza a chamada.
     fn place_call(&mut self, place: CallPlace) {
         self.call_place = place;
-        (self.leave_menu, self.audio_menu, self.side) = (false, false, None);
+        (self.leave_menu, self.audio_menu, self.share_menu) = (false, false, false);
+        self.side = None;
         self.hubs.page = match (place, self.voice_place()) {
             (CallPlace::Large, _) => None,
             (_, Some((index, _))) if self.hubs.page.is_none() => Some(HubPage::Talk(index)),
@@ -2757,6 +2769,7 @@ impl App {
             friends: self.friends_view(),
             only_friends: self.settings.interface.only_friends,
             mini: self.mini(),
+            online: self.online.as_ref().and_then(Online::count),
         }
     }
 
@@ -3180,6 +3193,7 @@ impl App {
         self.question = None;
         self.leave_menu = false;
         self.audio_menu = false;
+        self.share_menu = false;
         self.side = None;
         // O registro continua: dele ainda pode sair uma denúncia.
         let journal = std::mem::take(&mut self.talk.journal);
@@ -3816,6 +3830,7 @@ impl App {
             frost: self.frost.as_ref(),
             leave_menu: self.leave_menu,
             audio_menu: self.audio_menu,
+            share_menu: self.share_menu,
             side: self.side,
             friends: self.friends_view(),
             chat: &self.talk.chat,

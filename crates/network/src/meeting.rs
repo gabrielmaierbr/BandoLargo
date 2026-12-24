@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -517,6 +517,81 @@ pub fn is_open(servers: &[String], secret: &str) -> Option<bool> {
         Err(error) if error.kind() == ErrorKind::NotFound => Some(false),
         Err(_) => None,
     })
+}
+
+/// Quantos programas estão abertos agora. Só uma ligação, sem dizer de quem é. Descartar a encerra.
+#[derive(Debug)]
+pub struct Online {
+    count: Arc<AtomicU32>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for Online {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Online {
+    /// Sem pressa de voltar: é só um número.
+    const RETRY: [u64; 4] = [5, 30, 120, 300];
+
+    pub fn open(server: String) -> Self {
+        let (count, closed) = (Arc::<AtomicU32>::default(), Arc::<AtomicBool>::default());
+        let (shown, is_closed) = (count.clone(), closed.clone());
+        thread::spawn(move || {
+            let mut failures = 0;
+            while !is_closed.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                let _ = Self::follow(&server, &shown, &is_closed);
+                // Um servidor que aceita e logo desliga não é chamado sem parar.
+                if start.elapsed() > SILENCE_LIMIT {
+                    failures = 0;
+                }
+                shown.store(0, Ordering::Relaxed);
+                let wait = Self::RETRY[failures.min(Self::RETRY.len() - 1)];
+                failures += 1;
+                let until = Instant::now() + Duration::from_secs(wait);
+                while Instant::now() < until && !is_closed.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(250));
+                }
+            }
+        });
+        Self { count, closed }
+    }
+
+    /// Comigo. `None` enquanto não se sabe.
+    pub fn count(&self) -> Option<u32> {
+        Some(self.count.load(Ordering::Relaxed)).filter(|count| *count > 0)
+    }
+
+    fn follow(server: &str, count: &AtomicU32, closed: &AtomicBool) -> io::Result<()> {
+        let request = address(server, "online").into_client_request().map_err(failed)?;
+        let (mut socket, _) = call(server, request)?.map_err(failed)?;
+        tcp(&socket).set_read_timeout(Some(Duration::from_millis(500)))?;
+        let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+        while !closed.load(Ordering::Relaxed) && heard.elapsed() < SILENCE_LIMIT {
+            if pinged.elapsed() > PING_EVERY {
+                pinged = Instant::now();
+                if socket.send(Message::text("ping")).is_err() {
+                    return Ok(());
+                }
+            }
+            match read(&mut socket) {
+                Ok(Some(Message::Text(text))) => {
+                    heard = Instant::now();
+                    if let Ok(total) = text.as_str().parse() {
+                        count.store(total, Ordering::Relaxed);
+                    }
+                }
+                Ok(Some(Message::Close(_))) | Err(_) => return Ok(()),
+                Ok(_) => {}
+            }
+        }
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        Ok(())
+    }
 }
 
 /// A hora e a assinatura deste resumo, nos cabeçalhos de uma recusa. `None` se o servidor não carimba.

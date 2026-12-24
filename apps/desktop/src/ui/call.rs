@@ -62,6 +62,8 @@ const MINIMIZE_EDGE: f32 = 6.0;
 const MARGIN: f32 = 28.0;
 /// Botão do menu ao lado de Sair.
 const CHEVRON: f32 = 36.0;
+/// Das opções de quem está transmitindo.
+const SHARE_MENU: f32 = 220.0;
 /// Painel de pessoas ou do chat.
 const PANEL: f32 = 300.0;
 /// A conversa de um canal de voz, com quem escreveu e a hora de cada mensagem.
@@ -168,6 +170,7 @@ pub struct CallView<'a> {
     pub leave_menu: bool,
     /// Escolhendo quanto reduzir o áudio total.
     pub audio_menu: bool,
+    pub share_menu: bool,
     pub side: Option<Side>,
     pub friends: FriendsView<'a>,
     pub chat: &'a Chat,
@@ -251,6 +254,7 @@ impl<'a> CallView<'a> {
         stack![page]
             .push(self.leave_menu.then(|| self.menu(size)))
             .push(self.audio_menu.then(|| self.reductions(size)))
+            .push((self.share_menu && self.sharing.is_some()).then(|| self.share_options(size)))
             .into()
     }
 
@@ -383,7 +387,8 @@ impl<'a> CallView<'a> {
             | Target::Servers
             | Target::Channels(_)
             | Target::Member(..)
-            | Target::Carry(..) => return None,
+            | Target::Carry(..)
+            | Target::Sharing => return None,
         })
     }
 
@@ -524,9 +529,14 @@ impl<'a> CallView<'a> {
             (t.button, Kind::Media)
         };
         let joint = if self.sharing.flatten().is_some() { Joint::Start } else { Joint::Alone };
-        let share = named(Icon::Screen, label, kind, width, |button| {
-            button.joint(joint).on_press(Message::Share(ShareMessage::Open))
-        });
+        // Já no ar, o que se quer pode ser só parar: abre as opções em vez da tela inteira.
+        let press = if self.sharing.is_some() {
+            Message::ShareMenu
+        } else {
+            Message::Share(ShareMessage::Open)
+        };
+        let share =
+            named(Icon::Screen, label, kind, width, |button| button.joint(joint).on_press(press));
         // Mesclado ao outro, mas de outra cor: um mexe na transmissão, e o outro, só no som dela.
         let sound = self.sharing.flatten().map(|muted| {
             let (icon, kind, why) = if muted {
@@ -867,6 +877,32 @@ impl<'a> CallView<'a> {
         let place =
             container(menu).width(self.dock_width(size)).padding(Padding::ZERO.left(media + 8.0));
         Self::above_dock(place.into(), Message::AudioMenu)
+    }
+
+    /// Mudar ou parar a transmissão, logo acima do botão dela.
+    fn share_options(self, size: Size) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let item = |label: &'a str, ends: bool, press| {
+            let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+            let label = if ends { label.style(theme::tinted(|c| c.danger)) } else { label };
+            button(container(label).center_y(Fill))
+                .kind(Kind::Quiet)
+                .padding([0, 12])
+                .width(Fill)
+                .height(34)
+                .on_press(Message::Share(press))
+        };
+        let list = column![
+            item(t.change, false, ShareMessage::Open),
+            item(t.stop, true, ShareMessage::Stop)
+        ];
+        let menu = container(list.spacing(2)).padding(6).width(SHARE_MENU).style(theme::panel);
+        let menu = opaque(unfold(1.0, menu));
+        let dock = Dock::of(size);
+        let left = dock.media + APART + dock.media + Joint::GAP + CHEVRON + APART + dock.camera;
+        let place =
+            container(menu).width(self.dock_width(size)).padding(Padding::ZERO.left(left + APART));
+        Self::above_dock(place.into(), Message::ShareMenu)
     }
 
     fn panel(self, side: Side) -> Element<'a, Message> {

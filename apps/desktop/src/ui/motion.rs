@@ -204,6 +204,185 @@ impl<Message> Widget<Message, Theme, Renderer> for Enter<'_, Message> {
     }
 }
 
+/// Rolagem suave: cada volta da roda do mouse vira um deslizar curto, que desacelera no fim.
+pub fn glide<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(Glide { content: content.into(), is_smooth: is_on() })
+}
+
+/// O que cada passo da roda anda, como a lista faria sozinha.
+const STEP: f32 = 60.0;
+/// Voltas seguidas se somam até aqui, para a lista não disparar.
+const FARTHEST: f32 = 1800.0;
+/// Em quanto tempo o que falta cai a um terço. O deslizar acaba em uns 0,2 s.
+const EASE: f32 = 0.045;
+
+struct Glide<'a, Message> {
+    content: Element<'a, Message>,
+    /// Falso quando o sistema pede menos animação: a lista salta, como sempre.
+    is_smooth: bool,
+}
+
+#[derive(Default)]
+struct Gliding {
+    /// Quanto falta andar.
+    left: f32,
+    since: Option<Instant>,
+}
+
+impl Gliding {
+    fn push(&mut self, lines: f32) {
+        // Mudar de lado responde na hora, sem terminar o que vinha.
+        if self.left * lines < 0.0 {
+            self.left = 0.0;
+        }
+        self.left = (self.left + lines * STEP).clamp(-FARTHEST, FARTHEST);
+    }
+
+    /// Quanto andar neste quadro.
+    fn advance(&mut self, now: Instant) -> f32 {
+        let since = self.since.replace(now);
+        let passed =
+            since.map_or(0.016, |since| now.saturating_duration_since(since).as_secs_f32());
+        let step = self.left * (1.0 - (-passed.min(0.1) / EASE).exp());
+        let step = if (self.left - step).abs() < 0.5 { self.left } else { step };
+        self.left -= step;
+        if self.left == 0.0 {
+            self.since = None;
+        }
+        step
+    }
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Glide<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Gliding>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Gliding::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<Gliding>();
+        let child = &mut tree.children[0];
+        let content = self.content.as_widget_mut();
+        match event {
+            // Um touchpad já manda passos pequenos, e uma lista de dentro recebe os da de fora.
+            Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { y, .. },
+            }) if *y != 0.0 && self.is_smooth && cursor.is_over(layout.bounds()) => {
+                state.push(*y);
+                shell.capture_event();
+                shell.request_redraw();
+                return;
+            }
+            Event::Window(window::Event::RedrawRequested(now)) if state.left != 0.0 => {
+                if cursor.is_over(layout.bounds()) {
+                    let delta = mouse::ScrollDelta::Pixels { x: 0.0, y: state.advance(*now) };
+                    let step = Event::Mouse(mouse::Event::WheelScrolled { delta });
+                    // À parte: o quadro ainda é de todos os outros.
+                    let mut messages = Vec::new();
+                    let mut inner = Shell::new(&mut messages);
+                    content.update(
+                        child, &step, layout, cursor, renderer, clipboard, &mut inner, viewport,
+                    );
+                    if inner.is_layout_invalid() {
+                        shell.invalidate_layout();
+                    }
+                    if inner.are_widgets_invalid() {
+                        shell.invalidate_widgets();
+                    }
+                    messages.into_iter().for_each(|message| shell.publish(message));
+                } else {
+                    *state = Gliding::default();
+                }
+                shell.request_redraw();
+            }
+            _ => {}
+        }
+        content.update(child, event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let child = &tree.children[0];
+        self.content.as_widget().mouse_interaction(child, layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let child = &tree.children[0];
+        self.content.as_widget().draw(child, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let child = &mut tree.children[0];
+        self.content.as_widget_mut().overlay(child, layout, renderer, viewport, translation)
+    }
+}
+
 /// Menu que se abre a partir de `from`, a altura de onde a pessoa clicou, com o conteúdo surgindo.
 pub fn unfold<'a, Message: 'a>(
     from: f32,
@@ -359,6 +538,52 @@ fn opening(bounds: Rectangle, from: f32, shown: f32) -> Rectangle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A roda desliza até o mesmo lugar em que a lista pararia de um salto, e não passa das pontas.
+    #[test]
+    fn the_wheel_glides_to_where_it_would_have_jumped() {
+        use iced::widget::{column, scrollable, space, text};
+        use iced_test::Simulator;
+
+        let lines = column![text("primeira"), space::vertical().height(3000)];
+        let list = scrollable(lines).width(Length::Fill).height(Length::Fill);
+        let content: Element<'_, ()> =
+            Element::new(Glide { content: list.into(), is_smooth: true });
+        // Uma lista dentro da outra: quem desliza é a de fora, uma vez só.
+        let content = Element::new(Glide { content, is_smooth: true });
+        let mut screen = Simulator::new(content);
+        screen.point_at(iced::Point::new(200.0, 200.0));
+        // Pela borda de baixo: a de cima fica cortada na da lista.
+        let offset = |screen: &mut Simulator<'_, ()>| {
+            let seen = screen.find("primeira").unwrap().visible_bounds().unwrap();
+            seen.y + seen.height
+        };
+        let now = Instant::now();
+        let turn = |y| {
+            let delta = mouse::ScrollDelta::Lines { x: 0.0, y };
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+        };
+        let frame = |at: u64| {
+            let at = now + Duration::from_millis(11 * at);
+            Event::Window(window::Event::RedrawRequested(at))
+        };
+        let mut moved = Vec::new();
+        let start = offset(&mut screen);
+        let _ = screen.simulate([turn(-0.1), turn(-0.1)]);
+        assert!((offset(&mut screen) - start).abs() < 0.01, "saltou");
+        for at in 0..40 {
+            let _ = screen.simulate([frame(at)]);
+            moved.push(start - offset(&mut screen));
+        }
+        assert!((moved[39] - 12.0).abs() < 0.01, "{moved:?}");
+        assert!(moved.windows(2).all(|pair| pair[1] >= pair[0]), "{moved:?}");
+        assert!(moved[0] < 5.0 && moved[18] > 11.0, "nem de um salto, nem devagar: {moved:?}");
+        let _ = screen.simulate([turn(9.0)]);
+        for at in 41..100 {
+            let _ = screen.simulate([frame(at)]);
+        }
+        assert!((offset(&mut screen) - start).abs() < 0.01, "passou do começo");
+    }
 
     #[test]
     fn menus_open_from_where_the_click_was() {

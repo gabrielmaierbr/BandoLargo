@@ -50,6 +50,8 @@ pub enum Target {
     Member(usize, PublicKey),
     /// Para que canal de voz levar esta pessoa.
     Carry(usize, PublicKey),
+    /// A minha transmissão, na chamada minimizada.
+    Sharing,
 }
 
 impl Target {

@@ -89,12 +89,8 @@ impl<'a> ChatView<'a> {
         let lines = self.chat.lines.iter().enumerate();
         let lines = column(lines.map(|(index, line)| self.line(index, line))).spacing(8);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
-        scrollable(container(lines).padding(Padding::from([0, 16]).bottom(12)))
-            .anchor_bottom()
-            .style(theme::scroll)
-            .width(Fill)
-            .height(Fill)
-            .into()
+        let lines = scrollable(container(lines).padding(Padding::from([0, 16]).bottom(12)));
+        super::motion::glide(lines.anchor_bottom().style(theme::scroll).width(Fill).height(Fill))
     }
 
     fn line(self, index: usize, line: &'a Line) -> Element<'a, Message> {
