@@ -636,7 +636,9 @@ fn people_are_carried_between_voice_channels() {
     until(&ana, "entrar", |it| it.phase == Phase::Open);
     ana.ask(Ask::NewVoice { name: "jogos".into() });
     ana.ask(Ask::NewVoice { name: "chefes".into() });
-    until(&leo, "ver os canais", |it| it.voices.len() == 3);
+    for client in [&ana, &leo] {
+        until(client, "ver os canais", |it| it.voices.len() == 3);
+    }
     let [first, second, closed] =
         ana.with(|it| [it.voices[0].id, it.voices[1].id, it.voices[2].id]);
     let carry = |by: &Client, who: u8, channel| {

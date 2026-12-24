@@ -1,4 +1,4 @@
-# Apaga os restos de compilação quando passam da conta. O compilador guarda uma cópia de cada
+﻿# Apaga os restos de compilação quando passam da conta. O compilador guarda uma cópia de cada
 # versão e nunca joga nenhuma fora. Tudo o que sai daqui é refeito sozinho na próxima compilação.
 # Os vídeos e as fotos dos testes ficam.
 param([int]$MaxGB = 20, [switch]$Agora)
