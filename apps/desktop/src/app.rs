@@ -2658,6 +2658,7 @@ impl App {
             room: &call.snapshot.room,
             mute: call.mute(),
             people: call.snapshot.people.len() + 1,
+            others: &call.snapshot.people,
             lasted: call.since.elapsed(),
             is_sharing: call.sharing().is_some(),
             place: self.voice_place(),

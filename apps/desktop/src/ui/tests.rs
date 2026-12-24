@@ -37,8 +37,8 @@ use super::theme::{Kind, Tone};
 use super::toast::{self, Toast};
 use super::{fonts, theme};
 use crate::app::{
-    Carry, CarryMessage, DeviceChoice, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message,
-    ProfileMessage, Question,
+    CallPlace, Carry, CarryMessage, DeviceChoice, HubDialog, HubLive, HubMessage, HubPage, Hubs,
+    Message, ProfileMessage, Question,
 };
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::friends::{Circle, Doubt, Live, Trouble};
@@ -510,7 +510,9 @@ fn room(people: usize) -> Snapshot {
 
 /// A chamada, ocupando a tela ou no canto.
 fn mini(is_large: bool) -> Mini<'static> {
+    static OTHERS: LazyLock<Vec<Person>> = LazyLock::new(|| room(2).people);
     Mini {
+        others: &OTHERS,
         room: "voz",
         mute: MuteState::default(),
         people: 3,
@@ -1097,6 +1099,42 @@ fn my_own_room_is_not_news() {
         simulate(view, USUAL).find(t.home.room_open).is_ok()
     };
     assert!(is_news(None) && !is_news(Some(key.as_str())));
+}
+
+/// A chamada em que estou vem primeiro, com quem está nela, e um clique volta a ela.
+#[test]
+fn my_call_comes_first_among_what_is_happening() {
+    let (servers, hubs) = hub(bandolargo_hub::Role::Member);
+    for language in Language::ALL {
+        let t = language.texts();
+        let view = |place| {
+            let mini = Some(Mini { place, ..mini(false) });
+            Home { mini, servers: &servers, hubs: &hubs, ..home(t) }.view()
+        };
+        let mine = format!("{}, Leo, Bia", t.room.you);
+        let sent = click(view(Some((0, 1))), USUAL, t.hub.open);
+        assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Large)]), "{sent:?}");
+        // Em uma sala, os canais de voz com gente continuam embaixo dela.
+        let mut screen = simulate(view(None), USUAL);
+        let top = screen.find(mine.as_str()).unwrap().bounds().y;
+        assert!(top < screen.find("Toca do bando · voz").unwrap().bounds().y);
+        assert!(simulate(home(t).view(), USUAL).find(mine.as_str()).is_err());
+        assert!(simulate(view(Some((0, 1))), USUAL).find(t.home.quiet).is_err());
+    }
+}
+
+/// A foto de um amigo é a mesma na lista e em Conversas recentes.
+#[test]
+fn a_friend_shows_the_same_photo_everywhere() {
+    let t = Language::PortugueseBrazil.texts();
+    let mut all = circle();
+    let leo = PublicKey([1; 32]);
+    all.lives.get_mut(&leo).unwrap().peer = Some(PeerId(1));
+    let view = friends(t, &all);
+    let theirs = view.portraits.of(Some(PeerId(1))).map(Handle::id);
+    assert!(theirs.is_some());
+    assert_eq!(view.photo(Some(leo), all.lives.get(&leo)).map(Handle::id), theirs);
+    assert!(view.photo(Some(leo), None).is_none());
 }
 
 /// Levar o perfil para outro computador, passo a passo, nos três idiomas.

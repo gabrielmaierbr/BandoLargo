@@ -242,7 +242,7 @@ impl<'a> Stage<'a> {
             Owner::Person(_) => |c| c.surface,
             _ => |_| iced::Color::BLACK,
         };
-        let picture = container(self.picture(tile, is_focused, voice))
+        let picture = container(self.picture(tile, is_focused))
             .width(Fill)
             .height(Fill)
             .clip(true)
@@ -312,12 +312,14 @@ impl<'a> Stage<'a> {
         })
     }
 
-    fn picture(self, tile: &'a Tile, is_focused: bool, voice: Voice) -> Element<'a, Message> {
+    fn picture(self, tile: &'a Tile, is_focused: bool) -> Element<'a, Message> {
         let t = &self.t.share;
         match (tile.owner, &tile.screen) {
             (Owner::Person(id), _) => {
                 let face = self.portraits.of(id);
-                container(avatar(&tile.name, self.index(id), 68.0, voice, face)).center(Fill).into()
+                container(avatar(&tile.name, self.index(id), 68.0, Voice::Quiet, face))
+                    .center(Fill)
+                    .into()
             }
             (Owner::Me, None) => self.mine(tile),
             (Owner::Peer(id), None) => {
@@ -383,7 +385,7 @@ impl<'a> Stage<'a> {
         let people = std::iter::once(me).chain(others).enumerate();
         let cards = people.map(|(index, (id, name, voice, status))| {
             let words = text(name).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-            let picture = avatar(name, index, 32.0, voice, self.portraits.of(id));
+            let picture = avatar(name, index, 32.0, Voice::Quiet, self.portraits.of(id));
             let content = row![picture, container(words).width(Fill).clip(true)]
                 .push(status.marks())
                 .spacing(8)

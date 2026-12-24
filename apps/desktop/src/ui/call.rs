@@ -1144,7 +1144,8 @@ impl<'a> Tile<'a> {
                     // Acompanha o cartão, que cresce com a janela.
                     (self.size.height * 0.33).clamp(56.0, 96.0)
                 },
-                self.voice,
+                // Quem mostra a voz é o contorno do cartão.
+                Voice::Quiet,
                 self.photo,
             );
             // No menor cartão, o apelido precisa da parte de baixo só para ele.

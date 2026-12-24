@@ -21,7 +21,7 @@ use super::shell::{GAP, Mini, Shell, line};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, card, footer, input, shorten, title};
 use super::{fonts, hint, widgets};
-use crate::app::{HubDialog, HubLive, HubMessage, HubPage, Hubs, Message};
+use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message};
 use crate::chat::Author;
 use crate::portraits::Portraits;
 
@@ -481,18 +481,37 @@ impl<'a> Home<'a> {
             .filter(|(_, _, live)| live.state.phase == Phase::Open)
     }
 
-    /// Onde há gente conversando: canais de voz e salas.
+    /// A chamada em que estou, e quem está comigo.
+    fn my_call(self) -> Option<Element<'a, Message>> {
+        let mini = self.mini?;
+        let place = mini.place.and_then(|(index, _)| Some((index, self.servers.get(index)?)));
+        let room = if mini.room.is_empty() { self.t.room.entering } else { mini.room };
+        let (face, name) = if let Some((index, saved)) = place {
+            let name = format!("{} · {}", shorten(&saved.name, 24), shorten(room, 20));
+            (self.server_face(index, saved, LARGE), name)
+        } else {
+            let icon = icons::icon(Icon::Sound, 18.0, |c| c.success);
+            (container(icon).center(LARGE).into(), shorten(room, 40))
+        };
+        let others = mini.others.iter().map(|person| person.name.as_str());
+        let people = names(std::iter::once(self.t.room.you).chain(others));
+        Some(self.now(face, name, people, (self.t.hub.open, Message::PlaceCall(CallPlace::Large))))
+    }
+
+    /// Onde há gente conversando: a minha chamada primeiro, e depois canais de voz e salas.
     fn happening(self) -> Element<'a, Message> {
-        let mut rows: Vec<Element<'a, Message>> = Vec::new();
+        let join = self.t.home.join;
+        let mut rows: Vec<Element<'a, Message>> = self.my_call().into_iter().collect();
         for (index, saved, live) in self.lives() {
-            // Onde já estou não é novidade.
+            // Onde já estou está em cima.
             let here = self.mini.and_then(|mini| mini.place);
             let voices = self.busy(live).filter(|(voice, _)| here != Some((index, voice.id)));
             for (voice, people) in voices {
                 let people = names(people.iter().map(|(_, member)| member.name.as_str()));
                 let name = format!("{} · {}", shorten(&saved.name, 24), shorten(&voice.name, 20));
                 let press = Message::Hub(HubMessage::JoinVoice(index, voice.id));
-                rows.push(self.now(self.server_face(index, saved, LARGE), name, people, press));
+                let face = self.server_face(index, saved, LARGE);
+                rows.push(self.now(face, name, people, (join, press)));
             }
         }
         for (index, room) in self.rooms.iter().enumerate() {
@@ -502,7 +521,7 @@ impl<'a> Home<'a> {
                 // Quem está lá agora só se sabe ao entrar.
                 let people = self.t.home.room_open.to_owned();
                 let name = shorten(&room.name, 40);
-                rows.push(self.now(face.into(), name, people, Message::Reopen(index)));
+                rows.push(self.now(face.into(), name, people, (join, Message::Reopen(index))));
             }
         }
         let head = title(self.t.home.now);
@@ -522,11 +541,11 @@ impl<'a> Home<'a> {
         face: Element<'a, Message>,
         name: String,
         people: String,
-        press: Message,
+        (label, press): (&'a str, Message),
     ) -> Element<'a, Message> {
         let name = text(name).size(14).font(fonts::BOLD);
         let words = column![name, caption(people)].spacing(3).width(Fill);
-        let join = widgets::small(self.t.home.join, Kind::Open, theme::SMALL)
+        let join = widgets::small(label, Kind::Open, theme::SMALL)
             .on_press_maybe(self.has_name().then_some(press));
         row![face, words, join].spacing(12).align_y(Center).into()
     }
@@ -590,7 +609,7 @@ impl<'a> Home<'a> {
                 })
                 .collect();
             let Some(at) = lines.first().map(|line| line.at) else { continue };
-            let photo = self.portraits.of_member(key);
+            let photo = self.friends.photo(Some(key), self.friends.circle.lives.get(&key));
             all.push(Talking {
                 face: avatar(&friend.name, index + 1, LARGE, Voice::Quiet, photo),
                 name: shorten(&friend.name, 40),

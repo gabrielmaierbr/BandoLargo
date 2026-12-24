@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use bandolargo_i18n::Texts;
+use bandolargo_network::Person;
 use bandolargo_session::MuteState;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding, Size};
@@ -34,6 +35,7 @@ pub struct Mini<'a> {
     pub mute: MuteState,
     /// Comigo.
     pub people: usize,
+    pub others: &'a [Person],
     pub lasted: Duration,
     pub is_sharing: bool,
     /// O servidor na lista e o canal de voz, quando ela é de um.

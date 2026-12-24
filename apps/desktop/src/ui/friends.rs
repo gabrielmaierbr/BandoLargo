@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{Bond, Friend};
+use iced::widget::image::Handle;
 use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
 
@@ -110,6 +111,12 @@ impl<'a> FriendsView<'a> {
         Some((key, self.circle.lives.get(&key)?))
     }
 
+    /// A foto que veio dele ou, sem ligação agora, a de um servidor em que estamos os dois.
+    pub fn photo(self, key: Option<PublicKey>, live: Option<&Live>) -> Option<&'a Handle> {
+        let photo = live.and_then(|live| self.portraits.of(Some(live.peer?)));
+        photo.or_else(|| self.portraits.of_member(key?))
+    }
+
     fn face(
         self,
         name: &str,
@@ -118,9 +125,7 @@ impl<'a> FriendsView<'a> {
         live: Option<&Live>,
         is_online: bool,
     ) -> Element<'a, Message> {
-        let photo = live.and_then(|live| self.portraits.of(Some(live.peer?)));
-        // Sem ligação com ele agora, vale a de um servidor em que estamos os dois.
-        let photo = photo.or_else(|| self.portraits.of_member(key?));
+        let photo = self.photo(key, live);
         let face = avatar(name, index, FACE, Voice::Quiet, photo);
         let dot = container(space()).width(12).height(12).style(theme::dot(is_online));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
