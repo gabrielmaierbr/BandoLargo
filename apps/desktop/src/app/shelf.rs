@@ -162,13 +162,17 @@ impl Live {
                 },
                 name: said.name.clone(),
                 private: false,
-                text: said.post.text.clone(),
+                text: said.text().to_owned(),
                 time: None,
                 since: None,
                 at: *START + Duration::from_micros(u64::from(number)),
                 files,
                 number,
-                preview: shelf.cards.get(&said.id).cloned(),
+                preview: shelf
+                    .cards
+                    .get(&said.id)
+                    .filter(|card| said.text().contains(&card.link))
+                    .cloned(),
                 waits_for: None,
             }
         });
@@ -402,7 +406,10 @@ impl App {
             std::mem::take(&mut *shelf.arrived.lock().unwrap_or_else(PoisonError::into_inner));
         for (id, card) in list {
             let number = u32::try_from(id).unwrap_or(u32::MAX);
-            for line in talk.chat.lines.iter_mut().filter(|line| line.number == number) {
+            let mut lines = talk.chat.lines.iter_mut();
+            // A mensagem pode ter mudado enquanto a imagem vinha.
+            let is_it = |it: &&mut Line| it.number == number && it.text.contains(&card.link);
+            if let Some(line) = lines.find(is_it) {
                 line.preview = Some(card.clone());
             }
             shelf.cards.insert(id, card);
@@ -413,11 +420,15 @@ impl App {
         for said in pages.iter().chain(found) {
             let Some(preview) = &said.preview else { continue };
             let is_waiting = shelf.asked.get(&said.id).is_some_and(|at| at.elapsed() < AGAIN);
-            if shelf.cards.contains_key(&said.id) || is_waiting {
-                continue;
+            match shelf.cards.get(&said.id) {
+                Some(card) if card.link == preview.link => continue,
+                // De outro link, que saiu dela.
+                Some(_) => drop(shelf.cards.remove(&said.id)),
+                None if is_waiting => continue,
+                None => {}
             }
             shelf.asked.insert(said.id, Instant::now());
-            missing.push((said.id, preview.clone(), said.post.text.clone()));
+            missing.push((said.id, preview.clone(), said.text().to_owned()));
         }
         if missing.is_empty() {
             return;

@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Access, Ask, Attached, Channel, Client, Event, Face, Grade, Key, Phase, Post, Role, Setup,
-    State, Trouble, upload,
+    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Key, Pages, Phase, Post,
+    Role, Said, Setup, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_text,
@@ -23,7 +23,9 @@ use super::{App, CallPlace, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
 use crate::friends::{Other, Talk};
 use crate::journal;
+use crate::preview;
 use crate::ui::call::Side;
+use crate::ui::chat::FIELD;
 use crate::ui::files::size;
 use crate::ui::hubs::has_previews;
 use bandolargo_server::copy_data;
@@ -80,6 +82,12 @@ pub enum HubMessage {
     Looked(PublicKey, Box<Ask>),
     Older,
     Delete(i64),
+    /// Põe o texto desta mensagem no campo, para mudá-lo.
+    Rewrite(i64),
+    /// Desiste, e volta o que estava sendo escrito.
+    StopRewrite,
+    /// Mostra os textos que ela já teve.
+    ShowEdits(i64),
     Search(String),
     Find,
     NewChannel(String),
@@ -177,12 +185,25 @@ pub enum HubDialog {
     Host,
     /// Banir esta pessoa deste servidor da lista?
     Ban(usize, PublicKey),
+    /// Apagar esta mensagem do servidor à vista?
+    Delete(i64),
+    /// Os textos que esta mensagem já teve.
+    Edits(i64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HubPage {
     Talk(usize),
     Manage(usize),
+}
+
+/// Uma mensagem minha com o texto no campo de escrever.
+#[derive(Debug, Clone)]
+pub struct Rewrite {
+    pub id: i64,
+    channel: i64,
+    /// O que estava sendo escrito antes.
+    kept: String,
 }
 
 /// Um servidor da lista, ligado ou tentando.
@@ -195,6 +216,8 @@ pub struct Live {
     /// O que se escreve, e as mensagens à vista com o que há nelas.
     pub talk: Talk,
     pub shelf: Shelf,
+    /// A mensagem que estou mudando.
+    pub rewriting: Option<Rewrite>,
     /// Quanto dos arquivos já foi, de 0 a 100.
     pub sending: Option<Arc<AtomicU32>>,
     /// Canais de que já pedi as mensagens. A ligação os mantém em dia.
@@ -259,6 +282,32 @@ impl Hubs {
 }
 
 impl Live {
+    /// Uma mensagem à vista, na conversa ou no que a busca achou.
+    pub fn said(&self, id: i64) -> Option<&Said> {
+        self.visible().iter().find(|said| said.id == id)
+    }
+
+    fn rewrite(&mut self, id: i64) -> bool {
+        self.stop_rewriting();
+        let Some(said) = self.said(id) else { return false };
+        let (channel, text) = (said.post.channel, said.text().to_owned());
+        let kept = std::mem::replace(&mut self.talk.chat.draft, text);
+        self.rewriting = Some(Rewrite { id, channel, kept });
+        true
+    }
+
+    #[cfg(test)]
+    pub fn rewrite_for_photo(&mut self, id: i64) {
+        assert!(self.rewrite(id));
+    }
+
+    /// Falso se não havia nenhuma.
+    pub(super) fn stop_rewriting(&mut self) -> bool {
+        let Some(rewrite) = self.rewriting.take() else { return false };
+        self.talk.chat.draft = rewrite.kept;
+        true
+    }
+
     pub(super) fn ask(&self, ask: Ask) {
         if let Some(client) = &self.client {
             client.ask(ask);
@@ -422,6 +471,15 @@ impl App {
         if live.channel.is_none_or(|id| ids().all(|known| known != id)) {
             live.channel = ids().next();
         }
+        // Em outro canal, ou apagada por alguém, não há mais o que mudar.
+        let mut over = false;
+        if let Some(rewrite) = &live.rewriting {
+            let pages = live.state.pages.get(&rewrite.channel);
+            let is_gone = |it: &Pages| it.ready && it.all.iter().all(|it| it.id != rewrite.id);
+            if live.channel != Some(rewrite.channel) || pages.is_some_and(is_gone) {
+                over = true;
+            }
+        }
         if live.state.phase == Phase::Open {
             saved.seen.retain(|id, _| ids().any(|known| known.to_string() == *id));
         }
@@ -447,6 +505,9 @@ impl App {
             }
         }
         let has_changed = *saved != before;
+        if over {
+            live.stop_rewriting();
+        }
         live.arrange(self.identity.as_ref().map(|identity| identity.key()));
         for event in events {
             self.hear_hub(index, &event);
@@ -779,7 +840,26 @@ impl App {
                     live.ask(Ask::History { channel, before: Some(oldest.id) });
                 }
             }
-            HubMessage::Delete(id) => ask(self, Ask::Delete { id }),
+            HubMessage::Delete(id) => {
+                self.hubs.dialog = None;
+                ask(self, Ask::Delete { id });
+            }
+            HubMessage::Rewrite(id) => {
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index))
+                    && live.rewrite(id)
+                {
+                    return iced::widget::operation::focus(FIELD);
+                }
+            }
+            HubMessage::StopRewrite => {
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
+                    live.stop_rewriting();
+                }
+            }
+            HubMessage::ShowEdits(id) => {
+                self.hubs.dialog = Some(HubDialog::Edits(id));
+                ask(self, Ask::Edits { id });
+            }
             HubMessage::Search(text) => {
                 self.hubs.search = text;
                 if self.hubs.search.trim().is_empty()
@@ -969,12 +1049,48 @@ impl App {
     }
 
     /// Manda o que está escrito. A conversa deste servidor está em `talk` agora.
+    /// Manda o texto novo de uma mensagem minha.
+    fn send_rewrite(
+        &mut self,
+        key: PublicKey,
+        index: usize,
+        rewrite: Rewrite,
+        text: String,
+    ) -> Task<Message> {
+        let live = &mut self.hubs.lives[index];
+        let pages = live.state.pages.get(&rewrite.channel);
+        let said = pages.and_then(|it| it.all.iter().find(|said| said.id == rewrite.id));
+        let Some((said, me)) = said.zip(self.seed.and_then(Key::from_seed)) else {
+            return Task::none();
+        };
+        if text.is_empty() && said.post.files.is_empty() {
+            // Vazia, é apagar, que é outra coisa.
+            live.rewriting = Some(rewrite);
+            return Task::none();
+        }
+        self.talk.chat.draft = rewrite.kept;
+        if text == said.text() {
+            return Task::none();
+        }
+        let of = said.post.signature.clone();
+        let has_new_link = preview::first(&text) != preview::first(said.text());
+        let edit = Edit::write(&me, (key, &of), journal::now(), text.clone());
+        live.ask(Ask::Edit { id: rewrite.id, edit });
+        if has_new_link { self.look_for_hub(key, of, &text) } else { Task::none() }
+    }
+
     pub(super) fn send_in_hub(&mut self) -> Task<Message> {
         let Some(Other::Hub(key)) = self.talking else { return Task::none() };
         let Some(index) = self.hub_index(key) else { return Task::none() };
         let place = self.place_of(index);
         let live = &mut self.hubs.lives[index];
         let text = clean_text(&self.talk.chat.draft);
+        if let Some(rewrite) = live.rewriting.take_if(|_| live.state.phase == Phase::Open) {
+            return self.send_rewrite(key, index, rewrite, text);
+        }
+        if live.rewriting.is_some() {
+            return Task::none();
+        }
         let files = &mut self.talk.chat.files;
         let Some(channel) = live.channel else { return Task::none() };
         if live.sending.is_some() || (text.is_empty() && files.is_empty()) {
@@ -1429,6 +1545,59 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Ana muda o que escreveu, e todos veem. O que ela estava escrevendo volta ao campo.
+    #[test]
+    fn a_message_can_be_rewritten() {
+        let (mut ana, mut leo, server, folder) = toca("editar");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let write = |app: &mut App, it| drop(app.handle(Message::Hub(HubMessage::Chat(key, it))));
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        let line =
+            |app: &App| app.hubs.lives[0].talk.chat.lines.first().map(|line| line.text.clone());
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let live = &app.hubs.lives[0];
+                live.channel.and_then(|id| live.state.pages.get(&id)).is_some_and(|it| it.ready)
+            })
+        });
+        write(&mut ana, ChatMessage::Draft("sabado".into()));
+        write(&mut ana, ChatMessage::Send);
+        until([&mut ana, &mut leo], "chegar", |ana, leo| {
+            line(leo).is_some() && line(ana).is_some()
+        });
+        let id = ana.hubs.lives[0].visible()[0].id;
+        write(&mut ana, ChatMessage::Draft("rascunho".into()));
+        let draft = |app: &App| app.hubs.lives[0].talk.chat.draft.clone();
+        press(&mut ana, HubMessage::Rewrite(id));
+        assert_eq!(draft(&ana), "sabado");
+        press(&mut ana, HubMessage::StopRewrite);
+        assert_eq!(draft(&ana), "rascunho");
+        press(&mut ana, HubMessage::Rewrite(id));
+        write(&mut ana, ChatMessage::Draft("sábado".into()));
+        write(&mut ana, ChatMessage::Send);
+        assert!(draft(&ana) == "rascunho" && ana.hubs.lives[0].rewriting.is_none());
+        until([&mut ana, &mut leo], "mudar", |ana, leo| {
+            [ana, leo].iter().all(|app| line(app).as_deref() == Some("sábado"))
+        });
+        press(&mut leo, HubMessage::ShowEdits(id));
+        until([&mut ana, &mut leo], "as versões", |_, leo| {
+            leo.hubs.lives[0].state.edits.as_ref().is_some_and(|(_, all)| all.len() == 1)
+        });
+        assert_eq!(leo.hubs.lives[0].visible()[0].post.text, "sabado");
+        // Apagar pergunta antes, e só o sim apaga.
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Delete(id))));
+        assert!(line(&ana).is_some() && ana.hubs.dialog.is_some());
+        press(&mut ana, HubMessage::Delete(id));
+        assert!(ana.hubs.dialog.is_none());
+        until([&mut ana, &mut leo], "apagar", |ana, leo| {
+            line(ana).is_none() && line(leo).is_none()
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Calado pela administração, Leo não fala nem querendo, e o programa de Ana também o ignora.
     #[test]
     fn someone_hushed_is_heard_by_nobody() {
@@ -1490,10 +1659,24 @@ mod tests {
         until([&mut ana, &mut leo], "Leo no primeiro", |ana, _| place(ana, first) == [key]);
         // As opções dele, na lista de canais, já oferecem o outro.
         let (_, items) = ana.member_options(0, key).unwrap();
-        assert!(items.iter().any(|item| matches!(item,
-            crate::ui::menu::Item::Named(_, Message::Hub(HubMessage::Carry(0, who, to)))
-                if *who == key && *to == second)));
-        drop(items);
+        assert!(
+            items.iter().any(|item| matches!(item,
+            crate::ui::menu::Item::More(_, crate::ui::menu::Target::Carry(0, who)) if *who == key))
+        );
+        let (title, ways) = ana.home().hub().carry_list(0, key).unwrap();
+        assert!(title.contains("Leo") && ways.len() == 1);
+        assert!(matches!(&ways[0],
+            crate::ui::menu::Item::Named(name, Message::Hub(HubMessage::Carry(0, who, to)))
+                if name == "jogos" && *who == key && *to == second));
+        drop((items, ways));
+        // Sem cargo, Leo só leva a si mesmo.
+        let mine = ana.identity.as_ref().unwrap().key();
+        press(&mut ana, HubMessage::JoinVoice(0, first));
+        until([&mut ana, &mut leo], "os dois", |_, leo| place(leo, first).len() == 2);
+        assert!(leo.home().hub().carry_list(0, mine).is_none());
+        assert!(leo.home().hub().carry_list(0, key).is_some());
+        let _ = ana.update(Message::Leave);
+        until([&mut ana, &mut leo], "só Leo", |ana, _| place(ana, first) == [key]);
         press(&mut ana, HubMessage::Carry(0, key, second));
         until([&mut ana, &mut leo], "Leo no segundo", |ana, _| {
             place(ana, second) == [key] && place(ana, first).is_empty()
@@ -1773,14 +1956,10 @@ mod tests {
         hub(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
         say(&mut leo, "da chamada");
         until([&mut ana, &mut leo], "a mensagem", |_, leo| texts(leo) == ["da chamada"]);
-        // Ela fica no canto, em cima da conversa se a pessoa puser, ou some atrás de outra tela, sem
-        // nunca acabar.
+        // Ela fica no canto, ou some atrás de outra tela, sem nunca acabar.
         assert!(!leo.is_call_seen() && leo.call_place == CallPlace::Small);
         let place = |app: &mut App, place| drop(app.update(Message::PlaceCall(place)));
-        place(&mut leo, CallPlace::Beside);
-        assert!(leo.is_call_seen() && !leo.is_call_large());
-        place(&mut leo, CallPlace::Small);
-        assert!(!leo.is_call_seen() && leo.hubs.page == Some(HubPage::Talk(0)));
+        assert!(leo.mini().is_some() && leo.hubs.page == Some(HubPage::Talk(0)));
         hub(&mut leo, HubMessage::Go(None));
         assert!(leo.hubs.page.is_none() && !leo.is_call_large() && leo.mini().is_some());
         place(&mut leo, CallPlace::Large);

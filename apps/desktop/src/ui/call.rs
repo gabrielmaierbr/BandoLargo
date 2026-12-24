@@ -56,6 +56,10 @@ const DOCK: f32 = theme::CONTROL_LARGE + 18.0 + SPACE;
 const LEAVE_NARROW: f32 = 94.0;
 const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
+/// Do botão de minimizar até a borda do palco.
+const MINIMIZE_EDGE: f32 = 6.0;
+/// De cada lado do palco, além da que ele já tem: o botão de minimizar cabe nela.
+const MARGIN: f32 = 28.0;
 /// Botão do menu ao lado de Sair.
 const CHEVRON: f32 = 36.0;
 /// Painel de pessoas ou do chat.
@@ -233,7 +237,9 @@ impl<'a> CallView<'a> {
         let small = tool(Icon::Minimize, Kind::Secondary);
         let small = small.on_press(Message::PlaceCall(CallPlace::Small));
         let small = hint(small, self.t.room.minimize, hint::Side::Below);
-        let middle = iced::widget::hover(middle, container(small).padding(6));
+        // Na margem da direita, que existe dos dois lados para nada ficar embaixo dele.
+        let small = container(small).padding(MINIMIZE_EDGE).align_right(Fill);
+        let middle = iced::widget::hover(container(middle).padding([0.0, MARGIN]), small);
         // Sem espaço ao lado, o painel passa por cima do palco. O que abre e fecha entra sempre
         // depois do que já estava: se a árvore mudasse de forma, o palco inteiro piscaria.
         let is_narrow = size.width < NARROW;
@@ -246,30 +252,6 @@ impl<'a> CallView<'a> {
             .push(self.leave_menu.then(|| self.menu(size)))
             .push(self.audio_menu.then(|| self.reductions(size)))
             .into()
-    }
-
-    /// Em cima da conversa de um servidor: o palco, com os controles no alto.
-    pub fn beside(self) -> Element<'a, Message> {
-        let t = self.t;
-        let [mic, all] = shell::voice_tools(t, self.mute);
-        let kind = if self.camera_on { Kind::Selected } else { Kind::Secondary };
-        let camera = tool(Icon::Camera, kind).on_press(Message::Camera(CameraMessage::Toggle));
-        let place = |icon, place| tool(icon, Kind::Quiet).on_press(Message::PlaceCall(place));
-        let leave = tool(Icon::Exit, Kind::Danger).on_press(Message::Leave);
-        let tools = [
-            mic,
-            all,
-            (camera, t.camera.button),
-            shell::share_tool(t, self.sharing.is_some()),
-            (leave, t.room.leave),
-            (place(Icon::Expand, CallPlace::Large), t.hub.back_to_call),
-            (place(Icon::Minimize, CallPlace::Small), t.room.minimize),
-        ];
-        let tools = tools.map(|(tool, label)| hint(tool, label, hint::Side::Below));
-        let head = row![self.name(), space::horizontal(), row(tools).spacing(6)];
-        let head = container(head.spacing(10).align_y(Center)).padding([8, 12]);
-        let stage = responsive(move |size| self.middle(size));
-        block(column![head, shell::line(), stage])
     }
 
     /// O nome da sala, com quem está nela e há quanto tempo.
@@ -400,7 +382,8 @@ impl<'a> CallView<'a> {
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)
-            | Target::Member(..) => return None,
+            | Target::Member(..)
+            | Target::Carry(..) => return None,
         })
     }
 
@@ -437,7 +420,7 @@ impl<'a> CallView<'a> {
         if let (Some((index, _)), Some(key)) =
             (self.home.mini.and_then(|it| it.place), person.identity)
         {
-            items.extend(self.home.hub(None).member_options(index, key));
+            items.extend(self.home.hub().member_options(index, key));
         }
         // As que tiram alguém ficam por último.
         items.sort_by_key(|item| matches!(item, Item::Danger(..)));
@@ -597,12 +580,6 @@ impl<'a> CallView<'a> {
         );
         let copy = self.server.is_none().then(|| copy.on_press(Message::CopyInvite));
         let is_roomy = size.width >= ROOMY;
-        // Ao lado da conversa do servidor, ou só no canto.
-        let place = |icon, place, label| {
-            let place = tool(icon, Kind::Secondary).on_press(Message::PlaceCall(place));
-            hint(place, label, hint::Side::Below)
-        };
-        let split = self.server.map(|_| place(Icon::Split, CallPlace::Beside, self.t.hub.beside));
         let side = |icon, label: String, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
             let width = if side == Side::People { PEOPLE } else { theme::SMALL };
@@ -624,7 +601,6 @@ impl<'a> CallView<'a> {
         let (is_friends, open) =
             (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));
         row![self.name(), space::horizontal()]
-            .push(split)
             .push(side(Icon::Chat, chat, Side::Chat))
             .push(side(Icon::People, t.people_button.to_owned(), Side::People))
             .push(friends::toggle(self.t, self.friends.circle, is_friends, is_roomy, open))
@@ -899,7 +875,7 @@ impl<'a> CallView<'a> {
             Side::Friends => return self.friends.view(),
             // Em um canal de voz, a conversa é a dele, que fica no servidor.
             Side::Chat if self.home.voice_talk().is_some() => {
-                let talk = self.home.hub(None).voice_chat();
+                let talk = self.home.hub().voice_chat();
                 let talk = container(talk).width(VOICE_CHAT).height(Fill).clip(true);
                 return talk.style(theme::block).into();
             }
@@ -1196,8 +1172,8 @@ impl<'a> Tile<'a> {
             .wrapping(text::Wrapping::None);
         let name = row![name, space::horizontal(),]
             .push(reduced)
+            .push((muted || deafened).then(|| status(Icon::MicOff, |c| c.danger)))
             .push(deafened.then(|| status(Icon::HeadphonesOff, |c| c.danger)))
-            .push((muted && !deafened).then(|| status(Icon::MicOff, |c| c.danger)))
             .spacing(6)
             .align_y(Bottom);
         let initials = {

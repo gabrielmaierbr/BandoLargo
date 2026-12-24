@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Access, Attached, Channel, Face, Grade, LinkPreview, Member, Post, Result, Role, Said,
+    Access, Attached, Channel, Edit, Face, Grade, LinkPreview, Member, Post, Result, Role, Said,
     VoiceChannel,
 };
 use bandolargo_protocol::PublicKey;
@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS previews (
     message INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
     link TEXT NOT NULL, title TEXT NOT NULL, picture TEXT REFERENCES files (sha256),
     signature TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS edits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+    at INTEGER NOT NULL, text TEXT NOT NULL, signature TEXT NOT NULL,
+    UNIQUE (message, signature)) STRICT;
 CREATE TABLE IF NOT EXISTS grades (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, color INTEGER NOT NULL,
     powers TEXT NOT NULL) STRICT;
@@ -80,6 +85,9 @@ CREATE TRIGGER IF NOT EXISTS learn AFTER INSERT ON messages BEGIN
     INSERT INTO words (rowid, text) VALUES (new.id, new.text); END;
 CREATE TRIGGER IF NOT EXISTS unlearn AFTER DELETE ON messages BEGIN
     DELETE FROM words WHERE rowid = old.id; END;
+CREATE TRIGGER IF NOT EXISTS relearn AFTER INSERT ON edits BEGIN
+    DELETE FROM words WHERE rowid = new.message;
+    INSERT INTO words (rowid, text) VALUES (new.message, new.text); END;
 ";
 
 const IMAGE: &str = "imagem";
@@ -557,7 +565,8 @@ impl Store {
             }
         };
         work.commit()?;
-        let said = Said { id, author, name: name.to_owned(), post: post.clone(), preview: None };
+        let name = name.to_owned();
+        let said = Said { id, author, name, post: post.clone(), preview: None, edit: None };
         Ok((said, old.is_none()))
     }
 
@@ -587,7 +596,41 @@ impl Store {
             Ok(LinkPreview { link, title, picture: row.get(2)?, signature: row.get(3)? })
         });
         let preview = preview.optional()?;
-        Ok(author.map(|author| Said { id, author, name, post, preview }))
+        let edit = self.edits(id, 1)?.pop();
+        Ok(author.map(|author| Said { id, author, name, post, preview, edit }))
+    }
+
+    /// Os últimos textos que a mensagem teve depois do primeiro, do mais antigo ao de agora.
+    pub fn edits(&self, message: i64, most: usize) -> Answer<Vec<Edit>> {
+        let query =
+            "SELECT at, text, signature FROM edits WHERE message = ? ORDER BY id DESC LIMIT ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let all = query.query_map(params![message, most], |row| {
+            let at = row.get::<_, i64>(0)?.unsigned_abs();
+            Ok(Edit { at, text: row.get(1)?, signature: row.get(2)? })
+        })?;
+        let mut all: Vec<_> = all.collect::<Answer<_>>()?;
+        all.reverse();
+        Ok(all)
+    }
+
+    /// Dá outro texto à mensagem. Os anteriores ficam. A prévia de um link que saiu dela some.
+    pub fn edit(&self, message: i64, edit: &Edit) -> Answer<()> {
+        let Edit { at, text, signature } = edit;
+        let work = self.0.unchecked_transaction()?;
+        let query = "INSERT INTO edits (message, at, text, signature) VALUES (?, ?, ?, ?)";
+        work.execute(query, params![message, signed(*at), text, signature])?;
+        let query = "DELETE FROM previews WHERE message = ?1 AND instr(?2, link) = 0";
+        work.execute(query, params![message, text])?;
+        work.commit()
+    }
+
+    /// A mensagem com este número.
+    pub fn said(&self, id: i64) -> Answer<Option<Said>> {
+        let query = "SELECT id, channel, author, name, at, text, signature FROM messages \
+            WHERE id = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        Ok(query.query_row([id], |row| self.read(row)).optional()?.flatten())
     }
 
     /// Uma página, da mais antiga à mais nova, e se há outras antes.
@@ -623,9 +666,10 @@ impl Store {
         rows.filter_map(Transposed::transpose_answer).collect()
     }
 
-    /// A mensagem com esta assinatura, o canal dela e o texto.
+    /// A mensagem com esta assinatura, o canal dela e o texto de agora.
     pub fn signed_by(&self, author: PublicKey, of: &str) -> Answer<Option<(i64, i64, String)>> {
-        let query = "SELECT id, channel, text FROM messages WHERE author = ? AND signature = ?";
+        let query = "SELECT id, channel, coalesce((SELECT text FROM edits WHERE message = messages.id \
+            ORDER BY id DESC LIMIT 1), text) FROM messages WHERE author = ? AND signature = ?";
         let found = self.0.query_row(query, [&author.to_string(), of], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         });

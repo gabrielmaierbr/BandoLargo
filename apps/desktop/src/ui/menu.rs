@@ -48,6 +48,8 @@ pub enum Target {
     Channels(usize),
     /// Alguém em um canal de voz deste servidor da lista.
     Member(usize, PublicKey),
+    /// Para que canal de voz levar esta pessoa.
+    Carry(usize, PublicKey),
 }
 
 impl Target {
@@ -72,6 +74,8 @@ pub enum Item<'a> {
     /// Uma ação com o nome de algo.
     Named(String, Message),
     Action(&'a str, Message),
+    /// Abre outra lista, no mesmo lugar.
+    More(&'a str, Target),
     /// Encerra algo.
     Danger(&'a str, Message),
     Slider(Element<'a, Message>),
@@ -107,6 +111,13 @@ pub fn view<'a>(
             Item::Named(label, message) => (action(label, message, false), ITEM),
             Item::Action(label, message) => (action(label, message, false), ITEM),
             Item::Danger(label, message) => (action(label, message, true), ITEM),
+            Item::More(label, target) => {
+                let label = text(label).size(13).font(fonts::SEMIBOLD);
+                let line =
+                    row![container(label).width(Fill), icon(Icon::Forward, 13.0, |c| c.secondary)];
+                let open = Message::Menu(Some(Menu { target, at }));
+                (chosen(line.align_y(Center), open), ITEM)
+            }
             Item::Slider(bar) => (container(bar).padding([0, 10]).center_y(SLIDER).into(), SLIDER),
         };
         list = list.push(view);

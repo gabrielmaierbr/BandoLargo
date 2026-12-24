@@ -6,8 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Access, Address, Ask, Attached, Channel, Client, Doing, Event, Face, Grade, Key, LinkPreview,
-    Phase, Post, Power, Refusal, Role, Setup, State, Trouble, download, fetch, upload,
+    Access, Address, Ask, Attached, Channel, Client, Doing, Edit, Event, Face, Grade, Key,
+    LinkPreview, Phase, Post, Power, Refusal, Role, Setup, State, Trouble, download, fetch, upload,
     upload_bytes,
 };
 use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
@@ -452,6 +452,80 @@ fn every_voice_channel_has_a_talk_of_its_own() {
 
 /// Quem cuida das pessoas cala alguém para todos, em um canal ou no servidor, e nem saindo e
 /// voltando isso se desfaz.
+/// O texto novo chega a todos com a assinatura de quem escreveu, o antigo fica, e a busca acha o de
+/// agora.
+#[test]
+fn a_message_can_be_edited_only_by_its_author() {
+    let place = Place::new("editada");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let known = setup.key().unwrap().public();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::Approval(false));
+    until(&ana, "abrir", |it| it.approval == Some(false));
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "entrar", |it| it.phase == Phase::Open);
+    for client in [&ana, &leo] {
+        client.ask(Ask::History { channel: 1, before: None });
+        until(client, "abrir", |it| it.pages.get(&1).is_some_and(|it| it.ready));
+    }
+    say(&leo, 3, 1, "sabado");
+    until(&ana, "chegar", |it| texts(it, 1) == ["sabado"]);
+    until(&leo, "chegar", |it| texts(it, 1) == ["sabado"]);
+    let (id, of) = ana.with(|it| {
+        let said = &it.pages[&1].all[0];
+        (said.id, said.post.signature.clone())
+    });
+    let edit = |who: u8, text: &str| Edit::write(&key(who), (known, &of), now(), text.into());
+    // Nem a dona do servidor muda o que outra pessoa escreveu, nem com o texto assinado por ela.
+    for wrong in [edit(1, "nunca"), edit(3, " espaço "), edit(3, "")] {
+        ana.ask(Ask::Edit { id, edit: wrong });
+        assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    }
+    ana.ask(Ask::Edit { id, edit: edit(3, "roubada") });
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    let now_says = |it: &State| it.pages[&1].all[0].text().to_owned();
+    for text in ["sábado", "domingo"] {
+        leo.ask(Ask::Edit { id, edit: edit(3, text) });
+        until(&ana, "mudar", |it| now_says(it) == text);
+        until(&leo, "mudar", |it| now_says(it) == text);
+    }
+    ana.ask(Ask::Edits { id });
+    until(&ana, "as versões", |it| {
+        it.edits.as_ref().is_some_and(|(of, all)| {
+            let all: Vec<_> = all.iter().map(|edit| edit.text.as_str()).collect();
+            *of == id && all == ["sábado", "domingo"]
+        })
+    });
+    assert_eq!(ana.with(|it| texts(it, 1)), ["sabado"], "o primeiro continua nela");
+    for (words, count) in [("domingo", 1), ("sabado", 0)] {
+        ana.ask(Ask::Search { text: words.into() });
+        until(&ana, words, |it| {
+            it.found.as_ref().is_some_and(|(text, all)| text == words && all.len() == count)
+        });
+    }
+    // Quem chega depois já recebe o de agora, e um trocado no banco não aparece.
+    let bia = enter(&server, 2, "Bia", None);
+    until(&bia, "entrar", |it| it.phase == Phase::Open);
+    bia.ask(Ask::History { channel: 1, before: None });
+    until(&bia, "ler", |it| it.pages.get(&1).is_some_and(|it| it.ready));
+    assert_eq!(bia.with(now_says), "domingo");
+    let store = rusqlite::Connection::open(place.0.join("servidor.db")).unwrap();
+    store.execute("UPDATE edits SET text = 'segunda'", []).unwrap();
+    drop(bia);
+    let bia = enter(&server, 2, "Bia", None);
+    until(&bia, "voltar", |it| it.phase == Phase::Open);
+    bia.ask(Ask::History { channel: 1, before: None });
+    until(&bia, "ler", |it| it.pages.get(&1).is_some_and(|it| it.ready));
+    assert_eq!(bia.with(now_says), "sabado");
+    // Apagada, as versões vão junto.
+    leo.ask(Ask::Delete { id });
+    until(&ana, "apagar", |it| it.pages[&1].all.is_empty());
+    let left = store.query_row("SELECT count(*) FROM edits", [], |row| row.get::<_, i64>(0));
+    assert_eq!(left.unwrap(), 0);
+}
+
 #[test]
 fn someone_can_be_hushed_for_everyone() {
     let place = Place::new("calar");

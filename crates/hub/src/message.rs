@@ -154,6 +154,8 @@ pub struct Doing {
     pub screen: bool,
     pub camera: bool,
     pub muted: bool,
+    /// Também não ouve ninguém. Desde a 0.15.3.
+    pub deaf: bool,
 }
 
 /// Um canal de voz. As senhas abrem a chamada, que vai direto entre os programas.
@@ -296,6 +298,36 @@ impl LinkPreview {
     }
 }
 
+/// Um texto novo para uma mensagem já escrita. O primeiro continua nela, com a assinatura dele: um
+/// programa de antes da 0.15.3 mostra esse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edit {
+    pub at: u64,
+    pub text: String,
+    pub signature: String,
+}
+
+impl Edit {
+    /// De cada mensagem.
+    pub const MOST: usize = 100;
+
+    fn signed(&self, server: PublicKey, of: &str) -> Vec<u8> {
+        let content = serde_json::json!([server, of, self.at, self.text]);
+        format!("BandoLargo edicao 1\0{content}").into_bytes()
+    }
+
+    /// `of` é a assinatura da mensagem.
+    pub fn write(me: &Key, (server, of): (PublicKey, &str), at: u64, text: String) -> Self {
+        let edit = Self { at, text, signature: String::new() };
+        let signature = me.sign(&edit.signed(server, of));
+        Self { signature, ..edit }
+    }
+
+    pub fn is_from(&self, author: PublicKey, server: PublicKey, of: &str) -> bool {
+        Key::is_signed(author, &self.signed(server, of), &self.signature)
+    }
+}
+
 /// Uma mensagem guardada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Said {
@@ -306,16 +338,33 @@ pub struct Said {
     pub post: Post,
     #[serde(default)]
     pub preview: Option<LinkPreview>,
+    /// O texto de agora, se quem escreveu mudou o primeiro.
+    #[serde(default)]
+    pub edit: Option<Edit>,
 }
 
 impl Said {
+    /// O que ela diz agora.
+    pub fn text(&self) -> &str {
+        self.edit.as_ref().map_or(&self.post.text, |edit| &edit.text)
+    }
+
+    /// Põe o texto novo, se for mesmo de quem a escreveu. A prévia é de um link que esteja nele.
+    pub fn change(&mut self, edit: &Edit, server: PublicKey) {
+        if edit.is_from(self.author, server, &self.post.signature) {
+            self.preview = self.preview.take().filter(|it| edit.text.contains(&it.link));
+            self.edit = Some(edit.clone());
+        }
+    }
+
     /// Tudo nela é mesmo de quem diz ser. Uma prévia trocada só some.
     #[must_use]
     pub fn proven(mut self, server: PublicKey) -> Option<Self> {
         let (author, of) = (self.author, self.post.signature.as_str());
         let is_theirs = |it: &LinkPreview| it.is_from(author, server, of);
         let preview = self.preview.take().filter(is_theirs);
-        self.post.is_from(author, server).then_some(Self { preview, ..self })
+        let edit = self.edit.take().filter(|it| it.is_from(author, server, of));
+        self.post.is_from(author, server).then_some(Self { preview, edit, ..self })
     }
 }
 
@@ -336,6 +385,15 @@ pub enum Ask {
         text: String,
     },
     Delete {
+        id: i64,
+    },
+    /// Troca o texto de uma mensagem minha. Desde a 0.15.3, como o de baixo.
+    Edit {
+        id: i64,
+        edit: Edit,
+    },
+    /// Os textos que ela já teve.
+    Edits {
         id: i64,
     },
     Admit {
@@ -487,7 +545,7 @@ pub enum Tell {
     },
     YourRole(Role),
     Said {
-        said: Said,
+        said: Box<Said>,
         ticket: Option<u64>,
     },
     /// Da mais antiga à mais nova. `more`: há outras antes.
@@ -503,6 +561,17 @@ pub enum Tell {
     Deleted {
         id: i64,
         channel: i64,
+    },
+    /// Só para quem entende, como os canais de voz.
+    Edited {
+        id: i64,
+        channel: i64,
+        edit: Edit,
+    },
+    /// Do mais antigo ao de agora. O primeiro está na mensagem.
+    Edits {
+        id: i64,
+        all: Vec<Edit>,
     },
     /// Só para quem entende, como os canais de voz.
     Previewed {

@@ -160,6 +160,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
             signature: String::new(),
         },
         preview: None,
+        edit: None,
     };
     let file = |name: &str, size| Attached { sha256: name.into(), name: name.into(), size };
     let all = vec![
@@ -199,7 +200,8 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
             .iter()
             .enumerate()
             .map(|(at, key)| {
-                let doing = Doing { screen: at == 0, camera: at == 0, muted: at == 1 };
+                let doing =
+                    Doing { screen: at == 0, camera: at == 0, muted: at == 1, deaf: at == 1 };
                 (PublicKey([*key; 32]), doing)
             })
             .collect(),
@@ -282,7 +284,7 @@ fn hub_with_pictures() -> (Vec<SavedServer>, Hubs) {
 }
 
 fn hub_view<'a>(t: &'static Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> HubView<'a> {
-    Home { servers, hubs, ..home(t) }.hub(None)
+    Home { servers, hubs, ..home(t) }.hub()
 }
 
 fn nobody() -> &'static HashSet<String> {
@@ -528,6 +530,8 @@ fn mini(is_large: bool) -> Mini<'static> {
         is_sharing: false,
         place: Some((0, 1)),
         is_large,
+        speaking: &[],
+        am_speaking: false,
     }
 }
 
@@ -850,7 +854,7 @@ fn only_my_rooms_can_be_renamed() {
                 Item::Action(label, message) | Item::Danger(label, message) => {
                     Some((label.to_owned(), message))
                 }
-                Item::Slider(_) | Item::Profile(_) | Item::Named(..) => None,
+                Item::Slider(_) | Item::Profile(_) | Item::Named(..) | Item::More(..) => None,
             });
             all.collect::<Vec<_>>()
         };
@@ -1181,7 +1185,7 @@ fn minimizing_waits_for_the_mouse_and_floating_has_a_name() {
         Some(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
         Some(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)),
     );
-    let corner = (326.0, 74.0);
+    let corner = (1248.0, 74.0);
     let sent = play(view(), &[(corner.0, corner.1, down), (corner.0, corner.1, up)]);
     assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Small)]), "{sent:?}");
 }
@@ -1306,8 +1310,14 @@ fn people_are_dragged_between_voice_channels() {
                 if who == leo),
             "{sent:?}"
         );
-        let options = hub_view(t, &servers, &hubs).carry_options(0, leo);
-        assert_eq!(options.len(), usize::from(moves));
+        // Quem pode, mas está em um servidor antigo, fica sabendo o que falta.
+        let options = hub_view(t, &servers, &hubs).member_options(0, leo);
+        let is_there = |it: &&Item<'_>| matches!(it, Item::More(_, Target::Carry(0, _)));
+        assert_eq!(options.iter().any(|it| is_there(&it)), moves);
+        let is_old =
+            |it: &Item<'_>| matches!(it, Item::Action(_, Message::Hub(HubMessage::TooOld)));
+        let can = role == bandolargo_hub::Role::Owner;
+        assert_eq!(options.iter().any(is_old), can && !moves);
     }
 }
 
@@ -1349,6 +1359,75 @@ fn members_have_options_for_who_runs_the_server() {
     let dialog = hub_view(t, &servers, &hubs).dialog(HubDialog::Ban(0, leo), None);
     let sent = click(dialog, USUAL, t.hub.ban_here);
     assert!(matches!(sent[..], [Message::Hub(HubMessage::BanFrom(0, who))] if who == leo));
+}
+
+/// Na lista de um canal de voz, quem não ouve nada mostra os dois símbolos, e o botão de minimizar
+/// não fica em cima de ninguém.
+#[test]
+fn minimizing_never_covers_anyone() {
+    let t = Language::PortugueseBrazil.texts();
+    for count in [2, 4, 9] {
+        let people = room(count);
+        for size in [USUAL, SMALLEST, Size::new(1000.0, 900.0)] {
+            let view = || CallView { ..call(t, &people, &[]) }.view();
+            let mut screen = simulate(view(), size);
+            let names = people.people.iter().map(|person| person.name.clone());
+            // O cartão vai além do nome: a margem dele até a borda cobre isso.
+            for name in names {
+                let Ok(found) = screen.find(name.as_str()) else { continue };
+                assert!(found.bounds().x < size.width - 44.0, "{count} {size:?} {name}");
+            }
+            // No canto de cima da direita do palco, e só com o mouse na chamada.
+            let at = (size.width - 10.0 - 6.0 - 16.0, 52.0 + 6.0 + 16.0);
+            let press = Some(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+            let lift = Some(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left));
+            let mut screen = simulate(view(), size);
+            screen.point_at(iced::Point::new(at.0, at.1));
+            let _ = screen.simulate([press, lift].into_iter().flatten().map(iced::Event::Mouse));
+            let sent: Vec<_> = screen.into_messages().collect();
+            assert!(
+                matches!(sent[..], [Message::PlaceCall(CallPlace::Small)]),
+                "{size:?} {sent:?}"
+            );
+        }
+    }
+}
+
+/// Só quem escreveu muda, e apagar pergunta antes.
+#[test]
+fn messages_can_be_changed_and_deleted_with_care() {
+    use bandolargo_hub::{Edit, Role};
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = hub(Role::Owner);
+    hubs.page = Some(HubPage::Talk(0));
+    hubs.lives[0].state.running = "0.15.3".into();
+    let edit = |text: &str| Edit { at: 1_790_000_400_000, text: text.into(), signature: "".into() };
+    let mine = |hubs: &mut Hubs| {
+        let pages = &mut hubs.lives[0].state.pages;
+        pages.values_mut().find_map(|it| it.all.iter_mut().find(|it| it.id == 2)).unwrap().edit =
+            Some(edit("Domingo às nove"));
+        hubs.lives[0].state.version += 1;
+        hubs.lives[0].arrange(Some(PublicKey([1; 32])));
+    };
+    mine(&mut hubs);
+    hubs.lives[0].state.edits = Some((2, vec![edit("Domingo às nove")]));
+    let view = || hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+    let mut screen = simulate(view(), USUAL);
+    assert!(
+        screen.find("Domingo às nove").is_ok()
+            && screen.find("Boa! Sábado às nove, então?").is_err()
+    );
+    let edited = format!("({})", t.hub.edited);
+    let sent = click(view(), USUAL, &edited);
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::ShowEdits(2))]), "{sent:?}");
+    let dialog = || hub_view(t, &servers, &hubs).dialog(HubDialog::Edits(2), None);
+    let mut screen = simulate(dialog(), USUAL);
+    for words in ["Boa! Sábado às nove, então?", "Domingo às nove"] {
+        assert!(screen.find(words).is_ok(), "{words}");
+    }
+    let dialog = hub_view(t, &servers, &hubs).dialog(HubDialog::Delete(2), None);
+    let sent = click(dialog, USUAL, t.hub.delete);
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::Delete(2))]), "{sent:?}");
 }
 
 /// Muita gente assistindo, na menor janela, não empurra o nome da transmissão para fora.
@@ -2024,7 +2103,7 @@ fn stage_is_arranged_with_the_mouse() {
         "{sent:?}"
     );
     // Sozinha, também muda de tamanho. Aqui, pela borda de baixo.
-    let low = (780.0, 630.0);
+    let low = (780.0, 614.0);
     let sent = mouse(&tiles[..1], &[(low.0, low.1, down), (low.0, low.1 - 120.0, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
@@ -2724,7 +2803,7 @@ fn photos() {
         hub_view(en, &servers, &graded).view(HubPage::Manage(0)),
     );
     let there = |t| Home { servers: &servers, hubs: &hubs, mini: Some(mini(false)), ..home(t) };
-    let in_call = there(pt).hub(None);
+    let in_call = there(pt).hub();
     photo("servidor-chamada", true, USUAL, in_call.view(HubPage::Talk(0)));
     photo("servidor-chamada-min", false, SMALLEST, in_call.view(HubPage::Talk(0)));
     let channel = room(4);
@@ -2776,16 +2855,12 @@ fn photos() {
     };
     for (name, t, size, target) in [
         ("voz-com-chat", pt, USUAL, None),
-        ("voz-com-chat-menu", pt, USUAL, Some(Target::Person(PeerId(1)))),
+        ("voz-com-chat-menu", pt, USUAL, Some(Target::Person(PeerId(0)))),
         ("voz-com-chat-min-es", es, SMALLEST, None),
     ] {
         let place = Some((0, 1));
-        let home = Home {
-            servers: &voiced.0,
-            hubs: &voiced.1,
-            mini: Some(Mini { place, ..mini(true) }),
-            ..home(t)
-        };
+        let mini = Mini { place, am_speaking: true, others: &people.people, ..mini(true) };
+        let home = Home { servers: &voiced.0, hubs: &voiced.1, mini: Some(mini), ..home(t) };
         let menu = target.map(|target| Menu { target, at: Some((420.0, 180.0).into()) });
         let view = CallView {
             home,
@@ -2796,6 +2871,7 @@ fn photos() {
         };
         photo(name, size != SMALLEST, size, view.view());
     }
+    voiced.1.page = Some(HubPage::Talk(0));
     let members = hub_view(pt, &voiced.0, &voiced.1);
     let items = members.member_options(0, PublicKey([2; 32]));
     let items = std::iter::once(Item::Profile(PublicKey([2; 32]))).chain(items).collect();
@@ -2805,6 +2881,35 @@ fn photos() {
     let ban = members.dialog(HubDialog::Ban(0, PublicKey([2; 32])), None);
     let page = members.view(HubPage::Talk(0));
     photo("servidor-banir", true, USUAL, iced::widget::stack![page, ban].into());
+    let (title, items) = members.carry_list(0, PublicKey([2; 32])).unwrap();
+    let menu = crate::ui::menu::view(title, items, Some((160.0, 290.0).into()), USUAL);
+    let page = members.view(HubPage::Talk(0));
+    photo("servidor-mover-para", true, USUAL, iced::widget::stack![page, menu].into());
+    let delete = members.dialog(HubDialog::Delete(2), None);
+    let page = members.view(HubPage::Talk(0));
+    photo("servidor-apagar", true, USUAL, iced::widget::stack![page, delete].into());
+    let edit = |text: &str| bandolargo_hub::Edit {
+        at: 1_790_000_900_000,
+        text: text.into(),
+        signature: String::new(),
+    };
+    let mut changed = hub(bandolargo_hub::Role::Admin);
+    changed.1.page = Some(HubPage::Talk(0));
+    let live = &mut changed.1.lives[0];
+    live.state.running = "0.15.3".into();
+    let said = live.state.pages.get_mut(&1).unwrap().all.iter_mut().find(|it| it.id == 2);
+    said.unwrap().edit = Some(edit("Boa! Domingo às nove, então?"));
+    live.state.edits = Some((2, vec![edit("Boa! Domingo às nove, então?")]));
+    live.state.version += 1;
+    live.arrange(Some(PublicKey([1; 32])));
+    live.rewrite_for_photo(2);
+    let old = hub_view(pt, &changed.0, &changed.1);
+    let edits = old.dialog(HubDialog::Edits(2), None);
+    let page = old.view(HubPage::Talk(0));
+    photo("servidor-versoes", true, USUAL, iced::widget::stack![page, edits].into());
+    photo("servidor-editando", true, USUAL, old.view(HubPage::Talk(0)));
+    let small = hub_view(es, &changed.0, &changed.1);
+    photo("servidor-editando-min-es", false, SMALLEST, small.view(HubPage::Talk(0)));
     let mut asking = Hubs { asks_code: true, ..Hubs::default() };
     for (name, asks) in [("servidor-entrar-simples", false), ("servidor-entrar-dono", true)] {
         asking.asks_code = asks;
@@ -2816,7 +2921,6 @@ fn photos() {
         let home = Home { mini: Some(mini(true)), ..there(pt) };
         CallView { server: Some(0), home, ..call(pt, snapshot, &[]) }
     };
-    photo("servidor-junto", true, WIDE, there(pt).hub(Some(base(&channel))).view(HubPage::Talk(0)));
     photo("canal-voz-larga", true, WIDE, base(&channel).view());
     let voices = CallView { side: Some(Side::People), ..base(&channel) };
     photo("canal-voz", true, USUAL, voices.view());

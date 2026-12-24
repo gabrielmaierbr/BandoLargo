@@ -101,19 +101,17 @@ impl Status {
 
     /// Ícone de mudo e quanto foi reduzido, em uma linha pequena.
     pub fn marks<'a>(self) -> Option<Element<'a, Message>> {
-        let icon = match self {
-            Self { deafened: true, .. } => Some(Icon::HeadphonesOff),
-            Self { muted: true, .. } => Some(Icon::MicOff),
-            _ => None,
-        };
-        let icon = icon.map(|icon| icons::icon(icon, 14.0, |c| c.danger));
+        let mark = |icon| icons::icon(icon, 14.0, |c| c.danger);
+        // Sem ouvir, a pessoa também não fala.
+        let mic = (self.muted || self.deafened).then(|| mark(Icon::MicOff));
+        let all = self.deafened.then(|| mark(Icon::HeadphonesOff));
         let reduced = (self.reduced > 0).then(|| {
             caption(format!("−{}%", self.reduced))
                 .style(theme::tinted(|c| c.warning))
                 .wrapping(text::Wrapping::None)
         });
-        (icon.is_some() || reduced.is_some())
-            .then(|| row![].push(reduced).push(icon).spacing(6).align_y(Center).into())
+        (mic.is_some() || reduced.is_some())
+            .then(|| row![].push(reduced).push(mic).push(all).spacing(6).align_y(Center).into())
     }
 }
 

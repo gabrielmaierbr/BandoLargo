@@ -105,7 +105,7 @@ pub fn microphone<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<
 fn sensitivity(lobby: Lobby<'_>) -> Element<'_, Message> {
     let t = &lobby.t.lobby;
     let send = |on: bool| Message::Threshold((!on).then_some(Audio::FIRST_THRESHOLD));
-    let choose = option(t.sensitivity, t.sensitivity_hint, lobby.threshold.is_none(), send);
+    let choose = option(t.sensitivity, "", lobby.threshold.is_none(), send);
     let bar = lobby.threshold.map(|limit| {
         let words = row![caption(t.threshold), space::horizontal(), caption(format!("{limit} dB"))];
         let bar = slide_with(Audio::THRESHOLDS, limit, theme::threshold, |it| {

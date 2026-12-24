@@ -141,9 +141,7 @@ pub enum CallPlace {
     /// Ocupa a tela.
     #[default]
     Large,
-    /// Em cima da conversa do servidor dela. Em outra tela, no canto.
-    Beside,
-    /// Sempre no canto, em cima do meu perfil.
+    /// No canto, em cima do meu perfil.
     Small,
 }
 
@@ -2599,6 +2597,11 @@ impl App {
         {
             return Task::none();
         }
+        if let Some(index) = self.visible_hub()
+            && self.hubs.lives[index].stop_rewriting()
+        {
+            return Task::none();
+        }
         if self.talk.chat.enlarged.take().is_some()
             || self.question.take().is_some()
             || std::mem::take(&mut self.leave_menu)
@@ -2685,20 +2688,17 @@ impl App {
         call.snapshot.invite.as_ref().is_some_and(|here| here.secret == invite.secret)
     }
 
-    /// A chamada ocupa a tela, em vez de estar no canto ou ao lado de uma conversa.
+    /// A chamada ocupa a tela, em vez de estar no canto.
     fn is_call_large(&self) -> bool {
         matches!(self.stage, Stage::Call(_)) && self.call_place == CallPlace::Large
     }
 
     /// As imagens da chamada estão à vista nesta janela.
     fn is_call_seen(&self) -> bool {
-        let server = self.voice_place().map(|(index, _)| index);
-        let is_beside = self.call_place == CallPlace::Beside
-            && matches!(self.hubs.page, Some(HubPage::Talk(index)) if Some(index) == server);
-        self.tab.is_none() && (self.is_call_large() || is_beside)
+        self.tab.is_none() && self.is_call_large()
     }
 
-    /// Amplia, põe em cima da conversa do servidor ou minimiza a chamada.
+    /// Amplia ou minimiza a chamada.
     fn place_call(&mut self, place: CallPlace) {
         self.call_place = place;
         (self.leave_menu, self.audio_menu, self.side) = (false, false, None);
@@ -2720,6 +2720,8 @@ impl App {
             is_sharing: call.sharing().is_some(),
             place: self.voice_place(),
             is_large: self.call_place == CallPlace::Large,
+            speaking: &self.speaking,
+            am_speaking: call.am_speaking(),
         })
     }
 
@@ -3778,9 +3780,7 @@ impl App {
             return call.view();
         }
         if let Some(page) = self.hubs.page.filter(|_| self.is_hub_shown()) {
-            let is_beside = self.call_place == CallPlace::Beside && self.is_call_seen();
-            let beside = self.call_view().filter(|_| is_beside);
-            return self.home().hub(beside).view(page);
+            return self.home().hub().view(page);
         }
         match &self.stage {
             Stage::Home | Stage::Call(_) => self.home().view(),

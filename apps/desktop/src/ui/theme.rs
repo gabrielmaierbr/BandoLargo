@@ -470,6 +470,14 @@ pub fn tile(voice: Voice) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// Alguém na lista de um canal de voz: o mesmo contorno do cartão, sem ele quando não há o que dizer.
+pub fn seat(voice: Voice) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let edge = voice.edge(colors(theme), Color::TRANSPARENT);
+        container::Style { border: frame(edge).width(1), ..container::Style::default() }
+    }
+}
+
 /// Fundo de um vídeo, escuro nos dois temas.
 pub fn film(_: &Theme) -> container::Style {
     let border = border::rounded(SMALL_RADIUS).width(1).color(DARK.edge);

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use bandolargo_i18n::Texts;
-use bandolargo_network::Person;
+use bandolargo_network::{PeerId, Person};
 use bandolargo_session::MuteState;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding, Size};
@@ -44,6 +44,9 @@ pub struct Mini<'a> {
     pub place: Option<(usize, i64)>,
     /// Maximizada: não aparece aqui de novo.
     pub is_large: bool,
+    /// Quem fala agora, dos outros e eu.
+    pub speaking: &'a [PeerId],
+    pub am_speaking: bool,
 }
 
 /// Há quanto tempo, como em um relógio.
@@ -169,7 +172,7 @@ impl<'a> Shell<'a> {
             let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
             return column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL).into();
         }
-        let hub = self.home.hub(None);
+        let hub = self.home.hub();
         let live = self.server.and_then(|index| {
             let live = self.home.hubs.lives.get(index)?;
             Some((index, self.home.servers.get(index)?, live))

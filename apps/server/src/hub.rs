@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Ask, Bell, Channel, Doing, Face, Grade, Limits, LinkPreview, Post, Power, Result, Role, Setup,
-    Switch, Tell, Trouble, VoiceChannel, clean_title,
+    Ask, Bell, Channel, Doing, Edit, Face, Grade, Limits, LinkPreview, Post, Power, Result, Role,
+    Said, Setup, Switch, Tell, Trouble, VoiceChannel, clean_title,
 };
 use bandolargo_protocol::{PublicKey, clean_name, clean_text, group_letters, random_secret};
 
@@ -227,6 +227,7 @@ impl Hub {
                 tell,
                 Tell::Voices { .. }
                     | Tell::Previewed { .. }
+                    | Tell::Edited { .. }
                     | Tell::Grades(_)
                     | Tell::Image(_)
                     | Tell::Banned(_)
@@ -670,6 +671,17 @@ impl Hub {
                 lock(&self.store).delete(id).map_err(broken)?;
                 self.tell_deleted(vec![(id, channel)]);
             }
+            Ask::Edit { id, edit } => {
+                let said = lock(&self.store).said(id).map_err(broken)?.ok_or(Trouble::Gone)?;
+                sees(Kind::Text, said.post.channel)?;
+                self.edit(key, &said, edit)?;
+            }
+            Ask::Edits { id } => {
+                let whose = lock(&self.store).whose(id).map_err(broken)?;
+                sees(Kind::Text, whose.ok_or(Trouble::Gone)?.1)?;
+                let all = lock(&self.store).edits(id, Edit::MOST).map_err(broken)?;
+                reply(Tell::Edits { id, all });
+            }
             Ask::Admit { key, yes } => {
                 can(Power::People)?;
                 let store = lock(&self.store);
@@ -956,12 +968,39 @@ impl Hub {
         let (said, is_new) =
             store.say(key, &name.unwrap_or_default(), &post, now).map_err(broken)?;
         drop(store);
+        let said = Box::new(said);
         reply(Tell::Said { said: said.clone(), ticket: Some(ticket) });
         if is_new {
             // Quem escreveu recebe de novo, sem o bilhete: vale para os outros programas dele.
             let channel = said.post.channel;
             self.tell_channel(&Tell::Said { said, ticket: None }, channel);
         }
+        Ok(())
+    }
+
+    /// Só quem escreveu muda o que escreveu, e nem quem hospeda consegue mudar por outro.
+    fn edit(&self, key: PublicKey, said: &Said, edit: Edit) -> Answer {
+        let is_empty = edit.text.is_empty() && said.post.files.is_empty();
+        let is_right = said.author == key
+            && clean_text(&edit.text) == edit.text
+            && !is_empty
+            && edit.at.abs_diff(now()) < CLOCKS
+            && edit.is_from(key, self.key, &said.post.signature);
+        if !is_right {
+            return Err(Trouble::NotAllowed);
+        }
+        if edit.text == said.text() {
+            return Ok(());
+        }
+        let store = lock(&self.store);
+        if store.edits(said.id, Edit::MOST).map_err(broken)?.len() >= Edit::MOST {
+            return Err(Trouble::TooFast);
+        }
+        store.edit(said.id, &edit).map_err(broken)?;
+        drop(store);
+        let (id, channel) = (said.id, said.post.channel);
+        self.tell_channel(&Tell::Edited { id, channel, edit }, channel);
+        self.drop_loose();
         Ok(())
     }
 

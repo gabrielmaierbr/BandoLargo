@@ -51,6 +51,7 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
 - Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera vão direto entre os computadores. Quando duas redes não se ligam, passam pelo servidor, já cifradas, e nada disso fica salvo nele. A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
+- Ao editar uma mensagem, as versões anteriores continuam no servidor, e quem vê o canal pode lê-las. Apagar a mensagem apaga todas.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.
 - Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
 - O autor do programa não tem acesso a esses servidores.

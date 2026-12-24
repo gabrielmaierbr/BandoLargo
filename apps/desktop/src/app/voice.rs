@@ -161,6 +161,7 @@ impl App {
             screen: call.sharing().is_some(),
             camera: call.camera().is_some_and(|camera| camera.on_air),
             muted: call.mute().is_mic_muted(),
+            deaf: call.mute().is_deafened(),
         };
         if seat.doing != doing && seat.told.elapsed() > TELL_EVERY {
             (seat.doing, seat.told) = (doing, Instant::now());

@@ -11,7 +11,7 @@ use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
-use super::call::{CallView, hinted};
+use super::call::hinted;
 use super::friends::{FriendsMessage, FriendsView, PANEL};
 use super::hubs::{HubView, status, tool};
 use super::icons::{self, Icon};
@@ -154,9 +154,9 @@ impl<'a> Home<'a> {
     }
 
     /// As páginas de servidor, com o que esta tela já sabe.
-    pub fn hub(self, beside: Option<CallView<'a>>) -> HubView<'a> {
+    pub fn hub(self) -> HubView<'a> {
         let Self { t, hubs, servers, me, portraits, .. } = self;
-        HubView { t, hubs, servers, me, portraits, home: self, beside }
+        HubView { t, hubs, servers, me, portraits, home: self }
     }
 
     // ---------- à esquerda
@@ -225,7 +225,7 @@ impl<'a> Home<'a> {
             rows.push(self.server(index, saved));
             let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
             let voices = live.into_iter().flat_map(|live| {
-                let hub = self.hub(None);
+                let hub = self.hub();
                 self.busy(live).map(move |(voice, people)| hub.voice(index, voice, people, false))
             });
             let voices: Vec<_> = voices.collect();
@@ -604,7 +604,7 @@ impl<'a> Home<'a> {
                     let files = said.post.files.iter().map(|file| file.name.as_str());
                     Spoken {
                         who: if is_mine { self.t.room.you } else { &said.name },
-                        what: spoken(&said.post.text, files),
+                        what: spoken(said.text(), files),
                         // O relógio de quem escreveu pode estar adiantado.
                         at: (said.post.at / 1000).min(self.now),
                     }

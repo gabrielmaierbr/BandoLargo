@@ -692,7 +692,8 @@ impl App {
             | Target::Room(_)
             | Target::Servers
             | Target::Channels(_)
-            | Target::Member(..) => true,
+            | Target::Member(..)
+            | Target::Carry(..) => true,
             Target::File(_) => self.visible_other().is_some(),
             _ => false,
         })
@@ -727,8 +728,9 @@ impl App {
             }
             Target::Room(index) => self.home().room_options(index),
             Target::Servers => Some(self.home().server_options()),
-            Target::Channels(index) => self.home().hub(None).channel_options(index),
+            Target::Channels(index) => self.home().hub().channel_options(index),
             Target::Member(index, key) => self.member_options(index, key),
+            Target::Carry(index, key) => self.home().hub().carry_list(index, key),
             Target::File(id) => {
                 let other = self.visible_other()?;
                 let files = self.files_of(other)?;
@@ -738,6 +740,7 @@ impl App {
                     Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
                     Item::Named(label, message) => Item::Named(label, to_other(other, message)),
                     Item::Profile(key) => Item::Profile(key),
+                    Item::More(label, target) => Item::More(label, target),
                     Item::Slider(bar) => {
                         Item::Slider(bar.map(move |message| to_other(other, message)))
                     }
@@ -763,7 +766,7 @@ impl App {
         // Na chamada, elas já vêm com o que é do servidor.
         let items = here.map_or_else(
             || {
-                let more = self.home().hub(None).member_options(index, key);
+                let more = self.home().hub().member_options(index, key);
                 std::iter::once(Item::Profile(key)).chain(more).collect()
             },
             |(_, items)| items,
@@ -785,7 +788,7 @@ impl App {
             })
         });
         let frost = self.frost.as_ref();
-        let dialog = self.hubs.dialog.map(|dialog| self.home().hub(None).dialog(dialog, frost));
+        let dialog = self.hubs.dialog.map(|dialog| self.home().hub().dialog(dialog, frost));
         let profile = self.profile_view();
         let profile = profile.map(|profile| {
             dialog::over(frost, profile.view(), Some(Message::Profile(ProfileMessage::Close)))

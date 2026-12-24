@@ -15,9 +15,9 @@ use bandolargo_protocol::PublicKey;
 
 use crate::line::Packet;
 use crate::{
-    Address, Ask, Attached, Bell, Channel, Doing, Face, Grade, Hello, Key, Limits, Line, Member,
-    Post, Power, Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION, VoiceChannel,
-    connect, sha256,
+    Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Limits, Line,
+    Member, Post, Power, Purpose, Refusal, Result, Role, Said, Tell, Trouble, VERSION,
+    VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -93,6 +93,8 @@ pub struct State {
     pub waiting: Vec<Member>,
     pub pages: HashMap<i64, Pages>,
     pub found: Option<(String, Vec<Said>)>,
+    /// Os textos que esta mensagem já teve, da última que se quis ver.
+    pub edits: Option<(i64, Vec<Edit>)>,
     /// O que escrevi e ainda não chegou.
     pub unsent: Vec<(u64, Post)>,
 }
@@ -115,6 +117,13 @@ impl State {
         let mut pages = std::mem::take(&mut self.pages);
         pages.retain(|id, _| self.channel(*id).is_some());
         self.pages = pages;
+    }
+
+    /// Esta mensagem, na conversa e no que a busca achou.
+    fn copies(&mut self, id: i64, channel: i64) -> impl Iterator<Item = &mut Said> {
+        let pages = self.pages.get_mut(&channel).into_iter().flat_map(|pages| &mut pages.all);
+        let found = self.found.iter_mut().flat_map(|(_, found)| found);
+        pages.chain(found).filter(move |said| said.id == id)
     }
 
     /// Se `me` pode fazer isto: a administração, ou alguém com um cargo que deixa.
@@ -430,6 +439,15 @@ impl Worker {
                         Some(preview).filter(|it| it.is_from(said.author, line.other, of));
                 }
             }
+            Tell::Edited { id, channel, edit } => {
+                for said in state.copies(id, channel) {
+                    said.change(&edit, line.other);
+                }
+                if state.edits.as_ref().is_some_and(|(of, _)| *of == id) {
+                    line.send(&Ask::Edits { id })?;
+                }
+            }
+            Tell::Edits { id, all } => state.edits = Some((id, all)),
             Tell::Deleted { id, channel } => {
                 if let Some(pages) = state.pages.get_mut(&channel) {
                     pages.all.retain(|said| said.id != id);
