@@ -291,6 +291,19 @@ mod system {
         let at = found.iter().position(|(window, _)| *window == front).unwrap_or(0);
         (at < found.len()).then(|| found.swap_remove(at).1)
     }
+
+    #[cfg(test)]
+    mod tests {
+        /// O tempo conta desde que o programa abriu.
+        #[test]
+        fn a_program_tells_its_path_and_age() {
+            let start = std::time::Instant::now();
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let (path, age) = super::about(std::process::id()).unwrap();
+            assert!(path.ends_with(".exe") && age >= start.elapsed(), "{path} {age:?}");
+            assert!(age < std::time::Duration::from_secs(3600), "{age:?}");
+        }
+    }
 }
 
 #[cfg(test)]
