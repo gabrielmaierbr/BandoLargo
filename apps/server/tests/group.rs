@@ -1228,12 +1228,10 @@ fn what_the_staff_does_is_written_down() {
     ana.ask(Ask::Delete { id });
     ana.ask(Ask::NewChannel { name: "jogos".into() });
     ana.ask(Ask::ChangeChannel(Channel { name: "papo".into(), slow: Some(30), ..channel }));
-    ana.ask(Ask::Hide(false));
-    until(&ana, "mostrar", |it| it.rules.is_some_and(|it| it.relay && !it.hidden));
     ana.ask(Ask::Hush { key: key(2).public(), voice: None, on: true });
     ana.ask(Ask::Ban { key: key(2).public(), on: true });
     ana.ask(Ask::Log { before: None });
-    until(&ana, "ler", |it| it.log.as_ref().is_some_and(|(all, _)| all.len() == 8));
+    until(&ana, "ler", |it| it.log.as_ref().is_some_and(|(all, _)| all.len() == 7));
     let (all, more) = ana.with(|it| it.log.clone().unwrap());
     let who = bandolargo_hub::Named { key: key(2).public(), name: "Leo".into() };
     let place_name = || "# papo".to_owned();
@@ -1244,7 +1242,6 @@ fn what_the_staff_does_is_written_down() {
         Deed::ChannelNew { place: "# jogos".into() },
         Deed::ChannelRenamed { from: "# geral".into(), to: place_name() },
         Deed::Slowed { place: place_name(), seconds: 30 },
-        Deed::Hidden { on: false },
         Deed::Hushed { who: who.clone(), place: None, on: true },
         Deed::Banned { who },
     ];

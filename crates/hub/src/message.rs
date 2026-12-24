@@ -511,9 +511,6 @@ pub enum Deed {
     Approval {
         on: bool,
     },
-    Hidden {
-        on: bool,
-    },
     Strict {
         on: bool,
     },
@@ -624,9 +621,7 @@ pub enum Ask {
     /// Uma sala minha, fora do servidor, passa por ele: a senha dela, em hexadecimal. Só o dono pode.
     /// Desde a 0.16.0.
     Lend(String),
-    /// Esconde o IP de cada um dos outros. Desde a 0.16.0, como os de baixo.
-    Hide(bool),
-    /// Exige a segunda verificação de quem tem algum poder.
+    /// Desde a 0.16.0, como os de baixo. Exige a segunda verificação de quem tem algum poder.
     Strict(bool),
     /// Liga a minha segunda verificação: o segredo, e um código que prova que o autenticador o tem.
     Guard {

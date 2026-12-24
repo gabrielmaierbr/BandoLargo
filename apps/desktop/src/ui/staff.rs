@@ -76,7 +76,6 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::Pictured { place: None } => d.pictured.to_owned(),
         Deed::Pictured { place: Some(place) } => (d.pictured_at)(place),
         Deed::Approval { on } => (if *on { d.approval_on } else { d.approval_off }).to_owned(),
-        Deed::Hidden { on } => (if *on { d.hidden_on } else { d.hidden_off }).to_owned(),
         Deed::Strict { on } => (if *on { d.strict_on } else { d.strict_off }).to_owned(),
         Deed::Guarded { on } => (if *on { d.guarded_on } else { d.guarded_off }).to_owned(),
         Deed::Unguarded { who } => (d.unguarded)(&name(who)),
@@ -104,8 +103,6 @@ impl<'a> HubView<'a> {
         let words =
             column![text(t.guard).size(14).font(fonts::SEMIBOLD), caption(t.guard_hint)].spacing(2);
         let guard = row![words.width(Fill), turn].spacing(12).align_y(Center);
-        let hide = (is_admin && rules.relay)
-            .then(|| option(t.hide, t.hide_hint, rules.hidden, |on| send(HubMessage::Hide(on))));
         let strict = (live.state.role == Role::Owner)
             .then(|| option(t.strict, "", rules.strict, |on| send(HubMessage::Strict(on))));
         let log = is_admin.then(|| {
@@ -114,7 +111,7 @@ impl<'a> HubView<'a> {
                 .on_press(send(HubMessage::Open(Some(HubDialog::Log))))
         });
         let head = text(t.safety).size(14).font(fonts::SEMIBOLD);
-        let content = column![head, guard].push(hide).push(strict).push(log).spacing(16);
+        let content = column![head, guard].push(strict).push(log).spacing(16);
         Some(card(content).width(Fill).into())
     }
 

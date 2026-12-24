@@ -32,8 +32,6 @@ const CLOCKS: u64 = 24 * 3600 * 1000;
 
 const NAME: &str = "nome";
 const CODE: &str = "codigo";
-/// "0" quando quem administra prefere que a voz vá direto, e os membros vejam o IP uns dos outros.
-const HIDDEN: &str = "esconder-ip";
 /// "1" quando os poderes só valem com a segunda verificação.
 const STRICT: &str = "exigir-verificacao";
 /// "1" quando é preciso aceitar quem chega. Sem isto, vale o que está em `servidor.toml`.
@@ -112,11 +110,6 @@ fn lent(store: &Store) -> Vec<(LentPass, i64)> {
     all.into_iter().filter_map(|(pass, id)| Some((read_pass(&pass)?, id))).collect()
 }
 
-/// Sem escolha, sim.
-fn is_hidden(store: &Store) -> bool {
-    store.fact(HIDDEN).map_or(true, |it| it.is_none_or(|it| it != "0"))
-}
-
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -165,7 +158,7 @@ impl Hub {
         }
         let mut switch = setup.relay.then(Switch::default);
         if let Some(switch) = &mut switch {
-            switch.set_only_way(is_hidden(&store));
+            switch.set_only_way(true);
             switch.lend(lent(&store));
         }
         Ok(Self {
@@ -510,7 +503,9 @@ impl Hub {
     fn show_rules(&self, wants: impl Fn(PublicKey) -> bool) {
         let _turn = lock(&self.turn);
         let (relay, strict) = (self.switch.is_some(), self.is_strict());
-        let hidden = relay && is_hidden(&lock(&self.store));
+        // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar isto
+        // veria o dos outros.
+        let hidden = relay;
         let guarded = lock(&self.store).guarded().unwrap_or_default();
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
             let rules = Rules { relay, hidden, strict, guarded: guarded.contains(&key) };
@@ -1282,14 +1277,6 @@ impl Hub {
                 let rooms = lent(&store);
                 drop(store);
                 lock(switch).lend(rooms);
-            }
-            Ask::Hide(on) => {
-                needs(Role::Admin)?;
-                let switch = self.switch.as_ref().ok_or(Trouble::NotAllowed)?;
-                lock(&self.store).set_fact(HIDDEN, if on { "1" } else { "0" }).map_err(broken)?;
-                lock(switch).set_only_way(on);
-                self.note(key, &Deed::Hidden { on });
-                self.show_rules(|_| true);
             }
             Ask::Strict(on) => {
                 needs(Role::Owner)?;

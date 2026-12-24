@@ -217,8 +217,6 @@ pub enum Message {
     JoinMuted(bool),
     /// Guardar a sala que vou criar.
     KeepRoom(bool),
-    /// A sala que vou criar passa pelo meu servidor.
-    HideRooms(bool),
     /// Os outros podem abrir a minha sala sem mim.
     GuestsReopen(bool),
     Photo(PhotoMessage),
@@ -1018,10 +1016,6 @@ impl App {
                     self.settings.interface.guests_reopen = on;
                     self.persist();
                 }
-            }
-            Message::HideRooms(on) => {
-                self.settings.interface.hide_rooms = on;
-                self.persist();
             }
             Message::Photo(message) => {
                 match message {
@@ -3367,8 +3361,9 @@ impl App {
                 self.created = keep;
                 let keeping = if keep { self.keeping() } else { Keeping::Nobody };
                 let about = About { keeping, ..room.as_str().into() };
-                let hides = self.settings.interface.hide_rooms && !self.rings.is_private;
-                let lent = hides.then(|| self.new_lent()).flatten();
+                // Com um servidor meu que sirva, ninguém da sala vê o IP de ninguém. Entre dois
+                // amigos não muda nada: os computadores deles já estão ligados direto.
+                let lent = if self.rings.is_private { None } else { self.new_lent() };
                 Call::host(engine, &name, about, muted, Network { lent, ..self.network() })
             }
         };
@@ -3890,7 +3885,6 @@ impl App {
             },
             keep: self.settings.interface.keep_rooms,
             guests: self.guests_open,
-            hides: self.lender().map(|_| self.settings.interface.hide_rooms),
             room_name: &self.room_name,
             inputs: &self.inputs,
             outputs: &self.outputs,

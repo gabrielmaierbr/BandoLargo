@@ -1,5 +1,5 @@
 # Compila e testa no Linux. O AppImage sai daqui sem assinatura: ela é feita no computador do
-# dono do projeto, com a chave que nunca vai para o GitHub. Ver tools/release.ps1.
+# dono do projeto, com a chave que nunca vai para o GitHub.
 name: Linux
 
 on:

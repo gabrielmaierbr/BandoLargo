@@ -34,7 +34,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
+Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Quando quem cria a sala tem um servidor de grupo na internet, ela passa por ele, já cifrada, e ninguém recebe o IP de ninguém. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
 
 No computador de cada participante ficam salvos, por **6 meses**:
 
@@ -51,13 +51,14 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro, e as imagens do servidor e dos canais. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
 
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
-- Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera passam pelo servidor, já cifradas, para um membro não ver o IP do outro, e nada disso fica salvo nele. A administração pode mudar isso: aí vão direto entre os computadores, e os membros veem o IP uns dos outros. A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
+- Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera passam pelo servidor, já cifradas, para um membro não ver o IP do outro, e nada disso fica salvo nele. Se quem hospeda desligar o repasse, vão direto entre os computadores, e os membros veem o IP uns dos outros. A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
 - Ao editar uma mensagem, as versões anteriores continuam no servidor, e quem vê o canal pode lê-las. Apagar a mensagem apaga todas.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.
 - Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
 - O servidor anota por 180 dias o que a administração faz e quem entra ou sai dele: nome, ID, ação e hora. Só a administração lê. O texto de uma mensagem apagada não fica.
 - Se você ligar a verificação em duas etapas, o servidor guarda o segredo que gera os códigos e um resumo que reconhece os seus computadores.
+- Uma sala que passa pelo servidor de quem a criou não deixa nele mensagens, nomes nem IDs: só a senha dela e a data em que foi aberta, por até 90 dias. Quem hospeda vê o IP de quem está na sala.
 - O autor do programa não tem acesso a esses servidores.
 - **Um servidor pode ficar no computador de um membro**, dentro do próprio programa. Os outros entram por um código, e a ligação vai direto entre os dois computadores. Quem hospeda e quem entra veem o IP um do outro. Quem ainda não foi aceito não recebe o IP de quem hospeda.
 - **Se você hospeda**, tudo fica na pasta que você escolher. Sem escolha, é uma com o nome do servidor, dentro de `Servers`, na sua pasta de usuário. Ela continua lá se você parar. Os arquivos e as mensagens não são cifrados no disco. Para apagar, pare de hospedar e apague a pasta.
@@ -67,7 +68,7 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e
 Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a lista de amigos ligada:
 
 - **Os seus amigos** veem quando você está com o programa aberto, e os computadores de vocês ficam ligados direto. Por isso, **eles podem ver o seu IP mesmo fora de uma sala**.
-- **Um amigo** pode chamar você para a sala em que ele está.
+- **Um amigo** pode chamar você para conversar. Se você estiver com outro programa na frente, o aviso aparece por cima dele. A chamada vai direto ao seu computador, e quem chama sabe se você recusou.
 - **Quem só tem o seu ID** pode mandar um pedido, e consegue descobrir se o programa está aberto. Não vê o seu IP nem o seu nome.
 - As mensagens vão direto entre os dois computadores e ficam no registro dos dois, por 6 meses. O programa as mostra de novo ao abrir: quem usar o seu computador com ele aberto pode lê-las.
 
@@ -78,14 +79,15 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.local/share/BandoLargo` no Linux. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
-- **Jogo aberto:** durante uma chamada, o programa olha quais janelas estão abertas para oferecer a do jogo. Isso não é salvo nem enviado. Dá para desligar.
+- **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você. Isso não é salvo nem enviado a ninguém. Dá para desligar.
 - **Preferências:** nome, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
-- **Salas:** nome, apelidos e data. O convite e a senha ficam cifrados.
+- **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
 - **Pessoas com quem você falou:** último apelido, data, volume, código e se está bloqueada.
 - **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 6 meses.
 - **Registro das conexões:** cada passo ao entrar em uma chamada, em `conexao.log`, para descobrir por que uma ligação falhou. Tem só a primeira metade dos endereços, e nenhum nome, convite ou mensagem. Não é enviado a ninguém.
+- **Registro de falha:** se o programa cair, o motivo e os últimos comandos usados, em `falha.txt`. Sai sem mensagens, nomes, convites nem IP, e só vai a alguém se você o mandar.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
 No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê.

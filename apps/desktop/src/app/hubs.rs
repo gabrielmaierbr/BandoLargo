@@ -150,8 +150,6 @@ pub enum HubMessage {
     TooOld,
     /// Troca a lista de membros pela de amigos, ou volta.
     Friends,
-    /// Esconde o IP de cada membro dos outros, ou não.
-    Hide(bool),
     Strict(bool),
     Proof(String),
     /// Liga a segunda verificação com o código escrito, ou desliga.
@@ -1108,7 +1106,6 @@ impl App {
                 }
             }
             HubMessage::Friends => self.hubs.friends = !self.hubs.friends,
-            HubMessage::Hide(on) => ask(self, Ask::Hide(on)),
             HubMessage::Strict(on) => ask(self, Ask::Strict(on)),
             HubMessage::Proof(code) => self.hubs.proof = code,
             HubMessage::Guard(on) => {
@@ -1941,10 +1938,9 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// Escondido, tudo passa pelo servidor. Se a administração mudar isso no meio da conversa, os
-    /// dois voltam sozinhos ao canal, do outro jeito.
+    /// Tudo passa pelo servidor, sem ninguém escolher: um membro nunca vê o IP do outro.
     #[test]
-    fn the_staff_decides_if_people_see_each_others_address() {
+    fn nobody_in_a_server_sees_the_address_of_another() {
         use bandolargo_network::Path;
         let (mut ana, mut leo, server, folder) = toca("escondido");
         let voice = leo.hubs.lives[0].state.voices[0].id;
@@ -1960,26 +1956,17 @@ mod tests {
         until([&mut ana, &mut leo], "pelo servidor", |ana, leo| {
             both(ana, leo) == [Some(Path::Relayed); 2]
         });
-        let _ = leo.update(Message::ToggleMic);
-        press(&mut leo, HubMessage::Go(Some(HubPage::Manage(0))));
-        press(&mut leo, HubMessage::Hide(false));
+        for app in [&ana, &leo] {
+            let crate::app::Stage::Call(call) = &app.stage else { panic!("caiu") };
+            assert!(call.snapshot.people[0].address.is_none());
+        }
+        // O registro é da administração.
         press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
-        press(&mut ana, HubMessage::Hide(false));
-        until([&mut ana, &mut leo], "direto", |ana, leo| both(ana, leo) == [Some(Path::Local); 2]);
-        let crate::app::Stage::Call(call) = &leo.stage else { panic!("caiu") };
-        assert!(call.mute().is_mic_muted(), "quem estava mudo continua mudo");
-        press(&mut ana, HubMessage::Hide(true));
-        until([&mut ana, &mut leo], "de novo pelo servidor", |ana, leo| {
-            both(ana, leo) == [Some(Path::Relayed); 2]
-        });
-        // O registro conta quem mudou, e Leo não o vê.
         press(&mut ana, HubMessage::Open(Some(HubDialog::Log)));
         until([&mut ana, &mut leo], "registro", |ana, _| {
             let log = ana.hubs.lives[0].state.log.as_ref();
             log.is_some_and(|(all, _)| {
-                let hides =
-                    all.iter().filter(|it| matches!(it.deed, bandolargo_hub::Deed::Hidden { .. }));
-                hides.count() == 2 && all.iter().all(|it| ["Ana", "Leo"].contains(&&*it.by.name))
+                !all.is_empty() && all.iter().all(|it| ["Ana", "Leo"].contains(&&*it.by.name))
             })
         });
         assert!(leo.home().hub().manage_safety(&leo.hubs.lives[0]).is_some());

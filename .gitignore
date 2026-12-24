@@ -28,6 +28,14 @@ __pycache__/
 /apps/desktop/Data/
 /crates/*/Data/
 
+# Ferramentas de quem lança e prova o programa. Ficam no repositório só as que o GitHub usa.
+/tools/*
+!/tools/appimage.sh
+!/tools/appimage-test.sh
+!/tools/pipewire-headers.sh
+!/tools/release-server.py
+!/tools/ensaios/
+
 # Anotações e ferramentas de cada um
 /plano.md
 /.claude/

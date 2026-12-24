@@ -353,7 +353,6 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         owns: true,
         keep: true,
         guests: false,
-        hides: Some(true),
         room_name: "",
         inputs: devices,
         outputs: devices,
@@ -3069,7 +3068,7 @@ fn photos() {
         use bandolargo_hub::Deed;
         let (leo, duda) = (named(2, "Leo"), named(4, "Duda"));
         [
-            Deed::Hidden { on: true },
+            Deed::Approval { on: true },
             Deed::Slowed { place: "# jogos".into(), seconds: 30 },
             Deed::Deleted { who: leo.clone(), place: "# geral".into() },
             Deed::Hushed { who: duda.clone(), place: None, on: true },

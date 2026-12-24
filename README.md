@@ -16,7 +16,9 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Telas e câmeras em mosaico: arraste para trocar de lugar, puxe o canto para mudar o tamanho e use o botão direito para as opções
 - Chat de grupo e privado, com imagens, vídeos e prévia dos links na conversa, até dez por mensagem, que não passa por servidor
 - Servidor de grupo opcional, no seu próprio PC com um clique, em Docker, no Windows ou no Linux, com canais de texto e de voz, cargos, canais fechados, histórico, busca, imagens, vídeos e arquivos
-- Lista de amigos pelo ID, que mostra quem está online, com conversa particular fora das salas
+- Lista de amigos pelo ID, que mostra quem está online, com conversa particular e chamada com toque
+- Vários perfis no mesmo computador, cada um com PIN se quiser
+- Nos servidores de grupo, ninguém vê o IP de ninguém, com verificação em duas etapas e registro da administração
 - Perfil com nome e foto, também animada
 - Registro das conversas só no computador de quem participou, por 6 meses, com botões para denunciar e bloquear
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
@@ -72,7 +74,7 @@ cargo test --workspace
 | `crates` | Rede, áudio, vídeo, atualização e o resto, em módulos separados |
 | `apps/server` | Servidor de grupo, opcional, com chat e arquivos que ficam. Como hospedar: [LEIA-ME](apps/server/docker/LEIA-ME.txt) |
 | `meeting-point` | Servidor do ponto de encontro |
-| `tools` | Testes com o programa inteiro, licenças e lançamento |
+| `tools` | O que o GitHub usa para montar e provar o AppImage |
 | `vendor` | Duas bibliotecas com pequenas mudanças, explicadas lá |
 
 ## Licença
