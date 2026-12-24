@@ -279,7 +279,7 @@ impl<'a> FriendsView<'a> {
     }
 
     fn talk_with(self, key: PublicKey) -> Element<'a, Message> {
-        let talk = button(iced::widget::center(mark(Icon::Chat, 15.0)))
+        let talk = button(iced::widget::center(mark(Icon::Chat, 16.0)))
             .kind(Kind::Quiet)
             .padding(0)
             .width(theme::CONTROL_SMALL)
@@ -289,7 +289,7 @@ impl<'a> FriendsView<'a> {
     }
 
     fn invite(self, key: PublicKey) -> Element<'a, Message> {
-        let invite = button(iced::widget::center(mark(Icon::Friend, 15.0)))
+        let invite = button(iced::widget::center(mark(Icon::Friend, 16.0)))
             .kind(Kind::Open)
             .padding(0)
             .width(theme::CONTROL_SMALL)
@@ -333,7 +333,7 @@ impl<'a> FriendsView<'a> {
         };
         let status = caption(if is_online { t.online } else { away });
         let status = if is_online { status.style(theme::tinted(|c| c.success)) } else { status };
-        let back = button(iced::widget::center(mark(Icon::Back, 15.0)))
+        let back = button(iced::widget::center(mark(Icon::Back, 16.0)))
             .kind(Kind::Quiet)
             .padding(0)
             .width(theme::CONTROL_SMALL)
@@ -380,7 +380,7 @@ pub fn toggle<'a>(
         let size = (theme::SMALL, theme::CONTROL_SMALL);
         return with_icon(Icon::Friend, label, (12.0, 6.0), kind, size).on_press(open).into();
     }
-    let button = button(iced::widget::center(mark(Icon::Friend, 15.0)))
+    let button = button(iced::widget::center(mark(Icon::Friend, 16.0)))
         .kind(kind)
         .padding(0)
         .width(theme::CONTROL_SMALL)

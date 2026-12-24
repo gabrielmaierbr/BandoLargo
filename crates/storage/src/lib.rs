@@ -55,6 +55,8 @@ pub struct Interface {
     pub approval: bool,
     /// Nos canais de voz da tela inicial, mostrar só quem é amigo.
     pub only_friends: bool,
+    /// Entrar direto, sem a tela que confere o som e a câmera.
+    pub skip_lobby: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
     pub terms: u32,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
@@ -88,6 +90,7 @@ impl Default for Interface {
             friends: true,
             approval: true,
             only_friends: false,
+            skip_lobby: false,
             terms: 0,
             resume: None,
         }
@@ -109,6 +112,8 @@ pub struct Audio {
     /// Tira do microfone o que sai das caixas de som.
     pub cancel_echo: bool,
     pub reduce_noise: bool,
+    /// Volume, em decibéis, abaixo do qual o microfone não envia nada. `None` envia tudo.
+    pub threshold: Option<i16>,
     /// De 0 a 200, para tudo que vem da chamada.
     pub output_volume: u16,
     /// Permite passar de [`Audio::USUAL_LIMIT`].
@@ -129,6 +134,7 @@ impl Default for Audio {
             even_voices: true,
             cancel_echo: true,
             reduce_noise: true,
+            threshold: None,
             output_volume: 100,
             boost: false,
             people: BTreeMap::new(),
@@ -141,6 +147,10 @@ impl Audio {
     pub const USUAL_LIMIT: u16 = 200;
     /// O mesmo, para quem pediu mais.
     pub const BOOST_LIMIT: u16 = 250;
+
+    /// Onde fica o limite do microfone, em decibéis, e onde ele começa.
+    pub const THRESHOLDS: std::ops::RangeInclusive<i16> = -60..=0;
+    pub const FIRST_THRESHOLD: i16 = -45;
 
     pub const fn limit(&self) -> u16 {
         if self.boost { Self::BOOST_LIMIT } else { Self::USUAL_LIMIT }
@@ -176,6 +186,8 @@ impl Audio {
 
     fn checked(mut self) -> Self {
         self.fit();
+        let ends = Self::THRESHOLDS;
+        self.threshold = self.threshold.map(|it| it.clamp(*ends.start(), *ends.end()));
         self
     }
 }
@@ -352,6 +364,9 @@ pub struct KnownPerson {
     /// Não a ouço, não a leio e não a vejo.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
+    /// Não a ouço, sem perder o volume que escolhi.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub silenced: bool,
     /// Comparei o código com ela por outro meio.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
@@ -369,6 +384,7 @@ impl Default for KnownPerson {
             last: 0,
             volume: 100,
             blocked: false,
+            silenced: false,
             checked: false,
         }
     }
@@ -815,6 +831,7 @@ mod tests {
                 link_previews: false,
                 approval: false,
                 only_friends: true,
+                skip_lobby: true,
                 friends: false,
                 terms: 1,
                 resume: Some(Resume { room: 2, muted: true, deafened: false }),
@@ -828,6 +845,7 @@ mod tests {
                 even_voices: false,
                 cancel_echo: false,
                 reduce_noise: false,
+                threshold: Some(-38),
                 output_volume: 80,
                 boost: true,
                 people: BTreeMap::from([("Zé “Aspas”".into(), 240)]),
@@ -867,6 +885,7 @@ mod tests {
                 last: 3,
                 volume: 140,
                 blocked: true,
+                silenced: true,
                 checked: true,
             }],
             servers: vec![SavedServer {

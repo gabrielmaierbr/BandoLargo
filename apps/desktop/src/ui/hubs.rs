@@ -12,6 +12,7 @@ use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
 use super::call::{CallView, hinted};
+use super::carry::{self as seats, Carry};
 use super::chat::ChatView;
 use super::dialog;
 use super::files::size;
@@ -23,6 +24,7 @@ use super::loader::loader;
 use super::menu::{self, Item, Target};
 use super::motion::enter;
 use super::order::Order;
+use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
@@ -101,6 +103,11 @@ fn when(at: u64) -> String {
 const GIVES: [u32; 3] = [0, 12, 1];
 /// E desta, os canais de voz e as fotos.
 const SPEAKS: [u32; 3] = [0, 12, 2];
+
+/// E desta, levar alguém a outro canal de voz.
+const CARRIES: [u32; 3] = [0, 14, 3];
+/// Canais no menu de uma pessoa. Aos outros, arrastando.
+const MOST_CARRY: usize = 6;
 
 /// E desta, os cargos.
 fn has_grades(running: &str) -> bool {
@@ -188,7 +195,7 @@ fn known_by<'a>(who: impl Into<Element<'a, Message>>, key: PublicKey) -> Element
 }
 
 pub fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
-    button(iced::widget::center(mark(icon, 15.0)))
+    button(iced::widget::center(mark(icon, 16.0)))
         .kind(kind)
         .padding(0)
         .width(theme::CONTROL_SMALL)
@@ -335,12 +342,25 @@ impl<'a> HubView<'a> {
     fn enter(self) -> Element<'a, Message> {
         let t = &self.t.hub;
         let ready = read_place(&self.hubs.address).map(|_| send(HubMessage::Enter));
-        let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)))
+        let address = input(t.ask_host, &self.hubs.address, |it| send(HubMessage::Address(it)))
             .on_submit_maybe(ready.clone());
-        let code = input(t.code, &self.hubs.code, |code| send(HubMessage::Code(code)))
-            .on_submit_maybe(ready.clone());
+        // Quase ninguém tem um: é só de quem ligou o servidor em outra máquina, na primeira vez.
+        let asks = self.hubs.asks_code;
+        let check = iced::widget::checkbox(asks)
+            .label(t.i_host)
+            .on_toggle(|on| send(HubMessage::AskCode(on)))
+            .style(theme::check)
+            .text_size(13)
+            .spacing(10)
+            .size(18);
+        let check = toggle(check, send(HubMessage::AskCode(!asks)));
+        let code = asks.then(|| {
+            let code = input(t.code_hint, &self.hubs.code, |code| send(HubMessage::Code(code)))
+                .on_submit_maybe(ready.clone());
+            field(t.code, code)
+        });
         let enter = action(t.enter, Kind::Primary, theme::LARGE).on_press_maybe(ready);
-        let fields = column![field(t.address, address), code].spacing(12);
+        let fields = column![field(t.address_hint, address), check].push(code).spacing(14);
         column![title(t.join), fields, footer(self.cancel(), enter)].spacing(20).into()
     }
 
@@ -418,6 +438,7 @@ impl<'a> HubView<'a> {
         saved: &'a SavedServer,
         live: &'a HubLive,
     ) -> Element<'a, Message> {
+        let may_move = live.state.phase == Phase::Open && live.state.can(self.me, Power::Channels);
         let can_move = self.can_arrange(live);
         let is_free = can_move && self.hubs.arranging == Some(index);
         let rows = live.state.channels.iter().map(|channel| {
@@ -451,7 +472,7 @@ impl<'a> HubView<'a> {
         let channels = &live.state.channels;
         let voices = &live.state.voices;
         let voice_rows =
-            voices.iter().map(|it| self.voice(index, it, Home::talking(live, it), is_free));
+            || voices.iter().map(|it| self.voice(index, it, Home::talking(live, it), is_free));
         let list = column![head(self.t.hub.channels, 0)].spacing(4);
         let voice_head = (!voices.is_empty()).then(|| head(self.t.hub.voices, 12));
         let list = if is_free {
@@ -459,16 +480,20 @@ impl<'a> HubView<'a> {
                 let before = before.map(|before| channels[before].id);
                 send(HubMessage::MoveChannel(channels[from].id, before))
             });
-            let voice = Order::new(voice_rows.collect(), |from, before| {
+            let voice = Order::new(voice_rows().collect(), |from, before| {
                 let before = before.map(|before| voices[before].id);
                 send(HubMessage::MoveVoice(voices[from].id, before))
             });
             list.push(text).push(voice_head).push(voice)
         } else {
-            list.extend(rows).push(voice_head).extend(voice_rows)
+            let voices = voices.iter().map(|it| self.seats(index, live, it));
+            let carry = Carry::new(voices, move |key, channel| {
+                send(HubMessage::Carry(index, key, channel))
+            });
+            list.extend(rows).push(voice_head).push(carry)
         };
         let list = container(scroll(container(list).padding(10))).width(Fill).height(Fill);
-        if !can_move {
+        if !may_move {
             return list.into();
         }
         let list = menu::spot(list, Target::Channels(index));
@@ -489,15 +514,56 @@ impl<'a> HubView<'a> {
     /// No botão direito sobre os canais.
     pub fn channel_options(self, index: usize) -> Option<(String, Vec<Item<'a>>)> {
         let (saved, live) = (self.servers.get(index)?, self.hubs.lives.get(index)?);
-        if !self.can_arrange(live) {
+        let is_open = live.state.phase == Phase::Open;
+        if !is_open || !live.state.can(self.me, Power::Channels) {
             return None;
         }
         let is_free = self.hubs.arranging == Some(index);
         let t = &self.t.hub;
+        if !self.can_arrange(live) {
+            // Melhor dizer o que falta do que não acontecer nada.
+            let item = Item::Action(t.free_places, send(HubMessage::TooOld));
+            return Some((shorten(&saved.name, 24), vec![item]));
+        }
         let label = if is_free { t.lock_places } else { t.free_places };
         let next = (!is_free).then_some(index);
         let item = Item::Action(label, send(HubMessage::Arrange(next)));
         Some((shorten(&saved.name, 24), vec![item]))
+    }
+
+    /// Se posso levar outras pessoas de um canal de voz a outro. O servidor também confere.
+    fn can_carry(self, live: &HubLive) -> bool {
+        version(&live.state.running) >= CARRIES
+            && live.state.phase == Phase::Open
+            && live.state.can(self.me, Power::People)
+    }
+
+    /// Para que canais esta pessoa pode ir.
+    pub fn carry_options(self, index: usize, key: PublicKey) -> Vec<Item<'a>> {
+        let Some(live) = self.hubs.lives.get(index) else { return Vec::new() };
+        if Some(key) != self.me && !self.can_carry(live) {
+            return Vec::new();
+        }
+        let others = live.state.voices.iter().filter(|voice| !voice.people.contains(&key));
+        let others = others.filter(|voice| voice.allowed.contains(&key)).take(MOST_CARRY);
+        let label = |voice: &VoiceChannel| (self.t.hub.carry_to)(&shorten(&voice.name, 18));
+        others
+            .map(|it| Item::Named(label(it), send(HubMessage::Carry(index, key, it.id))))
+            .collect()
+    }
+
+    /// Um canal de voz na lista em que se arrastam as pessoas.
+    fn seats(self, index: usize, live: &'a HubLive, voice: &'a VoiceChannel) -> seats::Channel<'a> {
+        let can_carry = self.can_carry(live);
+        let people = Home::talking(live, voice).into_iter().map(|(place, member)| {
+            let can_go = can_carry || Some(member.key) == self.me;
+            (member.key, can_go, self.seated(index, voice, place, member))
+        });
+        seats::Channel {
+            id: voice.id,
+            head: self.voice_head(index, voice, false),
+            people: people.collect(),
+        }
     }
 
     /// Um canal de voz, com quem está nele. Clicar entra, ou volta à chamada.
@@ -508,6 +574,20 @@ impl<'a> HubView<'a> {
         people: Vec<(usize, &'a Member)>,
         is_free: bool,
     ) -> Element<'a, Message> {
+        let head = self.voice_head(index, voice, is_free);
+        let has_people = !people.is_empty();
+        let people = people.into_iter();
+        let people = people.map(|(place, member)| self.seated(index, voice, place, member));
+        let people = column(people).padding(Padding::ZERO.left(20).bottom(4));
+        column![head].push(has_people.then_some(people)).spacing(4).into()
+    }
+
+    fn voice_head(
+        self,
+        index: usize,
+        voice: &'a VoiceChannel,
+        is_free: bool,
+    ) -> Element<'a, Message> {
         let is_mine = self.home.mini.is_some_and(|call| call.place == Some((index, voice.id)));
         let color: Pick = if is_mine { |c| c.success } else { |c| c.secondary };
         let name = text(shorten(&voice.name, 20)).size(13).font(fonts::MEDIUM);
@@ -515,33 +595,35 @@ impl<'a> HubView<'a> {
         let line = row![].push(grip(is_free)).spacing(6);
         let line = line.push(super::icons::icon(Icon::Sound, 14.0, color)).push(name);
         let line = line.push(lock(voice.access.as_ref()));
-        let enter = button(container(line.align_y(Center)).center_y(Fill))
+        button(container(line.align_y(Center)).center_y(Fill))
             .kind(if is_mine { Kind::Selected } else { Kind::Quiet })
             .padding([0, 10])
             .width(Fill)
             .height(theme::CONTROL_SMALL)
-            .on_press(send(HubMessage::JoinVoice(index, voice.id)));
-        let has_people = !people.is_empty();
-        let people = people.into_iter().map(|(index, member)| {
-            let face = self.face(index, member.key, &member.name, 22.0);
-            let name = text(shorten(&member.name, 18)).size(12).wrapping(text::Wrapping::None);
-            let doing = voice.doing(member.key);
-            let mark = |icon, color| super::icons::icon(icon, 13.0, color);
-            let line = row![face, name, space::horizontal()]
-                .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
-                .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
-                .push(doing.muted.then(|| mark(Icon::MicOff, |c| c.danger)))
-                .spacing(6)
-                .align_y(Center);
-            button(line)
-                .kind(Kind::Quiet)
-                .padding([3, 8])
-                .width(Fill)
-                .on_press(profile_of(member.key))
-                .into()
-        });
-        let people = column(people).padding(Padding::ZERO.left(20).bottom(4));
-        column![enter].push(has_people.then_some(people)).spacing(4).into()
+            .on_press(send(HubMessage::JoinVoice(index, voice.id)))
+            .into()
+    }
+
+    /// Alguém em um canal de voz. Clicar abre o perfil, e o botão direito, as opções.
+    fn seated(
+        self,
+        index: usize,
+        voice: &'a VoiceChannel,
+        place: usize,
+        member: &'a Member,
+    ) -> Element<'a, Message> {
+        let face = self.face(place, member.key, &member.name, 22.0);
+        let name = text(shorten(&member.name, 18)).size(12).wrapping(text::Wrapping::None);
+        let doing = voice.doing(member.key);
+        let mark = |icon, color| super::icons::icon(icon, 13.0, color);
+        let line = row![face, name, space::horizontal()]
+            .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
+            .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
+            .push(doing.muted.then(|| mark(Icon::MicOff, |c| c.danger)))
+            .spacing(6)
+            .align_y(Center);
+        let person = button(line).kind(Kind::Quiet).padding([3, 8]).width(Fill);
+        menu::spot(person.on_press(profile_of(member.key)), Target::Member(index, member.key))
     }
 
     fn face(self, index: usize, key: PublicKey, name: &str, size: f32) -> Element<'a, Message> {

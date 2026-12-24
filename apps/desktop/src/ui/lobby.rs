@@ -3,7 +3,7 @@
 use bandolargo_i18n::Texts;
 use bandolargo_storage::{Audio, Video};
 use bandolargo_window::Firewall;
-use iced::widget::{checkbox, column, container, progress_bar, responsive, row};
+use iced::widget::{checkbox, column, container, progress_bar, responsive, row, space};
 use iced::{Center, Element, Fill, Padding, Shrink, Theme};
 
 use super::button::Button;
@@ -14,7 +14,8 @@ use super::motion::enter;
 use super::reach::toggle;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, input, option, scroll, select, title, volume, with_icon,
+    action, alert, caption, card, field, input, option, scroll, select, slide_with, title, volume,
+    with_icon,
 };
 use crate::app::{DeviceChoice, Message};
 use crate::camera::MyCamera;
@@ -52,6 +53,10 @@ pub struct Lobby<'a> {
     pub even_voices: bool,
     pub cancel_echo: bool,
     pub reduce_noise: bool,
+    /// Em decibéis.
+    pub threshold: Option<i16>,
+    /// Da próxima vez, entra sem passar por aqui.
+    pub skips: bool,
     pub output_volume: u16,
     /// O maior volume que os controles mostram.
     pub limit: u16,
@@ -90,9 +95,25 @@ pub fn microphone<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<
     .push(option(t.auto_gain, "", lobby.auto_gain, Message::AutoGain))
     .push(all.then(|| option(t.noise, "", lobby.reduce_noise, Message::ReduceNoise)))
     .push(all.then(|| option(t.echo, "", lobby.cancel_echo, Message::CancelEcho)))
+    .push(all.then(|| sensitivity(lobby)))
     .push(level)
     .spacing(16)
     .into()
+}
+
+/// O que soa mais baixo que o limite não é enviado. O medidor logo abaixo tem a mesma escala.
+fn sensitivity(lobby: Lobby<'_>) -> Element<'_, Message> {
+    let t = &lobby.t.lobby;
+    let send = |on: bool| Message::Threshold((!on).then_some(Audio::FIRST_THRESHOLD));
+    let choose = option(t.sensitivity, t.sensitivity_hint, lobby.threshold.is_none(), send);
+    let bar = lobby.threshold.map(|limit| {
+        let words = row![caption(t.threshold), space::horizontal(), caption(format!("{limit} dB"))];
+        let bar = slide_with(Audio::THRESHOLDS, limit, theme::threshold, |it| {
+            Message::Threshold(Some(it))
+        });
+        column![words, bar].spacing(6)
+    });
+    column![choose].push(bar).spacing(10).into()
 }
 
 /// Saída e o volume do que se ouve.
@@ -143,11 +164,11 @@ impl<'a> Lobby<'a> {
     fn height(self) -> f32 {
         let missing = if self.has_microphone { 0.0 } else { 72.0 };
         let last = if self.creating {
-            160.0
+            192.0
         } else if self.owns {
-            112.0
+            144.0
         } else {
-            80.0
+            112.0
         };
         CARDS + missing + last + 16.0 + 48.0
     }
@@ -212,7 +233,8 @@ impl<'a> Lobby<'a> {
         let enter = action(t.enter, Kind::Primary, theme::LARGE).on_press(Message::Enter);
         let note = container(caption(t.kept_note).center()).center_x(Fill);
         let buttons = row![cancel.on_press(Message::Back), note, enter];
-        let content = column![].push(room).push(buttons.spacing(16).align_y(Center));
+        let again = check(t.dont_show, self.skips, Message::SkipLobby);
+        let content = column![].push(room).push(again).push(buttons.spacing(16).align_y(Center));
         card(content.spacing(16)).width(Fill).into()
     }
 }

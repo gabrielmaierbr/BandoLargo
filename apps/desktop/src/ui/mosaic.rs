@@ -446,10 +446,11 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
                     Grab::None => return,
                     Grab::Pressed(index, _) => {
                         let other = if self.focus.is_some() { None } else { Some(owner(index)) };
-                        // Uma pessoa sem imagem não tem o que ampliar.
-                        if !matches!(other, Some(Owner::Person(_))) {
-                            shell.publish(send(StageMessage::Focus(other)));
-                        }
+                        // Uma pessoa sem imagem não tem o que ampliar: abre o perfil dela.
+                        shell.publish(send(match other {
+                            Some(Owner::Person(id)) => StageMessage::Who(id),
+                            other => StageMessage::Focus(other),
+                        }));
                     }
                     Grab::Dragging(index, _) => {
                         let over = cursor.position().and_then(|at| self.under(layout, at));
@@ -492,7 +493,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         let inner =
             child.mouse_interaction(&tree.children[index], layout, cursor, viewport, renderer);
         match (inner, self.items.get(index)) {
-            (Interaction::None, Some((Owner::Person(_), _)) | None) => Interaction::None,
+            (Interaction::None, None) => Interaction::None,
             (Interaction::None, _) => Interaction::Pointer,
             (inner, _) => inner,
         }

@@ -351,6 +351,8 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         even_voices: true,
         cancel_echo: true,
         reduce_noise: false,
+        threshold: None,
+        skips: false,
         output_volume: 85,
         limit: Audio::USUAL_LIMIT,
         firewall: Firewall::Open,
@@ -410,7 +412,10 @@ fn the_cat_moves_without_shaking() {
 }
 
 fn pixels(screen: Element<'_, Message>, size: Size) -> image::RgbaImage {
-    let mut screen = simulate(screen, size);
+    shot(&mut simulate(screen, size))
+}
+
+fn shot(screen: &mut Simulator<'_, Message>) -> image::RgbaImage {
     let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -842,7 +847,7 @@ fn only_my_rooms_can_be_renamed() {
                 Item::Action(label, message) | Item::Danger(label, message) => {
                     Some((label.to_owned(), message))
                 }
-                Item::Slider(_) => None,
+                Item::Slider(_) | Item::Profile(_) | Item::Named(..) => None,
             });
             all.collect::<Vec<_>>()
         };
@@ -977,8 +982,10 @@ fn channels_are_dragged_to_a_new_place() {
     let right = Some(ButtonPressed(Button::Right));
     let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
     let first = place(&hubs, "# geral");
-    // Um servidor de antes não sabe guardar a ordem.
-    assert!(play(&hubs, &[(first.0, first.1, right)]).is_empty());
+    // Um servidor de antes não sabe guardar a ordem, e as opções dizem isso.
+    let (_, old) = hub_view(t, &servers, &hubs).channel_options(0).unwrap();
+    assert!(matches!(old[..], [Item::Action(_, Message::Hub(HubMessage::TooOld))]));
+    drop(old);
     hubs.lives[0].state.approval = Some(true);
     let sent = play(&hubs, &[(first.0, first.1, right)]);
     assert!(
@@ -1198,6 +1205,151 @@ fn photo_of_the_call_with_the_mouse_over_it() {
         let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
         let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
         assert!(shot.matches_image(folder.join(name)).unwrap());
+    }
+}
+
+/// Mesmo quando tudo cai em meio ponto, o ícone fica no meio do botão, e o fundo o ocupa inteiro.
+#[test]
+fn icons_sit_in_the_middle_of_their_buttons() {
+    use super::hubs::tool;
+    for (size, offset) in [(40.0_f32, 10.25_f32), (40.0, 10.0), (40.0, 10.5), (40.0, 10.75)] {
+        let add = tool(super::icons::Icon::Plus, theme::Kind::Quiet).width(size).height(size);
+        let add = add.on_press(Message::Never);
+        let view = super::frame::settled(iced::widget::container(add).padding(offset));
+        let mut screen = simulate(view, Size::new(100.0, 100.0));
+        screen.point_at((30.0, 30.0));
+        let at = iced::mouse::Event::CursorMoved { position: (30.0, 30.0).into() };
+        let _ = screen.simulate([iced::Event::Mouse(at)]);
+        let picture = shot(&mut screen);
+        let row = picture.height() * 30 / 100;
+        let line: Vec<u8> = (0..picture.width()).map(|x| picture.get_pixel(x, row).0[0]).collect();
+        let ends = |above: u8| {
+            let first = line.iter().position(|it| *it > above).unwrap();
+            (first, line.iter().rposition(|it| *it > above).unwrap() + 1)
+        };
+        let (fill, icon) = (ends(line[0] + 12), ends(150));
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        let whole = (size * 2.0) as usize;
+        assert_eq!(fill.1 - fill.0, whole, "o fundo em {offset}: {fill:?}");
+        let (left, right) = (icon.0 - fill.0, fill.1 - icon.1);
+        assert!(left.abs_diff(right) <= 1, "em {offset}: {left} à esquerda, {right} à direita");
+    }
+}
+
+/// O gato do topo não anda nem muda de tamanho entre o início e um servidor.
+#[test]
+fn the_cat_on_top_never_moves() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
+    let start = pixels(Home { servers: &servers, hubs: &hubs, ..home(t) }.view(), USUAL);
+    let inside = pixels(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), USUAL);
+    let scale = start.width() / 1280;
+    let cat = |x: u32, y: u32| (x, y, start.get_pixel(x, y), inside.get_pixel(x, y));
+    let area = (16 * scale..51 * scale).flat_map(|x| (4 * scale..48 * scale).map(move |y| (x, y)));
+    let mut drawn = 0;
+    for (x, y, one, other) in area.map(|(x, y)| cat(x, y)) {
+        let away = one.0.iter().zip(other.0).map(|(a, b)| a.abs_diff(b)).max();
+        assert!(away.unwrap() <= 2, "em {x}, {y}: {one:?} e {other:?}");
+        drawn += u32::from(one.0[0] > 200);
+    }
+    assert!(drawn > 200, "o gato sumiu");
+}
+
+/// Segurar alguém de um canal de voz e soltar em outro o leva, só para quem pode.
+#[test]
+fn people_are_dragged_between_voice_channels() {
+    use iced::mouse::{Button, Event::*};
+    let t = Language::PortugueseBrazil.texts();
+    let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
+    let right = Some(ButtonPressed(Button::Right));
+    let leo = PublicKey([2; 32]);
+    for (role, running, moves) in [
+        (bandolargo_hub::Role::Owner, "0.14.3", true),
+        (bandolargo_hub::Role::Owner, "0.14.2", false),
+        (bandolargo_hub::Role::Member, "0.14.3", false),
+    ] {
+        let (servers, mut hubs) = hub(role);
+        hubs.lives[0].state.running = running.into();
+        for voice in &mut hubs.lives[0].state.voices {
+            voice.allowed = vec![leo, PublicKey([1; 32])];
+        }
+        let view = || hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+        let mut screen = simulate(view(), USUAL);
+        let mut place = |name: &str| {
+            let bounds = screen.find(name).unwrap().visible_bounds().unwrap();
+            (bounds.center_x(), bounds.center_y())
+        };
+        // “voz” com Gabriel e Leo, e “jogos”, vazio, embaixo.
+        let from = (place("voz").0 + 20.0, place("voz").1 + 62.0);
+        let to = (from.0, from.1 + 36.0);
+        let sent = play(view(), &[(from.0, from.1, down), (to.0, to.1, None), (to.0, to.1, up)]);
+        let is_carried =
+            matches!(sent[..], [Message::Hub(HubMessage::Carry(0, who, 2))] if who == leo);
+        assert_eq!(is_carried, moves, "{role:?} {running} {sent:?}");
+        // Sem arrastar, continua abrindo o perfil.
+        let sent = play(view(), &[(from.0, from.1, down), (from.0, from.1, up)]);
+        assert!(
+            matches!(sent[..], [Message::Profile(ProfileMessage::Open(who))] if who == leo),
+            "{sent:?}"
+        );
+        // Solto no mesmo canal, nada muda.
+        let near = (from.0 + 20.0, from.1 - 20.0);
+        let sent =
+            play(view(), &[(from.0, from.1, down), (near.0, near.1, None), (near.0, near.1, up)]);
+        assert!(sent.is_empty(), "{sent:?}");
+        let sent = play(view(), &[(from.0, from.1, right)]);
+        assert!(
+            matches!(sent[..], [Message::Menu(Some(Menu { target: Target::Member(0, who), .. }))]
+                if who == leo),
+            "{sent:?}"
+        );
+        let options = hub_view(t, &servers, &hubs).carry_options(0, leo);
+        assert_eq!(options.len(), usize::from(moves));
+    }
+}
+
+/// Clicar em alguém da chamada, ou no nome em cima das opções, abre o perfil.
+#[test]
+fn a_click_on_someone_opens_the_profile() {
+    let t = Language::PortugueseBrazil.texts();
+    let snapshot = room(2);
+    let tiles = &tiles()[..1];
+    let who =
+        |sent: &[Message]| matches!(sent, [Message::Stage(StageMessage::Who(Some(PeerId(0))))]);
+    let sent = click(call(t, &snapshot, &[]).view(), USUAL, "Leo");
+    assert!(who(&sent), "{sent:?}");
+    // Na faixa embaixo de uma transmissão também.
+    let sent = click(CallView { tiles, ..call(t, &snapshot, &[]) }.view(), USUAL, "Leo");
+    assert!(who(&sent), "{sent:?}");
+    let mut snapshot = room(2);
+    snapshot.people[0].identity = Some(PublicKey([8; 32]));
+    let menu = Some(Menu { target: Target::Person(PeerId(0)), at: Some((600.0, 300.0).into()) });
+    let view = || CallView { menu, ..call(t, &snapshot, &[]) }.view();
+    let mut sent = keyboard::sent_by(view(), USUAL);
+    let mut chosen = sent.drain(..).filter_map(|it| match it {
+        Message::Chosen(message) => Some(*message),
+        _ => None,
+    });
+    assert!(chosen.any(|it| matches!(it, Message::Profile(ProfileMessage::Open(_)))));
+    let sent = click(view(), USUAL, t.room.silence);
+    let [Message::Chosen(message)] = &sent[..] else { panic!("{sent:?}") };
+    assert!(matches!(**message, Message::Silence(PeerId(0), true)));
+}
+
+/// Quem entra em um servidor vê um campo só. O código de dono aparece para quem hospeda.
+#[test]
+fn joining_a_server_asks_for_one_thing() {
+    for language in Language::ALL {
+        let t = language.texts();
+        let servers = Vec::new();
+        let mut hubs = Hubs::default();
+        let view = |hubs: &Hubs, label: &str| {
+            let dialog = hub_view(t, &servers, hubs).dialog(HubDialog::Enter, None);
+            simulate(dialog, SMALLEST).find(label).is_ok()
+        };
+        assert!(view(&hubs, t.hub.i_host) && !view(&hubs, t.hub.code));
+        hubs.asks_code = true;
+        assert!(view(&hubs, t.hub.code));
     }
 }
 
@@ -2160,7 +2312,8 @@ fn main_buttons_are_reachable(language: Language) {
         let sent = click(open(), size, t.room.remove);
         assert!(matches!(sent[..], [Message::Ask(Question::Remove(_))]), "{sent:?}");
         // O volume aparece, e só muda pelas opções.
-        assert!(click(call(t, &one, &[]).view(), USUAL, "160%").is_empty());
+        let sent = click(call(t, &one, &[]).view(), USUAL, "160%");
+        assert!(matches!(sent[..], [Message::Stage(StageMessage::Who(Some(_)))]), "{sent:?}");
         let sent = click(open(), size, t.room.make_host);
         assert!(matches!(sent[..], [Message::MakeHost(_)]), "{sent:?}");
         for tab in Tab::ALL {

@@ -252,7 +252,7 @@ impl<'a> ChatView<'a> {
             .width(theme::CONTROL)
             .height(theme::CONTROL)
             .on_press_maybe(ready);
-        let clip = button(iced::widget::center(mark(Icon::Clip, 17.0)))
+        let clip = button(iced::widget::center(mark(Icon::Clip, 18.0)))
             .kind(Kind::Secondary)
             .padding(0)
             .width(theme::CONTROL)

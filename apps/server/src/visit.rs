@@ -131,8 +131,11 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (out, waiting) = sync_channel(QUEUE);
-    let (bell, knows_voice) = (line.bell(), hello.voice);
-    hub.sit(id, Seat { key: me, out, bell, knows_voice, voice: None, doing: Doing::default() });
+    let (bell, knows_voice, moves) = (line.bell(), hello.voice, hello.moves);
+    hub.sit(
+        id,
+        Seat { key: me, out, bell, knows_voice, moves, voice: None, doing: Doing::default() },
+    );
     let result = (|| {
         let (mut heard, mut left, mut counted) = (Instant::now(), BURST, Instant::now());
         while !hub.closing() {

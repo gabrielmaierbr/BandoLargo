@@ -44,6 +44,8 @@ pub struct Seat {
     pub bell: Bell,
     /// Entende os canais de voz.
     pub knows_voice: bool,
+    /// Entende ser levado a outro canal de voz.
+    pub moves: bool,
     /// O canal de voz em que está.
     pub voice: Option<i64>,
     pub doing: Doing,
@@ -555,6 +557,46 @@ impl Hub {
         self.files.sweep();
     }
 
+    /// Leva alguém a outro canal de voz. Quem muda é o programa dela: aqui só se pede.
+    fn carry(&self, mine: &Rights, other: PublicKey, channel: i64) -> Answer {
+        if !mine.can(Power::People) {
+            return Err(Trouble::NotAllowed);
+        }
+        let theirs = self.rights_of(other).ok_or(Trouble::Gone)?;
+        if other != mine.key && theirs.role > mine.role {
+            return Err(Trouble::NotAllowed);
+        }
+        let voices = lock(&self.store).voices().map_err(broken)?;
+        // Os dois precisam poder entrar nele.
+        let is_open = |voice: &VoiceChannel| {
+            let access = voice.access.as_ref();
+            voice.id == channel && mine.sees(access) && theirs.sees(access)
+        };
+        if !voices.iter().any(is_open) {
+            return Err(Trouble::Gone);
+        }
+        let by = {
+            let store = lock(&self.store);
+            let members = store.members(false).map_err(broken)?;
+            members.into_iter().find(|it| it.key == mine.key).map(|it| it.name).unwrap_or_default()
+        };
+        let mut seats = lock(&self.seats);
+        let inside = |seat: &&mut Seat| seat.key == other && seat.voice.is_some();
+        let mut found: Vec<_> = seats.values_mut().filter(inside).collect();
+        if found.is_empty() {
+            return Err(Trouble::Gone);
+        }
+        found.retain(|seat| seat.moves);
+        if found.is_empty() {
+            return Err(Trouble::Old);
+        }
+        for seat in found.into_iter().filter(|seat| seat.voice != Some(channel)) {
+            let _ = seat.out.try_send(Tell::Carried { channel, by: by.clone() });
+            seat.bell.ring();
+        }
+        Ok(())
+    }
+
     /// Só entre canais que a pessoa vê.
     fn arrange(
         &self,
@@ -639,6 +681,7 @@ impl Hub {
                 }
                 self.show_members();
             }
+            Ask::Carry { key: other, channel } => self.carry(&rights, other, channel)?,
             Ask::Approval(on) => {
                 needs(Role::Admin)?;
                 let store = lock(&self.store);

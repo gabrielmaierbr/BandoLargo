@@ -3,6 +3,7 @@
 pub mod button;
 pub mod call;
 pub mod camera;
+pub mod carry;
 pub mod chat;
 pub mod cover;
 pub mod crop;

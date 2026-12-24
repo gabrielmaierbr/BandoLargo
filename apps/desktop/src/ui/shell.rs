@@ -24,6 +24,8 @@ use crate::app::{CallPlace, HubMessage, Message};
 
 /// Entre os cartões, e em volta deles.
 pub const GAP: f32 = 10.0;
+/// O botão do gato, no topo.
+const START: f32 = 40.0;
 /// A coluna da esquerda, inteira e só com os ícones.
 pub const SIDE: f32 = 284.0;
 pub const RAIL: f32 = 66.0;
@@ -141,11 +143,14 @@ impl<'a> Shell<'a> {
         head: impl Into<Element<'a, Message>>,
         center: impl Into<Element<'a, Message>>,
     ) -> Element<'a, Message> {
+        // O gato fica sempre no mesmo lugar e do mesmo tamanho. Só o nome ao lado aparece e some.
+        let cat = iced::widget::center(icons::symbol(self.home.dark, icons::CAT));
         let start: Element<'a, Message> = if self.is_start && size.width >= self.roomy {
-            icons::logo(self.home.dark, 28.0).into()
+            let left = (START - icons::CAT) / 2.0 + icons::CAT_TO_NAME;
+            let name = container(icons::name(self.home.dark)).padding(Padding::ZERO.left(left));
+            iced::widget::stack![cat.width(START).height(START), name.center_y(START)].into()
         } else {
-            let start = button(iced::widget::center(icons::symbol(self.home.dark, 30.0)));
-            let start = start.kind(Kind::Quiet).padding(0).width(40).height(40);
+            let start = button(cat).kind(Kind::Quiet).padding(0).width(START).height(START);
             let start = start.on_press(Message::Hub(HubMessage::Go(None)));
             hint::hint(start, self.home.t.home.start, hint::Side::Below)
         };

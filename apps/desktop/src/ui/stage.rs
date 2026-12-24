@@ -53,6 +53,17 @@ pub enum StageMessage {
     Volume(PeerId, u16),
     /// O mouse andou na tela cheia.
     Moved,
+    /// Abre o perfil desta pessoa. Sem ela, o meu.
+    Who(Option<PeerId>),
+}
+
+/// Clicar abre o perfil. No teclado, ele está no menu da pessoa.
+pub fn known_by<'a>(
+    card: impl Into<Element<'a, Message>>,
+    id: Option<PeerId>,
+) -> Element<'a, Message> {
+    let open = Message::Stage(StageMessage::Who(id));
+    mouse_area(card).on_press(open).interaction(iced::mouse::Interaction::Pointer).into()
 }
 
 /// Quem fala agora. O som de quem se silenciou pode estar chegando atrasado.
@@ -394,8 +405,8 @@ impl<'a> Stage<'a> {
                 .width(each)
                 .style(theme::tile(voice));
             match id {
-                Some(id) => with_menu(card, Target::Person(id)),
-                None => card.into(),
+                Some(id) => with_menu(known_by(card, Some(id)), Target::Person(id)),
+                None => known_by(card, None),
             }
         });
         container(row(cards).spacing(STRIP_GAP)).center_x(Fill).into()

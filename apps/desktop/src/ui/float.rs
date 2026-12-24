@@ -132,7 +132,7 @@ impl<'a> Float<'a> {
 
     fn controls(self, pictures: usize) -> Element<'a, Message> {
         let control = |icon, kind, message| {
-            button(iced::widget::center(mark(icon, 15.0)))
+            button(iced::widget::center(mark(icon, 16.0)))
                 .kind(kind)
                 .padding(0)
                 .width(CONTROL)

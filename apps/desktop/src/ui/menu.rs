@@ -4,20 +4,21 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Shell, overlay, renderer};
 use iced::mouse::{self, Cursor, Interaction};
-use iced::widget::{column, container, mouse_area, opaque, text};
+use iced::widget::{column, container, mouse_area, opaque, row, text};
 use iced::{
-    Element, Event, Fill, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
+    Center, Element, Event, Fill, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
 };
 
 use bandolargo_network::{FileId, PeerId, PublicKey};
 
 use super::button::button;
 use super::fonts;
+use super::icons::{Icon, icon};
 use super::motion::unfold;
 use super::reach::{Press, reach};
 use super::stage::Owner;
 use super::theme::{self, Kind};
-use crate::app::Message;
+use crate::app::{Message, ProfileMessage};
 
 const WIDTH: f32 = 244.0;
 const ITEM: f32 = 34.0;
@@ -45,6 +46,8 @@ pub enum Target {
     Servers,
     /// Os canais deste servidor da lista.
     Channels(usize),
+    /// Alguém em um canal de voz deste servidor da lista.
+    Member(usize, PublicKey),
 }
 
 impl Target {
@@ -64,6 +67,10 @@ pub struct Menu {
 }
 
 pub enum Item<'a> {
+    /// O nome lá em cima abre o perfil desta pessoa.
+    Profile(PublicKey),
+    /// Uma ação com o nome de algo.
+    Named(String, Message),
     Action(&'a str, Message),
     /// Encerra algo.
     Danger(&'a str, Message),
@@ -78,15 +85,26 @@ pub fn view<'a>(
     window: Size,
 ) -> Element<'a, Message> {
     let mut height = TITLE + 2.0 * PADDING;
-    let mut list = column![
-        container(text(title).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None))
-            .padding([0, 10])
-            .center_y(TITLE)
-            .clip(true)
-    ]
-    .spacing(GAP);
+    let profile = items.iter().find_map(|item| match item {
+        Item::Profile(key) => Some(*key),
+        _ => None,
+    });
+    let title = text(title).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None);
+    let title: Element<'_, Message> = if let Some(key) = profile {
+        height += ITEM - TITLE;
+        let line = row![
+            container(title).width(Fill).clip(true),
+            icon(Icon::Person, 14.0, |c| c.secondary)
+        ];
+        chosen(line.spacing(8).align_y(Center), Message::Profile(ProfileMessage::Open(key)))
+    } else {
+        container(title).padding([0, 10]).center_y(TITLE).clip(true).into()
+    };
+    let mut list = column![title].spacing(GAP);
     for item in items {
         let (view, tall) = match item {
+            Item::Profile(_) => continue,
+            Item::Named(label, message) => (action(label, message, false), ITEM),
             Item::Action(label, message) => (action(label, message, false), ITEM),
             Item::Danger(label, message) => (action(label, message, true), ITEM),
             Item::Slider(bar) => (container(bar).padding([0, 10]).center_y(SLIDER).into(), SLIDER),
@@ -107,10 +125,18 @@ pub fn view<'a>(
     opaque(back.on_press(close.clone()).on_right_press(close))
 }
 
-fn action(label: &str, message: Message, ends: bool) -> Element<'_, Message> {
+fn action<'a>(
+    label: impl text::IntoFragment<'a>,
+    message: Message,
+    ends: bool,
+) -> Element<'a, Message> {
     let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
     let label = if ends { label.style(theme::tinted(|c| c.danger)) } else { label };
-    button(container(label).center_y(Fill))
+    chosen(container(label).width(Fill).clip(true), message)
+}
+
+fn chosen<'a>(content: impl Into<Element<'a, Message>>, message: Message) -> Element<'a, Message> {
+    button(container(content).center_y(Fill))
         .kind(Kind::Quiet)
         .padding([0, 10])
         .width(Fill)

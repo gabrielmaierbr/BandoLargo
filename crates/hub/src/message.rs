@@ -24,6 +24,9 @@ pub struct Hello {
     /// Entende os canais de voz. Até a 0.12.1, uma mensagem desconhecida derrubava a ligação.
     #[serde(default)]
     pub voice: bool,
+    /// Entende ser levado a outro canal de voz. Desde a 0.14.3.
+    #[serde(default)]
+    pub moves: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +353,11 @@ pub enum Ask {
         id: i64,
         before: Option<i64>,
     },
+    /// Leva quem está em um canal de voz a outro. Desde a 0.14.3.
+    Carry {
+        key: PublicKey,
+        channel: i64,
+    },
     /// Se alguém da administração precisa aceitar quem chega. Sem isso, quem espera entra.
     Approval(bool),
     RenameServer {
@@ -445,6 +453,11 @@ pub enum Tell {
     Image(Option<Face>),
     /// Se quem chega precisa ser aceito. Só para quem entende.
     Approval(bool),
+    /// Alguém me levou a este canal de voz. Só para quem entende.
+    Carried {
+        channel: i64,
+        by: String,
+    },
     /// Os bloqueados, a quem pode desbloquear.
     Banned(Vec<Member>),
     Renamed {
@@ -507,4 +520,6 @@ pub enum Trouble {
     TooFast,
     /// O servidor não conseguiu gravar.
     Broken,
+    /// O programa da outra pessoa ainda não entende isto. Só para quem pede algo que o tem.
+    Old,
 }

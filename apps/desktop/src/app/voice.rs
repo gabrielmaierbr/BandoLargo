@@ -97,6 +97,32 @@ impl App {
         }
     }
 
+    /// Alguém do servidor me levou a outro canal. Só vale para quem já está em um dele, e quem estava
+    /// mudo continua mudo.
+    pub(super) fn carried(&mut self, index: usize, channel: i64, by: &str) {
+        let is_here = self.voice_place().is_some_and(|(at, now)| at == index && now != channel);
+        let Stage::Call(call) = &self.stage else { return };
+        if !is_here {
+            return;
+        }
+        let (before, place, page) = (call.mute(), self.call_place, self.hubs.page);
+        self.enter_voice(index, channel);
+        let is_there = self.voice_place() == Some((index, channel));
+        let Stage::Call(call) = &mut self.stage else { return };
+        if before.is_mic_muted() != call.mute().is_mic_muted() {
+            call.toggle_mic();
+        }
+        if before.is_deafened() != call.mute().is_deafened() {
+            call.toggle_deafen();
+        }
+        call.reduce(before.cut());
+        (self.call_place, self.hubs.page) = (place, page);
+        let voices = &self.hubs.lives[index].state.voices;
+        if let Some(voice) = voices.iter().find(|voice| voice.id == channel).filter(|_| is_there) {
+            self.news = Some(((self.t().hub.carried)(by, &voice.name), Instant::now()));
+        }
+    }
+
     /// Como a chamada se liga. Em um canal, só com os membros, e com o repasse de reserva.
     pub(super) fn call_network(&self) -> Network {
         let network = self.network();

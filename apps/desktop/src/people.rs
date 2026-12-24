@@ -35,9 +35,10 @@ pub fn meet(
     // O volume que valia para o apelido passa a ser da pessoa.
     let blocked = old.as_ref().is_some_and(|known| known.blocked);
     let checked = old.as_ref().is_some_and(|known| known.checked);
+    let silenced = old.as_ref().is_some_and(|known| known.silenced);
     let volume = old.map_or_else(|| audio.volume_of(&person.name), |known| known.volume);
     let name = person.name.clone();
-    people.insert(0, KnownPerson { key, name, last: now, volume, blocked, checked });
+    people.insert(0, KnownPerson { key, name, last: now, volume, blocked, silenced, checked });
     // Um bloqueio não some com o tempo, nem conhecendo muita gente.
     let mut room = KnownPerson::MOST;
     people.retain(|known| {
@@ -113,15 +114,33 @@ pub fn set_blocked(
 
 pub fn volume_of(people: &[KnownPerson], audio: &Audio, person: &Person) -> u16 {
     find(people, person)
-        .map_or_else(|| audio.volume_of(&person.name), |known| known.volume)
+        .map_or_else(
+            || audio.volume_of(&person.name),
+            |known| if known.silenced { 0 } else { known.volume },
+        )
         .min(audio.limit())
 }
 
 pub fn set_volume_of(people: &mut [KnownPerson], audio: &mut Audio, person: &Person, volume: u16) {
     let key = person.identity.map(|key| key.to_string());
     match people.iter_mut().find(|known| Some(&known.key) == key.as_ref()) {
-        Some(known) => known.volume = volume,
+        Some(known) => (known.volume, known.silenced) = (volume, false),
         None => audio.set_volume_of(&person.name, volume),
+    }
+}
+
+/// Deixa de ouvir esta pessoa, ou volta a ouvir no volume de antes.
+pub fn silence(people: &mut [KnownPerson], audio: &mut Audio, person: &Person, on: bool) {
+    let key = person.identity.map(|key| key.to_string());
+    match people.iter_mut().find(|known| Some(&known.key) == key.as_ref()) {
+        Some(known) => {
+            known.silenced = on;
+            // Quem já estava em zero pela barra volta ao normal.
+            if !on && known.volume == 0 {
+                known.volume = 100;
+            }
+        }
+        None => audio.set_volume_of(&person.name, if on { 0 } else { 100 }),
     }
 }
 
@@ -151,6 +170,33 @@ mod tests {
         assert!(is_blocked(&people, &eve));
         set_blocked(&mut people, (eve.identity.unwrap(), ""), false, 4);
         assert!(!is_blocked(&people, &eve) && blocked(&people).is_empty());
+    }
+
+    /// Silenciar não perde o volume escolhido, e mexer na barra volta a ouvir.
+    #[test]
+    fn silence_keeps_the_chosen_volume() {
+        let leo = Person {
+            identity: Some(PublicKey([4; 32])),
+            ..crate::ui::tests::person(PeerId(1), "Leo")
+        };
+        let (mut people, mut audio) = (Vec::new(), Audio::default());
+        meet(&mut people, &leo, &audio, 1);
+        set_volume_of(&mut people, &mut audio, &leo, 140);
+        silence(&mut people, &mut audio, &leo, true);
+        assert_eq!(volume_of(&people, &audio, &leo), 0);
+        meet(&mut people, &leo, &audio, 2);
+        assert_eq!(volume_of(&people, &audio, &leo), 0, "na próxima chamada também");
+        silence(&mut people, &mut audio, &leo, false);
+        assert_eq!(volume_of(&people, &audio, &leo), 140);
+        silence(&mut people, &mut audio, &leo, true);
+        set_volume_of(&mut people, &mut audio, &leo, 60);
+        assert_eq!(volume_of(&people, &audio, &leo), 60);
+        // Sem provar quem é, vale o apelido.
+        let nobody = crate::ui::tests::person(PeerId(2), "Eva");
+        silence(&mut people, &mut audio, &nobody, true);
+        assert_eq!(volume_of(&people, &audio, &nobody), 0);
+        silence(&mut people, &mut audio, &nobody, false);
+        assert_eq!(volume_of(&people, &audio, &nobody), 100);
     }
 
     #[test]

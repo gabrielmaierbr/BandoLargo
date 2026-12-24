@@ -114,6 +114,8 @@ pub enum Event {
     Said(Box<Said>),
     /// Alguém espera para entrar.
     Knocked(String),
+    /// Levado a este canal de voz, por esta pessoa.
+    Carried(i64, String),
     Trouble(Trouble),
 }
 
@@ -274,7 +276,13 @@ impl Worker {
         }
         *lock(&self.bell) = Some(line.bell());
         let purpose = Purpose::Talk { code: self.code.clone() };
-        line.send(&Hello { version: VERSION, name: self.name.clone(), purpose, voice: true })?;
+        line.send(&Hello {
+            version: VERSION,
+            name: self.name.clone(),
+            purpose,
+            voice: true,
+            moves: true,
+        })?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
         while !self.is_closed() {
             loop {
@@ -348,6 +356,9 @@ impl Worker {
             Tell::Image(image) => state.image = image,
             Tell::Banned(banned) => state.banned = banned,
             Tell::Approval(on) => state.approval = Some(on),
+            Tell::Carried { channel, by } => {
+                let _ = self.tells.send(Event::Carried(channel, by));
+            }
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,
             Tell::Said { said, ticket } => {
@@ -436,7 +447,7 @@ fn begin(
     purpose: Purpose,
 ) -> Result<(Line, u64)> {
     let mut line = connect(address, me, Some(known))?;
-    line.send(&Hello { version: VERSION, name: String::new(), purpose, voice: true })?;
+    line.send(&Hello { version: VERSION, name: String::new(), purpose, voice: true, moves: true })?;
     match line.wait::<Tell>(ANSWER)? {
         Packet::Message(Tell::Ready { from }) => Ok((line, from)),
         Packet::Message(Tell::Sorry { why, .. }) => Err(format!("{why:?}").into()),

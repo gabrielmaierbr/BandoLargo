@@ -397,6 +397,60 @@ fn channels_change_places_and_the_door_can_stay_open() {
     until(&rui, "esperar de novo", |it| it.phase == Phase::Waiting);
 }
 
+/// Quem cuida das pessoas leva alguém a outro canal de voz, e só a um que os dois veem.
+#[test]
+fn people_are_carried_between_voice_channels() {
+    use bandolargo_hub::{Hello, Purpose, VERSION, connect};
+    let place = Place::new("levar");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
+        .map(|(number, name)| enter(&server, number, name, None));
+    until(&ana, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::NewVoice { name: "jogos".into() });
+    ana.ask(Ask::NewVoice { name: "chefes".into() });
+    until(&leo, "ver os canais", |it| it.voices.len() == 3);
+    let [first, second, closed] =
+        ana.with(|it| [it.voices[0].id, it.voices[1].id, it.voices[2].id]);
+    let carry = |by: &Client, who: u8, channel| {
+        by.ask(Ask::Carry { key: key(who).public(), channel });
+    };
+    carry(&ana, 3, second);
+    assert_eq!(trouble(&ana), Trouble::Gone, "Leo não está em canal nenhum");
+    let ticket = Ticket::random().unwrap().to_string();
+    leo.ask(Ask::Voice { channel: Some(first), ticket, doing: Doing::default() });
+    until(&ana, "Leo entrar", |it| it.voices[0].people.len() == 1);
+    carry(&bia, 3, second);
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    carry(&ana, 3, second);
+    let start = Instant::now();
+    let event = loop {
+        if let Some(event) = leo.poll() {
+            break event;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "ninguém avisou Leo");
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(event, Event::Carried(second, "Ana".into()));
+    // Um canal que ele não vê não serve de destino.
+    let access = Access::Only(Vec::new());
+    ana.ask(Ask::ChangeVoice { id: closed, name: "chefes".into(), access });
+    until(&leo, "não ver o fechado", |it| it.voices.len() == 2);
+    carry(&ana, 3, closed);
+    assert_eq!(trouble(&ana), Trouble::Gone);
+
+    // Um programa antigo não entende, e quem pediu fica sabendo.
+    let purpose = Purpose::Talk { code: None };
+    let mut old = connect(&address(&server), &key(5), None).unwrap();
+    let hello = Hello { version: VERSION, name: "Eva".into(), purpose, voice: true, moves: false };
+    old.send(&hello).unwrap();
+    let ticket = Ticket::random().unwrap().to_string();
+    old.send(&Ask::Voice { channel: Some(first), ticket, doing: Doing::default() }).unwrap();
+    until(&ana, "Eva entrar", |it| it.voices[0].people.contains(&key(5).public()));
+    carry(&ana, 5, second);
+    assert_eq!(trouble(&ana), Trouble::Old);
+}
+
 #[test]
 fn who_leaves_can_take_the_words_along() {
     let place = Place::new("saida");
@@ -502,7 +556,8 @@ fn waiting_is_silent() {
     let server = start(&place.0, &setup()).unwrap();
     let mut line = connect(&address(&server), &key(2), None).unwrap();
     let purpose = Purpose::Talk { code: None };
-    line.send(&Hello { version: VERSION, name: "Bia".into(), purpose, voice: true }).unwrap();
+    line.send(&Hello { version: VERSION, name: "Bia".into(), purpose, voice: true, moves: true })
+        .unwrap();
     let limit = Duration::from_secs(5);
     assert!(matches!(line.wait::<Tell>(limit).unwrap(), Packet::Message(Tell::Waiting { .. })));
     line.send(&Ask::Ping).unwrap();

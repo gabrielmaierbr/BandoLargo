@@ -289,7 +289,9 @@ impl<'a> Preferences<'a> {
     fn voice(self, is_wide: bool) -> Element<'a, Message> {
         let microphone = card(lobby::microphone(self.devices, self.show_level, true));
         let listening = card(lobby::listening(self.devices, true));
-        let cards = [vec![microphone.into()], vec![listening.into()]];
+        let t = &self.t.lobby;
+        let before = option(t.show_before, "", !self.devices.skips, |on| Message::SkipLobby(!on));
+        let cards = [vec![microphone.into()], vec![listening.into(), card(before).into()]];
         Self::page(title(self.t.settings.voice), is_wide, cards)
     }
 

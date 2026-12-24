@@ -42,6 +42,15 @@ pub enum FrameMessage {
 }
 
 /// Barra do topo. Arrastar move a janela, dois cliques maximizam.
+/// Com a tela em 125%, muita coisa cai em meio ponto. Os fundos vão para o ponto seguinte, e os ícones
+/// e as fotos, para o par mais próximo: alguns ficavam um ponto à esquerda. Um tiquinho a mais em
+/// tudo, invisível, desfaz o empate do mesmo jeito para os dois.
+pub fn settled<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    const LITTLE: f32 = 0.004;
+    let content = container(content).width(Fill).height(Fill);
+    content.padding(iced::Padding::ZERO.left(LITTLE).top(LITTLE)).into()
+}
+
 pub fn bar<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let content = container(content)
         .center_y(BAR)

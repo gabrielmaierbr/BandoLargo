@@ -48,6 +48,8 @@ pub enum HubMessage {
     Address(String),
     SaveAddress,
     Code(String),
+    /// Quem hospeda diz que tem um código de dono.
+    AskCode(bool),
     Enter,
     /// Escolhe em que pasta fica o servidor à vista.
     ChooseFolder,
@@ -121,6 +123,10 @@ pub enum HubMessage {
     /// No servidor à vista, põe este canal antes do outro, ou no fim.
     MoveChannel(i64, Option<i64>),
     MoveVoice(i64, Option<i64>),
+    /// Leva alguém a este canal de voz do servidor da lista.
+    Carry(usize, PublicKey, i64),
+    /// O servidor precisa ser atualizado para o que a pessoa quis.
+    TooOld,
     SetRole(PublicKey, Role),
     /// Passar a posse não se desfaz sozinho: pergunta antes.
     AskGive(Option<PublicKey>),
@@ -203,6 +209,8 @@ pub struct Hubs {
     pub name: String,
     pub address: String,
     pub code: String,
+    /// O campo dele está à vista.
+    pub asks_code: bool,
     pub search: String,
     pub new_channel: String,
     /// Canal que a pessoa talvez queira apagar.
@@ -441,6 +449,7 @@ impl App {
                 self.news = Some((words, Instant::now()));
                 self.play(Cue::JoinRequest);
             }
+            Event::Carried(channel, by) => self.carried(index, *channel, by),
             Event::Trouble(trouble) => {
                 let most = live.state.limits.map_or(0, |limits| limits.file);
                 let words = match trouble {
@@ -450,6 +459,7 @@ impl App {
                     Trouble::Full => t.full.to_owned(),
                     Trouble::TooFast => t.too_fast.to_owned(),
                     Trouble::Broken => t.broken.to_owned(),
+                    Trouble::Old => t.their_old.to_owned(),
                 };
                 self.news = Some((words, Instant::now()));
             }
@@ -506,7 +516,7 @@ impl App {
         match message {
             HubMessage::Open(dialog) => {
                 let before = std::mem::replace(&mut self.hubs.dialog, dialog);
-                self.hubs.folder = None;
+                (self.hubs.folder, self.hubs.asks_code) = (None, false);
                 if dialog == Some(HubDialog::Host) {
                     let saved = shown.and_then(|index| self.settings.servers.get(index));
                     // Com a pasta sumida, a certa é a pessoa que sabe.
@@ -568,6 +578,10 @@ impl App {
                 }
             }
             HubMessage::Code(code) => self.hubs.code = code,
+            HubMessage::AskCode(on) => {
+                self.hubs.asks_code = on;
+                self.hubs.code.clear();
+            }
             HubMessage::Enter => {
                 let Some(address) = read_place(&self.hubs.address) else {
                     return Task::none();
@@ -848,6 +862,16 @@ impl App {
                 if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
                     put(&mut live.state.channels, |it| it.id, id, before);
                 }
+            }
+            HubMessage::Carry(index, key, channel) => {
+                if self.identity.as_ref().is_some_and(|it| it.key() == key) {
+                    self.enter_voice(index, channel);
+                } else if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::Carry { key, channel });
+                }
+            }
+            HubMessage::TooOld => {
+                self.news = Some((self.t().hub.too_old.to_owned(), Instant::now()));
             }
             HubMessage::MoveVoice(id, before) => {
                 ask(self, Ask::MoveVoice { id, before });
@@ -1297,6 +1321,47 @@ mod tests {
         press(&mut ana, HubMessage::Arrange(Some(0)));
         press(&mut ana, HubMessage::Go(None));
         assert_eq!(ana.hubs.arranging, None);
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Ana leva Leo a outro canal: ele muda sozinho, continua mudo e fica sabendo quem foi.
+    #[test]
+    fn someone_is_carried_to_another_voice_channel() {
+        use crate::app::Stage;
+        let (mut ana, mut leo, server, folder) = toca("levar");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut ana, HubMessage::NewVoice("jogos".into()));
+        press(&mut ana, HubMessage::AddVoice);
+        until([&mut ana, &mut leo], "criar", |ana, leo| {
+            [ana, leo].iter().all(|it| it.hubs.lives[0].state.voices.len() == 2)
+        });
+        let [first, second] = [0, 1].map(|at| leo.hubs.lives[0].state.voices[at].id);
+        press(&mut leo, HubMessage::JoinVoice(0, first));
+        let _ = leo.update(Message::ToggleMic);
+        let key = leo.identity.as_ref().unwrap().key();
+        let place = |app: &App, id: i64| {
+            let voices = &app.hubs.lives[0].state.voices;
+            voices.iter().find(|voice| voice.id == id).unwrap().people.clone()
+        };
+        until([&mut ana, &mut leo], "Leo no primeiro", |ana, _| place(ana, first) == [key]);
+        // As opções dele, na lista de canais, já oferecem o outro.
+        let (_, items) = ana.member_options(0, key).unwrap();
+        assert!(items.iter().any(|item| matches!(item,
+            crate::ui::menu::Item::Named(_, Message::Hub(HubMessage::Carry(0, who, to)))
+                if *who == key && *to == second)));
+        drop(items);
+        press(&mut ana, HubMessage::Carry(0, key, second));
+        until([&mut ana, &mut leo], "Leo no segundo", |ana, _| {
+            place(ana, second) == [key] && place(ana, first).is_empty()
+        });
+        let Stage::Call(call) = &leo.stage else { panic!("saiu da chamada") };
+        assert!(call.mute().is_mic_muted(), "quem estava mudo continua mudo");
+        assert!(leo.news.as_ref().is_some_and(|(words, _)| words.contains("Ana")));
+        // Quem não está em canal nenhum não vai a lugar algum sozinho.
+        let _ = leo.update(Message::Leave);
+        leo.carried(0, first, "Ana");
+        assert!(matches!(leo.stage, Stage::Home));
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

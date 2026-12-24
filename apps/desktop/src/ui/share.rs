@@ -379,7 +379,7 @@ impl<'a> Share<'a> {
         let t = &self.t.share;
         let top = row![
             lobby::back(self.t.settings.back).on_press(Message::Share(ShareMessage::Close)),
-            column![title(t.title), caption(t.subtitle)].spacing(2)
+            title(t.title),
         ]
         .spacing(12)
         .align_y(Center);

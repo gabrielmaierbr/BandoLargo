@@ -11,6 +11,7 @@ use crate::Result;
 use crate::block::{Block, Framer};
 use crate::cleaner::{Cleaner, Switches};
 use crate::codec::VoiceEncoder;
+use crate::gate::{Gate, Threshold};
 use crate::keeper::Keeper;
 use crate::level::Level;
 use crate::microphone::{Leveler, Settings};
@@ -38,6 +39,9 @@ struct Shared {
     hearing: AtomicBool,
     closed: AtomicBool,
     mic_level: Level,
+    /// O mesmo antes do limite, para a pessoa escolher onde ele fica.
+    heard: Level,
+    threshold: Threshold,
     microphone: Settings,
     /// Ganho automático do que se ouve, igual para todas as vozes.
     even: Arc<AtomicBool>,
@@ -130,6 +134,11 @@ impl Engine {
         self.shared.microphone.automatic.store(automatic, Ordering::Relaxed);
     }
 
+    /// Abaixo deste volume, em decibéis, nada é enviado. `None` envia tudo.
+    pub fn set_threshold(&self, decibels: Option<f32>) {
+        self.shared.threshold.set(decibels);
+    }
+
     /// Tirar do microfone o eco das caixas de som e o ruído do ambiente.
     pub fn set_cleaning(&self, echo: bool, noise: bool) {
         self.shared.cleaning.echo.store(echo, Ordering::Relaxed);
@@ -173,6 +182,11 @@ impl Engine {
     /// Volume do próprio microfone como os outros o ouvem, mesmo mudo.
     pub fn mic_level(&self) -> Level {
         self.shared.mic_level.clone()
+    }
+
+    /// O mesmo antes de [`Engine::set_threshold`].
+    pub fn heard(&self) -> Level {
+        self.shared.heard.clone()
     }
 
     pub fn stats(&self) -> Stats {
@@ -253,6 +267,7 @@ fn encode(
 ) {
     thread::spawn(move || {
         let mut leveler = Leveler::new(shared.microphone.clone());
+        let mut gate = Gate::new(shared.threshold.clone());
         while !shared.closed.load(Ordering::Relaxed) {
             let Ok(mut block) = blocks.pop() else {
                 thread::sleep(Duration::from_micros(500));
@@ -261,6 +276,8 @@ fn encode(
             // Antes do ganho, para ele não aumentar o ruído junto.
             cleaner.process(&mut block);
             leveler.process(&mut block);
+            shared.heard.measure(block.samples());
+            gate.process(&mut block);
             shared.mic_level.measure(block.samples());
             let kept = shared.kept.get();
             block.scale(kept);

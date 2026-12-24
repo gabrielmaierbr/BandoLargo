@@ -368,7 +368,7 @@ impl<'a> CallView<'a> {
         self.snapshot.people.iter().find(|person| person.id == id)
     }
 
-    fn option_list(self, target: Target) -> Option<(String, Vec<Item<'a>>)> {
+    pub fn option_list(self, target: Target) -> Option<(String, Vec<Item<'a>>)> {
         Some(match target {
             Target::Person(id) => {
                 let person = self.who(id)?;
@@ -394,23 +394,30 @@ impl<'a> CallView<'a> {
                 (person.name.clone(), self.safety_options(person).into())
             }
             // Quem mostra é a lista deles.
-            Target::Friend(_) | Target::Room(_) | Target::Servers | Target::Channels(_) => {
-                return None;
-            }
+            Target::Friend(_)
+            | Target::Room(_)
+            | Target::Servers
+            | Target::Channels(_)
+            | Target::Member(..) => return None,
         })
     }
 
-    fn person_volume(self, person: &'a Person) -> Item<'a> {
+    /// O volume desta pessoa, e silenciá-la sem perder o que foi escolhido.
+    fn person_sound(self, person: &'a Person) -> [Item<'a>; 2] {
         let (id, now) = (person.id, volume_of(self.known, self.audio, person));
         let label = (self.t.room.person_volume)(&widgets::shorten(&person.name, 14));
-        Item::Slider(widgets::volume(label, now, self.audio.limit(), move |percent| {
+        let bar = widgets::volume(label, now, self.audio.limit(), move |percent| {
             Message::PersonVolume(id, percent)
-        }))
+        });
+        let t = &self.t.room;
+        let label = if now == 0 { t.unsilence } else { t.silence };
+        [Item::Slider(bar), Item::Action(label, Message::Silence(id, now > 0))]
     }
 
     fn person_options(self, person: &'a Person) -> Vec<Item<'a>> {
         let t = &self.t.room;
-        let mut items = vec![self.person_volume(person)];
+        let mut items: Vec<_> = person.identity.map(Item::Profile).into_iter().collect();
+        items.extend(self.person_sound(person));
         items.extend(self.watch_options(person));
         if self.role().can(Action::RemovePerson) {
             if person.connected {
@@ -461,7 +468,8 @@ impl<'a> CallView<'a> {
         if let Owner::Camera(Some(id)) = owner
             && let Some(person) = self.snapshot.people.iter().find(|person| person.id == id)
         {
-            items.push(self.person_volume(person));
+            items.extend(person.identity.map(Item::Profile));
+            items.extend(self.person_sound(person));
         }
         if let (Owner::Peer(id), Some(volume)) = (owner, tile.volume) {
             items.push(Item::Slider(widgets::volume(
@@ -533,7 +541,7 @@ impl<'a> CallView<'a> {
             } else {
                 (Icon::Sound, Kind::Media, t.mute_sound)
             };
-            let face = iced::widget::center(mark(icon, 17.0));
+            let face = iced::widget::center(mark(icon, 18.0));
             let button = button(face)
                 .kind(kind)
                 .joint(Joint::End)
@@ -730,7 +738,7 @@ impl<'a> CallView<'a> {
             size,
             volume: Some((volume_of(self.known, self.audio, person), self.t.room.volume_hint)),
         };
-        with_menu(card.view(), Target::Person(person.id))
+        with_menu(stage::known_by(card.view(), Some(person.id)), Target::Person(person.id))
     }
 
     fn dock(self, size: Size) -> Element<'a, Message> {
@@ -1017,7 +1025,8 @@ impl<'a> CallView<'a> {
             .spacing(8)
         });
         let target = Target::Person(person.id);
-        let who = with_menu(container(who).width(Fill), target);
+        let who = stage::known_by(container(who).width(Fill), Some(person.id));
+        let who = with_menu(who, target);
         let content = column![who].push(screen).push(camera).push(actions).spacing(10);
         spot(container(content).padding(10).width(Fill).style(theme::panel), target)
     }
@@ -1084,7 +1093,7 @@ fn named<'a>(
         let size = (width, theme::CONTROL_LARGE);
         return finish(with_icon(icon, label, (13.0, 8.0), kind, size)).into();
     }
-    let small = button(iced::widget::center(mark(icon, 17.0))).kind(kind).padding(0);
+    let small = button(iced::widget::center(mark(icon, 18.0))).kind(kind).padding(0);
     hinted(finish(small.width(Dock::ICON).height(Dock::ICON)), label)
 }
 

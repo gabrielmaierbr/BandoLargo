@@ -616,6 +616,14 @@ pub fn slide(theme: &Theme, status: slider::Status) -> slider::Style {
     }
 }
 
+/// O limite do microfone: à esquerda, o que não passa. À direita, o que os outros ouvem.
+pub fn threshold(theme: &Theme, status: slider::Status) -> slider::Style {
+    let c = colors(theme);
+    let usual = slide(theme, status);
+    let backgrounds = (c.warning.into(), c.success.into());
+    slider::Style { rail: slider::Rail { backgrounds, ..usual.rail }, ..usual }
+}
+
 pub fn meter(theme: &Theme) -> progress_bar::Style {
     let c = colors(theme);
     progress_bar::Style {

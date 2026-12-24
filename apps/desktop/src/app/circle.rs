@@ -688,7 +688,11 @@ impl App {
     /// As opções abertas são de um amigo, ou de um arquivo da conversa com ele.
     pub(super) fn is_friend_menu(&self) -> bool {
         self.menu.is_some_and(|menu| match menu.target {
-            Target::Friend(_) | Target::Room(_) | Target::Servers | Target::Channels(_) => true,
+            Target::Friend(_)
+            | Target::Room(_)
+            | Target::Servers
+            | Target::Channels(_)
+            | Target::Member(..) => true,
             Target::File(_) => self.visible_other().is_some(),
             _ => false,
         })
@@ -724,6 +728,7 @@ impl App {
             Target::Room(index) => self.home().room_options(index),
             Target::Servers => Some(self.home().server_options()),
             Target::Channels(index) => self.home().hub(None).channel_options(index),
+            Target::Member(index, key) => self.member_options(index, key),
             Target::File(id) => {
                 let other = self.visible_other()?;
                 let files = self.files_of(other)?;
@@ -731,6 +736,8 @@ impl App {
                 let items = files.options(file).into_iter().map(|item| match item {
                     Item::Action(label, message) => Item::Action(label, to_other(other, message)),
                     Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
+                    Item::Named(label, message) => Item::Named(label, to_other(other, message)),
+                    Item::Profile(key) => Item::Profile(key),
                     Item::Slider(bar) => {
                         Item::Slider(bar.map(move |message| to_other(other, message)))
                     }
@@ -739,6 +746,23 @@ impl App {
             }
             _ => None,
         }
+    }
+
+    /// Alguém em um canal de voz. Na mesma chamada que eu, vêm também as opções de lá.
+    pub(super) fn member_options(
+        &self,
+        index: usize,
+        key: PublicKey,
+    ) -> Option<(String, Vec<Item<'_>>)> {
+        let live = self.hubs.lives.get(index)?;
+        let member = live.state.members.iter().find(|member| member.key == key)?;
+        let here = self.call_view().and_then(|view| {
+            let person = view.snapshot.people.iter().find(|it| it.identity == Some(key))?;
+            view.option_list(Target::Person(person.id))
+        });
+        let mut items = here.map_or_else(|| vec![Item::Profile(key)], |(_, items)| items);
+        items.extend(self.home().hub(None).carry_options(index, key));
+        Some((shorten(&member.name, 24), items))
     }
 
     /// A tela, com o que a conversa de um amigo põe por cima dela.

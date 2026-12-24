@@ -87,14 +87,28 @@ pub fn icon<'a>(icon: Icon, size: f32, color: Pick) -> Svg<'a, Theme> {
     svg(icon.handle()).width(size).height(size).style(theme::icon(color))
 }
 
-/// Marca completa, na versão certa para o tema.
-pub fn logo<'a>(dark: bool, height: f32) -> Svg<'a, Theme> {
+/// Tamanho do gato no topo da janela, com ou sem o nome ao lado.
+pub const CAT: f32 = 31.0;
+/// No desenho da marca: quanto o gato foi reduzido, de quanto ele é, e onde o nome começa.
+const DRAWN: f32 = 0.63 * 196.0;
+const NAME: f32 = 121.0;
+/// Do começo do gato ao começo do nome, no tamanho [`CAT`].
+pub const CAT_TO_NAME: f32 = (NAME + 5.0) * CAT / DRAWN;
+
+/// O nome da marca, sem o gato. É o mesmo desenho, visto a partir de onde o gato acaba: o gato fica à
+/// parte, para não sair do lugar quando o nome some.
+pub fn name<'a>(dark: bool) -> Svg<'a, Theme> {
     let (on_dark, on_light) = (
         include_bytes!("../../../../assets/brand/logo-fundo-escuro.svg"),
         include_bytes!("../../../../assets/brand/logo-fundo-claro.svg"),
     );
     let file: &[u8] = if dark { on_dark } else { on_light };
-    svg(svg::Handle::from_memory(file)).height(height).width(height * 654.0 / 112.0)
+    let width = 654.0 - NAME;
+    let file = String::from_utf8_lossy(file)
+        .replacen("viewBox=\"0 0 654 112\"", &format!("viewBox=\"{NAME} 0 {width} 112\""), 1)
+        .replacen("width=\"654\"", &format!("width=\"{width}\""), 1);
+    let scale = CAT / DRAWN;
+    svg(svg::Handle::from_memory(file.into_bytes())).height(112.0 * scale).width(width * scale)
 }
 
 /// Só o gato.

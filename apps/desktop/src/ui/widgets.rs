@@ -145,13 +145,36 @@ pub fn slide<'a, T>(
 where
     T: Copy + From<u8> + PartialOrd + Into<f64> + num_traits::FromPrimitive + 'a,
 {
+    slider(limits, value, by, theme::slide, on_change)
+}
+
+/// A mesma, com outras cores, de um em um.
+pub fn slide_with<'a>(
+    limits: std::ops::RangeInclusive<i16>,
+    value: i16,
+    style: fn(&Theme, iced::widget::slider::Status) -> iced::widget::slider::Style,
+    on_change: impl Fn(i16) -> crate::app::Message + 'a,
+) -> Element<'a, crate::app::Message> {
+    slider(limits, value, 1, style, on_change)
+}
+
+fn slider<'a, T>(
+    limits: std::ops::RangeInclusive<T>,
+    value: T,
+    by: u8,
+    style: fn(&Theme, iced::widget::slider::Status) -> iced::widget::slider::Style,
+    on_change: impl Fn(T) -> crate::app::Message + 'a,
+) -> Element<'a, crate::app::Message>
+where
+    T: Copy + From<u8> + PartialOrd + Into<f64> + num_traits::FromPrimitive + 'a,
+{
     let ends = (*limits.start(), *limits.end());
     let on_change = std::rc::Rc::new(on_change);
     let drag = on_change.clone();
     let bar = iced::widget::slider(limits, value, move |value| drag(value))
         .step(T::from(by))
         .on_release(crate::app::Message::Persist)
-        .style(theme::slide);
+        .style(style);
     let change = move |press| {
         let next = step(value, press, f64::from(by), ends)?;
         T::from_f64(next).map(|next| on_change(next))

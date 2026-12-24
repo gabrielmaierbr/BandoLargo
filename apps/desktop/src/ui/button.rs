@@ -297,11 +297,11 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Button<'_, Message> {
         };
         state.change.set(Some(change));
         let look = change.now();
+        // Uma borda transparente furaria o fundo, que ficaria menor que o botão.
+        let edge = if look.edge.a > 0.0 { look.edge } else { look.fill };
         let quad = renderer::Quad {
             bounds: layout.bounds(),
-            border: border::rounded(self.joint.corners(self.kind.radius()))
-                .width(EDGE)
-                .color(look.edge),
+            border: border::rounded(self.joint.corners(self.kind.radius())).width(EDGE).color(edge),
             ..renderer::Quad::default()
         };
         renderer.fill_quad(quad, look.fill);

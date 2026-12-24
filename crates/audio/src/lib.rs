@@ -9,6 +9,7 @@ mod clip;
 mod codec;
 mod cues;
 mod engine;
+mod gate;
 mod keeper;
 mod level;
 mod microphone;

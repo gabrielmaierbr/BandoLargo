@@ -40,7 +40,8 @@ use crate::film::Showing;
 use crate::friends::{self, Circle, Other, Talk};
 use crate::journal::{self, CallLog, Journal, What, Who, calls};
 use crate::people::{
-    Meeting, blocked, is_blocked, known, meet, set_blocked, set_checked, set_volume_of, volume_of,
+    Meeting, blocked, is_blocked, known, meet, set_blocked, set_checked, set_volume_of, silence,
+    volume_of,
 };
 use crate::pictures::{self, Picture, is_picture, load, load_light, pixels};
 use crate::ping::Pings;
@@ -207,9 +208,13 @@ pub enum Message {
     EvenVoices(bool),
     CancelEcho(bool),
     ReduceNoise(bool),
+    /// Em decibéis. `None` deixa tudo passar.
+    Threshold(Option<i16>),
     OutputVolume(u16),
     Boost(bool),
     PersonVolume(PeerId, u16),
+    /// Deixa de ouvir esta pessoa, ou volta.
+    Silence(PeerId, bool),
     /// Abre as opções de uma tela ou pessoa, ou fecha.
     Menu(Option<Menu>),
     /// Escolheu uma das opções: elas fecham.
@@ -304,6 +309,8 @@ pub enum Message {
     CloseToTray(bool),
     /// Nos canais de voz da tela inicial, só quem é amigo.
     OnlyFriends(bool),
+    /// Entrar sem a tela que vem antes, daqui para a frente.
+    SkipLobby(bool),
     StartWithSystem(bool),
     /// Abre no navegador uma das nossas páginas.
     OpenPage(&'static str),
@@ -785,14 +792,14 @@ impl App {
                     self.bad_invite = self.invite.parse::<Invite>().is_err();
                 }
             }
-            Message::PrepareRoom => self.prepare(Goal::Create),
+            Message::PrepareRoom => self.begin(Goal::Create),
             Message::PlaceCall(place) => self.place_call(place),
             Message::PrepareJoin => match self.invite.parse() {
                 Ok(invite) if self.is_here(&invite) => self.place_call(CallPlace::Large),
                 Ok(invite) => {
                     // De uma sala guardada, o mesmo convite serve também para abri-la.
                     let goal = self.saved_goal(&invite).unwrap_or(Goal::Join(invite));
-                    self.prepare(goal);
+                    self.begin(goal);
                 }
                 Err(()) => self.bad_invite = true,
             },
@@ -802,7 +809,7 @@ impl App {
                 if invite.is_some_and(|invite: Invite| self.is_here(&invite)) {
                     self.place_call(CallPlace::Large);
                 } else if let Some(goal) = self.settings.rooms.get(index).and_then(reopening) {
-                    self.prepare(goal);
+                    self.begin(goal);
                 }
             }
             Message::AskForget(index) => (self.forgetting, self.renaming) = (index, None),
@@ -947,6 +954,15 @@ impl App {
                 self.apply_audio();
                 self.persist();
             }
+            Message::Threshold(limit) => {
+                // Ligar e desligar grava já. Arrastar, só ao soltar.
+                let is_moving = limit.is_some() && self.settings.audio.threshold.is_some();
+                self.settings.audio.threshold = limit;
+                self.apply_audio();
+                if !is_moving {
+                    self.persist();
+                }
+            }
             Message::OutputVolume(volume) => {
                 self.settings.audio.output_volume = volume;
                 self.apply_audio();
@@ -962,6 +978,16 @@ impl App {
                 }
                 self.apply_audio();
                 self.persist();
+            }
+            Message::Silence(id, on) => {
+                if let Stage::Call(call) = &self.stage
+                    && let Some(person) = call.snapshot.people.iter().find(|p| p.id == id)
+                {
+                    let Settings { people, audio, .. } = &mut self.settings;
+                    silence(people, audio, person, on);
+                    call.set_voice_volume(id, volume_of(people, audio, person));
+                    self.persist();
+                }
             }
             Message::PersonVolume(id, volume) => {
                 if let Stage::Call(call) = &self.stage
@@ -1013,6 +1039,10 @@ impl App {
             Message::Ctrl(on) => self.ctrl = on,
             Message::Previews(on) => {
                 self.settings.interface.link_previews = on;
+                self.persist();
+            }
+            Message::SkipLobby(on) => {
+                self.settings.interface.skip_lobby = on;
                 self.persist();
             }
             Message::OnlyFriends(on) => {
@@ -1090,7 +1120,7 @@ impl App {
             Message::Stranger(yes) => {
                 if let Some(strange) = self.strange.take().filter(|_| yes) {
                     self.vouched.push(strange.key);
-                    self.prepare(strange.goal);
+                    self.begin(strange.goal);
                     self.enter();
                 }
             }
@@ -1696,6 +1726,13 @@ impl App {
             StageMessage::Volume(id, percent) => {
                 call.screen_volume(id).set_percent(percent);
                 self.screen_volumes.insert(id, percent);
+            }
+            StageMessage::Who(id) => {
+                let person = call.snapshot.people.iter().find(|person| Some(person.id) == id);
+                let mine = || self.identity.as_ref().map(|it| it.key()).filter(|_| id.is_none());
+                if let Some(key) = person.and_then(|person| person.identity).or_else(mine) {
+                    return self.profile(ProfileMessage::Open(key));
+                }
             }
             StageMessage::Moved => {
                 if let Some(moved) = &mut self.full_screen {
@@ -2736,6 +2773,7 @@ impl App {
             engine.set_microphone(audio.input_volume, audio.auto_gain);
             engine.set_output_volume(audio.output_volume);
             engine.set_cleaning(audio.cancel_echo, audio.reduce_noise);
+            engine.set_threshold(audio.threshold.map(f32::from));
             engine.set_even_voices(audio.even_voices);
         }
     }
@@ -2933,6 +2971,14 @@ impl App {
         self.settings.sort_rooms();
         if self.settings.rooms != before {
             self.persist();
+        }
+    }
+
+    /// Vai à tela que confere o som e a câmera ou, para quem a dispensou, direto à sala.
+    fn begin(&mut self, goal: Goal) {
+        self.prepare(goal);
+        if self.settings.interface.skip_lobby && matches!(self.stage, Stage::Lobby(_)) {
+            self.enter();
         }
     }
 
@@ -3583,7 +3629,7 @@ impl App {
             outputs: &self.outputs,
             input: self.settings.audio.input.as_deref(),
             output: self.settings.audio.output.as_deref(),
-            level: self.engine().map_or(0.0, |engine| engine.mic_level().fraction()),
+            level: self.engine().map_or(0.0, |engine| engine.heard().fraction()),
             has_microphone: self.engine().is_none_or(Engine::has_microphone),
             muted: self.settings.audio.join_muted,
             mic_volume: self.settings.audio.input_volume,
@@ -3591,6 +3637,8 @@ impl App {
             even_voices: self.settings.audio.even_voices,
             cancel_echo: self.settings.audio.cancel_echo,
             reduce_noise: self.settings.audio.reduce_noise,
+            threshold: self.settings.audio.threshold,
+            skips: self.settings.interface.skip_lobby,
             output_volume: self.settings.audio.output_volume,
             limit: self.settings.audio.limit(),
             firewall: self.firewall,
@@ -3603,7 +3651,7 @@ impl App {
 
     /// O que cada janela mostra.
     pub fn window(&self, id: window::Id) -> Element<'_, Message> {
-        match &self.stage {
+        frame::settled(match &self.stage {
             Stage::Call(call) if self.float == Some(id) => Float {
                 nickname: &self.settings.interface.nickname,
                 portraits: &self.portraits,
@@ -3621,7 +3669,7 @@ impl App {
             // Está fechando.
             _ if self.main != Some(id) => iced::widget::space().into(),
             _ => self.view(),
-        }
+        })
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -4767,6 +4815,22 @@ pub mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(film.exists());
+    }
+
+    /// Quem pediu para não ver mais a tela de antes entra direto, e pode voltar atrás.
+    #[test]
+    fn the_screen_before_joining_can_be_skipped() {
+        let mut ana = app("Ana");
+        let _ = ana.update(Message::PrepareRoom);
+        assert!(matches!(ana.stage, Stage::Lobby(_)));
+        let _ = ana.update(Message::SkipLobby(true));
+        let _ = ana.update(Message::Back);
+        let _ = ana.update(Message::PrepareRoom);
+        assert!(matches!(ana.stage, Stage::Call(_)));
+        let _ = ana.update(Message::Leave);
+        let _ = ana.update(Message::SkipLobby(false));
+        let _ = ana.update(Message::PrepareRoom);
+        assert!(matches!(ana.stage, Stage::Lobby(_)));
     }
 
     /// Mudar a transmissão no meio dela não para a prévia de quem transmite. Precisa do jogo simulado,

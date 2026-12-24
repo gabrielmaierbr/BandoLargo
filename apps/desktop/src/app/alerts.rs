@@ -215,7 +215,7 @@ impl App {
             self.close_settings();
         }
         let goal = self.saved_goal(&called.invite).unwrap_or(Goal::Join(called.invite));
-        self.prepare(goal);
+        self.begin(goal);
     }
 }
 
