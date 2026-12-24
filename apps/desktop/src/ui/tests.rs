@@ -1297,7 +1297,7 @@ fn home_now() -> Element<'static, Message> {
     home(Language::PortugueseBrazil.texts()).view()
 }
 
-/// Com uma conversa só, várias linhas dela. Clicar abre o canal.
+/// De cada conversa, só a última mensagem. Clicar abre o canal.
 #[test]
 fn recent_chats_show_the_last_words() {
     for language in Language::ALL {
@@ -1308,9 +1308,9 @@ fn recent_chats_show_the_last_words() {
         for words in [t.home.talks, "Toca do bando · # geral", "Toca do bando · # jogos"] {
             assert!(simulate(view(), USUAL).find(words).is_ok(), "{words}");
         }
-        let mine = format!("{}: Boa! Sábado às nove, então?", t.room.you);
-        assert!(simulate(view(), USUAL).find(mine.as_str()).is_ok());
-        let sent = click(view(), Size::new(1280.0, 1200.0), mine.as_str());
+        let old = format!("{}: Boa! Sábado às nove, então?", t.room.you);
+        assert!(simulate(view(), USUAL).find(old.as_str()).is_err());
+        let sent = click(view(), Size::new(1280.0, 1200.0), "Toca do bando · # geral");
         assert!(matches!(sent[..], [Message::Hub(HubMessage::OpenChannel(0, 1))]), "{sent:?}");
         assert!(simulate(home(t).view(), USUAL).find(t.home.talks).is_err(), "sem nada, some");
     }
@@ -1340,14 +1340,22 @@ fn my_call_comes_first_among_what_is_happening() {
             let mini = Some(Mini { place, ..mini(false) });
             Home { mini, servers: &servers, hubs: &hubs, ..home(t) }.view()
         };
-        let mine = format!("{}, Leo, Bia", t.room.you);
         let sent = click(view(Some((0, 1))), USUAL, t.hub.open);
         assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Large)]), "{sent:?}");
-        // Em uma sala, os canais de voz com gente continuam embaixo dela.
-        let mut screen = simulate(view(None), USUAL);
-        let top = screen.find(mine.as_str()).unwrap().bounds().y;
-        assert!(top < screen.find("Toca do bando · voz").unwrap().bounds().y);
-        assert!(simulate(home(t).view(), USUAL).find(mine.as_str()).is_err());
+        // Em uma sala, os canais de voz com gente continuam depois dela. No canal em que estou, só
+        // a lista da esquerda o mostra de novo.
+        let order = |view| {
+            let sent = keyboard::sent_by(view, Size::new(USUAL.width, 1400.0));
+            let wanted = |it: &&Message| {
+                matches!(it, Message::PlaceCall(_) | Message::Hub(HubMessage::JoinVoice(0, 1)))
+            };
+            let all: Vec<_> = sent.iter().filter(wanted).collect();
+            let joins = all.iter().filter(|it| matches!(it, Message::Hub(_))).count();
+            (joins, matches!(all.last(), Some(Message::Hub(_))))
+        };
+        assert_eq!(order(view(None)), (2, true));
+        assert_eq!(order(view(Some((0, 1)))).0, 1);
+        assert!(simulate(home(t).view(), USUAL).find(t.hub.open).is_err());
         assert!(simulate(view(Some((0, 1))), USUAL).find(t.home.quiet).is_err());
     }
 }
@@ -2443,6 +2451,22 @@ fn photos() {
     let channel = room(4);
     photo("inicio-chamada", true, USUAL, there(pt).view());
     photo("inicio-chamada-min-es", false, SMALLEST, there(es).view());
+    // Três por linha, com quem não cabe contado no fim.
+    let mut crowd = hub(bandolargo_hub::Role::Member);
+    let state = &mut crowd.1.lives[0].state;
+    let one = state.members[1].clone();
+    for number in 10..18 {
+        let member = bandolargo_hub::Member { key: PublicKey([number; 32]), ..one.clone() };
+        state.members.push(member);
+    }
+    state.voices[1].people = state.members.iter().map(|it| it.key).collect();
+    let mut third = state.voices[1].clone();
+    (third.id, third.name) = (3, "uma conversa de nome comprido".into());
+    third.people = vec![PublicKey([2; 32]), PublicKey([3; 32])];
+    state.voices.push(third);
+    let many = Home { servers: &crowd.0, hubs: &crowd.1, ..there(pt) };
+    photo("inicio-grade", true, USUAL, many.view());
+    photo("inicio-grade-min-es", false, SMALLEST, Home { t: es, ..many }.view());
     let base = |snapshot| {
         let home = Home { mini: Some(mini(true)), ..there(pt) };
         CallView { server: Some(0), home, ..call(pt, snapshot, &[]) }

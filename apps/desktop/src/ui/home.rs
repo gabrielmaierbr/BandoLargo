@@ -7,6 +7,7 @@ use bandolargo_hub::{Member, Phase, VoiceChannel};
 use bandolargo_i18n::Texts;
 use bandolargo_network::PublicKey;
 use bandolargo_storage::{Bond, SavedRoom, SavedServer};
+use iced::widget::image::Handle;
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
@@ -17,7 +18,7 @@ use super::hubs::{HubView, status, tool};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Target};
 use super::motion::enter;
-use super::shell::{GAP, Mini, Shell, line};
+use super::shell::{GAP, Mini, Shell, clock};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, card, footer, input, shorten, title};
 use super::{fonts, hint, widgets};
@@ -30,6 +31,13 @@ const ROOMY: f32 = 1080.0;
 const CENTER: f32 = 880.0;
 /// Salas lado a lado, a partir desta largura do centro.
 const PAIR: f32 = 560.0;
+/// Lugares com gente, três por linha, a partir desta.
+const TRIO: f32 = 600.0;
+/// De cada pessoa neles, e quantas cabem.
+const FACE: f32 = 28.0;
+const MOST_FACES: usize = 5;
+/// Altura de uma conversa recente.
+const TALK: f32 = 56.0;
 /// Sem isto no centro, a lista de amigos dá lugar.
 const NARROWEST: f32 = 400.0;
 /// De cada servidor na faixa, e na lista.
@@ -67,9 +75,8 @@ pub struct Home<'a> {
     pub mini: Option<Mini<'a>>,
 }
 
-/// Conversas à mostra, e linhas ao todo quando são poucas.
+/// Conversas à mostra, duas por linha.
 const MOST_TALKS: usize = 6;
-const MOST_LINES: usize = 6;
 
 /// Uma conversa, com o que há de mais novo primeiro.
 struct Talking<'a> {
@@ -77,7 +84,8 @@ struct Talking<'a> {
     name: String,
     is_new: bool,
     at: u64,
-    lines: Vec<Spoken<'a>>,
+    /// O que se escreveu por último.
+    last: Option<Spoken<'a>>,
     open: Message,
 }
 
@@ -122,6 +130,23 @@ fn names<'a>(all: impl Iterator<Item = &'a str>) -> String {
     let more = all.len().saturating_sub(SHOWN);
     let more = if more > 0 { format!(" +{more}") } else { String::new() };
     format!("{}{more}", shown.join(", "))
+}
+
+/// As fotos de quem está em um lugar, com o nome ao parar o mouse. Se não couberem todas, a última
+/// diz quantas faltam.
+fn faces<'a>(all: Vec<(&'a str, usize, Option<&'a Handle>)>) -> Element<'a, Message> {
+    let shown = if all.len() > MOST_FACES { MOST_FACES - 1 } else { all.len() };
+    let more = (all.len() > shown).then(|| {
+        let names: Vec<_> = all[shown..].iter().map(|(name, ..)| shorten(name, 24)).collect();
+        let count = text(format!("+{}", names.len())).size(11).font(fonts::BOLD);
+        let count = container(count).center(FACE).style(theme::inset);
+        hint::hint(count, names.join(", "), hint::Side::Above)
+    });
+    let faces = all.into_iter().take(shown).map(|(name, index, photo)| {
+        let face = avatar(name, index, FACE, Voice::Quiet, photo);
+        hint::hint(face, shorten(name, 24), hint::Side::Above)
+    });
+    row(faces).push(more).spacing(6).into()
 }
 
 impl<'a> Home<'a> {
@@ -376,7 +401,7 @@ impl<'a> Home<'a> {
             .push(self.start())
             .push(self.renaming.map(|(index, name)| self.rename(index, name)))
             .push(self.forgetting.and_then(|index| self.forget(index)))
-            .push(self.happening())
+            .push(self.happening(if width >= TRIO { 3 } else { 2 }))
             .extend(self.saved(if width >= PAIR { 2 } else { 1 }))
             .push(self.recent_talks())
             .spacing(GAP)
@@ -486,32 +511,42 @@ impl<'a> Home<'a> {
         let mini = self.mini?;
         let place = mini.place.and_then(|(index, _)| Some((index, self.servers.get(index)?)));
         let room = if mini.room.is_empty() { self.t.room.entering } else { mini.room };
-        let (face, name) = if let Some((index, saved)) = place {
-            let name = format!("{} · {}", shorten(&saved.name, 24), shorten(room, 20));
-            (self.server_face(index, saved, LARGE), name)
+        let others = mini.others.iter().enumerate().map(|(index, person)| {
+            (person.name.as_str(), index + 1, self.portraits.of(Some(person.id)))
+        });
+        let people = std::iter::once((self.t.room.you, 0, self.portraits.of(None))).chain(others);
+        let people = faces(people.collect());
+        let (face, name, detail) = if let Some((index, saved)) = place {
+            (self.server_face(index, saved, LARGE), saved.name.as_str(), shorten(room, 20))
         } else {
             let icon = icons::icon(Icon::Sound, 18.0, |c| c.success);
-            (container(icon).center(LARGE).into(), shorten(room, 40))
+            (container(icon).center(LARGE).into(), room, clock(mini.lasted))
         };
-        let others = mini.others.iter().map(|person| person.name.as_str());
-        let people = names(std::iter::once(self.t.room.you).chain(others));
-        Some(self.now(face, name, people, (self.t.hub.open, Message::PlaceCall(CallPlace::Large))))
+        let press = (self.t.hub.open, Message::PlaceCall(CallPlace::Large));
+        Some(self.now((face, name, detail), people, press))
     }
 
     /// Onde há gente conversando: a minha chamada primeiro, e depois canais de voz e salas.
-    fn happening(self) -> Element<'a, Message> {
+    fn happening(self, columns: usize) -> Element<'a, Message> {
         let join = self.t.home.join;
-        let mut rows: Vec<Element<'a, Message>> = self.my_call().into_iter().collect();
+        let mut places: Vec<Element<'a, Message>> = self.my_call().into_iter().collect();
         for (index, saved, live) in self.lives() {
             // Onde já estou está em cima.
             let here = self.mini.and_then(|mini| mini.place);
             let voices = self.busy(live).filter(|(voice, _)| here != Some((index, voice.id)));
             for (voice, people) in voices {
-                let people = names(people.iter().map(|(_, member)| member.name.as_str()));
-                let name = format!("{} · {}", shorten(&saved.name, 24), shorten(&voice.name, 20));
+                let people = people.into_iter().map(|(index, member)| {
+                    let photo = if Some(member.key) == self.me {
+                        self.portraits.of(None)
+                    } else {
+                        self.portraits.of_member(member.key)
+                    };
+                    (member.name.as_str(), index + 1, photo)
+                });
                 let press = Message::Hub(HubMessage::JoinVoice(index, voice.id));
                 let face = self.server_face(index, saved, LARGE);
-                rows.push(self.now(face, name, people, (join, press)));
+                let words = (face, saved.name.as_str(), shorten(&voice.name, 20));
+                places.push(self.now(words, faces(people.collect()), (join, press)));
             }
         }
         for (index, room) in self.rooms.iter().enumerate() {
@@ -519,35 +554,41 @@ impl<'a> Home<'a> {
                 let icon = if room.favorite { Icon::Star } else { Icon::Clock };
                 let face = container(icons::icon(icon, 18.0, |c| c.accent)).center(LARGE);
                 // Quem está lá agora só se sabe ao entrar.
-                let people = self.t.home.room_open.to_owned();
-                let name = shorten(&room.name, 40);
-                rows.push(self.now(face.into(), name, people, (join, Message::Reopen(index))));
+                let detail = self.t.home.room_open.to_owned();
+                let words = (face.into(), room.name.as_str(), detail);
+                let nobody = space().into();
+                places.push(self.now(words, nobody, (join, Message::Reopen(index))));
             }
         }
         let head = title(self.t.home.now);
-        if rows.is_empty() {
+        if places.is_empty() {
             return card(column![head, widgets::quiet(self.t.home.quiet)].spacing(8))
                 .width(Fill)
                 .into();
         }
-        let list = rows
-            .into_iter()
-            .fold(column![head].spacing(12), |list, row| list.push(line()).push(row));
-        card(list).width(Fill).into()
+        let grid = iced::widget::grid(places)
+            .columns(columns)
+            .spacing(8)
+            .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink));
+        card(column![head, grid].spacing(12)).width(Fill).into()
     }
 
+    /// Um lugar com gente: o que é, quem está nele, e como entrar.
     fn now(
         self,
-        face: Element<'a, Message>,
-        name: String,
-        people: String,
+        (face, name, detail): (Element<'a, Message>, &'a str, String),
+        people: Element<'a, Message>,
         (label, press): (&'a str, Message),
     ) -> Element<'a, Message> {
-        let name = text(name).size(14).font(fonts::BOLD);
-        let words = column![name, caption(people)].spacing(3).width(Fill);
-        let join = widgets::small(label, Kind::Open, theme::SMALL)
-            .on_press_maybe(self.has_name().then_some(press));
-        row![face, words, join].spacing(12).align_y(Center).into()
+        let name = text(name).size(14).font(fonts::BOLD).wrapping(text::Wrapping::None);
+        let detail = caption(detail).wrapping(text::Wrapping::None);
+        let words = column![name, detail].spacing(2);
+        let head = row![face, container(words).width(Fill).clip(true)].spacing(10);
+        let people = container(people).center_y(FACE);
+        let join = widgets::small(label, Kind::Open, 0.0).width(Fill);
+        let join = join.on_press_maybe(self.has_name().then_some(press));
+        let content = column![head.align_y(Center), people, join].spacing(10);
+        container(content).padding(10).width(Fill).style(theme::panel).into()
     }
 
     /// O que se escreveu por último, nos servidores e com os amigos. A mais nova vem antes.
@@ -557,22 +598,19 @@ impl<'a> Home<'a> {
             let unread: Vec<_> = live.unread_channels(saved).map(|channel| channel.id).collect();
             for channel in &live.state.channels {
                 let pages = live.state.pages.get(&channel.id);
-                let said = pages.into_iter().flat_map(|pages| pages.all.iter().rev());
-                let lines: Vec<_> = said
-                    .take(MOST_LINES)
-                    .map(|said| {
-                        let is_mine = Some(said.author) == self.me;
-                        let files = said.post.files.iter().map(|file| file.name.as_str());
-                        Spoken {
-                            who: if is_mine { self.t.room.you } else { &said.name },
-                            what: spoken(&said.post.text, files),
-                            // O relógio de quem escreveu pode estar adiantado.
-                            at: (said.post.at / 1000).min(self.now),
-                        }
-                    })
-                    .collect();
+                let mut said = pages.into_iter().flat_map(|pages| pages.all.iter().rev());
+                let last = said.next().map(|said| {
+                    let is_mine = Some(said.author) == self.me;
+                    let files = said.post.files.iter().map(|file| file.name.as_str());
+                    Spoken {
+                        who: if is_mine { self.t.room.you } else { &said.name },
+                        what: spoken(&said.post.text, files),
+                        // O relógio de quem escreveu pode estar adiantado.
+                        at: (said.post.at / 1000).min(self.now),
+                    }
+                });
                 let is_new = unread.contains(&channel.id);
-                if lines.is_empty() && !is_new {
+                if last.is_none() && !is_new {
                     continue;
                 }
                 let name = shorten(&saved.name, 24);
@@ -581,8 +619,8 @@ impl<'a> Home<'a> {
                     name: format!("{name} · # {}", shorten(&channel.name, 24)),
                     is_new,
                     // Por ler e ainda sem o texto, é novidade de agora.
-                    at: lines.first().map_or(self.now, |line| line.at),
-                    lines,
+                    at: last.as_ref().map_or(self.now, |line| line.at),
+                    last,
                     open: Message::Hub(HubMessage::OpenChannel(index, channel.id)),
                 });
             }
@@ -591,31 +629,24 @@ impl<'a> Home<'a> {
         for (index, friend) in friends.filter(|(_, friend)| friend.bond == Bond::Friends) {
             let Ok(key) = friend.key.parse::<PublicKey>() else { continue };
             let Some(talk) = self.friends.circle.talk(key) else { continue };
-            let lines: Vec<_> = talk
-                .chat
-                .lines
-                .iter()
-                .rev()
-                .take(MOST_LINES)
-                .map(|line| Spoken {
-                    who: match line.author {
-                        Author::Me(_) => self.t.room.you,
-                        Author::Peer(_) => &friend.name,
-                    },
-                    what: spoken(&line.text, line.files.iter().map(|file| file.name.as_str())),
-                    at: line
-                        .since
-                        .unwrap_or_else(|| self.now.saturating_sub(line.at.elapsed().as_secs())),
-                })
-                .collect();
-            let Some(at) = lines.first().map(|line| line.at) else { continue };
+            let Some(line) = talk.chat.lines.last() else { continue };
+            let at =
+                line.since.unwrap_or_else(|| self.now.saturating_sub(line.at.elapsed().as_secs()));
+            let last = Some(Spoken {
+                who: match line.author {
+                    Author::Me(_) => self.t.room.you,
+                    Author::Peer(_) => &friend.name,
+                },
+                what: spoken(&line.text, line.files.iter().map(|file| file.name.as_str())),
+                at,
+            });
             let photo = self.friends.photo(Some(key), self.friends.circle.lives.get(&key));
             all.push(Talking {
                 face: avatar(&friend.name, index + 1, LARGE, Voice::Quiet, photo),
                 name: shorten(&friend.name, 40),
                 is_new: talk.chat.unread > 0,
                 at,
-                lines,
+                last,
                 open: Message::Friends(FriendsMessage::Open(key)),
             });
         }
@@ -624,36 +655,44 @@ impl<'a> Home<'a> {
         all
     }
 
-    /// As conversas recentes. Com poucas, cada uma mostra mais.
+    /// As conversas recentes, duas por linha, com o que se escreveu por último.
     fn recent_talks(self) -> Option<Element<'a, Message>> {
-        let all = self.talks();
-        let each = (MOST_LINES / all.len().max(1)).max(1);
-        let rows = all.into_iter().map(|talk| {
+        let talks = self.talks().into_iter().map(|talk| {
             let name = text(talk.name).size(14).font(fonts::BOLD).wrapping(text::Wrapping::None);
-            let name = container(name).width(Fill).clip(true);
-            let head = row![name].push(talk.is_new.then(live_dot)).spacing(8).align_y(Center);
-            // Na ordem em que foram escritas.
-            let lines: Vec<_> = talk.lines.into_iter().take(each).collect();
-            let height = 38.0 + 18.0 * f32::from(u8::try_from(lines.len()).unwrap_or(1));
-            let lines = lines.into_iter().rev().map(|line| {
-                let words = format!("{}: {}", shorten(line.who, 16), shorten(&line.what, 120));
+            let when = talk
+                .last
+                .as_ref()
+                .map(|line| caption(self.moment(line.at)).wrapping(text::Wrapping::None));
+            let head = row![container(name).width(Fill).clip(true)]
+                .push(when)
+                .push(talk.is_new.then(live_dot))
+                .spacing(8)
+                .align_y(Center);
+            let last = talk.last.map(|line| {
+                let words = format!("{}: {}", shorten(line.who, 16), shorten(&line.what, 80));
                 let words = caption(words).wrapping(text::Wrapping::None);
-                let words = container(words).width(Fill).clip(true);
-                row![words, caption(self.moment(line.at))].spacing(12).into()
+                container(words).width(Fill).clip(true)
             });
-            let words = column![head].extend(lines).spacing(2).width(Fill);
-            let line = row![talk.face, words].spacing(12).align_y(Center);
+            let words = column![head].push(last).spacing(2).width(Fill);
+            let line = row![talk.face, words].spacing(10).align_y(Center);
             button(container(line).center_y(Fill))
                 .kind(Kind::Quiet)
                 .padding([0, 8])
                 .width(Fill)
-                .height(height.max(56.0))
+                .height(TALK)
                 .on_press(talk.open)
                 .into()
         });
-        let rows: Vec<_> = rows.collect();
+        let talks: Vec<_> = talks.collect();
+        if talks.is_empty() {
+            return None;
+        }
+        let grid = iced::widget::grid(talks)
+            .columns(2)
+            .spacing(8)
+            .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink));
         let head = title(self.t.home.talks);
-        (!rows.is_empty()).then(|| card(column![head].extend(rows).spacing(8)).width(Fill).into())
+        Some(card(column![head, grid].spacing(10)).width(Fill).into())
     }
 
     /// Hoje, a hora. Antes disso, há quantos dias.
