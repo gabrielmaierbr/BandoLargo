@@ -102,7 +102,7 @@ pub(crate) static TEXTS: Texts = Texts {
         guests: "Participants can reopen it without me",
         enter: "Join call",
         no_microphone: "No working microphone. You can join and just listen.",
-        kept_note: "Messages and everyone's IP stay for 6 months on the participants' computers.",
+        kept_note: "Conversations stay for 6 months on the participants' computers.",
     },
     room: RoomTexts {
         name: |a0| format!("{a0}'s room"),

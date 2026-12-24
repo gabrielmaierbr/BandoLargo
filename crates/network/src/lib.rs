@@ -46,7 +46,7 @@ pub use meeting::{Online, check as check_meeting, is_open};
 pub use stamp::{STAMP_KEY, Stamp, hash, link, stamp};
 
 pub use proof::{Content, Proof, Statement};
-pub use relay::RelayPass;
+pub use relay::{RelayPass, relay_answers};
 pub use room::{MediaSender, Room};
 pub use snapshot::{
     About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Reach, Snapshot, Transfer,

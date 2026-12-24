@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket}
 use std::time::{Duration, Instant};
 
 use bandolargo_protocol::{
-    LentPass, Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed,
+    Lent, LentPass, Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed,
 };
 
 use crate::wire::Wire;
@@ -47,6 +47,31 @@ impl RelayPass {
         }
         Err(last)
     }
+}
+
+/// Se o repasse deste servidor responde daqui a quem tem esta senha. Leva até uns três segundos.
+pub fn relay_answers(lent: &Lent) -> bool {
+    let Ok(ticket) = Ticket::random() else { return false };
+    let hello = ticket.visit(&lent.pass);
+    let Ok(places) = lent.server.to_socket_addrs() else { return false };
+    places.take(2).any(|server| {
+        let any: IpAddr = if server.is_ipv4() {
+            Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            Ipv6Addr::UNSPECIFIED.into()
+        };
+        let Ok(socket) = UdpSocket::bind((any, 0)) else { return false };
+        if socket.set_read_timeout(Some(INSIST)).is_err() {
+            return false;
+        }
+        let mut answer = [0; 64];
+        // A senha pode ainda estar a caminho, pela outra ligação.
+        (0..12).any(|_| {
+            let _ = socket.send_to(&hello, server);
+            let heard = socket.recv_from(&mut answer);
+            heard.is_ok_and(|(len, _)| read_relayed(&answer[..len]) == Some(Relayed::Ready))
+        })
+    })
 }
 
 pub struct Relay {

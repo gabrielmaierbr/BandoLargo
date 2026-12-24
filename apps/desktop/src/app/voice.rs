@@ -8,8 +8,9 @@ use bandolargo_network::{
     About, Invite, Keeping, Key as RoomKey, Lent, Network, PublicKey, RelayPass, Ticket,
 };
 use bandolargo_session::MuteState;
+use iced::Task;
 
-use super::{App, CallPlace, Goal, HubPage, Stage};
+use super::{App, CallPlace, Goal, HubPage, Message, Stage, in_background};
 use crate::call::Images;
 
 /// O canal em que estou.
@@ -222,9 +223,34 @@ impl App {
         }
     }
 
+    /// Vê se o repasse do meu servidor responde. Com a porta fechada, ninguém entraria nas minhas
+    /// salas: elas continuam se ligando direto.
+    pub(super) fn follow_lender(&mut self) -> Task<Message> {
+        let Some((_, server)) = self.lender() else {
+            self.lends = None;
+            return Task::none();
+        };
+        if self.lends.as_ref().is_some_and(|(known, _)| *known == server) {
+            return Task::none();
+        }
+        // Sempre a mesma senha, para as provas não tomarem o lugar das salas.
+        let Some(pass) =
+            self.seed.map(|seed| bandolargo_hub::sha256(&[&seed[..], b"prova"].concat()))
+        else {
+            return Task::none();
+        };
+        let mut lent = Lent { server: server.clone(), pass: [0; 12] };
+        lent.pass.copy_from_slice(&pass.as_bytes()[..12]);
+        self.lend(&lent);
+        self.lends = Some((server.clone(), false));
+        in_background(move || bandolargo_network::relay_answers(&lent))
+            .map(move |works| Message::Lends(server.clone(), works == Some(true)))
+    }
+
     /// A sala que vou criar, pelo meu servidor.
     pub(super) fn new_lent(&self) -> Option<Lent> {
         let (_, server) = self.lender()?;
+        self.lends.as_ref().filter(|(known, works)| *known == server && *works)?;
         let seed = bandolargo_hub::Key::random_seed().ok()?;
         let lent = Lent { server, pass: *seed.first_chunk()? };
         self.lend(&lent);

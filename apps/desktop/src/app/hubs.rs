@@ -1960,6 +1960,12 @@ mod tests {
             let crate::app::Stage::Call(call) = &app.stage else { panic!("caiu") };
             assert!(call.snapshot.people[0].address.is_none());
         }
+        // Uma sala de fora só passa por aqui depois de o dono dizer, e quem cuida disso confere antes.
+        let lent = bandolargo_network::Lent { server: server.address.to_string(), pass: [7; 12] };
+        assert!(!bandolargo_network::relay_answers(&lent), "ninguém a emprestou");
+        ana.hubs.lives[0].ask(Ask::Lend("07".repeat(12)));
+        assert!(bandolargo_network::relay_answers(&lent));
+        assert!(ana.lender().is_none(), "o que fica neste computador não serve a quem é de fora");
         // O registro é da administração.
         press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
         press(&mut ana, HubMessage::Open(Some(HubDialog::Log)));

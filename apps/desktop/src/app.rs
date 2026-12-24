@@ -198,6 +198,8 @@ pub enum Message {
     AnswerCall(PublicKey, bool),
     /// Chama os amigos online que já estiveram nesta sala.
     CallAll,
+    /// Se o repasse deste servidor meu respondeu.
+    Lends(String, bool),
     /// As salas salvas com gente agora.
     RoomsOpen(HashSet<String>),
     CheckNat,
@@ -474,6 +476,8 @@ pub struct App {
     voice: Option<Seat>,
     /// Fora do canal de voz por um instante, e já voltando.
     returning: Option<voice::Returning>,
+    /// O meu servidor que pode levar uma sala, e se ele responde.
+    lends: Option<(String, bool)>,
     bad_photo: bool,
     /// O que há no registro, enquanto a página está aberta.
     logs: Option<Vec<CallLog>>,
@@ -746,6 +750,7 @@ impl App {
             hub_faces: Faces::default(),
             voice: None,
             returning: None,
+            lends: None,
             bad_photo: false,
             logs: None,
             report: None,
@@ -978,6 +983,7 @@ impl App {
             Message::Dismiss(told) => self.told.push(told),
             Message::AnswerCall(key, yes) => return self.answer_call(key, yes),
             Message::CallAll => self.call_all(),
+            Message::Lends(server, works) => self.lends = Some((server, works)),
             Message::RoomsOpen(open) => self.open_rooms = open,
             Message::ConnectionLog => {
                 if let Some(path) = self.connection_log() {
@@ -3437,6 +3443,7 @@ impl App {
             self.follow_shelves(),
             self.look_for_cameras(),
             self.follow_game(),
+            self.follow_lender(),
         ]);
         self.follow_voice();
         self.follow_faces();
