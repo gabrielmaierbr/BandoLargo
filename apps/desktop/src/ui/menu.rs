@@ -59,6 +59,8 @@ pub enum Target {
     Channels(usize),
     /// Um canal deste servidor da lista.
     Channel(usize, Sign),
+    /// Em que categoria pôr este canal.
+    Category(usize, Sign),
     /// Alguém em um canal de voz deste servidor da lista.
     Member(usize, PublicKey),
     /// Para que canal de voz levar esta pessoa.

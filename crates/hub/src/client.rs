@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::digest::{Context, SHA256};
 use bandolargo_protocol::{Linked, Mood, PublicKey, Roster};
 
+use crate::extra::Category;
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Limits, Line,
@@ -113,6 +114,8 @@ pub struct State {
     pub pins: HashMap<i64, Vec<Said>>,
     /// Os sons do grupo.
     pub sounds: Vec<Sound>,
+    /// Os grupos de canais, na ordem.
+    pub categories: Vec<Category>,
     /// As denúncias em aberto, a quem cuida das mensagens.
     pub reports: Vec<Report>,
     /// O que escrevi e ainda não chegou.
@@ -486,6 +489,7 @@ impl Worker {
                 state.copies(id, channel).for_each(|said| said.tally = Some(tally.clone()));
             }
             Tell::Sounds(all) => state.sounds = all,
+            Tell::Categories(all) => state.categories = all,
             Tell::Played { id, by } => {
                 let _ = self.tells.send(Event::Played(id, by));
             }

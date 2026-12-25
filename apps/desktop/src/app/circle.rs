@@ -760,6 +760,7 @@ impl App {
             | Target::Channels(_)
             | Target::Channel(..)
             | Target::Post(_)
+            | Target::Category(..)
             | Target::Member(..)
             | Target::Carry(..)
             | Target::Game
@@ -827,6 +828,7 @@ impl App {
             Target::Servers => Some(self.home().server_options()),
             Target::Channels(index) => self.home().hub().channel_options(index),
             Target::Channel(index, of) => self.home().hub().sign_options(index, of),
+            Target::Category(index, of) => self.home().hub().category_list(index, of),
             Target::Post(id) => self.home().hub().said_options(id),
             Target::Member(index, key) => self.member_options(index, key),
             Target::Carry(index, key) => self.home().hub().carry_list(index, key),

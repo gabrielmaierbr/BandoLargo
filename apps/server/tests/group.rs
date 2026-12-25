@@ -727,11 +727,63 @@ fn an_answer_carries_what_it_answers() {
     });
 }
 
+/// Uma categoria tem várias salas de texto e de voz, e só mostra a cada um as que ele vê.
+#[test]
+fn a_category_holds_many_rooms() {
+    let place = Place::new("categorias");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let (server, [ana, bia, leo]) = three_in(&place, &setup);
+    for name in ["mapas", "segredo"] {
+        ana.ask(Ask::NewChannel { name: name.into() });
+    }
+    ana.ask(Ask::NewVoice { name: "time dois".into() });
+    until(&ana, "os canais", |it| it.channels.len() == 3 && it.voices.len() == 2);
+    bia.ask(Ask::NewCategory { name: "Jogos".into() });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    for name in ["Jogos", "Música"] {
+        ana.ask(Ask::NewCategory { name: name.into() });
+    }
+    until(&ana, "as categorias", |it| it.categories.len() == 2);
+    assert!(leo.with(|it| it.categories.is_empty()), "vazia, só quem cuida vê");
+    let [first, second] = ana.with(|it| [it.categories[0].id, it.categories[1].id]);
+    let text = ana.with(|it| it.channels.iter().map(|it| it.id).collect::<Vec<_>>());
+    let voice = ana.with(|it| it.voices.iter().map(|it| it.id).collect::<Vec<_>>());
+    let rooms =
+        [Sign::Text(text[1]), Sign::Text(text[2]), Sign::Voice(voice[0]), Sign::Voice(voice[1])];
+    for room in rooms {
+        ana.ask(Ask::Place { room, category: Some(first) });
+    }
+    until(&leo, "todas nela", |it| it.categories.len() == 1 && it.categories[0].rooms == rooms);
+    // Uma sala que Leo não vê também não aparece na categoria dele.
+    let mut secret = ana.with(|it| it.channels[2].clone());
+    secret.access = Some(Access::Only(Vec::new()));
+    ana.ask(Ask::ChangeChannel(secret));
+    until(&leo, "sem a secreta", |it| it.categories[0].rooms.len() == 3 && it.channels.len() == 2);
+    until(&ana, "a dona vê", |it| it.categories[0].rooms.len() == 4);
+    // Um canal fica em uma só, e apagado sai dela.
+    ana.ask(Ask::Place { room: rooms[0], category: Some(second) });
+    until(&leo, "mudar", |it| it.categories.len() == 2 && it.categories[1].rooms == [rooms[0]]);
+    ana.ask(Ask::MoveCategory { id: second, before: Some(first) });
+    until(&leo, "a ordem", |it| it.categories[0].name == "Música");
+    ana.ask(Ask::DropChannel { id: text[1] });
+    until(&leo, "apagado", |it| it.categories.len() == 1 && it.categories[0].name == "Jogos");
+    ana.ask(Ask::RenameCategory { id: first, name: "Partidas".into() });
+    until(&leo, "o nome", |it| it.categories[0].name == "Partidas");
+    // Vale depois de reiniciar. Sem a categoria, as salas continuam.
+    drop((ana, bia, leo, server));
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "voltar", |it| it.categories.len() == 2 && it.categories[1].rooms.len() == 3);
+    ana.ask(Ask::DropCategory { id: first });
+    until(&ana, "sem ela", |it| it.categories.len() == 1 && it.voices.len() == 2);
+}
+
 /// Com o servidor no ar, vai para outra pasta, e volta inteiro, com a mesma chave.
 #[test]
 fn a_backup_comes_back_whole() {
     use bandolargo_server::backup::{self, Backups, Plan};
-    let (place, away, back) = (Place::new("backup"), Place::new("nuvem"), Place::new("volta"));
+    let (place, away, back) =
+        (Place::new("backup"), Place::new("nuvem"), Place::new("backup-volta"));
     let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
     let (server, [ana, bia, leo]) = three_in(&place, &setup);
     let known = ana.with(|it| it.key.unwrap());

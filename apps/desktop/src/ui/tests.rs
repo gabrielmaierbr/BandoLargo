@@ -203,6 +203,69 @@ fn lively_hub() -> (Vec<SavedServer>, Hubs) {
     (servers, hubs)
 }
 
+/// A lista com três categorias: uma aberta, uma fechada com alguém falando e uma vazia.
+fn sorted_hub() -> (Vec<SavedServer>, Hubs) {
+    use bandolargo_hub::{Category, Sign};
+    let (mut servers, mut hubs) = lively_hub();
+    let state = &mut hubs.lives[0].state;
+    let mut extra = state.channels[2].clone();
+    (extra.id, extra.name) = (4, "clipes".into());
+    state.channels.push(extra);
+    let mut second = state.voices[1].clone();
+    (second.id, second.name) = (3, "time dois".into());
+    state.voices.push(second);
+    let category =
+        |id, name: &str, rooms: &[Sign]| Category { id, name: name.into(), rooms: rooms.to_vec() };
+    state.categories = vec![
+        category(
+            1,
+            "Counter-Strike",
+            &[Sign::Text(3), Sign::Text(4), Sign::Voice(2), Sign::Voice(3)],
+        ),
+        category(2, "Conversa fiada", &[Sign::Text(2), Sign::Voice(1)]),
+        category(3, "Música", &[]),
+    ];
+    servers[0].folded = vec![2];
+    hubs.lives[0].replying = None;
+    (servers, hubs)
+}
+
+/// O título abre e fecha, uma fechada ainda mostra onde há gente, e cada canal muda pelo menu.
+#[test]
+fn categories_fold_and_channels_move_between_them() {
+    use bandolargo_hub::Sign;
+    let (servers, mut hubs) = sorted_hub();
+    hubs.editing = Some(crate::app::Editing::Category(1));
+    hubs.page = Some(HubPage::Talk(0));
+    for language in Language::ALL {
+        let t = language.texts();
+        let view = || hub_view(t, &servers, &hubs);
+        let page = || view().view(HubPage::Talk(0));
+        let sent = click(page(), USUAL, "Counter-Strike");
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Fold(0, 1))]), "{sent:?}");
+        let has = |words: &str| simulate(page(), USUAL).find(words).is_ok();
+        assert!(has("# clipes") && has("time dois"), "aberta");
+        // A segunda está fechada: a voz tem gente e o texto tem algo por ler.
+        assert!(has("voz") && has("# jogos"));
+        let mut quiet = servers.clone();
+        quiet[0].quiet.insert("2".into(), u64::MAX);
+        let page = hub_view(t, &quiet, &hubs).view(HubPage::Talk(0));
+        assert!(simulate(page, USUAL).find("# jogos").is_err(), "sem novidade, some");
+        let (_, items) = view().category_list(0, Sign::Text(4)).unwrap();
+        assert_eq!(items.len(), 3, "as outras duas, e fora");
+        assert_eq!(view().category_list(0, Sign::Text(1)).unwrap().1.len(), 3);
+        let tall = Size::new(1264.0, 2200.0);
+        let sent = keyboard::sent_by(view().view(HubPage::Manage(0)), tall);
+        for (room, to) in [(Sign::Text(3), None), (Sign::Text(2), Some(1))] {
+            let is_it = |it: &Message| {
+                matches!(it, Message::Hub(HubMessage::Place(0, of, into))
+                    if (*of, *into) == (room, to))
+            };
+            assert!(sent.iter().any(is_it), "{room:?}: {sent:?}");
+        }
+    }
+}
+
 /// Uma conversa em um servidor, com quem manda e quem espera.
 fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     use bandolargo_hub::{
@@ -1038,7 +1101,7 @@ fn a_server_shows_what_each_one_may_do() {
             ));
         }
         let (servers, hubs) = hub(Role::Owner);
-        // Da tela inicial: abrir, entrar na voz e ir ao canal com algo por ler.
+        // Da tela inicial: abrir e entrar na voz.
         for size in [SMALLEST, tall] {
             let view = || Home { servers: &servers, hubs: &hubs, ..home(t) }.view();
             let mut sent = keyboard::sent_by(view(), Size::new(size.width, 1400.0));
@@ -1049,7 +1112,8 @@ fn a_server_shows_what_each_one_may_do() {
             assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Talk(0))))), "{sent:?}");
             assert!(is_it(&|it| matches!(it, HubMessage::Go(Some(HubPage::Manage(1))))));
             assert!(is_it(&|it| matches!(it, HubMessage::JoinVoice(0, 1))));
-            assert!(is_it(&|it| matches!(it, HubMessage::OpenChannel(0, 2))));
+            // Os canais ficam na página do servidor: nas conversas recentes, só as particulares.
+            assert!(!is_it(&|it| matches!(it, HubMessage::OpenChannel(..))));
         }
 
         // Quem só participa conversa, e sai quando quiser.
@@ -3155,6 +3219,15 @@ fn photos() {
     }
     let tall = Size::new(1264.0, 1500.0);
     photo("conversa-gerenciar", true, tall, shown(pt, true, &lively).view(HubPage::Manage(0)));
+    let (sorted, mut grouped) = sorted_hub();
+    grouped.page = Some(HubPage::Talk(0));
+    photo("categorias", true, USUAL, hub_view(pt, &sorted, &grouped).view(HubPage::Talk(0)));
+    grouped.editing = Some(crate::app::Editing::Category(1));
+    grouped.category_name = "Counter-Strike".into();
+    let page = hub_view(pt, &sorted, &grouped).view(HubPage::Manage(0));
+    photo("categorias-gerenciar", true, Size::new(1264.0, 1500.0), page);
+    grouped.arranging = Some(0);
+    photo("categorias-ordem", true, USUAL, hub_view(pt, &sorted, &grouped).view(HubPage::Talk(0)));
     // Backup, já ligado, e trazer um de volta.
     let (mut hosted, mut keeping) = hub(bandolargo_hub::Role::Owner);
     hosted[0].here = true;

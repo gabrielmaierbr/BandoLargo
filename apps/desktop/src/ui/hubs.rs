@@ -12,7 +12,7 @@ use iced::{Center, Element, Fill, Padding};
 
 use super::button::{Button, button, mark};
 use super::call::hinted;
-use super::carry::{self as seats, Carry};
+use super::carry as seats;
 use super::chat::ChatView;
 use super::dialog;
 use super::files::size;
@@ -23,7 +23,6 @@ use super::icons::Icon;
 use super::loader::loader;
 use super::menu::{self, Item, Target};
 use super::motion::{enter, glide};
-use super::order::Order;
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::stage::{Status, voice_of};
@@ -296,6 +295,37 @@ pub fn status<'a>(
 fn can_host(saved: &SavedServer, live: &HubLive) -> bool {
     let is_new = saved.address.is_empty() || saved.seen.is_empty();
     !saved.setup.is_empty() && !saved.here && is_new && live.state.phase != Phase::Open
+}
+
+/// Um canal de texto na lista.
+pub fn text_room<'a>(
+    view: HubView<'a>,
+    (index, saved, live): (usize, &'a SavedServer, &'a HubLive),
+    channel: &'a Channel,
+    is_free: bool,
+) -> Element<'a, Message> {
+    // Com a chamada ocupando a tela, ou em Gerenciar, a conversa não está à vista.
+    let is_covered = view.home.mini.is_some_and(|mini| mini.is_large)
+        || matches!(view.hubs.page, Some(HubPage::Manage(_)));
+    let is_shown = live.channel == Some(channel.id) && live.state.found.is_none() && !is_covered;
+    let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
+    let is_quiet = saved.quiet.contains_key(&channel.id.to_string());
+    let is_new = channel.last > seen && !is_shown && !is_quiet;
+    let marks = if is_shown { 0 } else { view.marks(saved, live, channel.id) };
+    let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
+    let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
+    let lock = lock(channel.access.as_ref());
+    let dot = (is_new && marks == 0)
+        .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
+    let marks = (marks > 0).then(|| marked(marks));
+    let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
+    let line = row![].push(grip(is_free));
+    let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
+    let line = line.push(lock).push(hushed).push(dot).push(marks).spacing(6);
+    let of = Sign::Text(channel.id);
+    let row = view.entry(live, of, line.align_y(Center), is_shown);
+    let row = row.on_press(send(HubMessage::OpenChannel(index, channel.id)));
+    menu::spot(row, Target::Channel(index, of))
 }
 
 impl<'a> HubView<'a> {
@@ -622,66 +652,13 @@ impl<'a> HubView<'a> {
         let may_move = live.state.phase == Phase::Open && live.state.can(self.me, Power::Channels);
         let can_move = self.can_arrange(live);
         let is_free = can_move && self.hubs.arranging == Some(index);
-        let rows = live.state.channels.iter().map(|channel| {
-            // Com a chamada ocupando a tela, ou em Gerenciar, a conversa não está à vista.
-            let is_covered = self.home.mini.is_some_and(|mini| mini.is_large)
-                || matches!(self.hubs.page, Some(HubPage::Manage(_)));
-            let is_shown =
-                live.channel == Some(channel.id) && live.state.found.is_none() && !is_covered;
-            let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
-            let is_quiet = saved.quiet.contains_key(&channel.id.to_string());
-            let is_new = channel.last > seen && !is_shown && !is_quiet;
-            let marks = if is_shown { 0 } else { self.marks(saved, live, channel.id) };
-            let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
-            let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
-            let lock = lock(channel.access.as_ref());
-            let dot = (is_new && marks == 0).then(|| {
-                container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online)))
-            });
-            let marks = (marks > 0).then(|| marked(marks));
-            let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
-            let line = row![].push(grip(is_free));
-            let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
-            let line = line.push(lock).push(hushed).push(dot).push(marks).spacing(6);
-            let of = Sign::Text(channel.id);
-            let row = self.entry(live, of, line.align_y(Center), is_shown);
-            let row = row.on_press(send(HubMessage::OpenChannel(index, channel.id)));
-            menu::spot(row, Target::Channel(index, of))
-        });
-        let head = |words, above| {
-            let head = text(words).size(12).font(fonts::BOLD);
-            let padding = Padding::from([0, 10]).top(above);
-            container(head.style(theme::tinted(|c| c.secondary))).padding(padding)
-        };
-        let channels = &live.state.channels;
-        let voices = &live.state.voices;
-        let voice_rows =
-            || voices.iter().map(|it| self.voice(index, it, Home::talking(live, it), is_free));
         let banner = live.state.key.and_then(|key| self.portraits.sign(key, Sign::Server));
         let banner = banner.map(|banner| {
             let picture = super::profile::banner(Some(banner), index, theme::RADIUS.into());
             let banner = container(picture).height((CHANNELS / Shape::Wide.ratio()).floor());
             container(banner).padding(Padding::ZERO.bottom(8))
         });
-        let list = column![].push(banner).push(head(self.t.hub.channels, 0)).spacing(4);
-        let voice_head = (!voices.is_empty()).then(|| head(self.t.hub.voices, 12));
-        let list = if is_free {
-            let text = Order::new(rows.collect(), |from, before| {
-                let before = before.map(|before| channels[before].id);
-                send(HubMessage::MoveChannel(channels[from].id, before))
-            });
-            let voice = Order::new(voice_rows().collect(), |from, before| {
-                let before = before.map(|before| voices[before].id);
-                send(HubMessage::MoveVoice(voices[from].id, before))
-            });
-            list.push(text).push(voice_head).push(voice)
-        } else {
-            let voices = voices.iter().map(|it| self.seats(index, live, it));
-            let carry = Carry::new(voices, move |key, channel| {
-                send(HubMessage::Carry(index, key, channel))
-            });
-            list.extend(rows).push(voice_head).push(carry)
-        };
+        let list = column![].push(banner).push(self.rooms(index, saved, live, is_free));
         let list = container(scroll(container(list).padding(10))).width(Fill).height(Fill);
         if !may_move {
             return list.into();
@@ -695,7 +672,7 @@ impl<'a> HubView<'a> {
     }
 
     /// Quantas vezes me marcaram neste canal desde que o li.
-    fn marks(self, saved: &SavedServer, live: &HubLive, channel: i64) -> usize {
+    pub fn marks(self, saved: &SavedServer, live: &HubLive, channel: i64) -> usize {
         live.marks(saved, channel, self.me, &self.home.friends.circle.quiet)
     }
 
@@ -737,6 +714,7 @@ impl<'a> HubView<'a> {
             return quiet.map(|quiet| (shorten(&name, 24), vec![quiet]));
         };
         items.extend(quiet);
+        items.extend(self.place_option(index, of));
         if !has_signs(&state.running) {
             items.insert(0, Item::Action(t.sign_choose, send(HubMessage::TooOld)));
             return Some((shorten(&name, 24), items));
@@ -872,7 +850,12 @@ impl<'a> HubView<'a> {
     }
 
     /// Um canal de voz na lista em que se arrastam as pessoas.
-    fn seats(self, index: usize, live: &'a HubLive, voice: &'a VoiceChannel) -> seats::Channel<'a> {
+    pub fn seats(
+        self,
+        index: usize,
+        live: &'a HubLive,
+        voice: &'a VoiceChannel,
+    ) -> seats::Channel<'a> {
         let can_carry = self.can_carry(live);
         let people = Home::talking(live, voice).into_iter().map(|(place, member)| {
             let can_go = can_carry || Some(member.key) == self.me;
@@ -950,7 +933,7 @@ impl<'a> HubView<'a> {
     }
 
     /// Um canal na lista, com a imagem dele atrás do nome, se tiver.
-    fn entry(
+    pub fn entry(
         self,
         live: &'a HubLive,
         of: Sign,
@@ -1451,7 +1434,11 @@ impl<'a> HubView<'a> {
         let grades = has_grades.then(|| self.manage_grades(live));
         let (reports, sounds) = (self.manage_reports(live), self.manage_sounds(live));
         let safety = self.manage_safety(live);
-        [reports, channels, voices, sounds, grades, safety].into_iter().flatten().collect()
+        let categories = self.manage_categories(live);
+        [reports, channels, voices, categories, sounds, grades, safety]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Imagem, nome, endereço, espaço e versão.

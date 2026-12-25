@@ -27,8 +27,15 @@ pub struct Channel<'a> {
     pub people: Vec<(PublicKey, bool, Element<'a, Message>)>,
 }
 
+/// O que há na lista: um canal de voz, ou outra coisa, que não recebe ninguém.
+pub enum Row<'a> {
+    Voice(Channel<'a>),
+    Other(Element<'a, Message>),
+}
+
 pub struct Carry<'a> {
-    channels: Vec<i64>,
+    /// `None` no que não é um canal de voz.
+    channels: Vec<Option<i64>>,
     /// De que canal é cada peça, e quem ela leva.
     pieces: Vec<(usize, Option<PublicKey>)>,
     elements: Vec<Element<'a, Message>>,
@@ -37,12 +44,21 @@ pub struct Carry<'a> {
 
 impl<'a> Carry<'a> {
     pub fn new(
-        channels: impl IntoIterator<Item = Channel<'a>>,
+        rows: impl IntoIterator<Item = Row<'a>>,
         on_drop: impl Fn(PublicKey, i64) -> Message + 'a,
     ) -> Self {
         let (mut ids, mut pieces, mut elements) = (Vec::new(), Vec::new(), Vec::new());
-        for (index, channel) in channels.into_iter().enumerate() {
-            ids.push(channel.id);
+        for (index, row) in rows.into_iter().enumerate() {
+            let channel = match row {
+                Row::Voice(channel) => channel,
+                Row::Other(element) => {
+                    ids.push(None);
+                    pieces.push((index, None));
+                    elements.push(element);
+                    continue;
+                }
+            };
+            ids.push(Some(channel.id));
             pieces.push((index, None));
             elements.push(channel.head);
             for (key, can_go, person) in channel.people {
@@ -69,7 +85,9 @@ impl<'a> Carry<'a> {
 
     /// Para onde a pessoa na mão iria.
     fn target(&self, layout: Layout<'_>, held: usize, at: Point) -> Option<(usize, Rectangle)> {
-        self.under(layout, at).filter(|(channel, _)| *channel != self.pieces[held].0)
+        self.under(layout, at).filter(|(channel, _)| {
+            *channel != self.pieces[held].0 && self.channels[*channel].is_some()
+        })
     }
 }
 
@@ -191,8 +209,9 @@ impl Widget<Message, Theme, Renderer> for Carry<'_> {
             Event::Mouse(mouse::Event::ButtonReleased(Button::Left)) => {
                 let Some((held, _, true)) = state.held.take() else { return };
                 let to = cursor.land().position().and_then(|at| self.target(layout, held, at));
-                if let (Some((channel, _)), Some(key)) = (to, self.pieces[held].1) {
-                    shell.publish((self.on_drop)(key, self.channels[channel]));
+                let to = to.and_then(|(channel, _)| self.channels[channel]);
+                if let (Some(id), Some(key)) = (to, self.pieces[held].1) {
+                    shell.publish((self.on_drop)(key, id));
                 }
                 shell.capture_event();
                 shell.request_redraw();

@@ -399,6 +399,7 @@ impl<'a> CallView<'a> {
             | Target::Channels(_)
             | Target::Channel(..)
             | Target::Post(_)
+            | Target::Category(..)
             | Target::Member(..)
             | Target::Carry(..)
             | Target::Game

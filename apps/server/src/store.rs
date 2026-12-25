@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Access, Attached, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Named, Poll, Post,
-    Record, Reply, Report, Result, Role, Said, Sign, Sound, Tally, VoiceChannel,
+    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Named, Poll,
+    Post, Record, Reply, Report, Result, Role, Said, Sign, Sound, Tally, VoiceChannel,
 };
 use bandolargo_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -133,6 +133,7 @@ const IMAGE: &str = "imagem";
 /// A ordem dos canais, em uma lista de números. Os que não estão nela vêm depois, por idade.
 const ORDERS: [&str; 2] = ["ordem-texto", "ordem-voz"];
 const MOVING_IMAGE: &str = "imagem-animada";
+const CATEGORIES: &str = "categorias";
 
 fn place_in(order: &[i64], id: i64) -> usize {
     order.iter().position(|it| *it == id).unwrap_or(order.len())
@@ -449,6 +450,26 @@ impl Store {
         let query = "INSERT INTO signs VALUES (?1, ?2, ?3, ?4) \
             ON CONFLICT DO UPDATE SET still = ?3, motion = ?4";
         self.0.execute(query, params![kind, target, still, motion]).map(drop)
+    }
+
+    /// Os grupos de canais, só com os canais que ainda existem.
+    pub fn categories(&self) -> Answer<Vec<Category>> {
+        let all = self.fact(CATEGORIES)?;
+        let mut all: Vec<Category> =
+            all.and_then(|all| serde_json::from_str(&all).ok()).unwrap_or_default();
+        if all.iter().all(|it| it.rooms.is_empty()) {
+            return Ok(all);
+        }
+        let text: Vec<_> = self.channels()?.into_iter().map(|it| Sign::Text(it.id)).collect();
+        let voice: Vec<_> = self.voices()?.into_iter().map(|it| Sign::Voice(it.id)).collect();
+        for category in &mut all {
+            category.rooms.retain(|room| text.contains(room) || voice.contains(room));
+        }
+        Ok(all)
+    }
+
+    pub fn set_categories(&self, all: &[Category]) -> Answer<()> {
+        self.set_fact(CATEGORIES, &serde_json::to_string(all).unwrap_or_default())
     }
 
     /// Sem ninguém dentro: quem está em cada um não se grava.

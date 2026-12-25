@@ -33,6 +33,7 @@ icons! {
     Camera => r#"<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>"#,
     Chat => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
     Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
+    ChevronDown => r#"<path d="M6 9l6 6 6-6"/>"#,
     ChevronUp => r#"<path d="M18 15l-6-6-6 6"/>"#,
     Clip => r#"<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>"#,
     Close => r#"<path d="M3 3l18 18M21 3 3 21"/>"#,

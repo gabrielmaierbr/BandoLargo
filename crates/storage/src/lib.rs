@@ -528,6 +528,9 @@ pub struct SavedServer {
     /// Os canais que não avisam, e até quando, em segundos desde 1970.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub quiet: BTreeMap<String, u64>,
+    /// As categorias fechadas na lista de canais.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<i64>,
     /// As cópias automáticas de um que fica aqui.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<SavedBackup>,
@@ -1149,6 +1152,7 @@ mod tests {
                 setup: "key = \"segredo\"\n".into(),
                 seen: [("1".into(), 9)].into(),
                 quiet: [("7".to_owned(), Friend::FOREVER)].into(),
+                folded: vec![2],
                 backup: Some(SavedBackup { folder: "D:/copias".into(), ..SavedBackup::default() }),
             }],
             friends: vec![Friend {

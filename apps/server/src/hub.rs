@@ -9,9 +9,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Access, Ask, Bell, Channel, Deed, Doing, Edit, Face, Grade, Guard, Limits, LinkPreview, Member,
-    Named, Poll, Post, Power, Refusal, Report, Result, Role, Rules, Said, Setup, Sign, Sound,
-    Switch, Tell, Trouble, VoiceChannel, clean_title, sha256,
+    Access, Ask, Bell, Category, Channel, Deed, Doing, Edit, Face, Grade, Guard, Limits,
+    LinkPreview, Member, Named, Poll, Post, Power, Refusal, Report, Result, Role, Rules, Said,
+    Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, sha256,
 };
 use bandolargo_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -470,6 +470,7 @@ impl Hub {
                     | Tell::Pins { .. }
                     | Tell::Tallied { .. }
                     | Tell::Sounds(_)
+                    | Tell::Categories(_)
                     | Tell::Played { .. }
                     | Tell::Reports(_)
             );
@@ -564,8 +565,52 @@ impl Hub {
         self.tell(&Tell::Image(image), |key| wants(key) && inside.contains(&key));
     }
 
-    /// A de um canal, só a quem o vê.
+    /// O que há em volta dos canais, e muda com quem os vê: as imagens e as categorias.
     fn show_signs(&self, wants: impl Fn(PublicKey) -> bool) {
+        self.show_pictures(&wants);
+        self.show_categories(&wants);
+    }
+
+    /// Uma categoria em que a pessoa não vê nada não aparece para ela, a não ser que cuide delas.
+    fn show_categories(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let all = lock(&self.store).categories().unwrap_or_default();
+        let access = |room: &Sign| {
+            let (kind, id) = match room {
+                Sign::Server => return None,
+                Sign::Text(id) => (Kind::Text, *id),
+                Sign::Voice(id) => (Kind::Voice, *id),
+            };
+            lock(&self.store).access(kind, id).ok()
+        };
+        let rooms = all.iter().flat_map(|it| it.rooms.iter().copied());
+        let known: Vec<_> = rooms.filter_map(|room| Some((room, access(&room)?))).collect();
+        for rights in self.rights().into_iter().filter(|it| wants(it.key)) {
+            let sees = |room: &Sign| {
+                known.iter().any(|(it, access)| it == room && rights.sees(Some(access)))
+            };
+            let mut seen = all.clone();
+            seen.iter_mut().for_each(|it| it.rooms.retain(sees));
+            if !rights.can(Power::Channels) {
+                seen.retain(|it| !it.rooms.is_empty());
+            }
+            self.tell(&Tell::Categories(seen), |key| key == rights.key);
+        }
+    }
+
+    /// Muda as categorias, e conta a todos.
+    fn sort_out(&self, change: impl FnOnce(&mut Vec<Category>) -> Answer) -> Answer {
+        let store = lock(&self.store);
+        let mut all = store.categories().map_err(broken)?;
+        change(&mut all)?;
+        store.set_categories(&all).map_err(broken)?;
+        drop(store);
+        self.show_categories(|_| true);
+        Ok(())
+    }
+
+    /// A de um canal, só a quem o vê.
+    fn show_pictures(&self, wants: impl Fn(PublicKey) -> bool) {
         let _turn = lock(&self.turn);
         let signs = lock(&self.store).signs().unwrap_or_default();
         let access = |of: &Sign| {
@@ -1122,6 +1167,74 @@ impl Hub {
                 lock(&self.store).close_poll(id).map_err(broken)?;
                 self.show_tally(id, channel)?;
             }
+            Ask::NewCategory { name } => {
+                can(Power::Channels)?;
+                let name = title(&name)?;
+                self.sort_out(|all| {
+                    if all.len() >= Category::MOST {
+                        return Err(Trouble::Full);
+                    }
+                    let id = all.iter().map(|it| it.id).max().unwrap_or(0) + 1;
+                    all.push(Category { id, name: name.clone(), rooms: Vec::new() });
+                    Ok(())
+                })?;
+                self.note(key, &Deed::CategoryNew { name });
+            }
+            Ask::RenameCategory { id, name } => {
+                can(Power::Channels)?;
+                let name = title(&name)?;
+                self.sort_out(|all| {
+                    let it = all.iter_mut().find(|it| it.id == id).ok_or(Trouble::Gone)?;
+                    it.name = name;
+                    Ok(())
+                })?;
+                self.note(key, &Deed::Sorted);
+            }
+            Ask::DropCategory { id } => {
+                can(Power::Channels)?;
+                let mut gone = String::new();
+                self.sort_out(|all| {
+                    let at = all.iter().position(|it| it.id == id).ok_or(Trouble::Gone)?;
+                    gone = all.remove(at).name;
+                    Ok(())
+                })?;
+                self.note(key, &Deed::CategoryGone { name: gone });
+            }
+            Ask::MoveCategory { id, before } => {
+                can(Power::Channels)?;
+                self.sort_out(|all| {
+                    let at = all.iter().position(|it| it.id == id).ok_or(Trouble::Gone)?;
+                    if before == Some(id) {
+                        return Ok(());
+                    }
+                    let moved = all.remove(at);
+                    let to = all.iter().position(|it| Some(it.id) == before);
+                    all.insert(to.unwrap_or(all.len()), moved);
+                    Ok(())
+                })?;
+                self.note(key, &Deed::Sorted);
+            }
+            Ask::Place { room, category } => {
+                can(Power::Channels)?;
+                match room {
+                    Sign::Server => return Err(Trouble::NotAllowed),
+                    Sign::Text(id) => sees(Kind::Text, id)?,
+                    Sign::Voice(id) => sees(Kind::Voice, id)?,
+                }
+                self.sort_out(|all| {
+                    if category.is_some_and(|id| all.iter().all(|it| it.id != id)) {
+                        return Err(Trouble::Gone);
+                    }
+                    for it in all {
+                        it.rooms.retain(|other| *other != room);
+                        if Some(it.id) == category {
+                            it.rooms.push(room);
+                        }
+                    }
+                    Ok(())
+                })?;
+                self.note(key, &Deed::Sorted);
+            }
             Ask::AddSound { name, sha256 } => {
                 needs(Role::Owner)?;
                 let name = title(&name)?;
@@ -1284,6 +1397,8 @@ impl Hub {
                 for deed in old.iter().flat_map(|old| changes(old, &channel)) {
                     self.note(key, &deed);
                 }
+                // Quem deixou de ver o canal também não vê a imagem dele, nem em que categoria está.
+                self.show_signs(|_| true);
                 self.show_channels()?;
                 self.sweep();
             }

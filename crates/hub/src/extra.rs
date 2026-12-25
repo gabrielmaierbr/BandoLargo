@@ -7,7 +7,7 @@
 use bandolargo_protocol::{PublicKey, clean_text};
 use serde::{Deserialize, Serialize};
 
-use crate::{Key, Named};
+use crate::{Key, Named, Sign};
 
 /// A mensagem que esta responde.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +116,20 @@ impl Tally {
         let has = move |all: &[u8]| all.iter().any(|it| usize::from(*it) == option);
         self.votes.iter().filter(move |(_, all)| has(all)).map(|(key, _)| *key)
     }
+}
+
+/// Um grupo de canais na lista, com quantas salas de texto e de voz se quiser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    pub id: i64,
+    pub name: String,
+    /// Os canais dela. A ordem entre eles é a de todos.
+    #[serde(default)]
+    pub rooms: Vec<Sign>,
+}
+
+impl Category {
+    pub const MOST: usize = 30;
 }
 
 /// Um som do grupo. O dono os escolhe, e todos os tocam nas chamadas.

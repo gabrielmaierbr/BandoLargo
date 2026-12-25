@@ -45,12 +45,16 @@ pub fn view<'a>(
         let guides = canvas::Canvas::new(Guides).width(width).height(height);
         // O nome por cima, do tamanho que terá: o que ele esconde se vê aqui.
         let name = channel.as_ref().map(|it| it.over(width / SAMPLE.width));
-        let picture = stack![container(picture).clip(true)].push(name).push(guides);
+        let round = theme::RADIUS * height / 96.0;
+        let corners = canvas::Canvas::new(Corners(round)).width(width).height(height);
+        let picture = stack![container(picture).clip(true)].push(name).push(corners).push(guides);
         let picture = container(picture.width(width).height(height)).center_x(Fill);
         let sample = channel.as_ref().map(|it| {
             let Size { width, height } = SAMPLE;
             let picture = canvas::Canvas::new(cropper(true)).width(width).height(height);
-            let picture = stack![container(picture).clip(true), it.over(1.0)];
+            let corners = canvas::Canvas::new(Corners(theme::RADIUS - 2.0));
+            let corners = corners.width(width).height(height);
+            let picture = stack![container(picture).clip(true), it.over(1.0), corners];
             container(picture.width(width).height(height)).center_x(Fill)
         });
         let near = move |zoom| send(PhotoMessage::Cut(Cut { zoom, ..cut }.inside(draft.size)));
@@ -167,6 +171,32 @@ impl canvas::Program<Message> for Cropper<'_> {
             None if at.is_over(bounds) => Interaction::Grab,
             None => Interaction::default(),
         }
+    }
+}
+
+/// Os cantos na cor do quadro, por cima da imagem: ela parece redonda, como na lista.
+struct Corners(f32);
+
+impl canvas::Program<Message> for Corners {
+    type State = ();
+
+    fn draw(
+        &self,
+        (): &(),
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _: Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let shape = Path::new(|path| {
+            path.rectangle(Point::ORIGIN, bounds.size());
+            path.rounded_rectangle(Point::ORIGIN, bounds.size(), border::Radius::new(self.0));
+        });
+        let rule = canvas::fill::Rule::EvenOdd;
+        let style = canvas::Style::Solid(theme::colors(theme).surface);
+        frame.fill(&shape, canvas::Fill { style, rule });
+        vec![frame.into_geometry()]
     }
 }
 

@@ -116,6 +116,17 @@ pub enum HubMessage {
     },
     /// Abre ou fecha os ajustes de um item da lista.
     Edit(Option<Editing>),
+    NewCategory(String),
+    AddCategory,
+    CategoryName(String),
+    RenameCategory(i64),
+    DropCategory(i64),
+    /// Põe esta categoria antes da outra, ou no fim.
+    MoveCategory(i64, Option<i64>),
+    /// Em um servidor da lista, põe este canal em uma categoria, ou fora de todas.
+    Place(usize, Sign, Option<i64>),
+    /// Abre ou fecha uma categoria na lista de canais.
+    Fold(usize, i64),
     NewGrade(String),
     AddGrade,
     GradeName(String),
@@ -205,6 +216,8 @@ pub enum Editing {
     Member(PublicKey),
     /// O modo lento deste canal.
     Slow(i64),
+    /// Os canais desta categoria.
+    Category(i64),
     /// Pergunta antes de desligar a verificação de alguém.
     Unguarding(PublicKey),
 }
@@ -326,6 +339,8 @@ pub struct Hubs {
     /// Como está o do servidor à vista.
     pub backup_status: Option<bandolargo_server::backup::Status>,
     pub restoring: Restoring,
+    pub new_category: String,
+    pub category_name: String,
     pub new_grade: String,
     pub grade_name: String,
     /// Quem talvez receba a posse do servidor.
@@ -1119,12 +1134,44 @@ impl App {
             }
             HubMessage::Edit(editing) => {
                 self.hubs.editing = editing;
+                if let (Some(Editing::Category(id)), Some(live)) =
+                    (editing, shown.and_then(|index| self.hubs.lives.get(index)))
+                {
+                    let found = live.state.categories.iter().find(|it| it.id == id);
+                    self.hubs.category_name = found.map_or_else(String::new, |it| it.name.clone());
+                }
                 if let (Some(Editing::Grade(id)), Some(live)) =
                     (editing, shown.and_then(|index| self.hubs.lives.get(index)))
                 {
                     let grade = live.state.grades.iter().find(|grade| grade.id == id);
                     self.hubs.grade_name = grade.map_or_else(String::new, |it| it.name.clone());
                 }
+            }
+            HubMessage::NewCategory(name) => self.hubs.new_category = name,
+            HubMessage::AddCategory => {
+                let name = std::mem::take(&mut self.hubs.new_category);
+                ask(self, Ask::NewCategory { name });
+            }
+            HubMessage::CategoryName(name) => self.hubs.category_name = name,
+            HubMessage::RenameCategory(id) => {
+                let name = self.hubs.category_name.trim().to_owned();
+                ask(self, Ask::RenameCategory { id, name });
+            }
+            HubMessage::DropCategory(id) => ask(self, Ask::DropCategory { id }),
+            HubMessage::MoveCategory(id, before) => ask(self, Ask::MoveCategory { id, before }),
+            HubMessage::Place(index, room, category) => {
+                if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::Place { room, category });
+                }
+            }
+            HubMessage::Fold(index, id) => {
+                let folded = &mut self.settings.servers[index].folded;
+                if folded.contains(&id) {
+                    folded.retain(|it| *it != id);
+                } else {
+                    folded.push(id);
+                }
+                self.persist();
             }
             HubMessage::NewGrade(name) => self.hubs.new_grade = name,
             HubMessage::AddGrade => {

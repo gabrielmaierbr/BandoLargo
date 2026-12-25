@@ -3,6 +3,7 @@
 use bandolargo_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
+use crate::extra::Category;
 use crate::{Key, Poll, Reply, Report, Sound, Tally};
 
 /// Muda só quando os dois lados deixam de se entender.
@@ -595,6 +596,12 @@ pub enum Deed {
     SoundGone {
         name: String,
     },
+    CategoryNew {
+        name: String,
+    },
+    CategoryGone {
+        name: String,
+    },
     /// Encerrou uma denúncia sobre esta pessoa.
     ReportClosed {
         who: Named,
@@ -708,6 +715,27 @@ pub enum Ask {
     /// Quem fez a enquete, ou quem cuida das mensagens, encerra a votação.
     ClosePoll {
         id: i64,
+    },
+    /// Os grupos de canais. Desde a 0.17.2, como o que vem depois.
+    NewCategory {
+        name: String,
+    },
+    RenameCategory {
+        id: i64,
+        name: String,
+    },
+    /// Os canais dela ficam, fora de qualquer uma.
+    DropCategory {
+        id: i64,
+    },
+    MoveCategory {
+        id: i64,
+        before: Option<i64>,
+    },
+    /// Põe um canal em uma categoria, ou fora de todas.
+    Place {
+        room: Sign,
+        category: Option<i64>,
     },
     /// Um som do grupo, já mandado como arquivo. Só o dono pode, como o de baixo.
     AddSound {
@@ -862,6 +890,8 @@ pub enum Tell {
         tally: Tally,
     },
     Sounds(Vec<Sound>),
+    /// Só os canais que a pessoa vê.
+    Categories(Vec<Category>),
     /// Alguém tocou um som do grupo no canal de voz em que estou.
     Played {
         id: i64,
