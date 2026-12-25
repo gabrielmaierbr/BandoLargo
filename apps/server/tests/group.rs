@@ -2264,10 +2264,11 @@ fn a_bot_plays_for_everyone_in_a_voice_channel() {
     let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
     let server = start(&place.0, &setup).unwrap();
     let ana = enter(&server, 1, "Ana", None);
-    until(&ana, "abrir", |it| it.is_newest);
+    until(&ana, "abrir", |it| it.is_newest && !it.voices.is_empty());
     let voice = ana.with(|it| it.voices[0].id);
     let theirs = key(9).public();
     ana.ask(Ask::NewBot { key: theirs, name: "DJ".into(), grades: Vec::new() });
+    until(&ana, "o bot", |it| it.members.iter().any(|member| member.made));
     let robot = enter(&server, 9, "x", None);
     until(&robot, "entrar", |it| it.is_newest);
     let known = robot.with(|it| it.key).unwrap();
