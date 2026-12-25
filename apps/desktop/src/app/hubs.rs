@@ -2697,6 +2697,12 @@ mod tests {
             assert!(call.snapshot.people[0].address.is_none());
         }
         let keys = [&ana, &leo].map(|app| app.identity.as_ref().unwrap().key());
+        let remembers = |app: &App, key: nekoyobu_network::PublicKey| {
+            app.settings.people.iter().any(|it| it.key == key.to_string())
+        };
+        until([&mut ana, &mut leo], "um lembrar do outro", |ana, leo| {
+            remembers(ana, keys[1]) && remembers(leo, keys[0])
+        });
         let trust = |app: &mut App, key: nekoyobu_network::PublicKey| {
             let person = app.settings.people.iter_mut().find(|it| it.key == key.to_string());
             person.expect("quem está comigo é lembrado").checked = true;
@@ -2706,6 +2712,8 @@ mod tests {
             for app in [&mut *ana, &mut *leo] {
                 let _ = app.update(Message::Leave);
             }
+            // A sala de antes leva um instante para fechar, e ninguém volta no mesmo milésimo.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
             for app in [&mut *ana, &mut *leo] {
                 press(app, HubMessage::JoinVoice(0, voice));
             }

@@ -141,6 +141,7 @@ impl Node {
         if self.members.iter().any(|member| member.id == id) {
             self.continuity.missing.insert(id, Instant::now());
         }
+        self.review_heir(id);
     }
 
     pub(super) fn said_goodbye(&mut self, id: PeerId) {
@@ -148,6 +149,7 @@ impl Node {
             if self.remove_member(id) {
                 self.announce();
             }
+            self.review_heir(id);
         } else if id == self.host {
             // Saiu sem passar a sala: os que ficaram decidem.
             self.peers.retain(|peer| peer.member.id != id);
@@ -265,6 +267,22 @@ impl Node {
         if to != self.me.id && self.is_connected(to) {
             self.continuity.successor = Some(to);
             self.broadcast(&Control::Handover { to });
+        }
+    }
+
+    /// Estou saindo, e quem ia ficar com a sala também foi embora. Passa a outra pessoa ou, sem
+    /// ninguém, sai já: ficar atendendo prenderia aqui quem voltasse nesse meio tempo.
+    fn review_heir(&mut self, gone: PeerId) {
+        if self.continuity.leaving.is_none() || self.continuity.successor != Some(gone) {
+            return;
+        }
+        self.continuity.successor = None;
+        match self.members.iter().map(|m| m.id).find(|id| self.is_connected(*id)) {
+            Some(heir) => self.hand_over(heir),
+            None => {
+                self.stop_hosting();
+                self.continuity.leaving = Some(Instant::now());
+            }
         }
     }
 

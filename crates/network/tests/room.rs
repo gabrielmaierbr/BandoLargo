@@ -368,6 +368,31 @@ fn full_room(names: &[&str]) -> (Friend, Vec<Friend>) {
     (host, friends)
 }
 
+/// "Sai e entra de novo", os dois ao mesmo tempo: a sala que fechou não pode segurar quem volta.
+#[test]
+fn two_people_leave_together_and_come_right_back() {
+    for round in 0..4 {
+        let host = Friend::host();
+        let bia = Friend::join("Bia", &host.invite());
+        host.meets(1);
+        bia.meets(1);
+        let key = until("a chave", || host.room.snapshot().key);
+        let started = Instant::now();
+        let leaving = [host.room, bia.room].map(|room| thread::spawn(move || room.leave()));
+        leaving.into_iter().for_each(|thread| thread.join().unwrap());
+        let left = started.elapsed();
+        assert!(left < Duration::from_millis(1500), "{round}: demorou {left:?} para fechar");
+        let back = [Friend::reopen("Ana", &key), Friend::reopen("Bia", &key)];
+        until("os dois juntos", || {
+            let has = |friend: &Friend| {
+                friend.room.snapshot().people.iter().filter(|person| person.connected).count() == 1
+            };
+            back.iter().all(has).then_some(())
+        });
+        println!("{round}: fechou em {left:?}, de volta em {:?}", started.elapsed());
+    }
+}
+
 #[test]
 fn host_leaves_and_the_room_goes_on() {
     let (host, mut friends) = full_room(&["Bia", "Leo", "Mateus"]);
