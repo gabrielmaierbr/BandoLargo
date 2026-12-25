@@ -2095,7 +2095,8 @@ mod tests {
         });
         let answer = last(&leo).unwrap();
         assert_eq!(answer.quoted.as_ref().unwrap().text(), "sábado às nove?");
-        assert!(ana.news.as_ref().unwrap().0.contains("respondeu a você"));
+        let words = (ana.t().hub.replied_you)("Leo", "# geral");
+        assert_eq!(ana.news.as_ref().unwrap().0, words);
         let channel = answer.post.channel;
         let marks = ana.hubs.lives[0].marks(
             &ana.settings.servers[0],

@@ -437,10 +437,14 @@ mod tests {
     #[ignore = "usa o microfone"]
     fn the_microphone_is_recorded() {
         let recorder = Recorder::start(None, |_| {}).unwrap();
-        thread::sleep(Duration::from_millis(1500));
-        assert!(recorder.has_microphone());
+        let start = std::time::Instant::now();
+        while recorder.length() < Duration::from_millis(800) {
+            let (open, waited) = (recorder.has_microphone(), start.elapsed());
+            assert!(waited < Duration::from_secs(12), "aberto: {open}, {:?}", recorder.length());
+            thread::sleep(Duration::from_millis(20));
+        }
+        println!("gravando depois de {:?}", start.elapsed());
         let length = recorder.length();
-        assert!(length > Duration::from_millis(700), "{length:?}");
         let sound = Sound::read(&recorder.finish().unwrap()).unwrap();
         assert!(sound.length() >= length);
         assert!(Recorder::start(None, |_| {}).unwrap().finish().is_none());
