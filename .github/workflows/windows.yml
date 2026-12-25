@@ -1,0 +1,102 @@
+# O instalador do Windows, provado em um computador limpo. O programa daqui usa uma chave de teste: o do
+# lançamento é compilado e assinado pelo dono do projeto, e entra no instalador por `version`.
+name: Windows
+
+on:
+  push:
+    branches: [linux]
+    paths: ['instalador/**', 'crates/updater/**', 'crates/window/**', 'apps/desktop/src/update.rs', 'apps/desktop/src/main.rs', '.github/workflows/windows.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Montar o instalador do lançamento já publicado com esta versão
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.sha }}-${{ inputs.version }}
+  cancel-in-progress: true
+
+jobs:
+  prova:
+    if: inputs.version == ''
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: -Ctarget-feature=+crt-static
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: NASM
+        run: choco install nasm --no-progress -y; echo "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
+      - run: rustup toolchain install stable --profile minimal; rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - name: Compila com a chave de teste
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = "$env:RUNNER_TEMP\teste.key"
+          $env:NEKO_TEST_KEY = cargo run -q --release --locked -p nekoyobu-updater --example release -- key $key
+          "NEKO_TEST_KEY=$env:NEKO_TEST_KEY" >> $env:GITHUB_ENV
+          cargo build --release --locked -p nekoyobu; if ($LASTEXITCODE) { exit 1 }
+      - name: Monta o instalador
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = [regex]::Match((Get-Content apps\desktop\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
+          "VERSAO=$version" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory pronto | Out-Null
+          Copy-Item target\release\Nekoyobu.exe, LICENSE, THIRD-PARTY-LICENSES.txt pronto
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $inno)) { choco install innosetup --no-progress -y }
+          & $inno /Qp "/DVersion=$version" "/DSource=$PWD\pronto" /Osaida instalador\nekoyobu.iss; if ($LASTEXITCODE) { exit 1 }
+          Get-Item saida\*.exe | Select-Object Name, Length
+      - name: Uma versão nova, assinada com a chave de teste
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory novo, lancamento, "$env:RUNNER_TEMP\baixado" | Out-Null
+          Copy-Item target\release\Nekoyobu.exe novo
+          Add-Content novo\Nekoyobu.exe 'x' -NoNewline
+          'nada' | Set-Content novo\Nekoyobu.AppImage; 'nada' | Set-Content novo\nekoyobu-servidor.exe; 'nada' | Set-Content novo\nekoyobu-servidor
+          cargo run -q --release --locked -p nekoyobu-updater --example release -- sign "$env:RUNNER_TEMP\teste.key" 9.9.9 lancamento novo\Nekoyobu.exe novo\Nekoyobu.AppImage novo\nekoyobu-servidor.exe novo\nekoyobu-servidor LICENSE THIRD-PARTY-LICENSES.txt
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item lancamento\neko.json "$env:RUNNER_TEMP\baixado\update.json"
+          Copy-Item lancamento\neko.json.sig "$env:RUNNER_TEMP\baixado\update.json.sig"
+          Copy-Item lancamento\Nekoyobu-9.9.9-windows-x64.zip "$env:RUNNER_TEMP\baixado\package.zip"
+      - name: Prova
+        run: instalador\prova.ps1 saida\Nekoyobu_Setup.exe $env:VERSAO "$env:RUNNER_TEMP\baixado"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: instalador-de-teste
+          path: |
+            saida/*.exe
+            ${{ runner.temp }}/*USER*.txt
+          retention-days: 3
+
+  lancamento:
+    if: inputs.version != ''
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Monta com o programa publicado
+        env:
+          VERSAO: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:VERSAO -notmatch '^\d+\.\d+\.\d+$') { throw 'versão estranha' }
+          $name = "Nekoyobu-$env:VERSAO-windows-x64.zip"
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:VERSAO/$name" -OutFile $name
+          Expand-Archive $name pronto
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $inno)) { choco install innosetup --no-progress -y }
+          & $inno /Qp "/DVersion=$env:VERSAO" "/DSource=$PWD\pronto\Nekoyobu" /Osaida instalador\nekoyobu.iss; if ($LASTEXITCODE) { exit 1 }
+          (Get-FileHash $name).Hash; (Get-FileHash saida\Nekoyobu_Setup.exe).Hash
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Nekoyobu_Setup
+          path: saida/Nekoyobu_Setup.exe
+          retention-days: 7

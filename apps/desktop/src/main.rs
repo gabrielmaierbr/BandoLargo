@@ -44,6 +44,11 @@ fn main() -> iced::Result {
         return crash::serve(&words);
     }
     #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(update::SWAP) {
+        let is_done = std::env::args().nth(2).is_some_and(|from| update::swap_for_everyone(&from));
+        std::process::exit(i32::from(!is_done));
+    }
+    #[cfg(windows)]
     {
         nekoyobu_window::harden();
         nekoyobu_window::claim_thread();

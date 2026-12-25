@@ -21,7 +21,36 @@ pub fn version() -> &'static str {
 }
 
 pub fn updater() -> Option<Updater> {
-    Updater::new(version())
+    let updater = Updater::new(version())?;
+    #[cfg(windows)]
+    {
+        use std::path::{Path, PathBuf};
+        use std::sync::LazyLock;
+        /// Instalado para todas as contas: o que se baixa espera na pasta desta.
+        static OWN: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+            let local = std::env::var_os("LOCALAPPDATA").filter(|_| nekoyobu_window::is_guarded());
+            Some(Path::new(&local?).join("Nekoyobu-atualizacao"))
+        });
+        if let Some(folder) = &*OWN {
+            return Some(updater.guarded(folder.clone()));
+        }
+    }
+    Some(updater)
+}
+
+/// Aberto como administrador, só para trocar o programa de todas as contas pelo que esta pessoa
+/// baixou. A opção seguinte diz onde.
+#[cfg(windows)]
+pub const SWAP: &str = "--trocar-para-todos";
+
+/// Verdadeiro se trocou.
+#[cfg(windows)]
+pub fn swap_for_everyone(from: &str) -> bool {
+    let Some(updater) = Updater::new(version()) else { return false };
+    let Ok(version) = updater.adopt(std::path::Path::new(from)) else { return false };
+    nekoyobu_window::forget_later(&updater.leftover());
+    nekoyobu_window::note_version(&version);
+    true
 }
 
 /// Ao abrir: troca pela versão já baixada, se houver. Verdadeiro quando ela assumiu, e este
@@ -31,10 +60,13 @@ pub fn take_over() -> bool {
     // Aberta pelo sistema, escondida, a nova também abre assim.
     let hidden = std::env::args().skip(1).any(|word| word == HIDDEN);
     let words = if hidden { &[HIDDEN][..] } else { &[] };
-    if updater.ready().is_some() && install(&updater, words) {
+    // Pedir a permissão do Windows, só quando a pessoa manda instalar.
+    if !updater.is_guarded() && updater.ready().is_some() && install(&updater, words) {
         return true;
     }
     updater.clean_up();
+    #[cfg(windows)]
+    nekoyobu_window::note_version(version());
     false
 }
 
@@ -42,6 +74,18 @@ pub fn take_over() -> bool {
 pub fn install(updater: &Updater, words: &[&str]) -> bool {
     // A nova precisa encontrar o lugar livre.
     tray::release();
+    #[cfg(windows)]
+    let done = if updater.is_guarded() {
+        let order = format!("{SWAP} \"{}\"", updater.waiting().display());
+        let is_swapped = nekoyobu_window::run_as_administrator(&order);
+        if is_swapped {
+            updater.clear();
+        }
+        is_swapped && updater.start(words).is_ok()
+    } else {
+        updater.install(words).is_ok()
+    };
+    #[cfg(not(windows))]
     let done = updater.install(words).is_ok();
     if !done {
         tray::claim();

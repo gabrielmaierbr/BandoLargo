@@ -20,11 +20,15 @@ pub use clipboard::{copy, paste};
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod shared;
+#[cfg(windows)]
 pub use desktop::{
     beside_mouse, claim_thread, downloads, harden, hide_from_capture, local_moment, local_time,
     open_file, open_link, open_page, primary, reopen, reveal, show_quietly, videos,
     wants_animations, wants_contrast,
 };
+#[cfg(windows)]
+pub use shared::{forget_later, is_guarded, note_version, run_as_administrator};
 
 #[cfg(not(windows))]
 mod linux;

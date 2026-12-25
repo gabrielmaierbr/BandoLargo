@@ -282,10 +282,13 @@ fn write_frames(frames: &[(Vec<u8>, Duration)]) -> Option<Vec<u8>> {
 }
 
 /// O contrário. Vem de outra pessoa, e pode ser qualquer coisa.
+/// O resumo do arquivo, os quadros e o tamanho deles.
+type Rolled = (String, Weak<Reel>, (u32, u32));
+
 fn read_frames(file: &[u8], shape: Shape) -> Option<Film> {
     /// As que estão abertas, pelo resumo do arquivo. A foto de um amigo aparece na lista, no
     /// servidor e na chamada, e basta abri-la uma vez.
-    static OPEN: Mutex<Vec<(String, Weak<Reel>, (u32, u32))>> = Mutex::new(Vec::new());
+    static OPEN: Mutex<Vec<Rolled>> = Mutex::new(Vec::new());
     let name = nekoyobu_hub::sha256(file);
     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
     open.retain(|(_, frames, _)| frames.strong_count() > 0);

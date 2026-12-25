@@ -308,6 +308,8 @@ pub struct Updater {
     system: System,
     program: PathBuf,
     folder: PathBuf,
+    /// A pasta do programa só aceita um administrador.
+    is_guarded: bool,
 }
 
 impl Updater {
@@ -358,7 +360,74 @@ impl Updater {
     ) -> Option<Self> {
         // Ao lado do programa: a troca só muda nomes, e isso não atravessa de um disco para outro.
         let folder = program.parent()?.join(package::folder(&brand::NOW));
-        Some(Self { homes, key, current: current.to_owned(), system, program, folder })
+        let current = current.to_owned();
+        Some(Self { homes, key, current, system, program, folder, is_guarded: false })
+    }
+
+    /// Instalado para todas as contas, o programa fica onde só um administrador mexe. O que se baixa
+    /// espera em `folder`, desta pessoa, e quem troca é [`Self::adopt`], com a permissão do sistema.
+    #[must_use]
+    pub fn guarded(mut self, folder: PathBuf) -> Self {
+        (self.folder, self.is_guarded) = (folder, true);
+        self
+    }
+
+    pub const fn is_guarded(&self) -> bool {
+        self.is_guarded
+    }
+
+    /// Onde espera o que foi baixado.
+    pub fn waiting(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Faz a troca com o que outra conta baixou em `from`. Roda como administrador, e por isso não
+    /// confia em nada dali: lê tudo para a memória, confere, e só então escreve na pasta do
+    /// programa, em que os outros não mexem.
+    ///
+    /// # Errors
+    /// Quando o que está ali não é uma versão nova assinada, ou a pasta não deixa trocar.
+    pub fn adopt(&self, from: &Path) -> Result<String> {
+        let read = |name: &str, most: u64| -> Result<Vec<u8>> {
+            let mut content = Vec::new();
+            File::open(from.join(name))?.take(most + 1).read_to_end(&mut content)?;
+            if content.len() as u64 > most { Err("grande demais".into()) } else { Ok(content) }
+        };
+        let (text, signature) = (read(MANIFEST, MAX_MANIFEST)?, read(SIGNATURE, MAX_MANIFEST)?);
+        let manifest = self.verify(&text, &signature)?;
+        let part = manifest
+            .part(self.system)
+            .filter(|_| manifest.is_newer_than(&self.current) && manifest.suits(&self.current));
+        let (_, promised) = part.ok_or("não é uma versão mais nova")?;
+        let package = read(PACKAGE, promised.size)?;
+        let sum = aws_lc_rs::digest::digest(&SHA256, &package);
+        if hex(sum.as_ref()) != promised.sha256 {
+            return Err("o pacote não confere".into());
+        }
+        let _ = fs::remove_dir_all(&self.folder);
+        fs::create_dir_all(&self.folder)?;
+        fs::write(self.folder.join(PACKAGE), package)?;
+        fs::write(self.folder.join(SIGNATURE), signature)?;
+        fs::write(self.folder.join(MANIFEST), text)?;
+        self.swap()?;
+        for name in [SIGNATURE, PACKAGE] {
+            let _ = fs::remove_file(self.folder.join(name));
+        }
+        let _ = fs::remove_dir_all(self.folder.join(UNPACKED));
+        Ok(manifest.version)
+    }
+
+    /// O programa trocado, que só some quando a cópia aberta fechar.
+    pub fn leftover(&self) -> PathBuf {
+        self.folder.join(PREVIOUS)
+    }
+
+    /// Abre o programa, com estas opções.
+    ///
+    /// # Errors
+    /// Quando o sistema não deixa.
+    pub fn start(&self, words: &[&str]) -> Result<()> {
+        open(&self.program, words)
     }
 
     fn agent() -> Agent {
@@ -564,6 +633,9 @@ impl Updater {
     /// # Errors
     /// Quando não há versão pronta ou a pasta não deixa trocar. Nesse caso tudo fica como estava.
     pub fn swap(&self) -> Result<()> {
+        if self.is_guarded {
+            return Err("só um administrador troca este programa".into());
+        }
         let manifest = self.downloaded().ok_or("nenhuma versão nova pronta")?;
         let (unpacked, previous) = (self.folder.join(UNPACKED), self.folder.join(PREVIOUS));
         let _ = fs::remove_dir_all(&unpacked);
@@ -975,6 +1047,30 @@ mod tests {
             let updater = Updater::at(homes.to_vec(), key.clone(), current, mine).unwrap();
             assert_eq!(updater.check().unwrap().as_deref(), found, "{current}");
         }
+    }
+
+    /// Para todas as contas: quem baixa não troca, e quem troca confere tudo de novo.
+    #[test]
+    fn a_shared_program_only_changes_through_who_may() {
+        let Scene { updater: high, folder, .. } = &scene("todos", "0.3.0", true, GOOD);
+        let mine = folder.join("minha conta");
+        let low = high.clone().guarded(mine.clone());
+        assert_eq!(low.fetch(&|_, _| ()).unwrap().as_deref(), Some("0.3.0"));
+        assert!(low.ready().is_some() && low.swap().is_err() && low.waiting() == mine);
+        assert!(!high.folder.exists() && fs::read(&high.program).unwrap() == b"programa velho");
+        // Trocado por outro programa enquanto esperava a permissão.
+        let package = fs::read(mine.join(PACKAGE)).unwrap();
+        for wrong in [&b"outro"[..], &[&package[..], b"!"].concat()] {
+            fs::write(mine.join(PACKAGE), wrong).unwrap();
+            assert!(high.adopt(&mine).is_err() && !high.folder.exists());
+        }
+        fs::write(mine.join(PACKAGE), &package).unwrap();
+        // Uma versão que não é mais nova não volta no tempo.
+        let newer = Updater { current: "0.3.0".into(), ..high.clone() };
+        assert!(newer.adopt(&mine).is_err());
+        assert_eq!(high.adopt(&mine).unwrap(), "0.3.0");
+        assert_ne!(fs::read(&high.program).unwrap(), b"programa velho");
+        assert!(high.leftover().exists() && !high.folder.join(PACKAGE).exists());
     }
 
     /// Um lançamento sem a parte deste sistema não troca nada.
