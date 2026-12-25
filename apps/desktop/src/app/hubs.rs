@@ -2736,7 +2736,7 @@ mod tests {
         assert!(matches!(quiet, menu::Target::QuietChannel(0, _)));
         drop(items);
         let (_, items) = ana.home().hub().sign_options(0, Sign::Voice(voice)).unwrap();
-        assert_eq!(items.len(), 4, "escolher, tirar, destravar e silenciar");
+        assert_eq!(items.len(), 5, "escolher, tirar, destravar, recolher e silenciar");
         drop(items);
         press(&mut ana, HubMessage::DropSign(0, Sign::Voice(voice)));
         until([&mut ana, &mut leo], "tirar um", |_, leo| {
