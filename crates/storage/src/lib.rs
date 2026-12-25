@@ -298,7 +298,7 @@ impl Video {
     pub const HEIGHTS: [u32; 5] = [0, 2160, 1440, 1080, 720];
     pub const RATES: [u32; 5] = [90, 75, 60, 30, 15];
     pub const UPLOAD: std::ops::RangeInclusive<u32> = 5..=200;
-    pub const BITRATE: std::ops::RangeInclusive<u32> = 1000..=10_000;
+    pub const BITRATE: std::ops::RangeInclusive<u32> = 1000..=16_000;
     /// O máximo de antes, em Mbps.
     const OLD_BITRATE: u32 = 80;
 
@@ -1085,7 +1085,7 @@ mod tests {
         assert_eq!(store.load().video, video);
         // Até a 0.14.0 era em Mbps, e zero era a automática.
         for (old, now) in
-            [(0, 8000), (1, 1000), (6, 6000), (80, 10_000), (2500, 2500), (99_000, 10_000)]
+            [(0, 8000), (1, 1000), (6, 6000), (80, 16_000), (2500, 2500), (99_000, 16_000)]
         {
             let words = format!("version = 1\nbitrate = {old}");
             fs::write(store.path("video", "toml"), words).unwrap();

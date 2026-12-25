@@ -16,8 +16,8 @@ const FAREWELL: Duration = Duration::from_secs(2);
 const FORGET: Duration = Duration::from_secs(3600);
 /// De uma pessoa para outra, em bytes por segundo: voz de sobra, e uma tela mais simples.
 const RATE: f64 = 500_000.0;
-/// O mesmo quando ela é o único caminho: 16 Mb/s.
-const ONLY_WAY: f64 = 2_000_000.0;
+/// O mesmo quando ela é o único caminho: 24 Mb/s. A maior tela tem 16, e há a folga dos pacotes.
+const ONLY_WAY: f64 = 3_000_000.0;
 /// Os pacotes de voz são pequenos. Passam mesmo quando a tela já gastou a cota.
 const SMALL: usize = 400;
 /// Bilhetes de uma mesma pessoa.
@@ -268,5 +268,12 @@ mod tests {
         }
         assert_eq!(voices, 500);
         assert!((3_500..5_200).contains(&screens), "{screens}");
+
+        // Quando é o único caminho, a maior tela passa inteira: 18 Mb/s com a folga.
+        switch.set_only_way(true);
+        let all = (10_000..20_000)
+            .flat_map(|step| [step; 2])
+            .all(|step| switch.pass(0, &screen, start + Duration::from_millis(step)).is_some());
+        assert!(all);
     }
 }

@@ -33,7 +33,7 @@ pub struct Hello {
     /// Reconhece este computador, para a segunda verificação não ser pedida de novo nele.
     #[serde(default)]
     pub device: String,
-    /// Como apareço desde o começo. Desde a 0.17.0.
+    /// Como apareço desde o começo. Desde a 0.16.1.
     #[serde(default)]
     pub mood: Mood,
 }
@@ -614,7 +614,7 @@ pub enum Ask {
         #[serde(default)]
         keep: bool,
     },
-    /// Como quero aparecer aos membros. Desde a 0.17.0.
+    /// Como quero aparecer aos membros. Desde a 0.16.1.
     Mood(Mood),
     /// Tira alguém do canal de voz em que está. Ela pode voltar. Desde a 0.16.0.
     Expel(PublicKey),

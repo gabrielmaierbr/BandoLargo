@@ -5547,7 +5547,7 @@ pub mod tests {
             assert!(!ana.tiles[0].reduced, "reduziu sem precisar");
             since.elapsed() > Duration::from_secs(6)
         });
-        send(&mut ana, ShareMessage::Bitrate(10_000));
+        send(&mut ana, ShareMessage::Bitrate(16_000));
 
         // Com pouco envio, a imagem diminui em vez de borrar. Com folga, volta.
         let seen = |leo: &App| leo.tiles[0].screen.as_ref().unwrap().stats().size.1;

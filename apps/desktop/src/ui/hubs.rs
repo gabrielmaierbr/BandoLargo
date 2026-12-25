@@ -107,7 +107,7 @@ const CARRIES: [u32; 3] = [0, 15, 2];
 /// E desta, tirar alguém do canal de voz.
 const EXPELS: [u32; 3] = [0, 16, 0];
 /// E desta, aparecer ausente, ocupado ou invisível.
-const MOODS: [u32; 3] = [0, 17, 0];
+const MOODS: [u32; 3] = [0, 16, 1];
 /// E desta, mudar uma mensagem já escrita.
 const EDITS: [u32; 3] = [0, 15, 3];
 /// E desta, as imagens largas, e a administração também muda a do servidor.

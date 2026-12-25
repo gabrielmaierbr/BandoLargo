@@ -180,7 +180,7 @@ pub enum Control {
     Declined,
     /// Quem chamou desistiu, ou já saiu da sala.
     CallOff,
-    /// Entre amigos: como quem envia quer aparecer, e o que está jogando. Desde a 0.17.0.
+    /// Entre amigos: como quem envia quer aparecer, e o que está jogando. Desde a 0.16.1.
     Presence(Presence),
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),

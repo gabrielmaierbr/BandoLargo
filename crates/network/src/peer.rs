@@ -56,8 +56,9 @@ const SEARCH_LIMIT: Duration = Duration::from_secs(22);
 /// O que as imagens usam da rede de quem hospeda, quando passam por lá. A central corta acima de
 /// 4 Mb/s.
 const RELAYED_VIDEO: u32 = 2_500_000;
-/// O mesmo quando é o único caminho. A central, nesse caso, corta acima de 16 Mb/s.
-const HIDDEN_VIDEO: u32 = 10_000_000;
+/// O mesmo quando é o único caminho. A central, nesse caso, corta acima de 24 Mb/s. Até a 0.16.0 eram
+/// 16, e ali a conexão cede sozinha.
+const HIDDEN_VIDEO: u32 = 16_000_000;
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
