@@ -63,7 +63,7 @@ fn main() {
     let room =
         Room::host("Ana", "Mistura", (false, false), network(), Box::new(|_| Box::new(Deaf)));
     let room = room.unwrap();
-    let invite = until("convite", || room.snapshot().invite).to_string();
+    let invite = until("convite", || room.snapshot().invite).in_old_words();
     let mut guest = old(&["entrar", "1", "9", &invite]);
     talk(&room);
     guest.wait().unwrap();

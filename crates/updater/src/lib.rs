@@ -1100,13 +1100,18 @@ mod tests {
             fs::write(&program, b"programa velho").unwrap();
             let key = unhex(KEY).unwrap();
             let places = Home::all();
-            let updater = Updater::at(places, key, "0.0.1", (system, program.clone())).unwrap();
-            let version = updater.fetch(&|_, _| ()).unwrap().expect("nenhuma versão publicada");
-            updater.swap().unwrap();
-            let size = fs::metadata(&program).unwrap().len();
-            println!("{system:?}: versão {version}, {size} bytes");
-            let same = Updater { current: version, ..updater };
-            assert_eq!(same.fetch(&|_, _| ()).unwrap(), None);
+            let mut updater = Updater::at(places, key, "0.0.1", (system, program.clone())).unwrap();
+            let mut way = Vec::new();
+            // Uma versão no meio do caminho leva à seguinte.
+            while let Some(version) = updater.fetch(&|_, _| ()).unwrap() {
+                updater.swap().unwrap();
+                let size = fs::metadata(&program).unwrap().len();
+                println!("{system:?}: versão {version}, {size} bytes");
+                way.push(version.clone());
+                updater.current = version;
+            }
+            assert_eq!(way.first().map(String::as_str), Some("0.20.0"), "{way:?}");
+            assert!(way.len() == 2, "{way:?}");
         }
         fs::remove_dir_all(folder).unwrap();
     }
