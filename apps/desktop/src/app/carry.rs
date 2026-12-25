@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bandolargo_network::{Identity, PublicKey, Roster, clean_name, code, pack, unpack};
+use bandolargo_storage::pin::{self, Carried};
 use bandolargo_storage::{
-    Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Store,
+    Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Store, place, profiles,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -86,12 +87,19 @@ pub struct Luggage {
     folders: Vec<Folder>,
     /// O nome e o conteúdo, em base64.
     stickers: Vec<(String, String)>,
+    /// As versões até a 0.18.0 o ignoram, e não o mandam.
+    pin: Option<Carried>,
 }
 
 impl Luggage {
     /// `None` com o código errado, ou um arquivo que não é um perfil.
     pub fn open(file: &[u8], code: &str) -> Option<Self> {
         serde_json::from_slice(&unpack(file, code)?).ok()
+    }
+
+    fn identity(&self) -> Option<(PublicKey, Identity)> {
+        let secret = self.secret.parse::<PublicKey>().ok()?;
+        Some((secret, Identity::from_seed(&secret.0)?))
     }
 
     /// Veio do computador principal, para vincular este.
@@ -209,19 +217,13 @@ impl App {
                 let Carry::Opening { file, code, .. } = &self.carrying else {
                     return Task::none();
                 };
-                let luggage = Luggage::open(file, code);
-                let is_link = luggage.as_ref().is_some_and(Luggage::is_link);
-                let done = luggage.is_some_and(|luggage| self.adopt(luggage));
-                if let Carry::Opening { is_wrong, .. } = &mut self.carrying {
-                    *is_wrong = !done;
-                }
-                if done {
-                    self.carrying = Carry::Idle;
-                    let t = &self.t().settings;
-                    let words = if is_link { t.link_done } else { t.carry_done };
-                    self.news = Some((words.to_owned(), Instant::now()));
-                    return self.recall();
-                }
+                let Some(luggage) = Luggage::open(file, code) else {
+                    if let Carry::Opening { is_wrong, .. } = &mut self.carrying {
+                        *is_wrong = true;
+                    }
+                    return Task::none();
+                };
+                return self.receive(luggage);
             }
             CarryMessage::Close => self.carrying = Carry::Idle,
         }
@@ -270,18 +272,63 @@ impl App {
             links,
             folders: self.settings.folders.clone(),
             stickers: stickers.map(|(name, it)| (name, STANDARD.encode(it))).collect(),
+            pin: store.folder().as_deref().and_then(pin::pack),
         };
         pack(&serde_json::to_vec(&luggage).ok()?).ok()
     }
 
-    /// Este computador passa a ser quem veio no arquivo. Falso, e nada muda, se ele não servir.
+    /// Um arquivo aberto com um perfil em uso. Só a mesma conta se junta a ele: outra vira outro
+    /// perfil, e o de agora fica inteiro.
+    fn receive(&mut self, luggage: Luggage) -> Task<Message> {
+        // Em uma chamada, os outros me conhecem por quem eu sou agora.
+        let came = luggage.identity().filter(|_| !matches!(self.stage, Stage::Call(_)));
+        let Some((_, came)) = came else {
+            return self.carry(CarryMessage::Read(None));
+        };
+        if self.identity.as_ref().is_some_and(|mine| mine.key() == came.key()) {
+            let is_link = luggage.is_link();
+            let done = self.adopt(luggage);
+            self.carrying = Carry::Idle;
+            self.tell_carried(done, is_link);
+            return self.recall();
+        }
+        let Some(id) = place::root().and_then(|root| profiles::create(&root).ok()) else {
+            return self.carry(CarryMessage::Read(None));
+        };
+        let left = self.leave_profile();
+        Task::batch([left, self.arrive_with(&id, luggage)])
+    }
+
+    /// Entra no perfil recém-criado `id`, que passa a ser o que veio no arquivo, com o PIN dele.
+    pub(super) fn arrive_with(&mut self, id: &str, mut luggage: Luggage) -> Task<Message> {
+        let entered = self.enter_profile(id);
+        let (carried, is_link) = (luggage.pin.take(), luggage.is_link());
+        let mut done = self.adopt(luggage);
+        if let Some(carried) = carried.filter(|_| done) {
+            let data = self.store.as_ref().and_then(Store::folder);
+            done = data.is_some_and(|data| pin::unpack(&data, carried).is_ok());
+        }
+        self.tell_carried(done, is_link);
+        Task::batch([entered, self.recall()])
+    }
+
+    fn tell_carried(&mut self, done: bool, is_link: bool) {
+        let t = &self.t().settings;
+        let words = match (done, is_link) {
+            (false, _) => t.carry_failed,
+            (true, true) => t.link_done,
+            (true, false) => t.carry_done,
+        };
+        self.news = Some((words.to_owned(), Instant::now()));
+    }
+
+    /// O perfil aberto passa a ser quem veio no arquivo. Falso, e nada muda, se ele não servir.
     pub(super) fn adopt(&mut self, mut luggage: Luggage) -> bool {
         // Em uma chamada, os outros me conhecem por quem eu era.
         if matches!(self.stage, Stage::Call(_)) {
             return false;
         }
-        let secret = luggage.secret.parse::<PublicKey>().ok();
-        let Some(identity) = secret.and_then(|secret| Identity::from_seed(&secret.0)) else {
+        let Some((secret, identity)) = luggage.identity() else {
             return false;
         };
         if self.store.as_ref().is_none_or(|store| store.adopt(&luggage.secret).is_err()) {
@@ -290,7 +337,7 @@ impl App {
         for thread in self.circle.close() {
             let _ = thread.join();
         }
-        self.seed = secret.map(|secret| secret.0);
+        self.seed = Some(secret.0);
         self.reopen_hubs();
         self.code = Some(code(identity.key()));
         self.identity = Some(Arc::new(identity));
@@ -356,14 +403,13 @@ mod tests {
         assert_ne!(ana.code, other.code);
 
         let (file, code) = ana.luggage().unwrap();
-        let _ = other.carry(CarryMessage::Read(Some(Arc::new(file))));
+        let _ = other.carry(CarryMessage::Read(Some(Arc::new(file.clone()))));
         let _ = other.carry(CarryMessage::Code("errado".into()));
         let _ = other.carry(CarryMessage::Open);
         assert!(matches!(&other.carrying, Carry::Opening { is_wrong: true, .. }));
         assert_ne!(ana.code, other.code);
-        let _ = other.carry(CarryMessage::Code(code.to_lowercase()));
-        let _ = other.carry(CarryMessage::Open);
-        assert!(matches!(other.carrying, Carry::Idle));
+        // Abrir daqui criaria um perfil na pasta de verdade: isso é provado em `gate`.
+        assert!(other.adopt(Luggage::open(&file, &code.to_lowercase()).unwrap()));
         assert_eq!(ana.code, other.code);
         assert_eq!(other.settings.interface.nickname, "Ana");
         let names: Vec<_> = other.settings.friends.iter().map(|it| it.name.as_str()).collect();

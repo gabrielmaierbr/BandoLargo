@@ -3894,6 +3894,12 @@ fn photos() {
     photo("pref-seguranca-min-es", false, SMALLEST, safe(es).view());
     let asking = Preferences { pin_form: Some(&form), has_pin: true, ..safe(pt) };
     photo("perfis-trocar-pin", true, USUAL, asking.view());
+    let form = crate::app::PinForm { old: "4321".into(), drops: true, ..Default::default() };
+    let asking = Preferences { pin_form: Some(&form), has_pin: true, ..safe(pt) };
+    photo("perfis-tirar-pin", true, USUAL, asking.view());
+    photo("pref-seguranca-pin", true, USUAL, Preferences { has_pin: true, ..safe(pt) }.view());
+    let smallest = Preferences { has_pin: true, ..safe(es) };
+    photo("pref-seguranca-pin-min-es", false, SMALLEST, smallest.view());
     photo("perfis-meu-perfil", true, USUAL, usual().view());
     let guide = crate::app::Guide::default();
     let layers = iced::widget::stack![home(pt).view(), guide.view(pt, true, None)];

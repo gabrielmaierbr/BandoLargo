@@ -39,6 +39,15 @@ struct Lock {
     changing: Option<bool>,
 }
 
+/// O PIN de um perfil, para valer também onde ele chegar. Só viaja dentro do arquivo cifrado que
+/// leva a própria identidade.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Carried {
+    salt: String,
+    sealed: String,
+    layer: Layer,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
     Wrong,
@@ -195,6 +204,27 @@ pub fn set(data: &Path, old: &str, new: &str) -> Answer {
     let mut layer = Layer::default();
     aws_lc_rs::rand::fill(&mut layer).map_err(|_| Trouble::Broken)?;
     let (salt, sealed) = close(&layer, new).ok_or(Trouble::Broken)?;
+    let lock = Lock { salt, sealed, changing: Some(true), ..Lock::default() };
+    write(data, &lock)?;
+    secret::set_layer(Some(layer));
+    Ok(finish(data, lock)?)
+}
+
+/// O PIN do perfil aberto, para levar. `None` se ele não tem um.
+pub fn pack(data: &Path) -> Option<Carried> {
+    let Lock { salt, sealed, .. } = read(data)?;
+    Some(Carried { salt, sealed, layer: secret::layer()? })
+}
+
+/// Põe, no perfil aberto, o PIN que ele tinha no outro computador.
+///
+/// # Errors
+/// Quando já há um aqui, ou o disco não deixa.
+pub fn unpack(data: &Path, carried: Carried) -> Answer {
+    if is_set(data) {
+        return Err(Trouble::Broken);
+    }
+    let Carried { salt, sealed, layer } = carried;
     let lock = Lock { salt, sealed, changing: Some(true), ..Lock::default() };
     write(data, &lock)?;
     secret::set_layer(Some(layer));

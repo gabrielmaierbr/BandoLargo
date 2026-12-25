@@ -254,7 +254,7 @@ impl App {
 mod tests {
     use bandolargo_storage::{Bond, Friend};
 
-    use super::super::carry::{Carry, CarryMessage};
+    use super::super::carry::{Carry, CarryMessage, Luggage};
     use super::super::gate::Step;
     use super::super::tests::{app, until};
     use super::*;
@@ -320,9 +320,7 @@ mod tests {
 
         // O outro importa o arquivo, e passa a ser Ana também. Ele não muda a lista.
         let mut other = someone("Outra", &folders[1]);
-        say(&mut other, CarryMessage::Read(Some(Arc::new(file))));
-        say(&mut other, CarryMessage::Code(code));
-        say(&mut other, CarryMessage::Open);
+        assert!(other.adopt(Luggage::open(&file, &code).unwrap()));
         assert_eq!(other.identity.as_ref().unwrap().key(), a);
         let shown = &other.computers.shown;
         assert!(!shown.is_main && shown.all.len() == 2 && shown.all[1].2);

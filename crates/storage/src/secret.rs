@@ -126,7 +126,7 @@ static LAYER: Mutex<Option<Layer>> = Mutex::new(None);
 /// Vem antes do que está dentro da camada.
 const MARK: &[u8] = b"\0pin1";
 
-fn layer() -> Option<Layer> {
+pub fn layer() -> Option<Layer> {
     *LAYER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

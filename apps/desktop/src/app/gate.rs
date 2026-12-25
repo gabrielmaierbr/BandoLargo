@@ -82,11 +82,15 @@ pub struct PinForm {
     pub new: String,
     pub again: String,
     pub trouble: Option<Trouble>,
+    /// É para tirar: só falta o PIN de agora.
+    pub drops: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum PinMessage {
     Open,
+    /// Pergunta o PIN de agora, para tirá-lo.
+    AskRemove,
     Old(String),
     New(String),
     Again(String),
@@ -250,11 +254,7 @@ impl App {
                     gate.trouble = Some(Trouble::Broken);
                     return Task::none();
                 };
-                let entered = self.enter_profile(&id);
-                if !self.adopt(luggage) {
-                    self.news = Some((self.t().settings.carry_failed.to_owned(), Instant::now()));
-                }
-                return Task::batch([entered, self.recall()]);
+                return self.arrive_with(&id, luggage);
             }
             Step::Choose | Step::Remove(_) | Step::Unlinked => {}
         }
@@ -353,6 +353,10 @@ impl App {
                 self.pin_form = Some(PinForm::default());
                 return Task::none();
             }
+            PinMessage::AskRemove => {
+                self.pin_form = Some(PinForm { drops: true, ..PinForm::default() });
+                return Task::none();
+            }
             PinMessage::Close => {
                 self.pin_form = None;
                 return Task::none();
@@ -403,7 +407,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::tests::app;
-    use crate::app::{GuideMessage, SafetyMessage};
+    use crate::app::{CarryMessage, GuideMessage, SafetyMessage};
 
     fn say(app: &mut App, message: Message) {
         drop(app.handle(message));
@@ -495,6 +499,63 @@ mod tests {
         assert_eq!(app.identity.as_ref().unwrap().key(), her_key);
         assert_eq!(profiles::all(&root).len(), 3);
 
+        // Com um perfil aberto também: ele fica inteiro, e o que chega traz o próprio PIN.
+        for message in [
+            PinMessage::Open,
+            PinMessage::New("abcd".into()),
+            PinMessage::Again("abcd".into()),
+            PinMessage::Save,
+        ] {
+            say(&mut app, Message::Pin(message));
+        }
+        let (file, code) = app.luggage().unwrap();
+        let carried = app.identity.as_ref().unwrap().key();
+        say(&mut app, Message::SwitchProfile);
+        say(&mut app, Message::Gate(GateMessage::Pick(id.clone())));
+        enter_text(&mut app, "4321");
+        for message in
+            [CarryMessage::Read(Some(Arc::new(file))), CarryMessage::Code(code), CarryMessage::Open]
+        {
+            say(&mut app, Message::Carry(message));
+        }
+        assert!(app.gate.is_none() && app.has_pin());
+        assert_eq!(app.identity.as_ref().unwrap().key(), carried);
+        assert_eq!(profiles::all(&root).len(), 4);
+        say(&mut app, Message::SwitchProfile);
+        let new = app.gate.as_ref().unwrap().all[3].profile.id.clone();
+        say(&mut app, Message::Gate(GateMessage::Pick(new.clone())));
+        enter_text(&mut app, "4321");
+        assert_eq!(app.gate.as_ref().unwrap().trouble, Some(Trouble::Wrong));
+        enter_text(&mut app, "abcd");
+        assert!(app.gate.is_none() && app.identity.as_ref().unwrap().key() == carried);
+        // E sai, com o PIN de agora.
+        say(&mut app, Message::Pin(PinMessage::AskRemove));
+        say(&mut app, Message::Pin(PinMessage::Old("4321".into())));
+        say(&mut app, Message::Pin(PinMessage::Remove));
+        assert!(app.has_pin() && app.pin_form.as_ref().is_some_and(|it| it.drops));
+        say(&mut app, Message::Pin(PinMessage::Old("abcd".into())));
+        say(&mut app, Message::Pin(PinMessage::Remove));
+        assert!(!app.has_pin() && app.pin_form.is_none());
+        assert!(app.store.as_ref().unwrap().secret().is_some());
+        // Quem estava aberto na hora de importar não mudou em nada.
+        say(&mut app, Message::SwitchProfile);
+        say(&mut app, Message::Gate(GateMessage::Pick(id.clone())));
+        enter_text(&mut app, "4321");
+        assert_eq!(app.identity.as_ref().unwrap().key(), his_key);
+        assert_eq!(app.settings.interface.nickname, "Leo");
+        // A mesma conta, de novo: junta, sem outro perfil.
+        let (file, code) = app.luggage().unwrap();
+        for message in
+            [CarryMessage::Read(Some(Arc::new(file))), CarryMessage::Code(code), CarryMessage::Open]
+        {
+            say(&mut app, Message::Carry(message));
+        }
+        assert!(app.has_pin() && profiles::all(&root).len() == 4);
+        say(&mut app, Message::SwitchProfile);
+        say(&mut app, Message::Gate(GateMessage::AskRemove(new)));
+        assert_eq!(profiles::all(&root).len(), 4, "pergunta antes");
+        say(&mut app, Message::Gate(GateMessage::Remove));
+
         // Apagar pede o PIN de quem tem um.
         say(&mut app, Message::SwitchProfile);
         say(&mut app, Message::Gate(GateMessage::Manage));
@@ -506,7 +567,7 @@ mod tests {
         let last = app.gate.as_ref().unwrap().all[1].profile.id.clone();
         say(&mut app, Message::Gate(GateMessage::AskRemove(last)));
         assert_eq!(profiles::all(&root).len(), 2, "pergunta antes");
-        say(&mut app, Message::Gate(GateMessage::Remove));
+        enter_text(&mut app, "abcd");
         assert_eq!(profiles::all(&root).len(), 1);
         drop(app);
         std::fs::remove_dir_all(root).unwrap();

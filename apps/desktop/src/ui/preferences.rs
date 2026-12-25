@@ -340,9 +340,28 @@ impl<'a> Preferences<'a> {
             let words = column![head, caption(words).style(theme::tinted(color))].spacing(2);
             let put = action(label, Kind::Secondary, theme::LARGE);
             let put = put.on_press(send(PinMessage::Open));
-            let line = row![words.width(Fill), put].spacing(16).align_y(Center);
+            let drop = self.has_pin.then(|| {
+                let drop = action(p.pin_drop, Kind::Quiet, theme::LARGE);
+                drop.on_press(send(PinMessage::AskRemove))
+            });
+            let line = row![words.width(Fill)].push(drop).push(put).spacing(8).align_y(Center);
             return card(line).width(Fill).into();
         };
+        if form.drops {
+            let ready = (!form.old.is_empty()).then(|| send(PinMessage::Remove));
+            let old = input(p.pin_old, &form.old, move |old| send(PinMessage::Old(old)));
+            let old = old.secure(true).on_submit_maybe(ready.clone());
+            let trouble = form.trouble.map(|trouble| {
+                caption(super::gate::trouble(self.t, trouble)).style(theme::tinted(|c| c.danger))
+            });
+            let buttons = footer(
+                action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
+                    .on_press(send(PinMessage::Close)),
+                action(p.pin_drop, Kind::Primary, theme::LARGE).on_press_maybe(ready),
+            );
+            let content = column![head, old].push(trouble).push(buttons).spacing(12);
+            return card(content).width(Fill).into();
+        }
         let is_ready = !form.new.is_empty()
             && form.new == form.again
             && (!self.has_pin || !form.old.is_empty());
@@ -356,10 +375,6 @@ impl<'a> Preferences<'a> {
         let trouble = form.trouble.map(|trouble| {
             caption(super::gate::trouble(self.t, trouble)).style(theme::tinted(|c| c.danger))
         });
-        let drop = self.has_pin.then(|| {
-            let ready = (!form.old.is_empty()).then(|| send(PinMessage::Remove));
-            small(p.pin_drop, Kind::Quiet, theme::LARGE).on_press_maybe(ready)
-        });
         let buttons = footer(
             action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
                 .on_press(send(PinMessage::Close)),
@@ -367,7 +382,7 @@ impl<'a> Preferences<'a> {
         );
         let note = caption(p.pin_note).style(theme::tinted(|c| c.warning));
         let content = column![head].push(old).push(new).push(again).push(trouble).push(note);
-        card(content.push(drop).push(buttons).spacing(12)).width(Fill).into()
+        card(content.push(buttons).spacing(12)).width(Fill).into()
     }
 
     /// Um dos computadores que podem usar a conta.
