@@ -1,5 +1,7 @@
 # Nekoyobu
 
+Até a 0.20.0 ele se chamava BandoLargo. É o mesmo programa: quem já usava continua com a conta, os amigos e as conversas.
+
 Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e sem servidor no meio da conversa.
 
 > **Em desenvolvimento.** As versões 0.x mudam rápido e podem não conversar entre si. A 1.0.0 sai quando tudo estiver estável.

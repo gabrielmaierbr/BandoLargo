@@ -325,7 +325,7 @@ mod tests {
         let choose = |name| folder_in(&base, name, "ABCD-EFGH-JKLM");
         assert_eq!(choose("Somente os de verdade"), base.join("Somente os de verdade"));
         assert_eq!((choose("Vazia"), choose("Cheia")), (base.join("Vazia"), base.join("Cheia 2")));
-        for name in ["Data", "data", "Nekoyobu-atualizacao", "nekoyobu-atualizacao"] {
+        for name in ["Data", "data", "nekoyobu-atualizacao", "BandoLargo-atualizacao"] {
             assert_eq!(choose(name), base.join(format!("{name} (servidor)")));
         }
         // Um nome que o sistema não aceita, ou que sairia dali.

@@ -1,6 +1,6 @@
 # Política de privacidade
 
-Vale desde 23 de dezembro de 2026, para o BandoLargo 0.10.0 ou mais novo. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
+Vale desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova do Nekoyobu, que se chamava BandoLargo até a 0.20.0. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
 
 **Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai direto entre os computadores, cifrada. O que fica salvo fica no seu computador e no de quem conversou com você, por 6 meses.
 
@@ -79,7 +79,7 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 
 ## O que fica no seu computador
 
-Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.local/share/BandoLargo` no Linux. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
+Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, e `~/.local/share/Nekoyobu` no Linux. Quem já usava o programa antes da 0.21.0 continua na pasta de sempre, `BandoLargo`, no mesmo lugar. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
 - **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
@@ -93,7 +93,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.loc
 - **Registro de falha:** se o programa cair, o motivo e os últimos comandos usados, em `falha.txt`. Sai sem mensagens, nomes, convites nem IP, e só vai a alguém se você o mandar.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
-No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/BandoLargo/key`, que só a sua conta lê.
+No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/Nekoyobu/key`, ou `~/.config/BandoLargo/key` para quem já usava, que só a sua conta lê.
 
 Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB que amigos e pessoas já conhecidas mandam no chat. Elas chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
 
@@ -107,7 +107,7 @@ A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apaga
 - **Corrigir:** nome, foto e banner em Preferências, Meu perfil.
 - **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para apagar tudo, para ninguém perder uma prova sem querer.
 - **Apagar a conversa com um amigo:** botão direito no amigo, Apagar conversa. Ela sai da tela e do registro deste computador, e deixa de servir de prova.
-- **Apagar tudo:** feche o programa e apague a pasta `BandoLargo` indicada acima.
+- **Apagar tudo:** feche o programa e apague a pasta `Nekoyobu` ou `BandoLargo` indicada acima.
 
 Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 6 meses. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
 

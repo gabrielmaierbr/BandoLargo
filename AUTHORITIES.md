@@ -1,6 +1,8 @@
 # Para autoridades
 
-Informações para polícia, Ministério Público e Judiciário sobre o BandoLargo, versão 0.10.0 ou mais nova.
+Informações para polícia, Ministério Público e Judiciário sobre o Nekoyobu, versão 0.10.0 ou mais nova. Até a 0.20.0 ele se chamava **BandoLargo**.
+
+**As pastas:** onde este texto diz `Nekoyobu`, procure também `BandoLargo`, no mesmo lugar. Quem já usava o programa antes da 0.21.0 continua com a pasta antiga.
 
 **Em resumo:** as conversas e os IPs de quem participou ficam salvos nos computadores dos próprios participantes, por 6 meses. O autor do projeto não os recebe e não tem como lê-los nem entregá-los.
 
@@ -25,21 +27,21 @@ O funcionamento pode ser conferido no [código dos servidores](meeting-point/src
 
 ## Onde estão as provas
 
-No computador de **cada participante** da conversa, em `%APPDATA%\BandoLargo\Data\Record` no Windows e `~/.local/share/BandoLargo/Record` no Linux. Até a versão 0.12.3, e em cópias com um arquivo `portatil.txt` ao lado do programa, fica em `Data/Record`, junto dele. Se um deles apagar a própria cópia, a dos outros continua.
+No computador de **cada participante** da conversa, em `%APPDATA%\Nekoyobu\Data\Record` no Windows e `~/.local/share/Nekoyobu/Record` no Linux. Até a versão 0.12.3, e em cópias com um arquivo `portatil.txt` ao lado do programa, fica em `Data/Record`, junto dele. Se um deles apagar a própria cópia, a dos outros continua.
 
 | | |
 |---|---|
 | **O que há** | Mensagens, autor, data e hora, quem entrou e saiu, IP e porta de cada um, e o nome, o tamanho e o SHA-256 dos arquivos enviados |
 | **O que não há** | Voz, telas, câmeras e o conteúdo de imagens e arquivos |
 | **Por quanto tempo** | 6 meses. O que passa disso é apagado quando o programa é aberto |
-| **Como está salvo** | Cifrado. No Windows, só a conta do usuário naquele computador abre. No Linux, a chave está em `~/.config/BandoLargo/key` |
+| **Como está salvo** | Cifrado. No Windows, só a conta do usuário naquele computador abre. No Linux, a chave está em `~/.config/Nekoyobu/key` |
 
 Em `Data/Settings` ficam também a lista de amigos (`friends.toml`) e a das pessoas com quem o usuário já falou (`people.toml`).
 
 ### Cuidados ao preservar
 
 - **Não abra o programa** no computador apreendido: ele apaga o que passou de 6 meses.
-- Preserve a pasta de dados indicada acima e também a pasta do programa. No Windows, preserve também a conta do usuário, sem trocar a senha por fora dela. No Linux, também `~/.config/BandoLargo`.
+- Preserve a pasta de dados indicada acima e também a pasta do programa. No Windows, preserve também a conta do usuário, sem trocar a senha por fora dela. No Linux, também `~/.config/Nekoyobu`.
 - Sem isso, o registro pode não ser mais aberto.
 
 ## O arquivo de denúncia
@@ -54,7 +56,7 @@ Qualquer participante pode gerar, pelo programa, um arquivo HTML com a conversa,
 
 ## Servidores de grupo
 
-Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta que essa pessoa escolheu. Em geral, uma com o nome do servidor, em `%APPDATA%\BandoLargo\Data\Servers` no Windows e `~/.local/share/BandoLargo/Servers` no Linux, com os arquivos `servidor.db` e `codigo.txt`.
+Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta que essa pessoa escolheu. Em geral, uma com o nome do servidor, em `%APPDATA%\Nekoyobu\Data\Servers` no Windows e `~/.local/share/Nekoyobu/Servers` no Linux, com os arquivos `servidor.db` e `codigo.txt`.
 
 ## Pedidos ao autor
 

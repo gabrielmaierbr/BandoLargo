@@ -1,4 +1,4 @@
-# Ponto de encontro do BandoLargo
+# Ponto de encontro do Nekoyobu
 
 Apresenta quem tem o convite a quem criou a sala. A chamada não passa por aqui, e as mensagens chegam lacradas com a senha do convite.
 

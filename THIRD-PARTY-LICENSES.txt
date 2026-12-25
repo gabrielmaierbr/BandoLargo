@@ -1,4 +1,4 @@
-Componentes de terceiros do BandoLargo
+Componentes de terceiros do Nekoyobu
 
 O número indica o texto da licença, no fim do arquivo.
 
