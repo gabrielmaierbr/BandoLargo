@@ -97,12 +97,12 @@ impl App {
         let only = allowed(state, &voice);
         let hidden = is_hidden(state);
         let has_relay = state.rules.map_or(state.relay, |rules| rules.relay);
-        // O túnel até um servidor em casa só serve quando tudo passa por ele.
-        let is_tunnel = address.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-        let relay = (has_relay && (hidden || !is_tunnel)).then(|| RelayPass {
+        let relay = has_relay.then(|| RelayPass {
             server: relay_address(&address),
             ticket,
             lent: None,
+            // Um servidor que conta as próprias regras também aceita as telas inteiras.
+            is_ample: state.rules.is_some(),
         });
         let VoiceChannel { name, secret, pass, .. } = voice;
         if matches!(self.stage, Stage::Call(_)) {

@@ -108,6 +108,8 @@ pub struct Hub {
     /// Só atende neste computador, e as pessoas chegam por um túnel. Os programas até a 0.15.4 não
     /// sabem mandar a voz por ele.
     is_inside: bool,
+    /// Está na casa de alguém. Ver [`Setup::home`].
+    is_home: bool,
     /// Última mensagem de cada um em cada canal, para o modo lento.
     spoke: Mutex<HashMap<(i64, PublicKey), Instant>>,
     /// Último som do grupo que cada um tocou.
@@ -205,6 +207,7 @@ impl Hub {
             approval: setup.approval,
             switch: switch.map(Mutex::new),
             is_inside,
+            is_home: setup.home.unwrap_or(is_inside),
             spoke: Mutex::default(),
             sounded: Mutex::default(),
             tries: Mutex::default(),
@@ -736,13 +739,19 @@ impl Hub {
     fn show_rules(&self, wants: impl Fn(PublicKey) -> bool) {
         let _turn = lock(&self.turn);
         let (relay, strict) = (self.switch.is_some(), self.is_strict());
-        // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar isto
-        // veria o dos outros.
-        let hidden = relay;
         let guarded = lock(&self.store).guarded().unwrap_or_default();
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
-            let rules = Rules { relay, hidden, strict, guarded: guarded.contains(&key) };
-            self.tell(&Tell::Rules(rules), |other| other == key);
+            for knows in [true, false] {
+                // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar
+                // isto veria o dos outros. Na casa de alguém, cada um se liga direto, e o repasse é a
+                // reserva. Um programa de antes da 0.21.0 não prometeu isso a quem o usa: continua
+                // escondido.
+                let hidden = relay && !(self.is_home && knows);
+                let rules = Rules { relay, hidden, strict, guarded: guarded.contains(&key) };
+                self.tell_seats(&Tell::Rules(rules), |seat| {
+                    seat.key == key && (seat.level > 5) == knows
+                });
+            }
         }
     }
 

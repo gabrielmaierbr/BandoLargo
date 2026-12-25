@@ -3090,6 +3090,7 @@ impl App {
             gateway: None,
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             known: self.known(),
+            close: self.close_ones(),
             approval: self.settings.interface.approval,
             wary: false,
             photo,
@@ -3116,6 +3117,18 @@ impl App {
         let mut all = known(&self.settings.people, &self.settings.friends);
         all.extend(self.identity.as_ref().map(|identity| identity.key()));
         all.extend(&self.vouched);
+        all
+    }
+
+    /// Os amigos e quem conferi. Com eles a chamada vai direto, se também me tiverem assim, mesmo onde
+    /// os outros só me alcançam pelo servidor. Entre amigos, cada um já conhece o endereço do outro.
+    fn close_ones(&self) -> Vec<PublicKey> {
+        let friends = self.settings.friends.iter().filter(|it| it.bond == Bond::Friends);
+        let friends = friends.map(|it| &it.key);
+        let checked = self.settings.people.iter().filter(|it| it.checked).map(|it| &it.key);
+        let mut all: Vec<PublicKey> =
+            friends.chain(checked).filter_map(|key| key.parse().ok()).collect();
+        all.retain(|key| !self.blocked.iter().any(|(blocked, _)| blocked == key));
         all
     }
 

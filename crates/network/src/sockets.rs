@@ -7,7 +7,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nekoyobu_protocol::{is_local, number_of};
+use nekoyobu_protocol::{Ways, is_local, number_of};
 use str0m::Candidate;
 
 use crate::holes::{self, HOLES};
@@ -35,8 +35,12 @@ pub struct Sockets {
     /// O mesmo, pelas outras placas de rede. Uma VPN pode ser a principal e não deixar passar nada.
     aside: Vec<(SocketAddr, Traversal)>,
     relay: Option<Relay>,
-    /// Só pelo repasse: nenhum endereço daqui é contado a ninguém.
+    /// A porta daqui por onde se fala com ele.
+    relay_at: SocketAddr,
+    /// Só pelo repasse: nenhum endereço daqui é contado, a não ser a quem é próximo.
     pub hidden: bool,
+    /// O repasse leva as telas inteiras.
+    pub is_ample: bool,
     /// Portas abertas à espera de que alguém acerte uma. Ver [`crate::holes`].
     holes: Vec<Wire>,
     /// Quando as portas acima foram usadas pela última vez.
@@ -95,9 +99,14 @@ impl Sockets {
         let ips = match &network.relay {
             _ if gateway.is_some() => vec![Ipv4Addr::LOCALHOST.into()],
             // Só fala com o servidor: basta a placa que leva a ele.
-            Some(pass) if network.hidden => vec![pass.nearest()?],
+            Some(pass) if network.hidden && network.close.is_empty() => vec![pass.nearest()?],
             _ => addresses()?,
         };
+        // O servidor pode estar neste computador, no fim de um túnel, ou depois de outra placa.
+        let nearest = network.relay.as_ref().filter(|_| gateway.is_none());
+        let nearest = nearest.and_then(|pass| pass.nearest().ok());
+        let ips: Vec<_> =
+            ips.iter().copied().chain(nearest.filter(|ip| !ips.contains(ip))).collect();
         for ip in ips {
             match Wire::open(ip, gateway).and_then(|wire| Ok((wire.local_addr()?, wire))) {
                 Ok((address, wire)) => {
@@ -107,10 +116,14 @@ impl Sockets {
                 Err(error) => failure = error,
             }
         }
-        let main = main.ok_or(failure)?;
+        let main: SocketAddr = main.ok_or(failure)?;
+        let relay_at = sockets.keys().find(|address| Some(address.ip()) == nearest);
+        let relay_at = relay_at.copied().unwrap_or(main);
         Ok(Self {
             sockets,
             main,
+            relay_at,
+            is_ample: network.relay.as_ref().is_some_and(|pass| pass.is_ample),
             outside: Vec::new(),
             aside: Vec::new(),
             relay: None,
@@ -129,16 +142,19 @@ impl Sockets {
     /// antes de [`Sockets::listen`].
     pub fn explore(&mut self, network: &Network) {
         let Some(wire) = self.sockets.get(&self.main) else { return };
-        // Escondido, não há por que perguntar a ninguém como sou visto.
-        let stun = if self.hidden { &[][..] } else { &network.stun[..] };
+        // Escondido de todos, não há por que perguntar a ninguém como sou visto.
+        let is_alone = self.hidden && network.close.is_empty();
+        let stun = if is_alone { &[][..] } else { &network.stun[..] };
         self.outside =
             stun.iter().filter_map(|server| Traversal::open(self.main, server)).collect();
         let pass = network.relay.as_ref();
-        self.relay = pass.and_then(|pass| Relay::open(self.main, pass));
+        self.relay = pass.and_then(|pass| Relay::open(self.relay_at, pass));
+        // Em outra porta que não a principal, ela é lida à parte.
+        let relay_wire = self.sockets.get(&self.relay_at).filter(|_| self.relay_at != self.main);
         if wire.set_read_timeout(Some(Duration::from_millis(50))).is_err() {
             return;
         }
-        let others = self.sockets.keys().filter(|address| **address != self.main);
+        let others = self.sockets.keys().filter(|it| **it != self.main && !it.ip().is_loopback());
         self.aside = others
             .filter_map(|local| {
                 let server = stun.first()?;
@@ -148,12 +164,17 @@ impl Sockets {
         for (local, _) in &self.aside {
             let _ = self.sockets[local].set_nonblocking(true);
         }
+        if let Some(wire) = relay_wire {
+            let _ = wire.set_nonblocking(true);
+        }
         let patience = Instant::now() + ASIDE;
         let mut limit = Instant::now() + GATHER_LIMIT;
+        // Escondido, a conversa começa sem isto: o que demorar chega depois.
+        let brief = Instant::now() + if self.hidden { ASIDE } else { GATHER_LIMIT };
         let mut buffer = [0; 2048];
         let mut is_seen = false;
         while Instant::now() < limit
-            && (self.outside.iter().any(|it| it.public.is_none())
+            && ((Instant::now() < brief && self.outside.iter().any(|it| it.public.is_none()))
                 || (Instant::now() < patience
                     && self.aside.iter().any(|(_, it)| it.public.is_none()))
                 || self.relay.as_ref().is_some_and(|it| !it.is_ready))
@@ -165,11 +186,20 @@ impl Sockets {
                 while let Ok((len, from)) = wire.recv_from(&mut buffer) {
                     if traversal.owns(from) {
                         traversal.receive(&buffer[..len]);
+                    } else if let Some(relay) = self.relay.as_mut().filter(|it| it.owns(from)) {
+                        relay.receive(&buffer[..len]);
                     }
                 }
             }
             if let Some(relay) = &mut self.relay {
-                relay.keep(wire);
+                relay.keep(relay_wire.unwrap_or(wire));
+                while let Some((len, from)) =
+                    relay_wire.and_then(|wire| wire.recv_from(&mut buffer).ok())
+                {
+                    if relay.owns(from) {
+                        relay.receive(&buffer[..len]);
+                    }
+                }
             }
             let Ok((len, from)) = wire.recv_from(&mut buffer) else { continue };
             if let Some(relay) = self.relay.as_mut().filter(|it| it.owns(from)) {
@@ -185,7 +215,7 @@ impl Sockets {
         note_start(format_args!(
             "rede: principal {}, outras placas: {}",
             half(self.main),
-            halves(self.sockets.keys().filter(|address| **address != self.main))
+            halves(self.sockets.keys().filter(|it| **it != self.main && !it.ip().is_loopback()))
         ));
         for address in self.sockets.keys().filter(|address| !self.is_real(**address)) {
             note(format_args!("  {} não responde pela internet: fica de fora", half(*address)));
@@ -207,11 +237,18 @@ impl Sockets {
         for (local, _) in &self.aside {
             let _ = self.sockets[local].set_nonblocking(false);
         }
+        if let Some(wire) = self.sockets.get(&self.relay_at) {
+            let _ = wire.set_nonblocking(false);
+        }
     }
 
-    /// Como nos veem de fora. Mais de um endereço quer dizer que a rede troca de porta conforme
-    /// o destino.
+    /// Como nos veem de fora, para contar a qualquer um. Escondido, nada.
     pub fn public(&self) -> Vec<SocketAddr> {
+        if self.hidden { Vec::new() } else { self.seen() }
+    }
+
+    /// Mais de um endereço quer dizer que a rede troca de porta conforme o destino.
+    fn seen(&self) -> Vec<SocketAddr> {
         let mut all: Vec<_> = self.outside.iter().filter_map(|it| it.public).collect();
         all.retain(|address| *address != self.main);
         all.dedup();
@@ -225,19 +262,35 @@ impl Sockets {
         !is_odd(address, self.main) || self.aside.iter().any(answers)
     }
 
+    /// Um endereço que outra pessoa pode alcançar. O do túnel é só daqui.
+    fn is_offered(&self, address: SocketAddr) -> bool {
+        self.is_real(address) && (address == self.main || !address.ip().is_loopback())
+    }
+
+    /// Por onde me alcançam sem o servidor. Só para quem é próximo e me quer por perto também.
+    pub fn ways(&self) -> Ways {
+        let own = self.sockets.keys().copied().filter(|it| self.is_offered(*it)).collect();
+        let aside = self
+            .aside
+            .iter()
+            .filter_map(|(local, traversal)| traversal.public.filter(|public| public != local));
+        Ways { own, seen: self.seen(), aside: aside.collect() }
+    }
+
     /// Todos os caminhos a oferecer para a outra pessoa.
     pub fn candidates(&self) -> Result<Vec<Candidate>> {
         let mut all = Vec::new();
-        let shown = |address: &&SocketAddr| !self.hidden && self.is_real(**address);
-        for address in self.sockets.keys().filter(shown) {
-            all.push(Candidate::host(*address, "udp")?);
-        }
-        for outside in self.public() {
-            all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
-        }
-        for (local, traversal) in &self.aside {
-            if let Some(public) = traversal.public.filter(|public| public != local) {
-                all.push(Candidate::server_reflexive(public, *local, "udp")?);
+        if !self.hidden {
+            for address in self.sockets.keys().filter(|it| self.is_offered(**it)) {
+                all.push(Candidate::host(*address, "udp")?);
+            }
+            for outside in self.seen() {
+                all.push(Candidate::server_reflexive(outside, self.main, "udp")?);
+            }
+            for (local, traversal) in &self.aside {
+                if let Some(public) = traversal.public.filter(|public| public != local) {
+                    all.push(Candidate::server_reflexive(public, *local, "udp")?);
+                }
             }
         }
         if let Some(relay) = self.relay.as_ref().filter(|it| it.is_ready) {
@@ -261,7 +314,7 @@ impl Sockets {
             return;
         }
         if let Some(relay) = self.relay.as_ref().filter(|it| it.address == source) {
-            if let Some(wire) = self.sockets.get(&self.main) {
+            if let Some(wire) = self.sockets.get(&self.relay_at) {
                 relay.send(wire, destination, data);
             }
             return;
@@ -298,7 +351,7 @@ impl Sockets {
             }
         }
         if !self.unplugged
-            && let (Some(relay), Some(wire)) = (&mut self.relay, self.sockets.get(&self.main))
+            && let (Some(relay), Some(wire)) = (&mut self.relay, self.sockets.get(&self.relay_at))
         {
             relay.keep(wire);
         }

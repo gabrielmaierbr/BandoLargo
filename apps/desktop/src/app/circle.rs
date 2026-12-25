@@ -233,6 +233,8 @@ impl App {
         }
         let known = self.known();
         self.with_room(|room| room.set_known(known.clone()));
+        let close = self.close_ones();
+        self.with_room(|room| room.set_close(close.clone()));
     }
 
     /// Lê do registro as conversas de antes de agora.

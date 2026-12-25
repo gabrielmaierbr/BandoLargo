@@ -29,6 +29,10 @@ pub struct Setup {
     pub total_gb: u64,
     /// Repassa a voz entre duas redes que não se ligam direto. Gasta a internet daqui.
     pub relay: bool,
+    /// Fica na casa de alguém, e as pessoas se ligam direto para poupar a internet de lá. Sem dizer,
+    /// é o que só atende neste computador, como os que o programa hospeda.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<bool>,
     /// Onde fazer cópias sozinho, para quem hospeda fora do programa. Vazio, não faz.
     pub backup: String,
     pub backup_hours: u32,
@@ -48,6 +52,7 @@ impl Default for Setup {
             file_mb: 100,
             total_gb: 20,
             relay: true,
+            home: None,
             backup: String::new(),
             backup_hours: 24,
             backup_keep: 7,

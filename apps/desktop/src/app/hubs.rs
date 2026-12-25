@@ -2048,19 +2048,18 @@ mod tests {
         say(&mut leo, "cheguei sem mexer no roteador");
         until([&mut ana, &mut leo], "conversa", |ana, _| texts(ana).len() == 1);
 
-        // A voz também vai pelo túnel, e nenhum dos dois vê o endereço do outro na chamada.
+        // Na casa de alguém, a voz vai direto de um ao outro, sem gastar a internet de quem hospeda.
         let voice = leo.hubs.lives[0].state.voices[0].id;
         press(&mut ana, HubMessage::JoinVoice(0, voice));
         press(&mut leo, HubMessage::JoinVoice(0, voice));
-        let by_server = |app: &App| match &app.stage {
+        let is_direct = |app: &App| match &app.stage {
             crate::app::Stage::Call(call) => call.snapshot.people.iter().any(|person| {
-                person.connected && person.path == Some(nekoyobu_network::Path::Relayed)
+                person.connected
+                    && person.path.is_some_and(|path| path != nekoyobu_network::Path::Relayed)
             }),
             _ => false,
         };
-        until([&mut ana, &mut leo], "falar pelo túnel", |ana, leo| {
-            by_server(ana) && by_server(leo)
-        });
+        until([&mut ana, &mut leo], "falar direto", |ana, leo| is_direct(ana) && is_direct(leo));
         let _ = leo.update(Message::Leave);
         let _ = ana.update(Message::Leave);
         press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
@@ -2674,7 +2673,8 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// Tudo passa pelo servidor, sem ninguém escolher: um membro nunca vê o IP do outro.
+    /// Tudo passa pelo servidor, sem ninguém escolher: um membro nunca vê o IP do outro. Só dois que
+    /// já se conferiram vão direto, e com um só querendo nada muda.
     #[test]
     fn nobody_in_a_server_sees_the_address_of_another() {
         use nekoyobu_network::Path;
@@ -2696,6 +2696,35 @@ mod tests {
             let crate::app::Stage::Call(call) = &app.stage else { panic!("caiu") };
             assert!(call.snapshot.people[0].address.is_none());
         }
+        let keys = [&ana, &leo].map(|app| app.identity.as_ref().unwrap().key());
+        let trust = |app: &mut App, key: nekoyobu_network::PublicKey| {
+            let person = app.settings.people.iter_mut().find(|it| it.key == key.to_string());
+            person.expect("quem está comigo é lembrado").checked = true;
+            app.sync_friends();
+        };
+        let again = |ana: &mut App, leo: &mut App| {
+            for app in [&mut *ana, &mut *leo] {
+                let _ = app.update(Message::Leave);
+            }
+            for app in [&mut *ana, &mut *leo] {
+                press(app, HubMessage::JoinVoice(0, voice));
+            }
+        };
+        trust(&mut ana, keys[1]);
+        again(&mut ana, &mut leo);
+        until([&mut ana, &mut leo], "pelo servidor de novo", |ana, leo| {
+            both(ana, leo) == [Some(Path::Relayed); 2]
+        });
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let _ = (ana.update(Message::Tick), leo.update(Message::Tick));
+        }
+        assert_eq!(both(&ana, &leo), [Some(Path::Relayed); 2], "só um quis");
+        trust(&mut leo, keys[0]);
+        again(&mut ana, &mut leo);
+        until([&mut ana, &mut leo], "direto", |ana, leo| {
+            both(ana, leo).iter().all(|it| it.is_some_and(|path| path != Path::Relayed))
+        });
         // Uma sala de fora só passa por aqui depois de o dono dizer, e quem cuida disso confere antes.
         let lent = nekoyobu_network::Lent { server: server.address.to_string(), pass: [7; 12] };
         assert!(!nekoyobu_network::relay_answers(&lent), "ninguém a emprestou");
@@ -2876,13 +2905,15 @@ mod tests {
     }
 
     /// Ana, a dona, e Leo, com foto, em um servidor com um canal de voz.
+    /// Como em uma VPS: ninguém vê o IP de ninguém.
     fn toca(name: &str) -> (App, App, Server, PathBuf) {
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
         let owner = ana.identity.as_ref().map(|it| it.key());
         let folder = std::env::temp_dir().join(format!("turma-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        let setup = Setup { port: 0, approval: false, ..Setup::new("Toca", owner).unwrap() };
+        let setup = Setup::new("Toca", owner).unwrap();
+        let setup = Setup { port: 0, approval: false, home: Some(false), ..setup };
         let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
         let photo = image::RgbImage::from_pixel(64, 64, image::Rgb([200, 40, 90]));
         let mut file = std::io::Cursor::new(Vec::new());

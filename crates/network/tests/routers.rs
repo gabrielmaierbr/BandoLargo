@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use nekoyobu_hub::Switch;
 use nekoyobu_meeting_point as meeting_point;
 use nekoyobu_network::{
-    End, Event, Lent, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
+    End, Event, Identity, Lent, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
 };
 
 /// Os dois servidores que contam como somos vistos.
@@ -116,6 +116,8 @@ fn answer(question: &[u8], seen: SocketAddr) -> Vec<u8> {
 struct World {
     /// Pacotes que foram de uma casa direto à outra, ou perguntaram de fora como são vistas.
     strays: Arc<AtomicU32>,
+    /// Só os que foram de uma casa direto à outra.
+    crossed: Arc<AtomicU32>,
     doors: [SocketAddr; 2],
     running: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -135,6 +137,8 @@ impl World {
         let is_running = running.clone();
         let strays = Arc::<AtomicU32>::default();
         let stray = strays.clone();
+        let crossed = Arc::<AtomicU32>::default();
+        let cross = crossed.clone();
         let thread = thread::spawn(move || {
             let servers = OUTSIDE.map(|server| server.parse::<SocketAddr>().unwrap());
             let mut buffer = [0; 4096];
@@ -163,6 +167,7 @@ impl World {
                             home.arrive(to.port(), relay, &data);
                         }
                     } else if let Some(home) = homes.iter().find(|home| home.ip == to.ip()) {
+                        cross.fetch_add(1, Ordering::Relaxed);
                         home.arrive(to.port(), from, data);
                     }
                 }
@@ -171,7 +176,7 @@ impl World {
                 }
             }
         });
-        Self { strays, doors, running, thread: Some(thread) }
+        Self { strays, crossed, doors, running, thread: Some(thread) }
     }
 }
 
@@ -209,7 +214,12 @@ fn talk_until(
         meeting: vec![meeting.address.clone()],
         stun: OUTSIDE.map(str::to_owned).to_vec(),
         gateway: Some(world.doors[at]),
-        relay: path.map(|_| RelayPass { server: RELAY.into(), ticket: tickets[at], lent: None }),
+        relay: path.map(|_| RelayPass {
+            server: RELAY.into(),
+            ticket: tickets[at],
+            lent: None,
+            is_ample: false,
+        }),
         ..Network::default()
     };
     let heard = Arc::new(AtomicU32::new(0));
@@ -317,6 +327,7 @@ fn hidden_people_never_touch_each_other() {
                 server: RELAY.into(),
                 ticket: tickets[at],
                 lent: None,
+                is_ample: true,
             }),
             hidden: hidden[at],
             lent: (is_lent && at == 0).then(|| Lent { server: RELAY.into(), pass: LENT }),
@@ -354,6 +365,85 @@ fn hidden_people_never_touch_each_other() {
     assert_eq!(run([false; 2], true), 0, "na sala pelo servidor de quem a criou");
     // Só quem está na versão antiga pergunta de fora como é visto. Nada chega à outra casa.
     assert!(run([true, false], false) < 40);
+}
+
+/// Onde ninguém vê o endereço de ninguém, só vão direto dois que se escolheram. Com um só querendo,
+/// nenhum pacote sai de uma casa para a outra: nem para dizer que queria.
+#[test]
+fn only_two_who_chose_each_other_go_direct() {
+    let run = |close: [bool; 2], kinds: [Kind; 2], seed: u64| {
+        let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
+        let world = World::start(kinds, seed, tickets);
+        let meeting = meeting_point::Server::start();
+        let who = [1, 2].map(|seed| Arc::new(Identity::from_seed(&[seed; 32]).unwrap()));
+        let network = |at: usize| Network {
+            identity: Some(who[at].clone()),
+            close: if close[at] { vec![who[1 - at].key()] } else { Vec::new() },
+            meeting: vec![meeting.address.clone()],
+            stun: OUTSIDE.map(str::to_owned).to_vec(),
+            gateway: Some(world.doors[at]),
+            relay: Some(RelayPass {
+                server: RELAY.into(),
+                ticket: tickets[at],
+                lent: None,
+                is_ample: true,
+            }),
+            hidden: true,
+            ..Network::default()
+        };
+        let heard = Arc::new(AtomicU32::new(0));
+        let sinks = || {
+            let heard = heard.clone();
+            Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn Sink>)
+        };
+        let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
+        let limit = Instant::now() + Duration::from_secs(40);
+        let invite = loop {
+            assert!(Instant::now() < limit, "sem convite");
+            match host.snapshot().invite {
+                Some(invite) => break invite,
+                None => thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        let started = Instant::now();
+        let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
+        let (mut first, mut sent) = (None, 0);
+        let is_mutual = close == [true; 2];
+        let direct = loop {
+            assert!(Instant::now() < limit, "{:?}", guest.snapshot());
+            guest.media().voice(nekoyobu_clock::now(), &[1; 40]);
+            sent += 1;
+            thread::sleep(Duration::from_millis(15));
+            if first.is_none() && heard.load(Ordering::Relaxed) > 0 {
+                first = Some(started.elapsed());
+            }
+            let paths = [&host, &guest]
+                .map(|it| it.snapshot().people.first().and_then(|person| person.path));
+            if paths == [Some(Path::Internet); 2] {
+                break Some(started.elapsed());
+            }
+            // Tempo de sobra para irem direto, se fossem.
+            if !is_mutual && heard.load(Ordering::Relaxed) > 300 {
+                assert_eq!(paths, [Some(Path::Relayed); 2]);
+                break None;
+            }
+        };
+        let crossed = world.crossed.load(Ordering::Relaxed);
+        let lost = sent - heard.load(Ordering::Relaxed).min(sent);
+        println!("{close:?} {kinds:?}: voz em {first:?}, direto em {direct:?}, {lost} sem chegar");
+        guest.leave();
+        host.close();
+        assert!(first.unwrap() < Duration::from_secs(4));
+        assert_eq!(direct.is_some(), is_mutual);
+        crossed
+    };
+    let steady = [Kind::Steady; 2];
+    for close in [[true, false], [false, true], [false; 2]] {
+        assert_eq!(run(close, steady, 31), 0, "{close:?}: um endereço escapou");
+    }
+    assert!(run([true; 2], steady, 31) > 0);
+    // Uma das redes troca de porta a cada destino: a procura também funciona aqui.
+    assert!(run([true; 2], [Kind::Steady, Kind::Shifty(6000)], 29) > 0);
 }
 
 /// Com ele a voz começa logo, e passa a ir direto quando dá.

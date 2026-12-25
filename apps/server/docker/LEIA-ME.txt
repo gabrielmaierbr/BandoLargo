@@ -71,5 +71,7 @@ BOM SABER
   conteúdo ilegal, tire do ar na hora e procure a polícia ou um advogado antes de apagar provas.
   Em servidor.toml: approval, aceitar cada pessoa nova (o que for escolhido em Gerenciar, no
   programa, vale mais); file_mb, tamanho de cada arquivo;
-  total_gb, espaço para todos eles; relay, repassar a voz de quem não se liga direto.
+  total_gb, espaço para todos eles; relay, repassar a voz de quem não se liga direto;
+  home = true, se ele fica na casa de alguém e não em uma VPS: as pessoas passam a se ligar direto,
+  para poupar a internet dessa casa, e uma pode ver o IP da outra.
   Depois de mudar: docker compose restart

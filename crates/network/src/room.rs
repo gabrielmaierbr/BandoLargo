@@ -337,6 +337,11 @@ impl Room {
         self.command(Command::Block(blocked));
     }
 
+    /// Quem é próximo, para se ligar direto onde os outros passam pelo servidor.
+    pub fn set_close(&self, close: Vec<PublicKey>) {
+        self.command(Command::Closest(close));
+    }
+
     /// Quem eu conheço agora. Ver [`Network::known`].
     pub fn set_known(&self, known: Vec<PublicKey>) {
         self.command(Command::Known(known));

@@ -86,6 +86,8 @@ pub enum Command {
     Block(Vec<PublicKey>),
     /// Quem eu conheço agora.
     Known(Vec<PublicKey>),
+    /// Quem é próximo. Ver [`Network::close`].
+    Closest(Vec<PublicKey>),
     /// Quem pode estar neste canal, e a senha dele.
     Only(Vec<PublicKey>, String),
     Reduce(u8),
@@ -553,6 +555,17 @@ impl Node {
                 }
             }
             Control::Typing => self.board.tell(Event::Typing(from)),
+            Control::Near => {
+                if let Some(peer) = self.peer(from) {
+                    peer.wants_near();
+                }
+                self.draw_near(from);
+            }
+            Control::Ways(ways) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.come_near(ways);
+                }
+            }
             Control::Clipped(of) => {
                 let is_here = self.members.iter().any(|member| member.id == of);
                 if is_here && of != from {
@@ -624,6 +637,7 @@ impl Node {
                     if self.is_host() && self.network.refuses(key) {
                         self.turn_away(from);
                     }
+                    self.draw_near(from);
                 }
             }
             Control::Badge(badge) => {
@@ -705,6 +719,14 @@ impl Node {
             _ => {}
         }
         None
+    }
+
+    /// Onde tudo passa pelo servidor, chega mais perto de quem provou ser alguém próximo.
+    fn draw_near(&mut self, id: PeerId) {
+        let Some(peer) = self.peers.iter_mut().find(|peer| peer.member.id == id) else { return };
+        if peer.identity.is_some_and(|key| self.network.close.contains(&key)) {
+            peer.draw_near(&self.sockets);
+        }
     }
 
     fn prove_myself(&mut self, to: PeerId) {
@@ -873,6 +895,11 @@ impl Node {
                 }
             }
             Command::Known(known) => self.network.known = known,
+            Command::Closest(close) => {
+                self.network.close = close;
+                let ids: Vec<_> = self.peers.iter().map(|peer| peer.member.id).collect();
+                ids.into_iter().for_each(|id| self.draw_near(id));
+            }
             Command::Only(all, secret) => {
                 self.network.only = Some(all);
                 self.use_secret(secret);

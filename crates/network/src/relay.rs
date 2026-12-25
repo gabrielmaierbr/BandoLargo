@@ -23,6 +23,8 @@ pub struct RelayPass {
     pub ticket: Ticket,
     /// A senha da sala, para quem não é do servidor.
     pub lent: Option<LentPass>,
+    /// Ele aceita levar as telas inteiras, e não só o bastante para não ficar sem nada.
+    pub is_ample: bool,
 }
 
 impl RelayPass {

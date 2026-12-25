@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_clock as clock;
 use nekoyobu_protocol::{
-    Badge, Block, Codec, Control, Member, Mood, PeerId, PublicKey, Stream, number_of,
+    Badge, Block, Codec, Control, Member, Mood, PeerId, PublicKey, Stream, Ways, number_of,
 };
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -58,7 +58,7 @@ const SEARCH_LIMIT: Duration = Duration::from_secs(22);
 const RELAYED_VIDEO: u32 = 2_500_000;
 /// O mesmo quando é o único caminho. A central, nesse caso, corta acima de 30 Mb/s. Eram 24 na
 /// 0.16.1 e 16 antes dela, e ali a conexão cede sozinha.
-const HIDDEN_VIDEO: u32 = 20_000_000;
+const AMPLE_VIDEO: u32 = 20_000_000;
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
@@ -179,6 +179,13 @@ pub struct Peer {
     rtc: Rtc,
     /// Só pelo repasse, sem contar endereços.
     is_hidden: bool,
+    /// Os dois se querem direto, e eu já contei por onde. Ver [`Peer::draw_near`].
+    is_near: bool,
+    /// Eu disse que por mim podia, e ela disse que por ela também.
+    near: (bool, bool),
+    is_ample: bool,
+    /// Desde quando se procura uma porta.
+    digs_since: Instant,
     /// O caminho dos pacotes soltos, em um túnel.
     packets: Option<ChannelId>,
     offer: Option<SdpPendingOffer>,
@@ -275,6 +282,10 @@ impl Peer {
             ways: Default::default(),
             rtc,
             is_hidden: sockets.hidden,
+            is_near: false,
+            near: (false, false),
+            is_ample: sockets.is_ample,
+            digs_since: now,
             packets: None,
             offer: None,
             attempt: 0,
@@ -342,6 +353,7 @@ impl Peer {
     pub fn accept(&mut self, answer: &str, mine: &[SocketAddr]) -> Result<()> {
         // O anfitrião pode ter demorado a decidir. O prazo da conexão conta daqui.
         self.created = Instant::now();
+        self.digs_since = self.created;
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
         let kept = self.is_hidden.then(|| relayed_only(answer));
         let answer = kept.as_deref().unwrap_or(answer);
@@ -384,7 +396,7 @@ impl Peer {
     fn search(&mut self, sockets: &mut Sockets, now: Instant) -> Option<Instant> {
         // Pelo servidor já se conversa, mas direto é melhor: continua a procurar, por um tempo.
         let is_done = self.connected && self.path != Some(Path::Relayed);
-        if is_done || now.duration_since(self.created) > SEARCH_LIMIT {
+        if is_done || now.duration_since(self.digs_since) > SEARCH_LIMIT {
             self.dig = None;
         }
         let (wake, found) = self.dig.as_mut()?.work(sockets, now);
@@ -600,6 +612,62 @@ impl Peer {
         now.saturating_sub(clock::nanos(age))
     }
 
+    /// Por mim, podemos nos ligar direto. Quando ela também quiser, conto por onde me alcança. Tudo
+    /// isto vai dentro da ligação que já existe, e o servidor não vê.
+    pub fn draw_near(&mut self, sockets: &Sockets) {
+        if !self.is_hidden || self.is_near {
+            return;
+        }
+        if !std::mem::replace(&mut self.near.0, true) {
+            self.send(&Control::Near);
+        }
+        if !self.near.1 {
+            return;
+        }
+        self.is_near = true;
+        let ways = sockets.ways();
+        for local in &ways.own {
+            if let Ok(candidate) = Candidate::host(*local, "udp") {
+                self.rtc.add_local_candidate(candidate);
+            }
+        }
+        self.ways.0.clone_from(&ways.seen);
+        self.send(&Control::Ways(ways));
+        self.timeout = Instant::now();
+        note(format_args!("{}: os dois se conhecem, tenta direto", self.tag()));
+    }
+
+    /// Ela disse que por ela podemos.
+    pub const fn wants_near(&mut self) {
+        self.near.1 = true;
+    }
+
+    /// Por onde ela é alcançada. Só vale se eu também contei.
+    pub fn come_near(&mut self, mut ways: Ways) {
+        if !self.is_near || !self.ways.1.is_empty() {
+            return;
+        }
+        for all in [&mut ways.own, &mut ways.seen, &mut ways.aside] {
+            all.truncate(Ways::MOST);
+            // Um número do repasse não é um endereço.
+            all.retain(|it| number_of(*it).is_none() && it.port() != 0);
+        }
+        let any = |it: &SocketAddr| match it {
+            SocketAddr::V4(_) => SocketAddr::from(([0, 0, 0, 0], 0)),
+            SocketAddr::V6(_) => SocketAddr::from(([0_u16; 8], 0)),
+        };
+        let own = ways.own.iter().map(|it| Candidate::host(*it, "udp"));
+        let seen = ways.seen.iter().chain(&ways.aside);
+        let seen = seen.map(|it| Candidate::server_reflexive(*it, any(it), "udp"));
+        for candidate in own.chain(seen).flatten() {
+            self.rtc.add_remote_candidate(candidate);
+        }
+        let now = Instant::now();
+        self.ways.1 = ways.seen;
+        self.dig = Dig::new(&self.ways.0, &self.ways.1, now);
+        (self.digs_since, self.timeout) = (now, now);
+    }
+
     /// Entrega um datagrama, se for desta conexão.
     pub fn receive(
         &mut self,
@@ -608,6 +676,10 @@ impl Peer {
         data: &[u8],
         now: Instant,
     ) -> bool {
+        // Escondido, o que vem por fora não é dela.
+        if self.is_hidden && !self.is_near && path != Path::Relayed {
+            return false;
+        }
         // O que não for da chamada é ignorado, não derruba a conexão.
         let Ok(contents) = data.try_into() else { return false };
         let packet = Receive { proto: Protocol::Udp, source: from, destination: to, contents };
@@ -788,8 +860,9 @@ impl Peer {
     /// Quanto do que elas pedem cabe nesta conexão.
     pub fn video_limit(&self, bitrate: u32) -> u32 {
         let most = match self.path {
-            _ if self.is_hidden => HIDDEN_VIDEO,
-            Some(Path::Relayed) => RELAYED_VIDEO,
+            Some(Path::Relayed) if !self.is_hidden && !self.is_ample => RELAYED_VIDEO,
+            Some(Path::Relayed) => AMPLE_VIDEO,
+            None if self.is_hidden => AMPLE_VIDEO,
             _ => u32::MAX,
         };
         self.band.limit(bitrate, Instant::now()).min(most)

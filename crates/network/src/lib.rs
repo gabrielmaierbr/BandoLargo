@@ -160,6 +160,8 @@ pub struct Network {
     /// Tudo passa pelo repasse, e ninguém fica sabendo o endereço de ninguém. Sem repasse, a
     /// conexão não se forma.
     pub hidden: bool,
+    /// Com quem me ligo direto mesmo escondido, se a pessoa também quiser: amigos e quem conferi.
+    pub close: Vec<PublicKey>,
     /// O servidor por onde passa a sala que eu criar, e a senha dela. Vai no convite.
     pub lent: Option<Lent>,
     /// Como apareço para os amigos.
@@ -177,7 +179,7 @@ impl Network {
     pub(crate) fn through(mut self, lent: Option<&Lent>) -> Self {
         if let (Some(lent), Ok(ticket)) = (lent, Ticket::random()) {
             let (server, pass) = (lent.server.clone(), Some(lent.pass));
-            self.relay = Some(RelayPass { server, ticket, lent: pass });
+            self.relay = Some(RelayPass { server, ticket, lent: pass, is_ample: true });
             (self.hidden, self.lent) = (true, Some(lent.clone()));
         }
         self

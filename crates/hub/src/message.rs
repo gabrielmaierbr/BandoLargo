@@ -69,12 +69,13 @@ impl Likeness {
 }
 
 impl Hello {
+    /// 6: em um servidor na casa de alguém, as pessoas se ligam direto. Desde a 0.21.0.
     /// 5: convites, apelidos, bots, música, canal de ausentes e quem está digitando. Desde a 0.20.0.
     /// 4: o perfil igual em todos os computadores da conta. Desde a 0.19.0.
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 5;
+    pub const LEVEL: u32 = 6;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -554,7 +555,8 @@ impl Said {
 pub struct Rules {
     /// O servidor consegue levar a voz.
     pub relay: bool,
-    /// Tudo passa por ele, e ninguém vê o IP de ninguém.
+    /// Tudo passa por ele, e ninguém vê o IP de ninguém, a não ser quem já é próximo. Só em uma
+    /// máquina feita para servir: na casa de alguém, gastaria a internet de quem hospeda.
     pub hidden: bool,
     /// Quem tem algum poder só o usa com a segunda verificação.
     pub strict: bool,

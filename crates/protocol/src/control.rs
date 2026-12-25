@@ -16,6 +16,22 @@ const MAX_MESSAGE: usize = 64 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PeerId(pub u32);
 
+/// Os endereços de alguém, contados só a quem ela escolheu e que a escolheu também.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ways {
+    /// Nas redes em que o computador está.
+    pub own: Vec<SocketAddr>,
+    /// Como a internet vê a placa principal. Mais de um quer dizer que a rede troca de porta.
+    pub seen: Vec<SocketAddr>,
+    /// E as outras placas.
+    pub aside: Vec<SocketAddr>,
+}
+
+impl Ways {
+    /// Mais que isto em cada lista não ajuda, e só faria bater em portas alheias.
+    pub const MOST: usize = 8;
+}
+
 impl PeerId {
     /// # Errors
     /// Quando o sistema não consegue sortear.
@@ -189,6 +205,11 @@ pub enum Control {
     Typing,
     /// Quem envia salvou os últimos segundos da tela desta pessoa.
     Clipped(PeerId),
+    /// Onde ninguém vê o endereço de ninguém: por quem envia, os dois podem se ligar direto. Só com
+    /// os dois dizendo isto alguém conta o endereço. Desde a 0.21.0, como a de baixo.
+    Near,
+    /// Por onde quem envia é alcançado sem passar pelo servidor.
+    Ways(Ways),
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
@@ -281,6 +302,8 @@ mod tests {
             Control::Phrase("Já volto".into()),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
+            Control::Near,
+            Control::Ways(Ways { own: vec!["192.168.0.2:5".parse().unwrap()], ..Ways::default() }),
             Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),
             Control::Camera(None),
             Control::WatchingCamera(true),
