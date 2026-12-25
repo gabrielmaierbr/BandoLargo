@@ -598,6 +598,7 @@ impl App {
             let me = me.map(|me| me.on_device(&self.device).in_mood(mood).with_phrase(&phrase));
             let look = self.settings.interface.look_at;
             let me = me.map(|me| me.linked_by(self.computers.linked()).looking(look));
+            let me = me.map(|me| me.in_session(&self.session));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
                 let known = saved.key.parse().ok();
@@ -1845,6 +1846,42 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// A conta de quem hospeda entra em outro computador: este volta aos perfis, mas o servidor que
+    /// está nele continua no ar para os amigos. Outro perfil aqui o desliga.
+    #[test]
+    fn a_server_stays_up_when_its_owner_goes_to_another_computer() {
+        let folder = std::env::temp_dir().join(format!("bando-fica-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        ana.store = Some(bandolargo_storage::Store::at(&folder.join("ana")));
+        press(&mut ana, HubMessage::Name("Toca".into()));
+        press(&mut ana, HubMessage::Create);
+        press(&mut ana, HubMessage::Folder(folder.join("casa")));
+        let plan = ana.plan_move(&ana.settings.servers[0]).unwrap();
+        prepare(&plan.folder, &plan.code, None).unwrap();
+        press(&mut ana, HubMessage::Settled(Box::new(plan), true));
+        until([&mut ana, &mut leo], "abrir aqui", |ana, _| {
+            ana.hubs.lives[0].state.phase == Phase::Open
+        });
+        ana.computers.elsewhere = true;
+        ana.entered = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap();
+        let _ = ana.update(Message::Tick);
+        assert!(
+            ana.gate.is_some() && ana.settings.servers.is_empty() && ana.hubs.hosted.len() == 1
+        );
+        assert!(ana.hubs.hosted.values().all(|hosted| hosted.port() > 0));
+        let port = ana.hubs.hosted.values().next().unwrap().port();
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(), "saiu do ar");
+        // Entra outra pessoa neste computador.
+        ana.gate = None;
+        ana.settings.interface.nickname = "Bia".into();
+        ana.settings.interface.terms = crate::app::TERMS;
+        let _ = ana.update(Message::Tick);
+        assert!(ana.hubs.hosted.is_empty());
+        drop((ana, leo));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Ana hospeda no próprio computador, Leo entra pelo código, e depois tudo vai para outro lugar.
     #[test]
     fn a_server_lives_here_and_then_moves_with_everything() {
@@ -2774,6 +2811,9 @@ mod tests {
         (laptop.seed, laptop.code) = (leo.seed, leo.code.clone());
         laptop.identity.clone_from(&leo.identity);
         laptop.settings.servers.clone_from(&leo.settings.servers);
+        // Os dois ao mesmo tempo, como um programa antigo: aqui importa só o que um conta ao outro.
+        (laptop.session, leo.session) = Default::default();
+        leo.reopen_hubs();
         // Vinculado: o principal é o outro.
         laptop.computers.shown.is_main = false;
         until([&mut laptop, &mut ana], "o laptop ficar igual", |laptop, ana| {
@@ -2808,6 +2848,33 @@ mod tests {
             start.elapsed() > std::time::Duration::from_secs(3)
         });
         assert!(at(&leo) == before && at(&laptop) == before);
+        drop((ana, leo, laptop, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Leo entra em outro computador: neste, a conta fecha, e quem entrou por último continua.
+    #[test]
+    fn the_last_computer_keeps_the_account() {
+        let (mut ana, mut leo, server, folder) = toca("um-por-vez");
+        let mut laptop = app("Leo");
+        (laptop.seed, laptop.code) = (leo.seed, leo.code.clone());
+        laptop.identity.clone_from(&leo.identity);
+        laptop.settings.servers.clone_from(&leo.settings.servers);
+        until([&mut leo, &mut laptop], "dar lugar", |leo, _| {
+            let step = leo.gate.as_ref().map(|gate| &gate.step);
+            matches!(step, Some(crate::app::Step::Elsewhere))
+        });
+        let key = |app: &App| app.identity.as_ref().map(|it| it.key());
+        assert!(key(&leo) != key(&laptop) && leo.hubs.lives.is_empty());
+        until([&mut ana, &mut laptop], "continuar", |ana, laptop| {
+            let state = &ana.hubs.lives[0].state;
+            laptop.hubs.lives[0].state.phase == Phase::Open
+                && state.members.iter().filter(|it| it.online).count() == 2
+        });
+        assert!(laptop.gate.is_none());
+        // O quadro que explica fecha, e ficam os perfis.
+        let _ = leo.update(Message::Gate(crate::app::GateMessage::Back));
+        assert!(matches!(leo.gate.as_ref().unwrap().step, crate::app::Step::Choose));
         drop((ana, leo, laptop, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

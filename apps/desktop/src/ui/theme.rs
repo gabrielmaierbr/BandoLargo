@@ -60,6 +60,9 @@ pub struct Colors {
     pub danger_hover: Color,
     pub on_danger: Color,
     pub info: Color,
+    /// Quantas coisas há por ler. Se destaca até em cima do rosa.
+    pub notice: Color,
+    pub on_notice: Color,
     /// Contorno do controle em foco, para quem usa o teclado.
     pub focus: Color,
     /// Fundo e letra das iniciais.
@@ -95,6 +98,8 @@ static DARK: Colors = Colors {
     danger_hover: hex(0xF5_645B),
     on_danger: hex(0x0D_0D12),
     info: hex(0x4D_A3FF),
+    notice: hex(0xFF_D60A),
+    on_notice: hex(0x0D_0D12),
     focus: hex(0xFF_FFFF),
     avatars: [
         (hex(0x2E_223A), hex(0xE9_B8FF)),
@@ -130,6 +135,8 @@ static LIGHT: Colors = Colors {
     danger_hover: hex(0xAB_2020),
     on_danger: hex(0xFF_FFFF),
     info: hex(0x15_65C0),
+    notice: hex(0xFF_C800),
+    on_notice: hex(0x0D_0D12),
     focus: hex(0x0D_0D12),
     avatars: [
         (hex(0xF3_E5FA), hex(0x66_248A)),
@@ -179,6 +186,8 @@ static CONTRAST: Colors = Colors {
     danger_hover: hex(0xFF_ABA5),
     on_danger: hex(0x00_0000),
     info: hex(0x8C_C5FF),
+    notice: hex(0xFF_E600),
+    on_notice: hex(0x00_0000),
     focus: hex(0xFF_E600),
     avatars: [
         (hex(0x1C_0F26), hex(0xE9_B8FF)),
@@ -439,6 +448,16 @@ pub fn alert(pick: Pick) -> impl Fn(&Theme) -> container::Style {
             border: frame(color.scale_alpha(0.45)),
             ..container::background(color.scale_alpha(0.15))
         }
+    }
+}
+
+/// O número do que há por ler.
+pub fn count(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style {
+        text_color: Some(c.on_notice),
+        border: border::rounded(SMALL_RADIUS),
+        ..container::background(c.notice)
     }
 }
 
@@ -730,6 +749,7 @@ mod tests {
                 (c.on_accent, c.accent_hover),
                 (c.on_danger, c.danger),
                 (c.on_danger, c.danger_hover),
+                (c.on_notice, c.notice),
             ];
             for surface in [c.background, c.subtle, c.surface, c.elevated, c.inset] {
                 pairs.extend([(c.text, surface), (c.secondary, surface)]);

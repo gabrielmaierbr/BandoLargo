@@ -2109,6 +2109,56 @@ fn a_dialog_closes_only_from_outside() {
     assert!(matches!(press((841.0, 141.0))[..], [Message::Never]));
 }
 
+/// Com animação, quem fecha vê o quadro sumir, e só então o programa fica sabendo.
+#[test]
+#[ignore = "liga a animação no programa inteiro: rodar sozinho"]
+fn a_dialog_goes_away_before_it_closes() {
+    use iced::keyboard::{self, Key, key};
+    use iced::mouse::{Button, Event};
+    super::motion::enable(true);
+    let t = Language::PortugueseBrazil.texts();
+    let press = |button| iced::Event::Mouse(Event::ButtonPressed(button));
+    let release = |button| iced::Event::Mouse(Event::ButtonReleased(button));
+    let escape = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Named(key::Named::Escape),
+        modified_key: Key::Named(key::Named::Escape),
+        physical_key: key::Physical::Code(key::Code::Escape),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::default(),
+        text: None,
+        repeat: false,
+    });
+    let inside = iced::Point::new(620.0, 400.0);
+    for (at, events) in [
+        (iced::Point::new(5.0, 5.0), vec![press(Button::Left), release(Button::Left)]),
+        (inside, vec![escape]),
+        (inside, vec![press(Button::Left), release(Button::Left)]),
+    ] {
+        let cancel = super::widgets::action(t.actions.cancel, Kind::Secondary, 400.0).height(200);
+        let dialog =
+            super::dialog::over(None, cancel.on_press(Message::Never), Some(Message::Never));
+        let mut screen = simulate(dialog, USUAL);
+        let draw = |screen: &mut iced_test::Simulator<'_, Message>| {
+            let now = iced::window::Event::RedrawRequested(std::time::Instant::now());
+            let _ = screen.simulate([iced::Event::Window(now)]);
+        };
+        std::thread::sleep(std::time::Duration::from_millis(220));
+        draw(&mut screen);
+        screen.point_at(at);
+        let _ = screen.simulate(events);
+        let start = std::time::Instant::now();
+        // Um segundo clique, enquanto some, não vale nada.
+        let _ = screen.simulate([press(Button::Left), release(Button::Left)]);
+        while start.elapsed() < std::time::Duration::from_millis(260) {
+            draw(&mut screen);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let sent: Vec<_> = screen.into_messages().collect();
+        assert!(matches!(sent[..], [Message::Never]), "{sent:?}");
+    }
+    super::motion::enable(false);
+}
+
 fn home_now() -> Element<'static, Message> {
     home(Language::PortugueseBrazil.texts()).view()
 }
@@ -3889,6 +3939,9 @@ fn photos() {
     gate.all.push(shown("3", "Trabalho", false));
     gate.managing = true;
     photo("perfis-min-es", false, SMALLEST, super::gate::view(es, false, &gate));
+    gate.step = crate::app::Step::Elsewhere;
+    photo("perfis-outro-computador", true, USUAL, super::gate::view(pt, true, &gate));
+    photo("perfis-outro-computador-min-es", false, SMALLEST, super::gate::view(es, false, &gate));
     gate.typed = "4321".into();
     gate.trouble = Some(bandolargo_storage::pin::Trouble::Wrong);
     gate.step = crate::app::Step::Pin { id: String::new(), removes: false };

@@ -114,6 +114,11 @@ pub struct Hosted {
 }
 
 impl Hosted {
+    #[cfg(test)]
+    pub const fn port(&self) -> u16 {
+        self.server.address.port()
+    }
+
     /// Os amigos já conseguem chegar.
     pub fn is_reachable(&self) -> bool {
         self.gate.as_ref().is_some_and(Gate::is_open)

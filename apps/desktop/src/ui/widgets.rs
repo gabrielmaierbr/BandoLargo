@@ -57,6 +57,31 @@ pub fn with_icon<'a, Message: 'a>(
     face(content, kind, width, height)
 }
 
+/// Quantas coisas há por ler, em amarelo. `None` se não há nenhuma.
+pub fn count<'a, Message: 'a>(unread: usize) -> Option<Element<'a, Message>> {
+    let words = if unread > 9 { "9+".to_owned() } else { unread.to_string() };
+    (unread > 0).then(|| tally(words))
+}
+
+/// Um aviso curto, no mesmo amarelo.
+pub fn tally<'a, Message: 'a>(words: String) -> Element<'a, Message> {
+    let words = text(words).size(11).font(fonts::BOLD).wrapping(Wrapping::None);
+    container(words).padding([1, 6]).style(theme::count).into()
+}
+
+/// Botão com ícone e, depois do nome, quantas coisas há por ler.
+pub fn with_count<'a, Message: 'a>(
+    icon: Icon,
+    label: &'a str,
+    count: Option<Element<'a, Message>>,
+    kind: Kind,
+    (width, height): (f32, f32),
+) -> Button<'a, Message> {
+    let label = text(label).size(12).font(fonts::SEMIBOLD).wrapping(Wrapping::None);
+    let content = row![mark(icon, 16.0), level(label)].push(count).spacing(6).align_y(Center);
+    face(content, kind, width, height)
+}
+
 /// Item de uma lista lateral, alinhado à esquerda.
 pub fn tab<'a, Message: 'a>(
     icon: Icon,

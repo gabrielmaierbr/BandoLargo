@@ -63,6 +63,8 @@ pub(crate) static TEXTS: Texts = Texts {
         pin_wait: |a0| format!("Too many attempts. Wait {a0}."),
         unlinked: "Computer unlinked",
         unlinked_text: "This account can no longer be used on this computer.",
+        elsewhere: "Your account signed in on another computer",
+        elsewhere_text: "It is active on one computer at a time. To use it here, choose your profile again.",
         pin_size: "Use 4 to 32 letters or numbers.",
         pin_saved: "PIN saved.",
         pin_removed: "PIN removed.",

@@ -371,8 +371,12 @@ impl Desk {
                 (self.network.linked, self.network.rosters) = (linked, rosters);
             }
             Ask::Claim => {
-                self.epoch = newest_epoch();
+                // O relógio do outro computador pode estar adiantado.
+                self.epoch = newest_epoch().max(self.epoch + 3600);
                 (self.reopen, self.swept) = (None, None);
+                if std::mem::take(&mut self.is_elsewhere) {
+                    let _ = self.events.send(FriendEvent::Elsewhere(false));
+                }
                 self.status.fill(Status::Connecting);
                 self.attend();
             }

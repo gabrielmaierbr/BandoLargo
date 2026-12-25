@@ -278,6 +278,24 @@ mod tests {
         app
     }
 
+    /// O mesmo computador, aberto de novo no mesmo perfil.
+    fn again(folder: &std::path::Path) -> App {
+        let mut app = someone("", folder);
+        app.settings = Store::at(folder).load();
+        let account = app.identity.as_ref().map(|it| it.key());
+        app.computers = Computers::load(app.store.as_ref(), account);
+        app
+    }
+
+    /// Faz tempo que entrou aqui.
+    fn settle(app: &mut App) {
+        app.entered = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap();
+    }
+
+    fn gave_place(app: &App) -> bool {
+        app.gate.as_ref().is_some_and(|gate| matches!(gate.step, Step::Elsewhere))
+    }
+
     fn say(app: &mut App, message: CarryMessage) {
         drop(app.update(Message::Carry(message)));
     }
@@ -327,17 +345,21 @@ mod tests {
         let main_key = shown.all[0].0;
         assert!(other.computers.without(other.seed.unwrap(), main_key).is_none());
         assert!(other.computers.with(other.seed.unwrap(), "x", "y").is_none());
-        until([&mut other, &mut leo], "no outro", |other, leo| online(other, l) && online(leo, a));
-        until([&mut main, &mut other], "aviso", |main, _| main.computers.elsewhere);
-        let _ = main.update(Message::Friends(Said::UseHere));
-        until([&mut main, &mut other], "de volta", |main, other| {
-            !main.computers.elsewhere && other.computers.elsewhere
-        });
-        until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
-
         // O que se salvou vale ao abrir de novo.
-        let again = Computers::load(other.store.as_ref(), Some(a));
-        assert!(again.shown.all == other.computers.shown.all && !again.shown.is_main);
+        let saved = Computers::load(other.store.as_ref(), Some(a));
+        assert!(saved.shown.all == other.computers.shown.all && !saved.shown.is_main);
+
+        // A conta fica ativa em um por vez: o de antes volta à escolha dos perfis, e diz por quê.
+        settle(&mut main);
+        until([&mut main, &mut other], "dar lugar", |main, _| gave_place(main));
+        let is_me = |app: &App| app.identity.as_ref().is_some_and(|it| it.key() == a);
+        assert!(main.store.is_none() && !is_me(&main) && is_me(&other) && !gave_place(&other));
+        until([&mut other, &mut leo], "no outro", |other, leo| online(other, l) && online(leo, a));
+        let mut main = again(&folders[0]);
+        settle(&mut other);
+        until([&mut main, &mut other], "de volta", |_, other| gave_place(other));
+        assert!(main.gate.is_none());
+        until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
 
         // Desvincular pergunta antes. O principal não sai da própria lista.
         let laptop = main.computers.shown.all[1].0;
@@ -355,9 +377,8 @@ mod tests {
         until([&mut leo, &mut App::new(Default::default(), None, None)], "Ana saiu", |leo, _| {
             !online(leo, a)
         });
-        until([&mut other, &mut leo], "o outro sem Leo", |other, _| !online(other, l));
-        // Ele tenta de novo, Leo recusa, e ele fecha a conta e diz por quê.
-        let _ = other.update(Message::Friends(Said::UseHere));
+        // O outro entra de novo, Leo recusa, e ele fecha a conta e diz por quê.
+        let mut other = again(&folders[1]);
         until([&mut other, &mut leo], "recusado", |other, leo| {
             assert!(!online(leo, a), "Leo aceitou quem foi desvinculado");
             other.gate.as_ref().is_some_and(|gate| matches!(gate.step, Step::Unlinked))

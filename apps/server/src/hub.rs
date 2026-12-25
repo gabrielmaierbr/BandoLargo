@@ -74,6 +74,8 @@ pub struct Seat {
     pub moves: bool,
     /// O que mais entende. Ver [`bandolargo_hub::Hello::level`].
     pub level: u32,
+    /// Ver [`bandolargo_hub::Hello::session`]. Vazia em um programa antigo.
+    pub session: String,
     /// Como quer aparecer.
     pub mood: Mood,
     pub phrase: String,
@@ -112,6 +114,8 @@ pub struct Hub {
     /// E PINs errados, em cada canal.
     knocks: Mutex<HashMap<Knock, (u32, Instant)>>,
     seats: Mutex<HashMap<u64, Seat>>,
+    /// De cada conta, as vezes em que entrou e já deram lugar a outra.
+    past: Mutex<HashMap<PublicKey, Vec<String>>>,
     /// Quem conta uma mudança lê e manda de uma vez só. Sem isto, duas ao mesmo tempo poderiam sair
     /// fora de ordem, e a lista velha ficaria na tela de todos.
     turn: Mutex<()>,
@@ -201,6 +205,7 @@ impl Hub {
             tries: Mutex::default(),
             knocks: Mutex::default(),
             seats: Mutex::default(),
+            past: Mutex::default(),
             turn: Mutex::default(),
         })
     }
@@ -430,6 +435,36 @@ impl Hub {
     /// O perfil desta conta, para os outros computadores dela.
     pub fn likeness(&self, key: PublicKey) -> Option<Likeness> {
         lock(&self.store).likeness(key).ok().flatten()
+    }
+
+    /// A conta fica ativa em um computador por vez: o último em que ela entrou. Falso se este já deu
+    /// lugar a outro, que continua ligado. Um que só perdeu a internet não toma o lugar de ninguém.
+    pub fn takes_over(&self, key: PublicKey, session: &str) -> bool {
+        const MOST: usize = 16;
+        if session.is_empty() || session.len() > 64 {
+            return true;
+        }
+        let (mut seats, mut past) = (lock(&self.seats), lock(&self.past));
+        let past = past.entry(key).or_default();
+        let is_other =
+            |seat: &Seat| seat.key == key && !seat.session.is_empty() && seat.session != session;
+        let is_past = past.iter().any(|it| it == session);
+        if is_past && seats.values().any(is_other) {
+            return false;
+        }
+        past.retain(|it| it != session);
+        seats.retain(|_, seat| {
+            if !is_other(seat) {
+                return true;
+            }
+            past.push(seat.session.clone());
+            let _ = seat.out.try_send(Tell::Elsewhere);
+            seat.bell.ring();
+            false
+        });
+        let over = past.len().saturating_sub(MOST);
+        past.drain(..over);
+        true
     }
 
     pub fn sit(&self, id: u64, seat: Seat) {

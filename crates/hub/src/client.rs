@@ -47,6 +47,8 @@ pub enum Phase {
     Refused(Refusal),
     /// A minha conta não pode mais ser usada neste computador.
     Unlinked,
+    /// Ela entrou em outro computador depois deste.
+    Elsewhere,
     /// Neste endereço há agora outro servidor, com outra chave.
     Changed,
 }
@@ -54,7 +56,7 @@ pub enum Phase {
 impl Phase {
     /// Não adianta tentar de novo.
     pub const fn is_over(self) -> bool {
-        matches!(self, Self::Refused(_) | Self::Unlinked | Self::Changed)
+        matches!(self, Self::Refused(_) | Self::Unlinked | Self::Elsewhere | Self::Changed)
     }
 }
 
@@ -521,6 +523,7 @@ impl Worker {
             }
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
             Tell::Refused(why) => state.phase = Phase::Refused(why),
+            Tell::Elsewhere => state.phase = Phase::Elsewhere,
             Tell::Unlinked(roster) => {
                 (state.phase, state.unlinked) = (Phase::Unlinked, Some(roster));
             }
@@ -719,6 +722,7 @@ fn hello(me: &Key, server: PublicKey, name: String, purpose: Purpose) -> Hello {
         phrase,
         badge,
         look: me.look().load(Ordering::Relaxed),
+        session: me.session().to_owned(),
     }
 }
 

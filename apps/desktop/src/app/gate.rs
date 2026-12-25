@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bandolargo_audio::Cues;
+use bandolargo_hub::Phase;
 use bandolargo_storage::pin::{self, Trouble};
 use bandolargo_storage::profiles::{self, Profile};
 use bandolargo_storage::{Interface, Settings, Store, place};
@@ -16,6 +17,7 @@ use super::carry::{self, Luggage};
 use super::{App, Message, Stage};
 use crate::pictures::Film;
 use crate::portraits;
+use crate::ui::friends::FriendsMessage;
 use crate::ui::gate::PIN_FIELD;
 
 /// Um perfil na tela de escolha.
@@ -43,6 +45,8 @@ pub enum Step {
     Remove(String),
     /// A conta deste perfil não vale mais neste computador.
     Unlinked,
+    /// Ela entrou em outro computador, e este deu lugar.
+    Elsewhere,
     /// Um arquivo escolhido, que precisa do código dele.
     Import(Arc<Vec<u8>>),
 }
@@ -256,12 +260,14 @@ impl App {
                 };
                 return self.arrive_with(&id, luggage);
             }
-            Step::Choose | Step::Remove(_) | Step::Unlinked => {}
+            Step::Choose | Step::Remove(_) | Step::Unlinked | Step::Elsewhere => {}
         }
         Task::none()
     }
 
     fn remove_profile(&mut self, root: &std::path::Path, id: &str) {
+        // Um servidor daqui pode ter ficado ligado, com os dados dentro da pasta.
+        self.stop_hosting();
         let is_gone = profiles::remove(root, id).is_ok();
         if let Some(gate) = &mut self.gate {
             let all = show(root);
@@ -287,6 +293,9 @@ impl App {
         next.maximized = self.maximized;
         (next.system_dark, next.system_contrast) = (self.system_dark, self.system_contrast);
         next.portraits.is_still = self.portraits.is_still;
+        // Só há algum se a conta entrou em outro computador: os amigos continuam nele até alguém
+        // entrar aqui de novo, e o perfil que não for o dono o desliga.
+        next.hubs.hosted = std::mem::take(&mut self.hubs.hosted);
         *self = next;
         self.follow_tray();
     }
@@ -344,6 +353,33 @@ impl App {
         let all = root.as_deref().map(show).unwrap_or_default();
         self.replace(plain_settings(root), None, Some(Gate { all, ..Gate::default() }));
         float
+    }
+
+    /// A conta entrou em outro computador: este volta à escolha dos perfis, e diz por quê.
+    pub(super) fn follow_elsewhere(&mut self) -> Task<Message> {
+        /// Quem acabou de entrar é quem fica. Se o relógio disser outra coisa, insiste.
+        const NEW: std::time::Duration = std::time::Duration::from_secs(20);
+        const CLAIMS: u8 = 3;
+        let by_server = self.hubs.lives.iter().any(|live| live.state.phase == Phase::Elsewhere);
+        if !by_server {
+            if !self.computers.elsewhere {
+                return Task::none();
+            }
+            if self.entered.elapsed() < NEW {
+                if self.claims < CLAIMS {
+                    self.claims += 1;
+                    return self.friends(FriendsMessage::UseHere);
+                }
+                return Task::none();
+            }
+        }
+        let hosted = std::mem::take(&mut self.hubs.hosted);
+        let left = self.leave_profile();
+        self.hubs.hosted = hosted;
+        if let Some(gate) = &mut self.gate {
+            gate.step = Step::Elsewhere;
+        }
+        left
     }
 
     pub(super) fn pin(&mut self, message: PinMessage) -> Task<Message> {

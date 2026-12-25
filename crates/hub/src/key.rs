@@ -44,6 +44,7 @@ pub struct Key {
     phrase: Arc<Mutex<String>>,
     linked: Arc<Mutex<Option<Arc<Linked>>>>,
     look: Arc<AtomicU64>,
+    session: String,
 }
 
 impl Key {
@@ -65,6 +66,7 @@ impl Key {
             phrase: Arc::default(),
             linked: Arc::default(),
             look: Arc::default(),
+            session: String::new(),
         })
     }
 
@@ -100,6 +102,16 @@ impl Key {
     #[must_use]
     pub fn looking(self, at: u64) -> Self {
         Self { look: Arc::new(AtomicU64::new(at)), ..self }
+    }
+
+    /// Ver [`crate::Hello::session`].
+    #[must_use]
+    pub fn in_session(self, session: &str) -> Self {
+        Self { session: session.to_owned(), ..self }
+    }
+
+    pub(crate) fn session(&self) -> &str {
+        &self.session
     }
 
     pub(crate) const fn look(&self) -> &Arc<AtomicU64> {

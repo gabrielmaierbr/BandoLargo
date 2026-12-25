@@ -47,6 +47,10 @@ pub struct Hello {
     /// De quando é o meu perfil neste computador. Ver [`Likeness::at`]. Desde a 0.18.1.
     #[serde(default)]
     pub look: u64,
+    /// Sorteada cada vez que alguém entra em um perfil. A conta fica ativa em um computador por vez.
+    /// Desde a 0.18.1.
+    #[serde(default)]
+    pub session: String,
 }
 
 /// Como uma conta aparece, para os outros computadores dela. Só eles abrem: o servidor não sabe o
@@ -996,6 +1000,8 @@ pub enum Tell {
     Kept(Option<Likeness>),
     /// Só para a administração, em programas de nível 4.
     Circles(Circles),
+    /// A conta entrou em outro computador. Só para programas de nível 4.
+    Elsewhere,
     /// Um administrador precisa aceitar. A ligação continua, à espera.
     Waiting {
         server: String,

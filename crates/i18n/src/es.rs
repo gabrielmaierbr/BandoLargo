@@ -63,6 +63,8 @@ pub(crate) static TEXTS: Texts = Texts {
         pin_wait: |a0| format!("Demasiados intentos. Espera {a0}."),
         unlinked: "Equipo desvinculado",
         unlinked_text: "Esta cuenta ya no se puede usar en este equipo.",
+        elsewhere: "Tu cuenta entró en otro equipo",
+        elsewhere_text: "Está activa en un equipo a la vez. Para usarla aquí, elige tu perfil otra vez.",
         pin_size: "Usa de 4 a 32 letras o números.",
         pin_saved: "PIN guardado.",
         pin_removed: "PIN quitado.",

@@ -168,6 +168,9 @@ fn prove(line: &mut Line, hub: &Hub, device: &str) -> Result<bool> {
 fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let me = line.other;
+    if !hub.takes_over(me, &hello.session) {
+        return Ok(line.send(&Tell::Elsewhere)?);
+    }
     let knows_new = hello.level > 3;
     let kept = hub.likeness(me).filter(|_| knows_new);
     // O perfil mudou em outro computador: o nome, a frase e o status que este traz são os antigos.
@@ -200,6 +203,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
             knows_voice,
             moves,
             level: hello.level,
+            session: hello.session.clone(),
             mood: if is_behind { Mood::Invisible } else { hello.mood },
             phrase: if is_behind { String::new() } else { clean_phrase(&hello.phrase) },
             device: Some(&hello.device)

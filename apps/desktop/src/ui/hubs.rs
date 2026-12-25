@@ -84,10 +84,7 @@ pub const fn send(message: HubMessage) -> Message {
 /// Quantas marcas há por ler.
 fn marked<'a>(count: usize) -> Element<'a, Message> {
     let count = if count > 9 { "9+".to_owned() } else { format!("@{count}") };
-    container(text(count).size(11).font(fonts::BOLD))
-        .padding([1, 6])
-        .style(theme::badge(|c| c.accent))
-        .into()
+    super::widgets::tally(count)
 }
 
 /// Quanto tempo cada canal guarda.
@@ -332,6 +329,8 @@ pub fn status<'a>(
         Phase::Guarded => (t.new_device, |c| c.warning),
         Phase::Lost => (t.lost, |c| c.warning),
         Phase::Unlinked => (unlinked, |c| c.danger),
+        // Some em um instante: a tela volta à escolha dos perfis.
+        Phase::Elsewhere => (t.connecting, |c| c.warning),
         Phase::Refused(Refusal::No) => (t.refused, |c| c.danger),
         Phase::Refused(Refusal::Banned) => (t.banned, |c| c.danger),
         Phase::Refused(Refusal::Version) => (t.outdated, |c| c.danger),
@@ -645,7 +644,7 @@ impl<'a> HubView<'a> {
             .push(search)
             .push(super::friends::toggle(
                 self.t,
-                self.home.friends.circle,
+                self.home.friends.waiting(),
                 self.hubs.friends,
                 has_people,
                 send(HubMessage::Friends),

@@ -663,6 +663,11 @@ pub struct App {
     games: games::Games,
     moods: mood::Moods,
     looks: looks::Looks,
+    /// Esta vez em que alguém entrou no perfil: um nome sorteado, quando, e quantas vezes insisti em
+    /// ser quem atende os amigos.
+    session: String,
+    entered: Instant,
+    claims: u8,
     /// Pôr, trocar ou tirar o PIN.
     pin_form: Option<PinForm>,
     /// A janela mudou, e o novo tamanho ainda vai ser salvo.
@@ -766,6 +771,11 @@ impl App {
             games: games::Games::default(),
             moods: mood::Moods::default(),
             looks: looks::Looks::default(),
+            session: bandolargo_hub::Key::random_seed()
+                .map(|seed| bandolargo_hub::sha256(&seed)[..32].to_owned())
+                .unwrap_or_default(),
+            entered: Instant::now(),
+            claims: 0,
             pin_form: None,
             window_moved: None,
             other_account: None,
@@ -3704,6 +3714,7 @@ impl App {
             self.follow_game(),
             self.follow_mood(),
             self.follow_unlinked(),
+            self.follow_elsewhere(),
             self.follow_lender(),
         ]);
         self.follow_voice();

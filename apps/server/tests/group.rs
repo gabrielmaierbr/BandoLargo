@@ -1362,6 +1362,7 @@ fn people_are_carried_between_voice_channels() {
         phrase: String::new(),
         badge: None,
         look: 0,
+        session: String::new(),
         device: String::new(),
     };
     old.send(&hello).unwrap();
@@ -1492,6 +1493,7 @@ fn waiting_is_silent() {
         phrase: String::new(),
         badge: None,
         look: 0,
+        session: String::new(),
         device: String::new(),
     })
     .unwrap();
@@ -2095,6 +2097,7 @@ fn a_pin_keeps_a_channel_closed() {
         phrase: String::new(),
         badge: None,
         look: 0,
+        session: String::new(),
         device: String::new(),
     })
     .unwrap();
@@ -2218,4 +2221,41 @@ fn a_bot_is_marked_by_who_runs_the_group() {
     }
     ana.ask(Ask::Bot { key: key(2).public(), on: false });
     until(&bot, "sem ela", |it| !is_bot(it));
+}
+
+/// O último computador em que a conta entra fica com ela. O outro sabe por quê, e não volta sozinho.
+#[test]
+fn an_account_is_active_on_one_computer_at_a_time() {
+    let place = Place::new("um-por-vez");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let open = |session: &str| {
+        let me = key(1).in_session(session);
+        Client::open(address(&server), me, "Ana".into(), None, None)
+    };
+    let leo = enter(&server, 2, "Leo", None);
+    let is_open = |it: &State| it.phase == Phase::Open;
+    let desk = open("mesa");
+    until(&desk, "abrir", is_open);
+    let laptop = open("laptop");
+    until(&laptop, "abrir no outro", is_open);
+    until(&desk, "dar lugar", |it| it.phase == Phase::Elsewhere);
+    until(&leo, "ver Ana", |it| it.members.iter().any(|it| it.name == "Ana" && it.online));
+    // A mesma vez da mesa, voltando de uma queda, não tira o laptop.
+    let back = open("mesa");
+    until(&back, "saber que não", |it| it.phase == Phase::Elsewhere);
+    assert!(laptop.with(is_open));
+    // Com o laptop fechado, ela volta. E entrar de novo é outra vez, que ganha.
+    drop((laptop, desk, back));
+    until(&leo, "Ana sair", |it| it.members.iter().all(|it| it.name != "Ana" || !it.online));
+    let back = open("mesa");
+    until(&back, "voltar", is_open);
+    let again = open("laptop de novo");
+    until(&back, "dar lugar de novo", |it| it.phase == Phase::Elsewhere);
+    until(&again, "ficar", is_open);
+    // Um programa antigo não diz de que vez é, e continua como antes.
+    let old = enter(&server, 1, "Ana", None);
+    until(&old, "o antigo", is_open);
+    thread::sleep(Duration::from_millis(100));
+    assert!(again.with(is_open) && leo.with(is_open));
 }

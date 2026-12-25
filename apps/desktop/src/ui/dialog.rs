@@ -1,19 +1,27 @@
-//! Um quadro no meio da tela: o que está atrás fica desfocado e escuro, e ele surge com suavidade.
+//! Um quadro no meio da tela: o que está atrás fica desfocado e escuro, e ele surge e some com
+//! suavidade.
 
+use std::fmt::Debug;
 use std::time::{Duration, Instant};
 
 use iced::advanced::image::Renderer as _;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell, image, overlay, renderer};
+use iced::keyboard::{self, Key, key};
 use iced::mouse::{self, Cursor, Interaction};
 use iced::widget::image::Handle;
 use iced::widget::opaque;
 use iced::{Color, Element, Event, Fill, Length, Rectangle, Renderer, Size, Theme, Vector, window};
 
-use super::motion::progress;
+use super::motion::{is_on, progress};
 
 const OPEN: Duration = Duration::from_millis(200);
+/// Primeiro o quadro some no desfoque, e depois o desfoque.
+const FADE: Duration = Duration::from_millis(90);
+const CLEAR: Duration = Duration::from_millis(110);
+/// Se depois de fechar ele continua aqui, é porque não era para fechar.
+const BACK: Duration = Duration::from_millis(300);
 /// Quanto o quadro sobe enquanto aparece.
 const RISE: f32 = 14.0;
 /// Distância mínima até a borda da janela.
@@ -21,8 +29,9 @@ const MARGIN: f32 = 16.0;
 /// Quanto o fundo escurece.
 const SHADE: f32 = 0.45;
 
-/// `frost` é a tela de trás já desfocada. Um clique fora do quadro manda `close`.
-pub fn over<'a, Message: Clone + 'a>(
+/// `frost` é a tela de trás já desfocada. Um clique fora do quadro ou Esc manda `close`, e um botão
+/// de dentro que mande o mesmo também: nos três, só depois de o quadro sumir da tela.
+pub fn over<'a, Message: Clone + Debug + 'a>(
     frost: Option<&Handle>,
     card: impl Into<Element<'a, Message>>,
     close: Option<Message>,
@@ -36,7 +45,18 @@ struct Dialog<'a, Message> {
     close: Option<Message>,
 }
 
-struct Opening(Instant);
+struct Stay {
+    opened: Instant,
+    closing: Option<Instant>,
+    /// Já avisei que fechou.
+    told: bool,
+}
+
+impl Stay {
+    fn new() -> Self {
+        Self { opened: Instant::now(), closing: None, told: false }
+    }
+}
 
 impl<Message> Dialog<'_, Message> {
     /// O fundo desta parte da tela.
@@ -54,13 +74,26 @@ impl<Message> Dialog<'_, Message> {
     }
 }
 
-impl<Message: Clone> Widget<Message, Theme, Renderer> for Dialog<'_, Message> {
+impl<Message: Clone + Debug> Dialog<'_, Message> {
+    fn start_closing(&self, stay: &mut Stay, shell: &mut Shell<'_, Message>) {
+        shell.capture_event();
+        // Sem animação, fecha na hora.
+        if !is_on() {
+            self.close.iter().for_each(|close| shell.publish(close.clone()));
+            return;
+        }
+        stay.closing = Some(Instant::now());
+        shell.request_redraw();
+    }
+}
+
+impl<Message: Clone + Debug> Widget<Message, Theme, Renderer> for Dialog<'_, Message> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Opening>()
+        tree::Tag::of::<Stay>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Opening(Instant::now()))
+        tree::State::new(Stay::new())
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -113,24 +146,76 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Dialog<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let since = tree.state.downcast_ref::<Opening>().0;
-        if matches!(event, Event::Window(window::Event::RedrawRequested(_)))
-            && progress(since, OPEN) < 1.0
-        {
+        let is_redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
+        let stay = tree.state.downcast_mut::<Stay>();
+        if let Some(since) = stay.closing {
+            // Sumindo, ele não ouve mais nada.
+            if !is_redraw {
+                if !matches!(event, Event::Window(_)) {
+                    shell.capture_event();
+                }
+                return;
+            }
+            let passed = since.elapsed();
+            if passed >= BACK {
+                *stay = Stay::new();
+            } else if passed >= FADE + CLEAR && !stay.told {
+                stay.told = true;
+                self.close.iter().for_each(|close| shell.publish(close.clone()));
+            }
+            shell.request_redraw();
+            return;
+        }
+        if is_redraw && progress(stay.opened, OPEN) < 1.0 {
             shell.request_redraw();
         }
         let Some(card) = layout.children().next() else { return };
         let child = &mut tree.children[0];
+        let mut messages = Vec::new();
+        let mut inner = Shell::new(&mut messages);
         self.card
             .as_widget_mut()
-            .update(child, event, card, cursor, renderer, clipboard, shell, viewport);
-        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)))
-            && !shell.is_event_captured()
-            && !cursor.is_over(card.bounds())
-            && let Some(close) = &self.close
-        {
-            shell.publish(close.clone());
+            .update(child, event, card, cursor, renderer, clipboard, &mut inner, viewport);
+        let is_captured = inner.is_event_captured();
+        if is_captured {
             shell.capture_event();
+        }
+        if inner.is_layout_invalid() {
+            shell.invalidate_layout();
+        }
+        if inner.are_widgets_invalid() {
+            shell.invalidate_widgets();
+        }
+        shell.request_redraw_at(inner.redraw_request());
+        let writing = inner.input_method().clone();
+        shell.request_input_method(&writing);
+        // Cancelar é o mesmo que clicar fora, e se fecha do mesmo jeito.
+        let is_close = |message: &Message| {
+            let close = self.close.as_ref();
+            close.is_some_and(|close| format!("{close:?}") == format!("{message:?}"))
+        };
+        let mut closes = false;
+        for message in messages {
+            if is_close(&message) {
+                closes = true;
+            } else {
+                shell.publish(message);
+            }
+        }
+        let is_outside =
+            matches!(event, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)))
+                && !cursor.is_over(card.bounds());
+        let is_escape = matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(key::Named::Escape),
+                repeat: false,
+                ..
+            })
+        );
+        closes |= self.close.is_some() && !is_captured && (is_outside || is_escape);
+        if closes {
+            self.start_closing(tree.state.downcast_mut::<Stay>(), shell);
         }
     }
 
@@ -157,12 +242,29 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Dialog<'_, Message> {
         cursor: Cursor,
         viewport: &Rectangle,
     ) {
-        let shown = progress(tree.state.downcast_ref::<Opening>().0, OPEN);
+        let stay = tree.state.downcast_ref::<Stay>();
+        let shown = progress(stay.opened, OPEN);
         let whole = layout.bounds();
-        self.behind(renderer, whole, whole, shown);
         let Some(card) = layout.children().next() else { return };
         let content = self.card.as_widget();
         let child = &tree.children[0];
+        if let Some(since) = stay.closing {
+            let gone = progress(since, FADE);
+            let clear = since + FADE;
+            let left = if Instant::now() < clear { 1.0 } else { 1.0 - progress(clear, CLEAR) };
+            self.behind(renderer, whole, whole, left);
+            if gone < 1.0 {
+                let sink = Vector::new(0.0, RISE * gone);
+                renderer.with_layer(whole, |renderer| {
+                    renderer.with_translation(sink, |renderer| {
+                        content.draw(child, renderer, theme, style, card, cursor, viewport);
+                    });
+                });
+                self.behind(renderer, whole, card.bounds() + sink, gone);
+            }
+            return;
+        }
+        self.behind(renderer, whole, whole, shown);
         if shown >= 1.0 {
             renderer.with_layer(whole, |renderer| {
                 content.draw(child, renderer, theme, style, card, cursor, viewport);

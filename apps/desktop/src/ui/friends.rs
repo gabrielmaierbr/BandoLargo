@@ -17,7 +17,7 @@ use super::icons::Icon;
 use super::menu::{Item, Target, spot, with_menu};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
-    action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_icon,
+    action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_count,
 };
 use crate::app::{Message, ProfileMessage, mood_name, to_friend};
 use crate::friends::{Circle, Doubt, Live, Naming, Trouble};
@@ -174,6 +174,11 @@ pub fn naming<'a>(
 }
 
 impl<'a> FriendsView<'a> {
+    /// Mensagens por ler e pedidos de amizade à espera.
+    pub fn waiting(self) -> usize {
+        self.circle.unread() + wants(self.friends)
+    }
+
     /// Já somos amigos.
     pub fn knows(self, key: PublicKey) -> bool {
         let key = key.to_string();
@@ -387,12 +392,7 @@ impl<'a> FriendsView<'a> {
             }
         };
         let unread = live.map_or(0, |(_, live)| live.talk.chat.unread);
-        let unread = (unread > 0).then(|| {
-            let count = if unread > 9 { "9+".to_owned() } else { unread.to_string() };
-            container(text(count).size(12).font(fonts::BOLD))
-                .padding([3, 8])
-                .style(theme::badge(|c| c.accent))
-        });
+        let unread = super::widgets::count(unread);
         let words = column![self.name(&friend.name), status].spacing(1).width(Fill);
         let key = friend.key.parse::<PublicKey>().ok();
         let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), mood);
@@ -544,24 +544,30 @@ pub fn playing_line<'a>(playing: &Playing) -> Element<'a, Message> {
         .into()
 }
 
-/// O botão que abre a lista durante uma chamada. Fica rosa quando há algo por ler.
+/// Quantos pedidos de amizade esperam a minha resposta.
+pub fn wants(friends: &[Friend]) -> usize {
+    friends.iter().filter(|friend| friend.bond == Bond::Wants).count()
+}
+
+/// O botão que abre a lista durante uma chamada. Fica rosa quando há algo por ler ou responder, e
+/// diz quanto.
 pub fn toggle<'a>(
     t: &'a Texts,
-    circle: &Circle,
+    waiting: usize,
     is_open: bool,
     is_named: bool,
     open: Message,
 ) -> Element<'a, Message> {
     let title = t.friends.title;
-    let (kind, label) = match (is_open, circle.unread()) {
-        (true, _) => (Kind::Selected, title.to_owned()),
-        (false, 0) => (Kind::Secondary, title.to_owned()),
-        (false, unread @ 1..=9) => (Kind::Primary, format!("{title} ({unread})")),
-        (false, _) => (Kind::Primary, format!("{title} (9+)")),
+    let kind = match (is_open, waiting) {
+        (true, _) => Kind::Selected,
+        (false, 0) => Kind::Secondary,
+        (false, _) => Kind::Primary,
     };
+    let count = super::widgets::count(waiting);
     if is_named {
         let size = (theme::SMALL, theme::CONTROL_SMALL);
-        return with_icon(Icon::Friend, label, (12.0, 6.0), kind, size).on_press(open).into();
+        return with_count(Icon::Friend, title, count, kind, size).on_press(open).into();
     }
     let button = button(iced::widget::center(mark(Icon::Friend, 16.0)))
         .kind(kind)
@@ -569,5 +575,9 @@ pub fn toggle<'a>(
         .width(theme::CONTROL_SMALL)
         .height(theme::CONTROL_SMALL)
         .on_press(open);
+    // Sem lugar para o nome, o número fica no canto.
+    let button = iced::widget::stack![button].push(count.map(|count| {
+        container(count).align_right(theme::CONTROL_SMALL + 6.0).padding(Padding::ZERO)
+    }));
     super::hint::hint(button, title, super::hint::Side::Below)
 }

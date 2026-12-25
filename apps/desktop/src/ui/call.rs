@@ -620,35 +620,36 @@ impl<'a> CallView<'a> {
         );
         let copy = self.server.is_none().then(|| copy.on_press(Message::CopyInvite));
         let is_roomy = size.width >= ROOMY;
-        let side = |icon, label: String, side| {
+        let side = |icon, label: &'a str, count, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
             let width = if side == Side::People { PEOPLE } else { theme::SMALL };
             if side == Side::People && !is_roomy {
                 let small = tool(icon, kind).on_press(Message::ToggleSide(side));
                 return hint(small, label, hint::Side::Below);
             }
-            with_icon(icon, label, (12.0, 6.0), kind, (width, theme::CONTROL_SMALL))
+            widgets::with_count(icon, label, count, kind, (width, theme::CONTROL_SMALL))
                 .on_press(Message::ToggleSide(side))
                 .into()
         };
         let has_news = self.home.voice_talk().is_some_and(|(.., is_new)| is_new);
-        let chat = match self.chat.unread {
-            _ if has_news => format!("{} •", self.t.chat.button),
-            0 => self.t.chat.button.to_owned(),
-            unread @ 1..=9 => format!("{} ({unread})", self.t.chat.button),
-            _ => format!("{} (9+)", self.t.chat.button),
+        // Na conversa de um canal, o servidor só diz que há algo novo.
+        let unread = if has_news {
+            Some(widgets::tally("•".to_owned()))
+        } else {
+            widgets::count(self.chat.unread)
         };
         let (is_friends, open) =
             (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));
-        let sounds = self.home.hub().has_sounds().then(|| {
-            let sounds = self.t.hub.sounds.to_owned();
-            side(Icon::Music, sounds, Side::Sounds)
-        });
+        let sounds = self
+            .home
+            .hub()
+            .has_sounds()
+            .then(|| side(Icon::Music, self.t.hub.sounds, None, Side::Sounds));
         row![self.name(), space::horizontal()]
             .push(sounds)
-            .push(side(Icon::Chat, chat, Side::Chat))
-            .push(side(Icon::People, t.people_button.to_owned(), Side::People))
-            .push(friends::toggle(self.t, self.friends.circle, is_friends, is_roomy, open))
+            .push(side(Icon::Chat, self.t.chat.button, unread, Side::Chat))
+            .push(side(Icon::People, t.people_button, None, Side::People))
+            .push(friends::toggle(self.t, self.friends.waiting(), is_friends, is_roomy, open))
             .push(copy)
             .spacing(8)
             .align_y(Center)

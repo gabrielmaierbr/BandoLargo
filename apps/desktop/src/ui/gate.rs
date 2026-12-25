@@ -66,11 +66,16 @@ pub fn view<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message
         Step::Pin { id, removes } => pin(t, gate, id, *removes),
         Step::Remove(id) => remove(t, gate, id),
         Step::Unlinked => unlinked(t),
+        Step::Elsewhere => {
+            let close = Some(send(GateMessage::Back));
+            let popup = super::dialog::over(None, elsewhere(t), close);
+            stack![choose(t, dark, gate), popup].into()
+        }
         Step::Import(_) => import(t, gate),
     };
     // Cada passo surge com suavidade, em vez de trocar de repente.
     let step = match &gate.step {
-        Step::Choose => 40_u64,
+        Step::Choose | Step::Elsewhere => 40_u64,
         Step::Pin { .. } => 41,
         Step::Remove(_) => 42,
         Step::Import(_) => 43,
@@ -173,6 +178,15 @@ fn unlinked(t: &Texts) -> Element<'_, Message> {
         import.on_press(send(GateMessage::Import)),
     );
     let content = column![title(p.unlinked), quiet(p.unlinked_text), buttons].spacing(18);
+    container(card(content)).max_width(440).into()
+}
+
+/// Por que a tela voltou à escolha.
+fn elsewhere(t: &Texts) -> Element<'_, Message> {
+    let p = &t.profiles;
+    let back = action(t.actions.dismiss, Kind::Primary, theme::MEDIUM);
+    let back = container(back.on_press(send(GateMessage::Back))).align_right(Fill);
+    let content = column![title(p.elsewhere), quiet(p.elsewhere_text), back].spacing(18);
     container(card(content)).max_width(440).into()
 }
 

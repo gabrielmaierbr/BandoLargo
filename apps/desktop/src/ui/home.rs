@@ -130,10 +130,7 @@ const fn open(dialog: HubDialog) -> Message {
 
 fn badge<'a>(count: usize) -> Element<'a, Message> {
     let count = if count > 99 { "99+".to_owned() } else { count.to_string() };
-    container(text(count).size(11).font(fonts::BOLD))
-        .padding([2, 6])
-        .style(theme::badge(|c| c.accent))
-        .into()
+    super::widgets::tally(count)
 }
 
 fn live_dot<'a>() -> Element<'a, Message> {

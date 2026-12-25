@@ -91,6 +91,8 @@ pub struct ProfileTexts {
     pub pin_wait: fn(&str) -> String,
     pub unlinked: &'static str,
     pub unlinked_text: &'static str,
+    pub elsewhere: &'static str,
+    pub elsewhere_text: &'static str,
     pub pin_size: &'static str,
     pub pin_saved: &'static str,
     pub pin_removed: &'static str,
