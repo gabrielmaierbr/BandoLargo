@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use nekoyobu_network::{
-    FileId, Friends, Look, Mood, PeerId, Person, Playing, PublicKey, Room, Snapshot,
+    FileId, Friends, Listening, Look, Mood, PeerId, Person, Playing, PublicKey, Room, Snapshot,
 };
 
 use crate::chat::{Author, Chat};
@@ -129,6 +129,12 @@ impl Live {
     pub fn playing(&self) -> Option<&Playing> {
         let person = self.snapshot.people.first()?;
         person.playing.as_ref().filter(|_| self.is_online())
+    }
+
+    /// O que ele ouve no Spotify.
+    pub fn listening(&self) -> Option<&Listening> {
+        let person = self.snapshot.people.first()?;
+        person.listening.as_ref().filter(|_| self.is_online())
     }
 
     /// A frase do perfil dele. De quem está invisível, contaria que está aqui.

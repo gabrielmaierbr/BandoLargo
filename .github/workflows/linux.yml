@@ -54,7 +54,9 @@ jobs:
         run: xvfb-run -a cargo test --locked -p nekoyobu-hotkeys -- --ignored --nocapture
       - name: Tela acesa
         if: success() || failure()
-        run: dbus-run-session -- cargo test --locked -p nekoyobu-window desktop_is_asked -- --ignored --nocapture
+        run: |
+          dbus-run-session -- cargo test --locked -p nekoyobu-window desktop_is_asked -- --ignored --nocapture
+          dbus-run-session -- cargo test --locked -p nekoyobu-window a_player_on_linux -- --ignored --nocapture
       - name: Testes de som
         if: success() || failure()
         run: cargo test --locked -p nekoyobu-audio -- --ignored --nocapture --test-threads 1

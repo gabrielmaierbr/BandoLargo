@@ -141,13 +141,17 @@ impl<'a> Float<'a> {
                 .on_press(message)
         };
         let send = Message::Float;
-        let (mic, mic_kind) = if self.mute.is_mic_muted() {
+        let (mic, mic_kind) = if self.mute.is_deafened() {
+            (Icon::MicOff, Kind::Locked)
+        } else if self.mute.is_mic_muted() {
             (Icon::MicOff, Kind::Muted)
         } else {
             (Icon::Mic, Kind::Secondary)
         };
         let (all, all_kind) = if self.mute.is_deafened() {
-            (Icon::HeadphonesOff, Kind::Muted)
+            (Icon::HeadphonesOff, Kind::Deaf)
+        } else if self.mute.cut() > 0 {
+            (Icon::Headphones, Kind::Reduced)
         } else {
             (Icon::Headphones, Kind::Secondary)
         };

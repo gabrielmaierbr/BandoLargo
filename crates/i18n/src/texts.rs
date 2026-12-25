@@ -627,6 +627,7 @@ pub struct FriendTexts {
     pub copied: &'static str,
     pub add_hint: &'static str,
     pub add: &'static str,
+    pub listening: &'static str,
     pub befriend: &'static str,
     pub message: &'static str,
     pub profile: &'static str,
@@ -1106,6 +1107,8 @@ pub struct MoodTexts {
     pub old_server: &'static str,
     pub is_busy: fn(&str) -> String,
     pub show_game: &'static str,
+    pub show_music: &'static str,
+    pub status: &'static str,
 }
 
 /// Quando o programa cai.

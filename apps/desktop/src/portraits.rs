@@ -96,6 +96,8 @@ pub struct Portraits {
     members: HashMap<PublicKey, Portrait>,
     /// As imagens largas: sem chave, a minha. As outras, só enquanto o perfil está aberto.
     banners: HashMap<Option<PublicKey>, Portrait>,
+    /// As capas do que cada um ouve. Sem chave, a minha.
+    covers: HashMap<Option<PublicKey>, Portrait>,
     /// As largas dos servidores e dos canais, pela chave do servidor.
     signs: HashMap<(PublicKey, Sign), Portrait>,
     /// Com outro programa na frente, as animadas param, para não gastar a placa de vídeo.
@@ -109,6 +111,19 @@ impl Portraits {
 
     pub fn of_member(&self, key: PublicKey) -> Option<&Handle> {
         self.show(self.members.get(&key)?)
+    }
+
+    pub fn cover(&self, key: Option<PublicKey>) -> Option<&Handle> {
+        self.show(self.covers.get(&key)?)
+    }
+
+    pub fn set_cover(&mut self, key: Option<PublicKey>, cover: Photo) {
+        put(&mut self.covers, key, cover, None, Shape::Square);
+    }
+
+    /// As de quem ainda ouve algo. A minha fica.
+    pub fn keep_covers(&mut self, wants: impl Fn(&PublicKey) -> bool) {
+        self.covers.retain(|key, _| key.as_ref().is_none_or(&wants));
     }
 
     pub fn sign(&self, server: PublicKey, of: Sign) -> Option<&Handle> {

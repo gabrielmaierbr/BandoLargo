@@ -18,7 +18,7 @@ pub use greeting::{
     clean_phrase, clean_text,
 };
 pub use invite::{Invite, Lent, group_letters, is_local, random_secret, same_secret};
-pub use mood::{Mood, Presence};
+pub use mood::{Mood, Presence, Tune};
 pub use relay::{
     LentPass, Number, READY_WORD, Relayed, Ticket, address_of, number_of, read_relayed,
     wrap_relayed,

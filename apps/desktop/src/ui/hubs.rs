@@ -4,8 +4,8 @@ use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_hub::{
-    Access, Channel, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role, Said,
-    Sign, VoiceChannel,
+    Access, Channel, Doing, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role,
+    Said, Sign, VoiceChannel,
 };
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{FileId, PublicKey, Way, code};
@@ -24,6 +24,7 @@ use super::icons::Icon;
 use super::loader::loader;
 use super::menu::{self, Item, Target, Wish};
 use super::motion::{enter, fold, glide, slide};
+use super::peek::{Whom, peek};
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::stage::{Status, voice_of};
@@ -278,7 +279,8 @@ const fn profile_of(key: PublicKey) -> Message {
 
 /// Clicar abre a prévia do perfil desta pessoa.
 fn known_by<'a>(who: impl Into<Element<'a, Message>>, key: PublicKey) -> Element<'a, Message> {
-    mouse_area(who).on_press(profile_of(key)).interaction(iced::mouse::Interaction::Pointer).into()
+    let who = mouse_area(who).on_press(profile_of(key));
+    peek(who.interaction(iced::mouse::Interaction::Pointer), Whom::Key(key))
 }
 
 pub fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
@@ -1119,8 +1121,10 @@ impl<'a> HubView<'a> {
         let mark = |icon, color| super::icons::icon(icon, 13.0, color);
         let (state, sound) = self.sound_of(index, voice, member);
         let is_hushed = member.is_hushed(voice.id);
-        let mic: Option<Pick> = sound.mic().or_else(|| is_hushed.then_some(|c| c.danger));
-        let line = row![face, name, space::horizontal()]
+        let is_quiet = is_hushed && !sound.deafened;
+        let mic: Option<Pick> = sound.mic().or_else(|| is_quiet.then_some(|c| c.hushed));
+        let line = row![face, container(name).width(Fill).clip(true)]
+            .push(sound.cut())
             .push(doing.camera.then(|| mark(Icon::Camera, |c| c.info)))
             .push(doing.screen.then(|| mark(Icon::Screen, |c| c.info)))
             .push(mic.map(|color| mark(Icon::MicOff, color)))
@@ -1129,8 +1133,9 @@ impl<'a> HubView<'a> {
             .align_y(Center);
         let person = button(line).kind(Kind::Quiet).padding([2, 7]).width(Fill);
         let person = container(person.on_press(profile_of(member.key))).padding(1);
-        let state = if is_hushed && !sound.silenced { Voice::Muted } else { state };
-        menu::spot(person.style(theme::seat(state)), Target::Member(index, member.key))
+        let state = if is_quiet && !sound.silenced { Voice::Muted } else { state };
+        let person = peek(person.style(theme::seat(state)), Whom::Key(member.key));
+        menu::spot(person, Target::Member(index, member.key))
     }
 
     /// Se fala agora e o que desligou. Do canal em que estou, quem sabe é a chamada; dos outros, o
@@ -1149,8 +1154,8 @@ impl<'a> HubView<'a> {
         }
         let doing = voice.doing(member.key);
         let silenced = is_silenced(self.home.known, member.key);
-        let status =
-            Status { muted: doing.muted, deafened: doing.deaf, silenced, ..Status::default() };
+        let Doing { muted, deaf: deafened, reduced, .. } = doing;
+        let status = Status { muted, deafened, reduced, silenced };
         (status.voice(false), status)
     }
 
@@ -1541,7 +1546,7 @@ impl<'a> HubView<'a> {
         let words = column![name].push(status).push(grades).push(phrase).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(mood));
         let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
-        let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.danger));
+        let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.hushed));
         let line = row![self.face(index, member.key, &member.name, FACE), words.width(Fill)];
         let line = line.push(hushed).push(dot);
         let line = button(line.spacing(10).align_y(Center))
@@ -1549,9 +1554,10 @@ impl<'a> HubView<'a> {
             .padding([5, 8])
             .width(Fill)
             .on_press(profile_of(member.key));
+        let line = peek(line, Whom::Key(member.key));
         match self.hubs.lives.iter().position(|it| std::ptr::eq(it, live)) {
             Some(place) => menu::spot(line, Target::Member(place, member.key)),
-            None => line.into(),
+            None => line,
         }
     }
 

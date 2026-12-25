@@ -85,14 +85,9 @@ fn who_is_deafened_gets_no_sound_at_all() {
         }
     };
     let heard = |index: usize| *counts[index].lock().unwrap();
-    ana.set_speaking(true);
     talk(60);
     until("Leo ouvir", || (heard(2).0 >= 55 && heard(2).1 >= 55).then_some(()));
     assert_eq!(heard(1), (0, 0), "chegou som a quem não ouve");
-    until("Bia saber quem fala", || ana_as(&bia).speaking.then_some(()));
-    assert!(!ana_as(&leo).speaking, "Leo já ouve, e não precisa do aviso");
-    ana.set_speaking(false);
-    until("Bia saber que parou", || (!ana_as(&bia).speaking).then_some(()));
     // Quem Leo silencia também não chega a ele, e o som da tela dela, sim.
     leo.set_unheard([ana_as(&leo).id].into());
     talk(4);

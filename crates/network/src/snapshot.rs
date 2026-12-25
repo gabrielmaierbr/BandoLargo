@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Roster, Stream, clean_name,
+    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Roster, Stream, Tune, clean_name,
+    clean_text,
 };
 
 use crate::feed::{Each, Feed};
-use crate::{Look, Photo, Preview, Proof};
+use crate::{Look, Photo, Preview, Proof, photo};
 use nekoyobu_transfer::FileTrouble;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,8 +50,6 @@ pub struct Person {
     pub returning: bool,
     pub mic_muted: bool,
     pub deafened: bool,
-    /// Diz que está falando. Só quem está com o áudio total desligado fica sabendo.
-    pub speaking: bool,
     /// Quanto ela reduziu o próprio áudio, em porcentagem. Zero, nada.
     pub reduced: u8,
     /// Ida e volta até ela.
@@ -83,6 +82,7 @@ pub struct Person {
     /// Como ela quer aparecer. Só entre amigos.
     pub mood: Mood,
     pub playing: Option<Playing>,
+    pub listening: Option<Listening>,
     /// A frase do perfil dela. Vazia, não há.
     pub phrase: String,
 }
@@ -92,6 +92,67 @@ pub struct Person {
 pub struct Standing {
     pub mood: Mood,
     pub playing: Option<Playing>,
+    pub listening: Option<Listening>,
+}
+
+/// O que alguém ouve no Spotify.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listening {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// Quando a faixa estaria no começo, pelo ponto em que está.
+    pub began: Instant,
+    /// Zero quando não se sabe.
+    pub length: Duration,
+    /// A capa, pequena, em JPEG.
+    pub cover: Photo,
+}
+
+impl Listening {
+    /// Em que ponto está agora.
+    pub fn at(&self) -> Duration {
+        let at = self.began.elapsed();
+        if self.length.is_zero() { at } else { at.min(self.length) }
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        (&self.title, &self.artist, &self.album) == (&other.title, &other.artist, &other.album)
+    }
+
+    pub(crate) fn write(&self) -> Tune {
+        let millis = |time: Duration| u32::try_from(time.as_millis()).unwrap_or(u32::MAX);
+        let cover = photo::write(&self.cover, Tune::MOST_COVER);
+        Tune {
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            at: millis(self.at()),
+            length: millis(self.length),
+            cover: Some(cover).filter(|cover| !cover.is_empty()),
+        }
+    }
+
+    /// O que chegou de outra pessoa, com o tamanho e as letras de uma faixa de verdade.
+    pub(crate) fn read(tune: Tune) -> Option<Self> {
+        let clean = |text: &str| {
+            let words = clean_text(text).split_whitespace().collect::<Vec<_>>().join(" ");
+            words.chars().take(Tune::LONGEST).collect::<String>().trim_end().to_owned()
+        };
+        let title = clean(&tune.title);
+        if title.is_empty() || tune.length > Tune::LASTS || tune.at > Tune::LASTS {
+            return None;
+        }
+        let now = Instant::now();
+        Some(Self {
+            title,
+            artist: clean(&tune.artist),
+            album: clean(&tune.album),
+            began: now.checked_sub(Duration::from_millis(tune.at.into())).unwrap_or(now),
+            length: Duration::from_millis(tune.length.into()),
+            cover: photo::read(&tune.cover.unwrap_or_default(), Tune::MOST_COVER),
+        })
+    }
 }
 
 /// O jogo aberto de alguém.

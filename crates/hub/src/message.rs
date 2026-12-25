@@ -242,6 +242,8 @@ pub struct Doing {
     pub muted: bool,
     /// Também não ouve ninguém. Desde a 0.15.3.
     pub deaf: bool,
+    /// Quanto tirou do próprio áudio, em porcentagem. Desde a 0.21.0.
+    pub reduced: u8,
 }
 
 /// Um canal de voz. As senhas abrem a chamada, que vai direto entre os programas.

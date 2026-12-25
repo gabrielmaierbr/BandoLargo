@@ -19,9 +19,10 @@ pub const NAME: &str = "nome";
 pub const PHRASE: &str = "frase";
 pub const MOOD: &str = "status";
 pub const GAME: &str = "jogo";
+pub const MUSIC: &str = "musica";
 pub const PHOTO: &str = "foto";
 pub const BANNER: &str = "banner";
-const ALL: [&str; 6] = [NAME, PHRASE, MOOD, GAME, PHOTO, BANNER];
+const ALL: [&str; 7] = [NAME, PHRASE, MOOD, GAME, MUSIC, PHOTO, BANNER];
 
 /// Quem ainda está escrevendo não conta letra por letra.
 const WRITING: Duration = Duration::from_millis(1500);
@@ -84,6 +85,7 @@ impl App {
             (PHRASE, json(&clean_phrase(&it.phrase))),
             (MOOD, json(&(self.chosen_mood().code(), it.mood_until))),
             (GAME, json(&it.show_game)),
+            (MUSIC, json(&it.show_music)),
         ];
         let (still, motion) = self.portraits.mine();
         let [photo, banner] =
@@ -241,6 +243,7 @@ impl App {
                 }
             }
             GAME => it.show_game = serde_json::from_str(value).unwrap_or(it.show_game),
+            MUSIC => it.show_music = serde_json::from_str(value).unwrap_or(it.show_music),
             _ => {}
         }
     }

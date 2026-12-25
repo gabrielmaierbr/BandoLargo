@@ -80,6 +80,8 @@ pub struct Luggage {
     mood_until: Option<u64>,
     /// `None` nas versões até a 0.18.0.
     show_game: Option<bool>,
+    /// `None` nas versões até a 0.20.0.
+    show_music: Option<bool>,
     /// De quando é cada parte do perfil.
     looks: BTreeMap<String, Stamp>,
     photo: Option<Vec<u8>>,
@@ -280,6 +282,7 @@ impl App {
             mood: self.settings.interface.mood.clone(),
             mood_until: self.settings.interface.mood_until,
             show_game: Some(self.settings.interface.show_game),
+            show_music: Some(self.settings.interface.show_music),
             looks: self.settings.interface.looks.clone(),
             photo: store.photo(),
             motion: store.motion(),
@@ -362,6 +365,9 @@ impl App {
         }
         if let Some(shows) = luggage.show_game.filter(|_| wins(looks::GAME)) {
             it.show_game = shows;
+        }
+        if let Some(shows) = luggage.show_music.filter(|_| wins(looks::MUSIC)) {
+            it.show_music = shows;
         }
         if let Some(photo) = luggage.photo.take().filter(|_| wins(looks::PHOTO)) {
             self.change_photo(Some(Made { photo, motion: luggage.motion.take() }));

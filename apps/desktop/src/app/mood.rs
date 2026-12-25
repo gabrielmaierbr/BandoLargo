@@ -161,7 +161,7 @@ impl App {
         self.follow_presence();
     }
 
-    fn follow_presence(&mut self) {
+    pub(super) fn follow_presence(&mut self) {
         let game = self.suggested_game().map(|game| {
             let since = Instant::now().checked_sub(game.running).unwrap_or_else(Instant::now);
             let name = nekoyobu_network::clean_name(&game.source.name);
@@ -176,7 +176,9 @@ impl App {
         self.hubs.lives.iter().for_each(|live| live.set_mood(mood));
         let shows = self.settings.interface.show_game && mood.is_visible();
         let playing = self.moods.playing.as_ref().filter(|_| shows).map(|(_, it)| it.clone());
-        let standing = Standing { mood, playing };
+        let listens = self.settings.interface.show_music && mood.is_visible();
+        let listening = self.my_tune().filter(|_| listens).cloned();
+        let standing = Standing { mood, playing, listening };
         if self.moods.told != standing {
             if let Some(desk) = &self.circle.desk {
                 desk.set_presence(standing.clone());
@@ -195,20 +197,6 @@ impl App {
     /// O que contar a quem se ligar a mim daqui em diante.
     pub(super) const fn standing(&self) -> &Standing {
         &self.moods.told
-    }
-
-    /// As opções do meu cartão.
-    pub(super) fn my_options(&self) -> (String, Vec<Item<'_>>) {
-        let (t, now) = (self.t(), self.chosen_mood());
-        let me = self.identity.as_ref().map(|identity| Item::Profile(identity.key()));
-        let moods = Mood::ALL
-            .map(|mood| Item::Mood(mood_name(t, mood), mood, mood == now, Message::Mood(mood)));
-        let mut items: Vec<_> = me.into_iter().chain(moods).collect();
-        if now != Mood::Online {
-            items.push(Item::More(t.moods.how_long, Target::MoodTime));
-        }
-        items.push(Item::Action(t.settings.configure, Message::OpenProfile));
-        (self.settings.interface.nickname.clone(), items)
     }
 
     /// Por quanto tempo ficar assim.
@@ -232,7 +220,7 @@ pub fn mood_name(t: &nekoyobu_i18n::Texts, mood: Mood) -> &'static str {
     }
 }
 
-/// Abre as opções do meu cartão.
+/// Abre o meu cartão.
 pub const fn my_menu() -> Message {
     Message::Menu(Some(Menu { target: Target::Me, at: None }))
 }

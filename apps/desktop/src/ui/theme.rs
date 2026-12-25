@@ -60,6 +60,8 @@ pub struct Colors {
     pub danger_hover: Color,
     pub on_danger: Color,
     pub info: Color,
+    /// Só o microfone desligado. Quem também não ouve fica em `danger`.
+    pub hushed: Color,
     /// Quantas coisas há por ler. Se destaca até em cima do rosa.
     pub notice: Color,
     pub on_notice: Color,
@@ -98,6 +100,7 @@ static DARK: Colors = Colors {
     danger_hover: hex(0xF5_645B),
     on_danger: hex(0x0D_0D12),
     info: hex(0x4D_A3FF),
+    hushed: hex(0xB4_9BFF),
     notice: hex(0xFF_D60A),
     on_notice: hex(0x0D_0D12),
     focus: hex(0xFF_FFFF),
@@ -135,6 +138,7 @@ static LIGHT: Colors = Colors {
     danger_hover: hex(0xAB_2020),
     on_danger: hex(0xFF_FFFF),
     info: hex(0x15_65C0),
+    hushed: hex(0x6B_46C9),
     notice: hex(0xFF_C800),
     on_notice: hex(0x0D_0D12),
     focus: hex(0x0D_0D12),
@@ -186,6 +190,7 @@ static CONTRAST: Colors = Colors {
     danger_hover: hex(0xFF_ABA5),
     on_danger: hex(0x00_0000),
     info: hex(0x8C_C5FF),
+    hushed: hex(0xCD_BAFF),
     notice: hex(0xFF_E600),
     on_notice: hex(0x00_0000),
     focus: hex(0xFF_E600),
@@ -292,8 +297,10 @@ pub enum Kind {
     Quiet,
     /// Encerra algo de vez.
     Danger,
-    /// Controle desligado de propósito, como o microfone mudo.
+    /// O microfone desligado de propósito.
     Muted,
+    /// Sem som nenhum, como o áudio total desligado.
+    Deaf,
     /// Controle ligado, mas reduzido de propósito, como o áudio total mais baixo.
     Reduced,
     /// Há gente lá, e dá para entrar.
@@ -366,7 +373,11 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink)
         }
         // Cor cheia só em peças pequenas. Nos botões, o mesmo tom suave com contorno.
-        Kind::Danger | Kind::Muted => {
+        Kind::Muted => {
+            let fill = c.hushed.scale_alpha(if hovered { 0.26 } else { 0.15 });
+            (fill, c.hushed, c.hushed, c.hushed)
+        }
+        Kind::Danger | Kind::Deaf => {
             let fill = c.danger.scale_alpha(if hovered { 0.28 } else { 0.16 });
             (fill, c.danger, c.danger_hover, c.danger_hover)
         }
@@ -515,8 +526,10 @@ pub enum Voice {
     #[default]
     Quiet,
     Speaking,
-    /// Com o microfone ou tudo desligado.
+    /// Só com o microfone desligado: ainda ouve.
     Muted,
+    /// Não fala nem ouve.
+    Deaf,
     /// Com o próprio áudio reduzido, e calado agora.
     Reduced,
     /// Silenciado por mim, e só para mim.
@@ -524,27 +537,19 @@ pub enum Voice {
 }
 
 impl Voice {
-    pub const fn of(speaking: bool, muted: bool, reduced: bool) -> Self {
-        match (muted, speaking, reduced) {
-            (true, ..) => Self::Muted,
-            (_, true, _) => Self::Speaking,
-            (.., true) => Self::Reduced,
-            _ => Self::Quiet,
-        }
-    }
-
     const fn edge(self, c: &Colors, quiet: Color) -> Color {
         match self {
             Self::Quiet => quiet,
             Self::Speaking => c.success,
-            Self::Muted => c.danger,
+            Self::Muted => c.hushed,
+            Self::Deaf => c.danger,
             Self::Reduced | Self::Silenced => c.warning,
         }
     }
 }
 
-/// Cartão de uma pessoa. O contorno é verde para quem fala, vermelho para quem está mudo e amarelo
-/// para quem reduziu o próprio áudio.
+/// Cartão de uma pessoa. O contorno é verde para quem fala, lilás para quem está sem microfone,
+/// vermelho para quem também não ouve e amarelo para quem reduziu o próprio áudio.
 pub fn tile(voice: Voice) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);
@@ -762,7 +767,7 @@ mod tests {
                 (c.on_notice, c.notice),
             ];
             for surface in [c.background, c.subtle, c.surface, c.elevated, c.inset] {
-                pairs.extend([(c.text, surface), (c.secondary, surface)]);
+                pairs.extend([(c.text, surface), (c.secondary, surface), (c.hushed, surface)]);
             }
             pairs.extend(c.avatars.iter().map(|(fill, ink)| (*ink, *fill)));
             for (ink, fill) in pairs {

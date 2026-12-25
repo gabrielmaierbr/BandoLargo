@@ -3,15 +3,17 @@
 use std::time::{Duration, Instant};
 
 use iced::widget::image::Handle;
-use iced::{Task, clipboard, window};
+use iced::{Element, Task, clipboard, window};
 use nekoyobu_hub::Role;
 use nekoyobu_network::{Feed, Look, Mood, PeerId, PublicKey, code};
 
 use super::{App, HubMessage, Message, Stage, in_background};
 use crate::pictures::frosted;
 use crate::ui::call::Side;
-use crate::ui::motion::LEAVE;
-use crate::ui::profile::{Place, Profile};
+use crate::ui::menu::Target;
+use crate::ui::motion::{LEAVE, enter};
+use crate::ui::peek::{Peek, Spot, Whom, float};
+use crate::ui::profile::{Mine, Place, Profile};
 use crate::ui::stage::StageMessage;
 
 /// O que estava na tela, como um menu, some antes da foto do fundo.
@@ -140,7 +142,11 @@ impl App {
 
     /// A imagem larga pode chegar com o perfil já aberto.
     pub(super) fn follow_profile(&mut self) {
-        let Some(key) = self.profile else { return };
+        let Some(key) = self.faced() else { return };
+        // A minha já está aqui.
+        if self.is_mine(Some(key)) && self.profile.is_none() {
+            return;
+        }
         // De quem está bloqueado, nem isso aparece.
         if self.blocked.iter().any(|(blocked, _)| *blocked == key) {
             return;
@@ -166,8 +172,57 @@ impl App {
         friend.or_else(member).or_else(person)
     }
 
+    /// De quem é o perfil à vista, inteiro ou em miniatura.
+    pub(super) fn faced(&self) -> Option<PublicKey> {
+        self.profile.or_else(|| self.known_as(self.peek?.whom))
+    }
+
+    fn known_as(&self, whom: Whom) -> Option<PublicKey> {
+        match whom {
+            Whom::Key(key) => Some(key),
+            Whom::Peer(None) => self.identity.as_ref().map(|it| it.key()),
+            Whom::Peer(Some(id)) => {
+                let Stage::Call(call) = &self.stage else { return None };
+                call.snapshot.people.iter().find(|person| person.id == id)?.identity
+            }
+        }
+    }
+
+    /// Mostra a miniatura de alguém, ou a tira.
+    pub(super) fn peek(&mut self, peek: Option<Peek>) {
+        self.peek = peek;
+        if self.profile.is_none() {
+            self.portraits.close_banners();
+            self.follow_profile();
+            self.follow_faces();
+        }
+    }
+
+    pub(super) fn peek_view(&self) -> Option<Element<'_, Message>> {
+        let peek = self.peek.filter(|_| self.profile.is_none())?;
+        let card = self.profile_of(self.known_as(peek.whom)?).small(None);
+        Some(float(enter(1_u64, card), Spot::Beside(peek.beside)))
+    }
+
+    /// O meu cartão, com o status para escolher.
+    pub(super) fn my_view(&self, at: Option<iced::Point>) -> Option<Element<'_, Message>> {
+        let me = self.identity.as_ref()?.key();
+        Some(self.profile_of(me).small(Some(Mine { chosen: self.chosen_mood(), at })))
+    }
+
+    /// Há uma faixa à vista: a barra dela anda.
+    pub(super) fn shows_tune(&self) -> bool {
+        let mine = self.menu.is_some_and(|menu| menu.target == Target::Me);
+        let mine = mine.then(|| self.identity.as_ref().map(|it| it.key())).flatten();
+        let key = self.faced().or(mine);
+        key.is_some_and(|key| self.profile_of(key).listening.is_some())
+    }
+
     pub(super) fn profile_view(&self) -> Option<Profile<'_>> {
-        let key = self.profile?;
+        self.profile.map(|key| self.profile_of(key))
+    }
+
+    fn profile_of(&self, key: PublicKey) -> Profile<'_> {
         let t = self.t();
         let is_me = self.identity.as_ref().is_some_and(|it| it.key() == key);
         let id = code(key);
@@ -210,7 +265,7 @@ impl App {
         });
         let is_blocked = self.blocked.iter().any(|(blocked, _)| *blocked == key);
         let phrases = shared.iter().map(|(.., member)| member.phrase.as_str());
-        Some(Profile {
+        Profile {
             t,
             key,
             name,
@@ -237,6 +292,11 @@ impl App {
             } else {
                 live.and_then(crate::friends::Live::playing)
             },
+            listening: {
+                let tune = live.and_then(crate::friends::Live::listening);
+                let tune = if is_me { self.my_tune() } else { tune.filter(|_| !is_blocked) };
+                tune.map(|it| (it, self.portraits.cover((!is_me).then_some(key))))
+            },
             phrase: if is_me {
                 Some(self.phrase()).filter(|phrase| !phrase.is_empty())
             } else {
@@ -250,7 +310,7 @@ impl App {
             has_friends: self.settings.interface.friends,
             is_blocked,
             copied: self.circle.copied,
-        })
+        }
     }
 }
 
@@ -260,6 +320,7 @@ mod tests {
     use super::super::tests::app;
     use super::*;
     use crate::ui::friends::FriendsMessage;
+    use crate::ui::menu::Menu;
     use crate::ui::preferences::Tab;
 
     #[test]
@@ -282,6 +343,26 @@ mod tests {
         assert!(app.is_dialog_ready());
         let _ = app.handle(Message::OpenProfile);
         assert!(app.profile.is_none() && app.tab == Some(Tab::Profile));
+    }
+
+    /// A miniatura mostra o que o perfil mostra, e dá lugar ao que se abre por cima.
+    #[test]
+    fn the_small_profile_gives_way_to_the_rest() {
+        let mut app = app("Ana");
+        let bia = PublicKey([5; 32]);
+        let beside = iced::Rectangle::with_size(iced::Size::new(200.0, 40.0));
+        let peek = |whom| Message::Peek(Some(Peek { whom, beside }));
+        let _ = app.handle(peek(Whom::Key(bia)));
+        assert!(app.peek_view().is_some() && app.faced() == Some(bia) && !app.shows_tune());
+        let _ = app.handle(Message::Menu(Some(Menu { target: Target::Me, at: None })));
+        assert!(app.peek_view().is_none() && app.my_view(None).is_some());
+        // Fora de uma chamada, não há a quem este número pertença.
+        let _ = app.handle(peek(Whom::Peer(Some(nekoyobu_network::PeerId(4)))));
+        assert!(app.peek_view().is_none());
+        let _ = app.handle(peek(Whom::Peer(None)));
+        assert!(app.peek_view().is_some());
+        let _ = app.handle(Message::Profile(ProfileMessage::Open(bia)));
+        assert!(app.peek_view().is_none() && app.faced() == Some(bia));
     }
 
     #[test]

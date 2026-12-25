@@ -112,6 +112,7 @@ mod places;
 mod profile;
 mod rings;
 mod shelf;
+mod tunes;
 mod voice;
 mod window_place;
 
@@ -146,7 +147,7 @@ const MOST_ROOMS: usize = 15;
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
 /// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
-const TERMS: u32 = 3;
+const TERMS: u32 = 4;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// E o das fotos de perfil, que ficam à vista o tempo todo.
@@ -239,6 +240,8 @@ pub enum Message {
     /// Emojis e stickers.
     Picker(PickerMessage),
     Profile(ProfileMessage),
+    /// O mouse parou em alguém, ou saiu.
+    Peek(Option<crate::ui::peek::Peek>),
     /// A foto da tela já desfocada, com o número do pedido.
     Frosted(u32, Option<Handle>),
     Back,
@@ -353,6 +356,10 @@ pub enum Message {
     Guide(GuideMessage),
     Gate(GateMessage),
     Game(GameMessage),
+    /// O que toca no Spotify, ou nada.
+    Heard(tunes::Heard),
+    /// Os amigos veem o que ouço.
+    ShowMusic(bool),
     Pin(PinMessage),
     /// Volta à escolha do perfil.
     SwitchProfile,
@@ -675,6 +682,9 @@ pub struct App {
     /// Todas as conversas salvas, por cima de Privacidade.
     shows_calls: bool,
     games: games::Games,
+    tunes: tunes::Tunes,
+    /// A miniatura de alguém, ao lado de onde o mouse parou.
+    peek: Option<crate::ui::peek::Peek>,
     moods: mood::Moods,
     looks: looks::Looks,
     leaving: Leaving,
@@ -785,6 +795,8 @@ impl App {
             gate: None,
             shows_calls: false,
             games: games::Games::default(),
+            tunes: tunes::Tunes::default(),
+            peek: None,
             moods: mood::Moods::default(),
             looks: looks::Looks::default(),
             leaving: Leaving::default(),
@@ -1101,6 +1113,7 @@ impl App {
             Message::Carry(message) => return self.carry(message),
             Message::Hub(message) => return self.hub(message),
             Message::Profile(message) => return self.profile(message),
+            Message::Peek(peek) => self.peek(peek),
             Message::Frosted(number, frost) => {
                 self.frosted(number, frost);
                 return self.focus_name();
@@ -1108,6 +1121,8 @@ impl App {
             Message::Guide(message) => return self.guide(message),
             Message::Gate(message) => return self.gate(message),
             Message::Game(message) => return self.game(message),
+            Message::Heard(heard) => self.heard_tune(heard),
+            Message::ShowMusic(on) => self.show_music(on),
             Message::Pin(message) => return self.pin(message),
             Message::SwitchProfile => return self.leave_profile(),
             Message::Left(number) => self.has_left(number),
@@ -1234,7 +1249,7 @@ impl App {
             Message::Menu(Some(Menu { target: Target::Emoji(wish), at })) => {
                 return self.open_picker(wish, at);
             }
-            Message::Menu(menu) => self.menu = menu,
+            Message::Menu(menu) => (self.menu, self.peek) = (menu, None),
             Message::Picker(message) => return self.pick(message),
             Message::Chosen(message) => {
                 self.menu = None;
@@ -3790,6 +3805,7 @@ impl App {
             self.follow_shelves(),
             self.look_for_cameras(),
             self.follow_game(),
+            self.follow_tune(),
             self.follow_mood(),
             self.follow_unlinked(),
             self.follow_elsewhere(),
@@ -3830,6 +3846,13 @@ impl App {
         let here = here.iter().filter(|person| !is_blocked(known, person));
         let shown: Vec<_> = here.chain(self.circle.people()).cloned().collect();
         self.portraits.follow(&shown);
+        let lives = &self.circle.lives;
+        let tune = |key: &PublicKey| lives.get(key).and_then(crate::friends::Live::listening);
+        for key in lives.keys() {
+            let cover = tune(key).and_then(|it| it.cover.clone());
+            self.portraits.set_cover(Some(*key), cover);
+        }
+        self.portraits.keep_covers(|key| tune(key).is_some());
     }
 
     /// Quem assiste ou compartilha pode passar horas sem tocar no mouse.
@@ -4224,6 +4247,9 @@ impl App {
         {
             all.push(Subscription::run_with(shortcuts, listen));
         }
+        if self.shows_tune() {
+            all.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Picture));
+        }
         // Só enquanto alguma imagem animada pode estar à vista.
         let has_chat = self.side == Some(Side::Chat) || self.talk.chat.enlarged.is_some();
         let other = self.visible_other().and_then(|other| self.talk_of(other));
@@ -4237,7 +4263,7 @@ impl App {
             || self.portraits.is_moving(!self.is_call_large())
             || self
                 .portraits
-                .has_moving_banner(self.tab == Some(Tab::Profile) || self.is_mine(self.profile))
+                .has_moving_banner(self.tab == Some(Tab::Profile) || self.is_mine(self.faced()))
         {
             all.push(iced::time::every(PORTRAIT).map(|_| Message::Picture));
         }
@@ -4457,6 +4483,7 @@ impl App {
                 devices: self.lobby(),
                 video: &self.settings.video,
                 show_game: self.settings.interface.show_game,
+                show_music: self.settings.interface.show_music,
                 servers: &self.settings.servers,
                 hubs: &self.hubs,
                 phrase: &self.settings.interface.phrase,

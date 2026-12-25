@@ -4,15 +4,17 @@ use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, scrollable, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Mood, PeerId, Playing, PublicKey, code};
+use nekoyobu_network::{Listening, Mood, PeerId, Playing, PublicKey, code};
 use nekoyobu_storage::Bond;
 
+use super::button::button;
 use super::fonts;
 use super::friends::{FriendsMessage, mood_line, playing_line};
-use super::icons::Icon;
+use super::icons::{self, Icon};
+use super::menu::{Menu, Target};
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, avatar, caption, shorten};
-use crate::app::{Message, ProfileMessage};
+use super::widgets::{action, avatar, caption, shorten, small};
+use crate::app::{Message, ProfileMessage, mood_name};
 use crate::portraits::Shape;
 
 const WIDTH: f32 = 340.0;
@@ -51,6 +53,8 @@ pub struct Profile<'a> {
     /// Como aparece. `None` para quem está fora.
     pub mood: Option<Mood>,
     pub playing: Option<&'a Playing>,
+    /// O que ouve no Spotify, e a capa.
+    pub listening: Option<(&'a Listening, Option<&'a Handle>)>,
     /// O que ela escreveu no perfil.
     pub phrase: Option<&'a str>,
     pub places: Vec<Place<'a>>,
@@ -77,7 +81,8 @@ pub fn banner<'a>(
             .width(Fill)
             .height(Fill)
             .content_fit(ContentFit::Cover)
-            .border_radius(corners)
+            // Só em cima, o Iced arredonda embaixo.
+            .border_radius(corners.top_left)
             .into(),
         None => {
             container(space()).width(Fill).height(Fill).style(theme::cover(index, corners)).into()
@@ -85,7 +90,130 @@ pub fn banner<'a>(
     }
 }
 
+/// Minutos e segundos.
+fn clock(time: std::time::Duration) -> String {
+    let seconds = time.as_secs();
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, minutes, seconds) => format!("{minutes}:{seconds:02}"),
+        (hours, minutes, seconds) => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+}
+
+/// O que alguém ouve: a capa, a faixa e em que ponto dela está.
+fn tune<'a>(t: &'a Texts, tune: &'a Listening, cover: Option<&'a Handle>) -> Element<'a, Message> {
+    const COVER: f32 = 52.0;
+    let line = |words: &str| text(shorten(words, 60)).size(12).wrapping(text::Wrapping::None);
+    let cover: Element<'a, Message> = match cover {
+        Some(cover) => Image::new(cover.clone())
+            .width(COVER)
+            .height(COVER)
+            .content_fit(ContentFit::Cover)
+            .border_radius(theme::RADIUS - 3.0)
+            .into(),
+        None => {
+            let mark = icons::icon(Icon::Music, 20.0, |c| c.secondary);
+            container(mark).center(COVER).style(theme::inset).into()
+        }
+    };
+    let by = [tune.artist.as_str(), tune.album.as_str()];
+    let by = by.map(|it| (!it.is_empty()).then(|| line(it).style(theme::tinted(|c| c.secondary))));
+    let [artist, album] = by;
+    let words = column![line(&tune.title).size(13).font(fonts::BOLD)].push(artist).push(album);
+    let head = row![cover, container(words.spacing(1)).width(Fill).clip(true)];
+    let at = tune.at();
+    // Sem saber quanto dura, a barra não diria nada.
+    let bar = (!tune.length.is_zero()).then(|| {
+        let part = at.as_secs_f32() / tune.length.as_secs_f32();
+        let bar = iced::widget::progress_bar(0.0..=1.0, part).girth(4).style(theme::meter);
+        let time = |time| caption(clock(time)).size(11);
+        row![time(at), bar, time(tune.length)].spacing(8).align_y(Center)
+    });
+    let label = row![
+        icons::icon(Icon::Music, 12.0, |c| c.success),
+        caption(t.friends.listening).style(theme::tinted(|c| c.success))
+    ];
+    let label = label.spacing(6).align_y(Center);
+    let all = column![label, head.spacing(10).align_y(Center)].push(bar).spacing(8);
+    container(all).padding(10).width(Fill).style(theme::inset).into()
+}
+
+/// A miniatura: largura, foto, altura da imagem larga e quanto a foto sobe nela.
+const SMALL: f32 = 300.0;
+const SMALL_FACE: f32 = 60.0;
+const SMALL_WIDE: f32 = 56.0;
+const SMALL_RAISED: f32 = 32.0;
+
+/// O que só aparece na minha: o status que escolhi, e onde o menu dele se abre.
+#[derive(Debug, Clone, Copy)]
+pub struct Mine {
+    pub chosen: Mood,
+    pub at: Option<iced::Point>,
+}
+
 impl<'a> Profile<'a> {
+    /// O perfil em pouco espaço: quem é, como está, o que joga e o que ouve.
+    pub fn small(self, mine: Option<Mine>) -> Element<'a, Message> {
+        let top = border::Radius::default().top(theme::RADIUS - 1.0);
+        let wide = container(banner(self.banner, self.index, top)).width(Fill).height(SMALL_WIDE);
+        let face = avatar(&self.name, self.index, SMALL_FACE, Voice::Quiet, self.photo);
+        let dot = container(space()).width(16).height(16).style(theme::dot(self.mood));
+        let dot = container(dot).align_right(Fill).align_bottom(Fill);
+        let face = container(stack![face, dot]).width(SMALL_FACE).height(SMALL_FACE);
+        let face = container(face).padding(RING).style(theme::ring);
+        let above = SMALL_WIDE - SMALL_RAISED;
+        let face = container(face).padding(Padding::ZERO.top(above).left(14.0 - RING));
+        let name = text(shorten(&self.name, 22)).size(16).font(fonts::BOLD).line_height(1.2);
+        let name = name.wrapping(text::Wrapping::None);
+        let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
+        let status = mood_line(self.t, self.mood, self.t.friends.offline);
+        let who = column![name.spacing(8).align_y(Center), status].spacing(1);
+        // Ao lado da foto, embaixo da imagem larga.
+        let beside = Padding::ZERO.top(SMALL_WIDE + 3.0).left(14.0 + SMALL_FACE + RING + 8.0);
+        let rest = SMALL_FACE + 2.0 * RING - SMALL_RAISED;
+        let wide = column![wide, space().height(rest)];
+        let head = stack![wide, face, container(who).padding(beside)];
+
+        let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
+        let playing = self.playing.map(playing_line);
+        let about = (phrase.is_some() || playing.is_some())
+            .then(|| column![].push(phrase).push(playing).spacing(3));
+        let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
+        let body = column![].push(about).push(tune);
+        let body = body.push(mine.map(|mine| self.mine(mine))).spacing(12);
+        let body = container(body).padding(Padding::new(14.0).top(10));
+        let content = scrollable(column![head, body]).style(theme::scroll).height(Shrink);
+        container(content).width(SMALL).padding(1).style(theme::panel).into()
+    }
+
+    /// Escolher o status, e ir às preferências.
+    fn mine(&self, Mine { chosen, at }: Mine) -> Element<'a, Message> {
+        let moods = Mood::ALL.map(|mood| {
+            let dot = container(space()).width(10).height(10).style(theme::dot(Some(mood)));
+            let label = text(mood_name(self.t, mood)).size(13).font(fonts::SEMIBOLD);
+            let line = row![dot, label.wrapping(text::Wrapping::None)].spacing(8).align_y(Center);
+            let kind = if mood == chosen { Kind::Selected } else { Kind::Quiet };
+            button(container(line).center_y(Fill))
+                .kind(kind)
+                .padding([0, 10])
+                .width(Fill)
+                .height(theme::CONTROL_SMALL)
+                .on_press(Message::Mood(mood))
+        });
+        let [online, away, busy, unseen] = moods;
+        let label = text(self.t.moods.status).size(12).font(fonts::BOLD);
+        let label = label.style(theme::tinted(|c| c.secondary));
+        let moods = column![row![online, away].spacing(6), row![busy, unseen].spacing(6)];
+        let until = (chosen != Mood::Online).then(|| {
+            let menu = Message::Menu(Some(Menu { target: Target::MoodTime, at }));
+            small(self.t.moods.how_long, Kind::Secondary, 0.0).width(Fill).on_press(menu)
+        });
+        let close = |message| Message::Chosen(Box::new(message));
+        let configure = small(self.t.settings.configure, Kind::Secondary, 0.0).width(Fill);
+        let configure = configure.on_press(close(Message::OpenProfile));
+        let ends = row![].push(until).push(configure).spacing(6);
+        column![column![label, moods.spacing(6)].spacing(8), ends].spacing(12).into()
+    }
+
     pub fn view(self) -> Element<'a, Message> {
         let top = border::Radius::default().top(theme::RADIUS - 1.0);
         let wide = container(banner(self.banner, self.index, top));
@@ -120,6 +248,7 @@ impl<'a> Profile<'a> {
         let name = name.spacing(8).align_y(Center);
         let status = mood_line(self.t, self.mood, f.offline);
         let playing = self.playing.map(playing_line);
+        let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
         let copy = send(ProfileMessage::Copy);
         let copy = super::done::done(Icon::Copy, self.copied, f.copy, theme::CONTROL_SMALL, copy);
         let code = text(code(self.key)).size(14).font(fonts::BOLD);
@@ -146,7 +275,9 @@ impl<'a> Profile<'a> {
             let head = head.style(theme::tinted(|c| c.secondary));
             column![head].extend(places).spacing(8)
         });
-        column![column![name, status].push(playing).spacing(3), id]
+        column![column![name, status].push(playing).spacing(3)]
+            .push(tune)
+            .push(id)
             .push(places)
             .push(self.last())
             .spacing(14)

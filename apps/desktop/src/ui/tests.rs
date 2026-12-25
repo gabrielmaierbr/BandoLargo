@@ -593,7 +593,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
             .enumerate()
             .map(|(at, key)| {
                 let doing =
-                    Doing { screen: at == 0, camera: at == 0, muted: at == 1, deaf: at == 1 };
+                    Doing { screen: at == 0, muted: at == 1, reduced: 40, ..Doing::default() };
                 (PublicKey([*key; 32]), doing)
             })
             .collect(),
@@ -833,6 +833,21 @@ fn blurred(screen: Element<'_, Message>) -> Handle {
     crate::pictures::frosted(&picture, picture.dimensions()).unwrap()
 }
 
+/// Uma música no meio.
+fn tune() -> nekoyobu_network::Listening {
+    let length = std::time::Duration::from_secs(222);
+    nekoyobu_network::Listening {
+        title: "Chuva no Telhado".into(),
+        artist: "Os Gatos do Beco".into(),
+        album: "Sete Vidas".into(),
+        began: std::time::Instant::now()
+            .checked_sub(length / 3)
+            .unwrap_or_else(std::time::Instant::now),
+        length,
+        cover: None,
+    }
+}
+
 /// Alguém conectado, sem nada de especial.
 pub fn person(id: PeerId, name: &str) -> Person {
     Person {
@@ -848,12 +863,12 @@ pub fn person(id: PeerId, name: &str) -> Person {
         reduced: 0,
         round_trip: std::time::Duration::from_millis(14),
         voice_received: 100,
-        speaking: false,
         voice_lost: 0,
         stream: Each::default(),
         mood: Mood::default(),
         phrase: String::new(),
         playing: None,
+        listening: None,
         watched: Each::default(),
         watches_me: Each::default(),
         watchers: Vec::new(),
@@ -1293,7 +1308,6 @@ fn only_my_rooms_can_be_renamed() {
                 | Item::Profile(_)
                 | Item::Named(..)
                 | Item::Check(..)
-                | Item::Mood(..)
                 | Item::More(..) => None,
             });
             all.collect::<Vec<_>>()
@@ -2006,6 +2020,13 @@ fn whom_i_silenced_looks_different() {
     assert_eq!([voice_of(&leo, mine), voice_of(&muted, mine)], [Voice::Silenced; 2]);
     assert_eq!([voice_of(&leo, others), voice_of(&muted, others)], [Voice::Speaking, Voice::Muted]);
     assert!(Status::of(&leo, mine).mic().is_some() && Status::of(&leo, others).mic().is_none());
+    // Só sem microfone, e sem ouvir também: cores diferentes. O áudio reduzido, outra.
+    let deaf = Person { deafened: true, reduced: 40, ..muted.clone() };
+    let low = Person { reduced: 40, ..leo.clone() };
+    let quiet = Heard { speaking: &[], silenced: &[] };
+    assert_eq!([voice_of(&deaf, others), voice_of(&low, quiet)], [Voice::Deaf, Voice::Reduced]);
+    assert!(Status::of(&low, quiet).cut().is_some() && Status::of(&deaf, quiet).cut().is_none());
+    assert!(Status::of(&muted, quiet).mic().is_some() && Status::of(&deaf, quiet).mic().is_none());
 }
 
 /// A lista de amigos abre na tela do servidor, no lugar da de membros, em qualquer tamanho.
@@ -2245,6 +2266,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         mood: None,
         phrase: None,
         playing: None,
+        listening: None,
         places: Vec::new(),
         bond: None,
         has_friends: true,
@@ -2735,6 +2757,7 @@ fn preferences<'a>(
         devices: lobby(t, devices),
         video: video(),
         show_game: true,
+        show_music: true,
         phrase: "",
         computers: Box::leak(Box::default()),
         overlay: None,
@@ -4454,6 +4477,7 @@ fn photos() {
         photo(&format!("servidor-{name}"), true, USUAL, above(home(pt).view(), dialog));
     }
     let wide = picture((480, 192));
+    let (tune, sleeve) = (tune(), picture((112, 112)));
     let shown = |t: &'static Texts, banner, bond| Profile {
         t,
         key: PublicKey([2; 32]),
@@ -4467,6 +4491,7 @@ fn photos() {
         mood: Some(Mood::Busy),
         phrase: None,
         playing: Some(playing()),
+        listening: Some((&tune, Some(&sleeve))),
         places: vec![Place {
             server: "Toca dos gatos",
             role: Some(t.hub.admin),
@@ -4766,26 +4791,50 @@ fn photos() {
     }
     // Os status, no meu cartão.
     let t = Language::PortugueseBrazil.texts();
-    let options = |t: &'static Texts| {
-        let mut items: Vec<_> = Mood::ALL
-            .map(|mood| {
-                Item::Mood(crate::app::mood_name(t, mood), mood, mood == Mood::Busy, Message::Tick)
-            })
-            .into();
-        items.push(Item::More(t.moods.how_long, super::menu::Target::MoodTime));
-        items.push(Item::Action(t.settings.configure, Message::OpenProfile));
-        items
+    let wide = picture((480, 192));
+    let mine = |t: &'static Texts, at, banner| {
+        let me = Profile {
+            name: "Gabriel".into(),
+            index: 0,
+            is_me: true,
+            photo: portraits().of(None),
+            banner,
+            mood: Some(Mood::Busy),
+            phrase: Some("Só mais uma partida"),
+            playing: Some(playing()),
+            listening: Some((&tune, Some(&sleeve))),
+            ..stranger(t, false)
+        };
+        super::menu::card(me.small(Some(super::profile::Mine { chosen: Mood::Busy, at })), at)
     };
     let mut quiet = MuteState::new(true);
     let me = Home { mood: Mood::Busy, mute: quiet, ..amid(&saved, &all) };
     let at = Some(iced::Point::new(60.0, 740.0));
-    let list = super::menu::view("Gabriel".into(), options(t), at, USUAL);
+    let list = mine(t, at, Some(&wide));
+    // A miniatura de um amigo, ao lado dele na lista.
+    let target =
+        iced::Rectangle::new(iced::Point::new(1000.0, 200.0), iced::Size::new(270.0, 52.0));
+    for (name, dark, tune) in [
+        ("cartao", true, Some((&tune, Some(&sleeve)))),
+        ("cartao-clara", false, Some((&tune, None))),
+        ("cartao-sem-musica", true, None),
+    ] {
+        let card = Profile {
+            banner: Some(&wide),
+            mood: Some(Mood::Online),
+            playing: tune.is_none().then(playing),
+            listening: tune,
+            ..stranger(t, false)
+        };
+        let card = super::peek::float(card.small(None), super::peek::Spot::Beside(target));
+        let back = Home { dark, ..amid(&saved, &all) };
+        photo(name, dark, USUAL, iced::widget::stack![back.view(), card].into());
+    }
     photo("status", true, USUAL, iced::widget::stack![me.view(), list].into());
     quiet.toggle_deafen();
     let phrase = "Vuelvo a las diez, espérame";
     let small = Home { mood: Mood::Away, phrase, mute: quiet, dark: false, ..amid_es(&all) };
-    let list =
-        super::menu::view("Gabriel".into(), options(Language::Spanish.texts()), at, SMALLEST);
+    let list = mine(Language::Spanish.texts(), at, None);
     photo("status-min-es", false, SMALLEST, iced::widget::stack![small.view(), list].into());
     photo("larga-amigos", true, WIDE, amid(&saved, &all).view());
     all.trouble = Some(Trouble::BadId);

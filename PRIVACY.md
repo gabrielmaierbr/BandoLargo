@@ -85,6 +85,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, e `~/.local
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
 - **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
+- **O que toca no Spotify:** o programa pergunta ao Windows ou ao Linux o que o Spotify deste computador está tocando (título, artista, álbum, capa e em que ponto está) para mostrar a você e aos seus amigos. Só o Spotify, e só enquanto toca: outros programas não são olhados, e nada é pedido à internet nem à sua conta. Vai direto ao computador dos amigos, e não é salvo. Dá para desligar nas Preferências.
 - **Preferências:** nome, status, frase do perfil, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.

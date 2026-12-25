@@ -205,7 +205,7 @@ impl App {
                     continue;
                 }
                 wanted.insert(of, face.clone());
-                let is_seen = of.0 != Kind::Banner || self.profile == Some(of.1);
+                let is_seen = of.0 != Kind::Banner || self.faced() == Some(of.1);
                 let asked = self.hub_faces.asked.get(&of);
                 let is_waiting = asked.is_some_and(|(it, at)| it == face && at.elapsed() < AGAIN);
                 let is_known = self.hub_faces.shown.get(&of) == Some(face);

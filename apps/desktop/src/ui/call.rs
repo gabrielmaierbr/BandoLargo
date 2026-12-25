@@ -616,7 +616,7 @@ impl<'a> CallView<'a> {
         // Mesclado ao outro, mas de outra cor: um mexe na transmissão, e o outro, só no som dela.
         let sound = self.sharing.flatten().map(|muted| {
             let (icon, kind, why) = if muted {
-                (Icon::SoundOff, Kind::Muted, t.unmute_sound)
+                (Icon::SoundOff, Kind::Deaf, t.unmute_sound)
             } else {
                 (Icon::Sound, Kind::Media, t.mute_sound)
             };
@@ -850,7 +850,7 @@ impl<'a> CallView<'a> {
         } else if self.mute.is_hushed() {
             hinted(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.hushed_hint)
         } else if !self.has_microphone {
-            media(Icon::MicOff, t.mic_missing, Kind::Muted).on_press(Message::OpenVoice).into()
+            media(Icon::MicOff, t.mic_missing, Kind::Danger).on_press(Message::OpenVoice).into()
         } else if let Some(held) = self.mute.push_to_talk().filter(|_| !self.mute.is_mic_muted()) {
             let k = &self.t.keys;
             let (label, kind) =
@@ -866,7 +866,7 @@ impl<'a> CallView<'a> {
         };
         let cut = self.mute.cut();
         let (icon, label, kind) = if deafened {
-            (Icon::HeadphonesOff, t.all_muted.to_owned(), Kind::Muted)
+            (Icon::HeadphonesOff, t.all_muted.to_owned(), Kind::Deaf)
         } else if cut > 0 {
             (Icon::Headphones, (t.all_reduced)(&cut.to_string()), Kind::Reduced)
         } else {
@@ -1107,9 +1107,7 @@ impl<'a> CallView<'a> {
         let name = row![text(&person.name).size(14).font(fonts::BOLD)]
             .push(self.is_host(person).then(|| caption(t.host)))
             .push(is_owner.then(|| caption(t.owner)))
-            .push((person.reduced > 0).then(|| {
-                caption(format!("−{}%", person.reduced)).style(theme::tinted(|c| c.warning))
-            }))
+            .push(Status::of(person, self.heard).cut())
             .push(space::horizontal())
             .push(icons::icon(Icon::Sound, 13.0, |c| c.secondary))
             .push(caption(format!("{percent}%")))

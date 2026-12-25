@@ -165,6 +165,8 @@ pub struct Preferences<'a> {
     pub video: &'a Video,
     /// Os amigos veem o jogo aberto.
     pub show_game: bool,
+    /// E o que ouço no Spotify.
+    pub show_music: bool,
     /// Para a verificação em duas etapas de cada um.
     pub servers: &'a [SavedServer],
     pub hubs: &'a Hubs,
@@ -315,7 +317,9 @@ impl<'a> Preferences<'a> {
             let line = super::friends::id_line(self.t, code, self.code_copied, theme::CONTROL);
             card(column![line, caption(f.id_hint)].spacing(6)).width(Fill).into()
         });
-        let right = id.into_iter().chain([self.others(), self.carry()]).collect();
+        let music = option(self.t.moods.show_music, "", self.show_music, Message::ShowMusic);
+        let music = card(music).width(Fill).into();
+        let right = id.into_iter().chain([music, self.others(), self.carry()]).collect();
         Self::page(title(t.profile), is_wide, [vec![who.into()], right])
     }
 

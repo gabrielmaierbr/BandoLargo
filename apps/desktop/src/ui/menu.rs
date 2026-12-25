@@ -10,7 +10,7 @@ use iced::{
 };
 
 use nekoyobu_hub::Sign;
-use nekoyobu_network::{FileId, Mood, PeerId, PublicKey};
+use nekoyobu_network::{FileId, PeerId, PublicKey};
 
 use super::button::button;
 use super::fonts;
@@ -127,8 +127,6 @@ pub enum Item<'a> {
     Action(&'a str, Message),
     /// Abre outra lista, no mesmo lugar.
     More(&'a str, Target),
-    /// Um status, com a cor dele, e se é o de agora.
-    Mood(&'a str, Mood, bool, Message),
     /// Algo que fica ligado ou desligado.
     Check(&'a str, bool, Message),
     /// Encerra algo.
@@ -166,14 +164,6 @@ pub fn view<'a>(
             Item::Named(label, message) => (action(label, message, false), ITEM),
             Item::Action(label, message) => (action(label, message, false), ITEM),
             Item::Danger(label, message) => (action(label, message, true), ITEM),
-            Item::Mood(label, mood, on, message) => {
-                let label = text(label).size(13).font(fonts::SEMIBOLD);
-                let dot = container(iced::widget::space()).width(10).height(10);
-                let dot = dot.style(theme::dot(Some(mood)));
-                let tick = on.then(|| icon(Icon::Check, 12.0, |c| c.accent));
-                let line = row![dot, container(label).width(Fill)].push(tick);
-                (chosen(line.spacing(10).align_y(Center), message), ITEM)
-            }
             Item::Check(label, on, message) => {
                 let label = text(label).size(13).font(fonts::SEMIBOLD);
                 let label = label.wrapping(text::Wrapping::None);
@@ -205,6 +195,13 @@ pub fn view<'a>(
     let close = Message::Menu(None);
     let back = mouse_area(place.width(Fill).height(Fill));
     opaque(back.on_press(close.clone()).on_right_press(close))
+}
+
+/// Um cartão no lugar da lista de opções. Fecha do mesmo jeito.
+pub fn card(content: Element<'_, Message>, at: Option<Point>) -> Element<'_, Message> {
+    let card = super::peek::float(opaque(unfold(1.0, content)), super::peek::Spot::At(at));
+    let close = Message::Menu(None);
+    opaque(mouse_area(card).on_press(close.clone()).on_right_press(close))
 }
 
 fn action<'a>(

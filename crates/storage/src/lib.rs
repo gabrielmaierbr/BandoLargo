@@ -75,6 +75,8 @@ pub struct Interface {
     pub phrase: String,
     /// Os amigos veem o jogo que estou jogando.
     pub show_game: bool,
+    /// E o que ouço no Spotify.
+    pub show_music: bool,
     /// Entrar direto, sem a tela que confere o som e a câmera.
     pub skip_lobby: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
@@ -146,6 +148,7 @@ impl Default for Interface {
             overlay_opacity: 70,
             phrase: String::new(),
             show_game: true,
+            show_music: true,
             skip_lobby: false,
             terms: 0,
             look_at: 0,
@@ -1178,6 +1181,7 @@ mod tests {
                 overlay_opacity: 45,
                 phrase: "Já volto “rápido”".into(),
                 show_game: false,
+                show_music: false,
                 skip_lobby: true,
                 friends: false,
                 window: Some(WindowPlace {

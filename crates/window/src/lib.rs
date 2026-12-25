@@ -41,6 +41,7 @@ mod idle;
 pub use idle::idle;
 mod instance;
 pub use instance::{Instance, only};
+pub mod music;
 mod overlay;
 pub use overlay::{Corner, hover, in_front, vanish};
 mod startup;

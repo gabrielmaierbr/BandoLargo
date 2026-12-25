@@ -26,7 +26,7 @@ use crate::identity::{Prints, print_of};
 use crate::offset::{self, Offset};
 use crate::pace::Pace;
 use crate::photo::{self, Arriving};
-use crate::snapshot::{Path, Playing, Why};
+use crate::snapshot::{Listening, Path, Playing, Why};
 use crate::sockets::Sockets;
 use crate::trace::{half, halves, note, note_once};
 use crate::{Look, Photo, Picture, Result, Sink};
@@ -132,8 +132,6 @@ pub struct Peer {
     pub deafened: bool,
     /// Já contou se me ouve. Antes disso, nenhum som vai para lá.
     pub told_mute: bool,
-    /// Está falando, pelo que ela conta. Só vale com o meu áudio total desligado.
-    pub speaking: bool,
     /// O meu áudio total está desligado: o som que chegar é descartado sem ser aberto.
     pub is_deaf: bool,
     /// Eu a silenciei ou bloqueei: a voz dela também não é aberta.
@@ -163,6 +161,7 @@ pub struct Peer {
     pub arriving_banner: Arriving,
     pub mood: Mood,
     pub playing: Option<Playing>,
+    pub listening: Option<Listening>,
     pub phrase: String,
     /// Partes das minhas imagens de perfil que faltam mandar.
     pub leaving: VecDeque<Control>,
@@ -247,7 +246,6 @@ impl Peer {
             mic_muted: false,
             deafened: false,
             told_mute: false,
-            speaking: false,
             is_deaf: false,
             is_unheard: false,
             floods: [
@@ -274,6 +272,7 @@ impl Peer {
             reduced: 0,
             mood: Mood::default(),
             playing: None,
+            listening: None,
             phrase: String::new(),
             identity: None,
             badge: None,

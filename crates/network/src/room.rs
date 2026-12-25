@@ -262,12 +262,6 @@ impl Room {
         self.command(Command::Vanish);
     }
 
-    /// Para quem desligou o áudio total, que não recebe a minha voz, saber quem fala. Chamar quando
-    /// muda.
-    pub fn set_speaking(&self, on: bool) {
-        self.command(Command::Speaking(on));
-    }
-
     /// O convite anterior deixa de valer.
     pub fn renew_invite(&self) {
         self.command(Command::NewInvite);
@@ -553,7 +547,6 @@ impl Visitor {
             continuity: Continuity::default(),
             peers: Vec::new(),
             muted: self.muted,
-            speaking: false,
             unheard: HashSet::new(),
             attempts: 0,
             entered: true,
@@ -630,7 +623,6 @@ impl Visitor {
             continuity: Continuity::default(),
             peers: vec![peer],
             muted: self.muted,
-            speaking: false,
             unheard: HashSet::new(),
             attempts: 0,
             entered: false,

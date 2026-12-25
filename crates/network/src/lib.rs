@@ -42,6 +42,8 @@ pub use nekoyobu_protocol::{
     Codec, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair, PeerId,
     PublicKey, Refusal, Roster, Stream, Ticket, clean_name, clean_phrase, clean_text,
 };
+/// A capa de uma faixa, em bytes, como ela vai aos amigos.
+pub const MOST_COVER: usize = nekoyobu_protocol::Tune::MOST_COVER;
 pub use nekoyobu_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use stamp::{STAMP_KEY, Stamp, hash, link, stamp};
 
@@ -49,8 +51,8 @@ pub use proof::{Content, Proof, Statement};
 pub use relay::{RelayPass, relay_answers};
 pub use room::{MediaSender, Room};
 pub use snapshot::{
-    About, Arrival, End, Event, FileId, Key, Path, Person, Phase, Playing, Reach, Snapshot,
-    Standing, Transfer, TransferState, Why,
+    About, Arrival, End, Event, FileId, Key, Listening, Path, Person, Phase, Playing, Reach,
+    Snapshot, Standing, Transfer, TransferState, Why,
 };
 
 pub use trace::trace_to;

@@ -626,6 +626,22 @@ mod tests {
         }
     }
 
+    /// Wi-Fi longe do roteador, com fila comprida: a imagem cede, e a voz espera pouco. Nas pausas
+    /// dele, ela só espera a própria pausa.
+    #[test]
+    fn a_poor_wireless_network_spares_the_voice() {
+        let long = Net { queue: 1.0, ..FAST };
+        for (name, net, most) in [
+            ("cai para 4 Mbps", Net { capacity: [50e6, 4e6], ..long }, 0.3),
+            ("cai para 2 Mbps", Net { capacity: [50e6, 2e6], ..long }, 0.2),
+            ("pausas em 8 Mbps", Net { capacity: [8e6; 2], pause: (0.15, 3.0), ..long }, 0.15),
+        ] {
+            let seen = watch(net, 0);
+            println!("{name}: {seen:?}");
+            assert!(seen.wait < most && seen.lost < 0.01, "{name}: {seen:?}");
+        }
+    }
+
     /// A banda acaba de verdade no meio. A imagem cede, e a voz não espera nem se perde.
     #[test]
     fn real_shortage_is_respected() {

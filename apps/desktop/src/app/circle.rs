@@ -955,7 +955,6 @@ impl App {
                 ];
                 Some((shorten(&name, 24), items))
             }
-            Target::Me => Some(self.my_options()),
             Target::MoodTime => Some(self.mood_times()),
             Target::Quiet(key) => {
                 let items = crate::ui::ring::times(t).map(|(label, time)| {
@@ -1045,7 +1044,6 @@ impl App {
                 })?;
                 let items = files.options(file).into_iter().map(|item| match item {
                     Item::Action(label, message) => Item::Action(label, to_other(other, message)),
-                    Item::Mood(label, mood, on, message) => Item::Mood(label, mood, on, message),
                     Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
                     Item::Check(label, on, message) => {
                         Item::Check(label, on, to_other(other, message))
@@ -1096,7 +1094,9 @@ impl App {
             Some(view.map(move |message| to_other(other, message)))
         });
         let menu = self.menu_now().filter(|(menu, _)| self.is_of_friends(menu.target));
-        let menu = menu.filter(|(menu, _)| self.friend_options(menu.target).is_some());
+        let menu = menu.filter(|(menu, _)| {
+            menu.target == Target::Me || self.friend_options(menu.target).is_some()
+        });
         let is_choosing = menu.is_some_and(|(_, is_leaving)| !is_leaving);
         let is_enlarged = enlarged.is_some();
         let enlarged = passing(enlarged, || {
@@ -1105,12 +1105,19 @@ impl App {
             Some(view.map(move |message| to_other(other, message)))
         });
         let menu = menu.map(|(menu, is_leaving)| {
-            let view = responsive(move |size| match self.friend_options(menu.target) {
-                Some((title, items)) => menu::view(title, items, menu.at, size),
-                None => space().into(),
-            });
+            let view: Element<'_, Message> = if menu.target == Target::Me {
+                self.my_view(menu.at).map_or_else(|| space().into(), |it| menu::card(it, menu.at))
+            } else {
+                responsive(move |size| match self.friend_options(menu.target) {
+                    Some((title, items)) => menu::view(title, items, menu.at, size),
+                    None => space().into(),
+                })
+                .into()
+            };
             crate::ui::motion::passing(is_leaving, view)
         });
+        // Com outra coisa por cima, ninguém está olhando a lista.
+        let peek = self.peek_view().filter(|_| !is_choosing && !is_enlarged);
         let frost = self.frost.as_ref();
         let dialog = self.hubs.dialog.map(|dialog| self.home().hub().dialog(dialog, frost));
         let profile = self.profile_view();
@@ -1129,6 +1136,7 @@ impl App {
         stack![behind(is_busy, self.screen())]
             .push(slot(self.pip_view()))
             .push(enlarged)
+            .push(slot(peek))
             .push(slot(menu))
             .push(slot(dialog))
             .into()

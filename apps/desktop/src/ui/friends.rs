@@ -6,7 +6,7 @@ use iced::widget::image::Handle;
 use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Mood, Playing, PublicKey};
+use nekoyobu_network::{Listening, Mood, Playing, PublicKey};
 use nekoyobu_storage::{Bond, Folder, Friend};
 
 use super::button::{button, mark};
@@ -15,6 +15,7 @@ use super::chat::ChatView;
 use super::fonts;
 use super::icons::Icon;
 use super::menu::{Item, Target, spot, with_menu};
+use super::peek::{Whom, peek};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_count,
@@ -393,10 +394,14 @@ impl<'a> FriendsView<'a> {
         let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
         let status = match live.and_then(|(_, live)| live.playing()) {
             Some(playing) => playing_line(playing),
-            None => {
-                let phrase = live.and_then(|(_, live)| live.phrase());
-                phrase.map_or_else(|| mood_line(self.t, mood, t.offline), |it| phrase_line(it, 28))
-            }
+            None => match live.and_then(|(_, live)| live.listening()) {
+                Some(tune) => tune_line(tune),
+                None => {
+                    let phrase = live.and_then(|(_, live)| live.phrase());
+                    let mood = || mood_line(self.t, mood, t.offline);
+                    phrase.map_or_else(mood, |it| phrase_line(it, 28))
+                }
+            },
         };
         let unread = live.map_or(0, |(_, live)| live.talk.chat.unread);
         let unread = super::widgets::count(unread);
@@ -418,6 +423,10 @@ impl<'a> FriendsView<'a> {
         let entry = match live {
             Some((key, _)) => spot(entry, Target::Friend(key)),
             None => entry.into(),
+        };
+        let entry = match key {
+            Some(key) => peek(entry, Whom::Key(key)),
+            None => entry,
         };
         row![entry].push(talk).push(invite).spacing(4).align_y(Center).into()
     }
@@ -494,6 +503,7 @@ impl<'a> FriendsView<'a> {
             column![self.name(name), status].spacing(1).width(Fill),
         ];
         let who = with_menu(who.spacing(10).align_y(Center), Target::Friend(key));
+        let who = peek(who, Whom::Key(key));
         let invite = (is_online && self.can_invite).then(|| self.invite(key));
         let head = row![back, who].push(invite).spacing(6).padding([10, 10]).align_y(Center);
         let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
@@ -528,6 +538,14 @@ pub fn mood_line<'a>(t: &'a Texts, mood: Option<Mood>, away: &'a str) -> Element
 /// A frase do perfil, no lugar do status: a cor dele já está ao lado da foto.
 pub fn phrase_line<'a>(phrase: &str, letters: usize) -> Element<'a, Message> {
     caption(shorten(phrase, letters)).wrapping(text::Wrapping::None).into()
+}
+
+/// A faixa que ele ouve, em uma linha.
+pub fn tune_line<'a>(tune: &Listening) -> Element<'a, Message> {
+    let name = caption(tune.title.clone()).wrapping(text::Wrapping::None);
+    let name = container(name.style(theme::tinted(|c| c.success))).clip(true).width(Fill);
+    let mark = super::icons::icon(Icon::Music, 12.0, |c| c.success);
+    row![mark, name].spacing(6).align_y(Center).into()
 }
 
 /// Há quanto tempo se joga, sem contar os segundos.

@@ -36,7 +36,8 @@ use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
 use crate::snapshot::{
-    About, Arrival, Board, End, Event, FileId, Key, Path, Person, Phase, Playing, Standing,
+    About, Arrival, Board, End, Event, FileId, Key, Listening, Path, Person, Phase, Playing,
+    Standing,
 };
 use crate::sockets::Sockets;
 use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Rosters, Sinks, photo};
@@ -70,7 +71,6 @@ pub enum Command {
     /// De quem a voz deve ser descartada.
     Unheard(HashSet<PeerId>),
     /// Comecei ou parei de falar.
-    Speaking(bool),
     /// Voz codificada e quando foi captada.
     Voice(u64, Arc<[u8]>),
     /// Som da tela.
@@ -174,8 +174,6 @@ pub struct Node {
     pub muted: (bool, bool),
     /// Quem eu não quero ouvir. Elas não ficam sabendo.
     pub unheard: HashSet<PeerId>,
-    /// Estou falando agora, como contei aos que não me ouvem.
-    pub speaking: bool,
     /// Quantas conexões já propus.
     pub attempts: u32,
     /// Já recebi a primeira lista de pessoas.
@@ -440,11 +438,12 @@ impl Node {
     }
 
     fn presence(&self) -> Control {
-        let Standing { mood, playing } = &self.network.presence;
+        let Standing { mood, playing, listening } = &self.network.presence;
         let playing = playing.as_ref().map(|it| {
             (it.name.clone(), u32::try_from(it.since.elapsed().as_secs()).unwrap_or(u32::MAX))
         });
-        Control::Presence(Presence { mood: *mood, playing })
+        let listening = listening.as_ref().map(Listening::write);
+        Control::Presence(Presence { mood: *mood, playing, listening })
     }
 
     /// A conexão caiu ou não se formou. Quem saiu de propósito se despede antes.
@@ -511,7 +510,7 @@ impl Node {
                     self.board.tell(Event::CallOff);
                     return None;
                 }
-                Control::Presence(Presence { mood, playing }) => {
+                Control::Presence(Presence { mood, playing, listening }) => {
                     let playing = playing.and_then(|(name, seconds)| {
                         let since = Duration::from_secs(seconds.into());
                         let since = Instant::now().checked_sub(since)?;
@@ -520,6 +519,7 @@ impl Node {
                     });
                     if let Some(peer) = self.peer(from) {
                         (peer.mood, peer.playing) = (mood, playing);
+                        peer.listening = listening.and_then(Listening::read);
                     }
                     return None;
                 }
@@ -535,20 +535,12 @@ impl Node {
         }
         match message {
             Control::Muted { mic, all } => {
-                let am_speaking = self.speaking;
                 if let Some(peer) = self.peer(from) {
-                    let is_new = all && !peer.deafened;
                     (peer.mic_muted, peer.deafened, peer.told_mute) = (mic, all, true);
-                    if is_new {
-                        peer.send(&Control::Speaking(am_speaking));
-                    }
                 }
             }
-            Control::Speaking(on) => {
-                if let Some(peer) = self.peer(from) {
-                    peer.speaking = on;
-                }
-            }
+            // Até a 0.20.0, contava a quem não ouvia quem estava falando.
+            Control::Speaking(_) => {}
             Control::Reduced(cut) => {
                 if let Some(peer) = self.peer(from) {
                     peer.reduced = if cut < 100 { cut } else { 0 };
@@ -852,12 +844,6 @@ impl Node {
                 self.broadcast(&Control::Muted { mic, all });
             }
             Command::Unheard(who) => self.unheard = who,
-            Command::Speaking(on) => {
-                self.speaking = on;
-                for peer in self.peers.iter_mut().filter(|peer| peer.deafened) {
-                    peer.send(&Control::Speaking(on));
-                }
-            }
             Command::Sound(at, packet) => self.send_sound(at, &packet),
             Command::Picture(feed, at, codec, data) => self.send_picture(feed, at, codec, &data),
             Command::AskKeyframe(feed, from) => {
@@ -990,7 +976,6 @@ impl Node {
                 returning: self.continuity.is_missing(member.id),
                 mic_muted: peer.is_some_and(|peer| peer.mic_muted),
                 deafened: peer.is_some_and(|peer| peer.deafened),
-                speaking: peer.is_some_and(|peer| peer.speaking),
                 reduced: peer.map_or(0, |peer| peer.reduced),
                 round_trip: peer.map_or(Duration::ZERO, |peer| peer.round_trip),
                 path: peer.and_then(|peer| peer.path),
@@ -1019,6 +1004,7 @@ impl Node {
                 banner: peer.map_or_else(Look::default, |peer| peer.banner.clone()),
                 mood: peer.map_or_else(Mood::default, |peer| peer.mood),
                 playing: peer.and_then(|peer| peer.playing.clone()),
+                listening: peer.and_then(|peer| peer.listening.clone()),
                 phrase: peer.map_or_else(String::new, |peer| peer.phrase.clone()),
             }
         };

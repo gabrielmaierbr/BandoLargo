@@ -257,7 +257,7 @@ impl<'a> ChatView<'a> {
                 .width(Fill)
                 .height(tall.clamp(60.0, self.width * files::TALLEST / files::WIDTH))
                 .content_fit(ContentFit::Cover)
-                .border_radius(iced::border::top(theme::SMALL_RADIUS))
+                .border_radius(theme::SMALL_RADIUS)
         });
         let title = text(widgets::shorten(&card.title, 90)).size(13).font(fonts::SEMIBOLD);
         let words = column![caption(&card.site), title].spacing(2);

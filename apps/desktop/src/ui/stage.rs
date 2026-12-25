@@ -13,6 +13,7 @@ use nekoyobu_video::{Screen, Stats};
 use super::icons::{self, Icon};
 use super::menu::{Menu, Target, spot, with_menu};
 use super::mosaic::{self, Mosaic};
+use super::peek::{Whom, peek};
 use super::reach::{Press, reach};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, small};
@@ -70,7 +71,8 @@ pub fn known_by<'a>(
     id: Option<PeerId>,
 ) -> Element<'a, Message> {
     let open = Message::Stage(StageMessage::Who(id));
-    mouse_area(card).on_press(open).interaction(iced::mouse::Interaction::Pointer).into()
+    let card = mouse_area(card).on_press(open);
+    peek(card.interaction(iced::mouse::Interaction::Pointer), Whom::Peer(id))
 }
 
 /// Quem fala agora. O som de quem se silenciou pode estar chegando atrasado.
@@ -119,17 +121,33 @@ impl Status {
         if self.silenced {
             return Voice::Silenced;
         }
-        Voice::of(speaking, self.muted || self.deafened, self.reduced > 0)
+        match self {
+            Self { deafened: true, .. } => Voice::Deaf,
+            Self { muted: true, .. } => Voice::Muted,
+            _ if speaking => Voice::Speaking,
+            Self { reduced: 1.., .. } => Voice::Reduced,
+            _ => Voice::Quiet,
+        }
     }
 
-    /// A cor do microfone cortado, se houver: laranja para quem eu silenciei, e vermelho para quem se
-    /// silenciou. Sem ouvir, a pessoa também não fala.
+    /// A cor do microfone cortado, se houver: laranja para quem eu silenciei, e lilás para quem se
+    /// silenciou. Sem ouvir, a pessoa também não fala, e o fone cortado já diz tudo.
     pub fn mic(self) -> Option<Pick> {
         if self.silenced {
             Some(|c| c.warning)
         } else {
-            (self.muted || self.deafened).then_some(|c| c.danger)
+            (self.muted && !self.deafened).then_some(|c| c.hushed)
         }
+    }
+
+    /// Quanto do próprio áudio a pessoa tirou. Sem ouvir nada, isso não importa.
+    pub fn cut<'a>(self) -> Option<Element<'a, Message>> {
+        (self.reduced > 0 && !self.deafened).then(|| {
+            let words = caption(format!("−{}%", self.reduced)).wrapping(text::Wrapping::None);
+            let mark = icons::icon(Icon::Headphones, 13.0, |c| c.warning);
+            let words = words.style(theme::tinted(|c| c.warning));
+            row![mark, words].spacing(3).align_y(Center).into()
+        })
     }
 
     /// Ícone de mudo e quanto foi reduzido, em uma linha pequena.
@@ -137,12 +155,8 @@ impl Status {
         let mark = |icon| icons::icon(icon, 14.0, |c| c.danger);
         let mic = self.mic().map(|color| icons::icon(Icon::MicOff, 14.0, color));
         let all = self.deafened.then(|| mark(Icon::HeadphonesOff));
-        let reduced = (self.reduced > 0).then(|| {
-            caption(format!("−{}%", self.reduced))
-                .style(theme::tinted(|c| c.warning))
-                .wrapping(text::Wrapping::None)
-        });
-        (mic.is_some() || reduced.is_some())
+        let reduced = self.cut();
+        (mic.is_some() || all.is_some() || reduced.is_some())
             .then(|| row![].push(reduced).push(mic).push(all).spacing(6).align_y(Center).into())
     }
 }
@@ -317,8 +331,12 @@ impl<'a> Stage<'a> {
             .height(Fill)
             .clip(true)
             .style(theme::tile(voice));
+        let card = match owner {
+            Owner::Person(id) => peek(card, Whom::Peer(id)),
+            _ => card.into(),
+        };
         if owner == Owner::Person(None) {
-            return card.into();
+            return card;
         }
         let focus = (!is_focused).then_some(owner);
         let use_it = match owner {

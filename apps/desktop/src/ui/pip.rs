@@ -183,7 +183,7 @@ pub fn view<'a>(
     ];
     let sound = tile.volume.map(|_| {
         let (icon, kind) =
-            if is_hushed { (Icon::SoundOff, Kind::Muted) } else { (Icon::Sound, Kind::Secondary) };
+            if is_hushed { (Icon::SoundOff, Kind::Deaf) } else { (Icon::Sound, Kind::Secondary) };
         control(icon, kind, send(StageMessage::Hush(id, !is_hushed)))
     });
     let next = others.then(|| control(Icon::Next, Kind::Secondary, send(StageMessage::NextPip)));
