@@ -259,7 +259,9 @@ impl<'a> Home<'a> {
             let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
             let voices = live.into_iter().flat_map(|live| {
                 let hub = self.hub();
-                self.busy(live).map(move |(voice, people)| hub.voice(index, voice, people, false))
+                // Um recolhido nem aparece aqui: a lista só tem os que têm gente.
+                let busy = self.busy(live).filter(move |(voice, _)| !hub.is_shut(index, voice.id));
+                busy.map(move |(voice, people)| hub.voice(index, voice, people, false))
             });
             let voices: Vec<_> = voices.collect();
             if !voices.is_empty() {

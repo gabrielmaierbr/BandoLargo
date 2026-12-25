@@ -778,11 +778,19 @@ impl<'a> HubView<'a> {
             Sign::Server => state.server.clone(),
         };
         let t = &self.t.hub;
-        let Some((_, mut items)) = self.channel_options(index) else {
-            // Quem não cuida dos canais só escolhe se eles avisam.
-            return quiet.map(|quiet| (shorten(&name, 24), vec![quiet]));
+        let shut = match of {
+            Sign::Voice(id) => {
+                let label = if self.is_shut(index, id) { t.voice_open } else { t.voice_shut };
+                Some(Item::Action(label, send(HubMessage::Shut(index, Some(id)))))
+            }
+            _ => None,
         };
-        items.extend(quiet);
+        let mine: Vec<_> = shut.into_iter().chain(quiet).collect();
+        let Some((_, mut items)) = self.channel_options(index) else {
+            // Quem não cuida dos canais só escolhe o que vê e se eles avisam.
+            return (!mine.is_empty()).then(|| (shorten(&name, 24), mine));
+        };
+        items.extend(mine);
         items.extend(self.place_option(index, of));
         if !has_signs(&state.running) {
             items.insert(0, Item::Action(t.sign_choose, send(HubMessage::TooOld)));
@@ -930,16 +938,15 @@ impl<'a> HubView<'a> {
         voice: &'a VoiceChannel,
     ) -> seats::Channel<'a> {
         let can_carry = self.can_carry(live);
-        let people = Home::talking(live, voice).into_iter().map(|(place, member)| {
+        let people = Home::talking(live, voice);
+        let people = if self.is_shut(index, voice.id) { Vec::new() } else { people };
+        let people = people.into_iter().map(|(place, member)| {
             let can_go = can_carry || Some(member.key) == self.me;
             (member.key, can_go, self.seated(index, voice, place, member))
         });
         let head = self.voice_head(index, voice, false, true);
         let of = Target::Channel(index, Sign::Voice(voice.id));
-        // Quem não pode mudar nada não abre opções vazias.
-        let has_options = voice.talk.is_some() || self.can_arrange(live);
-        let head = if has_options { menu::spot(head, of) } else { head };
-        seats::Channel { id: voice.id, head, people: people.collect() }
+        seats::Channel { id: voice.id, head: menu::spot(head, of), people: people.collect() }
     }
 
     /// Um canal de voz, com quem está nele. Clicar entra, ou volta à chamada.
@@ -951,11 +958,17 @@ impl<'a> HubView<'a> {
         is_free: bool,
     ) -> Element<'a, Message> {
         let head = self.voice_head(index, voice, is_free, is_free);
+        let people = if self.is_shut(index, voice.id) { Vec::new() } else { people };
         let has_people = !people.is_empty();
         let people = people.into_iter();
         let people = people.map(|(place, member)| self.seated(index, voice, place, member));
         let people = column(people).padding(Padding::ZERO.left(20).bottom(4));
         column![head].push(has_people.then_some(people)).spacing(4).into()
+    }
+
+    /// Recolhido: não mostra quem está nele, nem quantos.
+    pub fn is_shut(self, index: usize, voice: i64) -> bool {
+        self.servers.get(index).is_some_and(|saved| saved.shut.contains(&voice))
     }
 
     /// `has_signs`: com a imagem dele. Na tela inicial, só o nome.
@@ -982,18 +995,34 @@ impl<'a> HubView<'a> {
         let dot = is_new
             .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
         let of = Sign::Voice(voice.id);
-        let line = line.push(dot).align_y(Center);
+        // Recolhido, a seta fica sempre ali: se só aparecesse com gente, contaria que há alguém.
+        let is_shut = self.is_shut(index, voice.id);
+        let has_arrow = !is_free && (is_shut || !voice.people.is_empty());
+        let line = line.push(dot).push(has_arrow.then(|| space().width(20))).align_y(Center);
         let enter = match self.hubs.lives.get(index).filter(|_| has_signs) {
             Some(live) => self.entry(live, of, line, is_mine),
             None => plain(line, is_mine),
         };
         let enter = enter.on_press(send(HubMessage::JoinVoice(index, voice.id)));
-        if talk.is_none() || is_free {
-            return enter.into();
-        }
         let sign = self.hubs.lives.get(index).filter(|_| has_signs);
         let sign = sign.and_then(|live| self.portraits.sign(live.state.key?, of));
         let height = if sign.is_some() { STRIP } else { theme::CONTROL_SMALL };
+        let arrow = has_arrow.then(|| {
+            let icon = if is_shut { Icon::Forward } else { Icon::ChevronDown };
+            let arrow = button(iced::widget::center(mark(icon, 11.0)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(24)
+                .height(24)
+                .on_press(send(HubMessage::Shut(index, Some(voice.id))));
+            let t = &self.t.hub;
+            let arrow = hinted(arrow, if is_shut { t.voice_open } else { t.voice_shut });
+            container(arrow).align_right(Fill).center_y(height).padding(Padding::ZERO.right(3))
+        });
+        let enter = iced::widget::stack![enter].push(arrow);
+        if talk.is_none() || is_free {
+            return enter.into();
+        }
         // Só com o mouse em cima do canal, como as outras coisas que quase não se usam.
         let open = button(iced::widget::center(mark(Icon::Chat, 14.0)))
             .kind(Kind::Secondary)
@@ -1003,7 +1032,8 @@ impl<'a> HubView<'a> {
             .on_press(send(HubMessage::OpenVoiceChat(index, voice.id)));
         let open = hinted(open, self.t.hub.open_chat);
         let open = container(open).align_right(Fill).center_y(height);
-        iced::widget::hover(enter, open.padding(Padding::ZERO.right(3)))
+        let right = if has_arrow { 30.0 } else { 3.0 };
+        iced::widget::hover(enter, open.padding(Padding::ZERO.right(right)))
     }
 
     /// Um canal na lista, com a imagem dele atrás do nome, se tiver.

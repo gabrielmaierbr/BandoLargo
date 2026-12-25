@@ -696,6 +696,8 @@ pub(crate) static TEXTS: Texts = Texts {
         mode_notices_hint: "Todos leen y solo escribe la administración.",
         grade_apart: "Mostrar aparte en la lista de miembros",
         staff: "Administración",
+        voice_shut: "Contraer",
+        voice_open: "Mostrar quién está",
         quiet_channel: "Silenciar canal",
         unquiet_channel: "Reactivar canal",
         marked: |a0, a1| format!("{a0} te mencionó en {a1}"),

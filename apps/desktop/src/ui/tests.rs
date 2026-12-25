@@ -406,6 +406,45 @@ fn categories_fold_and_channels_move_between_them() {
     }
 }
 
+/// Recolhido, um canal de voz não diz quem está nele, nem que há alguém. Entrar continua no nome.
+#[test]
+fn a_voice_channel_hides_who_is_in_it() {
+    use bandolargo_hub::Sign;
+    let (mut servers, mut hubs) = lively_hub();
+    hubs.page = Some(HubPage::Talk(0));
+    let voice = hubs.lives[0].state.voices[0].id;
+    for language in Language::ALL {
+        let t = language.texts();
+        for is_shut in [false, true] {
+            servers[0].shut = if is_shut { vec![voice] } else { Vec::new() };
+            // Do lado da lista, sem contar os membros à direita.
+            let list = || {
+                let view = hub_view(t, &servers, &hubs);
+                iced::widget::container(view.rooms(0, &servers[0], &hubs.lives[0], false))
+                    .width(260)
+                    .into()
+            };
+            assert_eq!(simulate(list(), USUAL).find("Leo").is_err(), is_shut);
+            let sent = click(list(), USUAL, "voz");
+            assert!(
+                matches!(sent[..], [Message::Hub(HubMessage::JoinVoice(0, id))] if id == voice)
+            );
+            let sent = click(list(), USUAL, t.hub.voices);
+            assert!(matches!(sent[..], [Message::Hub(HubMessage::Shut(0, None))]), "{sent:?}");
+            let by_key = keyboard::sent_by(list(), USUAL);
+            let is_arrow = |it: &Message| matches!(it, Message::Hub(HubMessage::Shut(0, Some(id))) if *id == voice);
+            assert!(by_key.iter().any(is_arrow));
+            let label = if is_shut { t.hub.voice_open } else { t.hub.voice_shut };
+            let view = hub_view(t, &servers, &hubs);
+            let (_, items) = view.sign_options(0, Sign::Voice(voice)).unwrap();
+            assert!(items.iter().any(|it| matches!(it, Item::Action(name, _) if *name == label)));
+            // Na tela inicial, some da lista de servidores.
+            let side = Home { servers: &servers, hubs: &hubs, ..home(t) }.list();
+            assert_eq!(simulate(side, USUAL).find("voz").is_err(), is_shut);
+        }
+    }
+}
+
 /// Uma conversa em um servidor, com quem manda e quem espera.
 fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     use bandolargo_hub::{
@@ -3475,6 +3514,15 @@ fn photos() {
     };
     photo("conversa", true, USUAL, shown(pt, true, &lively).view(HubPage::Talk(0)));
     photo("conversa-min-es", false, SMALLEST, shown(es, false, &lively).view(HubPage::Talk(0)));
+    for (name, all) in
+        [("conversa-voz-recolhida", vec![1]), ("conversa-vozes-recolhidas", vec![1, 2])]
+    {
+        let mut some = servers.clone();
+        some[0].shut = all;
+        let view = hub_view(pt, &some, &lively);
+        let view = HubView { home: Home { dark: true, ..view.home }, ..view };
+        photo(name, true, USUAL, view.view(HubPage::Talk(0)));
+    }
     let mut hovered = simulate(shown(pt, true, &lively).view(HubPage::Talk(0)), USUAL);
     hovered.point_at(iced::Point::new(500.0, 520.0));
     let shot = hovered.snapshot(&theme::new(Tone::Dark)).unwrap();

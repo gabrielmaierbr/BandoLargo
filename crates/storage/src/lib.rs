@@ -568,6 +568,9 @@ pub struct SavedServer {
     /// As categorias fechadas na lista de canais.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub folded: Vec<i64>,
+    /// Os canais de voz recolhidos: não mostram quem está neles, nem quantos.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shut: Vec<i64>,
     /// As cópias automáticas de um que fica aqui.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<SavedBackup>,
@@ -1197,6 +1200,7 @@ mod tests {
                 seen: [("1".into(), 9)].into(),
                 quiet: [("7".to_owned(), Friend::FOREVER)].into(),
                 folded: vec![2],
+                shut: vec![3, 8],
                 backup: Some(SavedBackup { folder: "D:/copias".into(), ..SavedBackup::default() }),
             }],
             friends: vec![Friend {

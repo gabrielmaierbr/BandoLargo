@@ -132,6 +132,8 @@ pub enum HubMessage {
     MoveCategory(i64, Option<i64>),
     /// Em um servidor da lista, põe este canal em uma categoria, ou fora de todas.
     Place(usize, Sign, Option<i64>),
+    /// Recolhe ou abre este canal de voz do servidor da lista. `None`: todos.
+    Shut(usize, Option<i64>),
     /// Abre ou fecha uma categoria na lista de canais.
     Fold(usize, i64),
     NewGrade(String),
@@ -1252,6 +1254,19 @@ impl App {
                 if let Some(live) = self.hubs.lives.get(index) {
                     live.ask(Ask::Place { room, category });
                 }
+            }
+            HubMessage::Shut(index, id) => {
+                let Some(live) = self.hubs.lives.get(index) else { return Task::none() };
+                let all: Vec<_> = live.state.voices.iter().map(|voice| voice.id).collect();
+                let shut = &mut self.settings.servers[index].shut;
+                match id {
+                    Some(id) if shut.contains(&id) => shut.retain(|it| *it != id),
+                    Some(id) => shut.push(id),
+                    // Todos de uma vez: se já estão recolhidos, abre todos.
+                    None if all.iter().all(|id| shut.contains(id)) => shut.clear(),
+                    None => *shut = all,
+                }
+                self.persist();
             }
             HubMessage::Fold(index, id) => {
                 let folded = &mut self.settings.servers[index].folded;
@@ -2714,7 +2729,11 @@ mod tests {
         // Quem não cuida dos canais só escolhe se eles avisam.
         let (_, items) = leo.home().hub().sign_options(0, Sign::Voice(voice)).unwrap();
         let only = &items[..];
-        assert!(matches!(only, [menu::Item::More(_, menu::Target::QuietChannel(0, _))]));
+        let [menu::Item::Action(shut, _), menu::Item::More(_, quiet)] = only else {
+            panic!("{}", only.len())
+        };
+        assert_eq!(*shut, leo.t().hub.voice_shut);
+        assert!(matches!(quiet, menu::Target::QuietChannel(0, _)));
         drop(items);
         let (_, items) = ana.home().hub().sign_options(0, Sign::Voice(voice)).unwrap();
         assert_eq!(items.len(), 4, "escolher, tirar, destravar e silenciar");

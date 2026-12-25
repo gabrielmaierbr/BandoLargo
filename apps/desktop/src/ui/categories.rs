@@ -69,17 +69,19 @@ impl<'a> HubView<'a> {
                 None if !texts.is_empty() => rows.push(Row::Other(head(t.channels, 0.0))),
                 None => {}
             }
+            let has_people =
+                |it: &VoiceChannel| !it.people.is_empty() && !self.is_shut(index, it.id);
             // Fechada, só o que pede atenção: o que há por ler, onde estou e onde há gente.
             let texts: Vec<_> = texts
                 .into_iter()
                 .filter(|it| !folded || self.stands_out(saved, live, it))
                 .collect();
             let voices: Vec<_> =
-                voices.into_iter().filter(|it| !folded || !it.people.is_empty()).collect();
+                voices.into_iter().filter(|it| !folded || has_people(it)).collect();
             let text_rows =
                 texts.iter().map(|it| hubs::text_room(self, (index, saved, live), it, is_free));
             let has_voice_head = category.is_none() && !voices.is_empty();
-            let voice_head = has_voice_head.then(|| Row::Other(head(t.voices, 12.0)));
+            let voice_head = has_voice_head.then(|| Row::Other(self.voices_head(index, live)));
             if is_free {
                 let ids: Vec<_> = texts.iter().map(|it| it.id).collect();
                 rows.push(Row::Other(
@@ -110,6 +112,21 @@ impl<'a> HubView<'a> {
         let carry =
             Carry::new(rows, move |key, channel| send(HubMessage::Carry(index, key, channel)));
         carry.into()
+    }
+
+    /// O título dos canais de voz, que recolhe e abre todos de uma vez.
+    fn voices_head(self, index: usize, live: &HubLive) -> Element<'a, Message> {
+        let is_shut = live.state.voices.iter().all(|it| self.is_shut(index, it.id));
+        let icon = if is_shut { Icon::Forward } else { Icon::ChevronDown };
+        let icon = icons::icon(icon, 11.0, |c| c.secondary);
+        let words = text(self.t.hub.voices).size(12).font(fonts::BOLD);
+        let words = words.style(theme::tinted(|c| c.secondary)).width(Fill);
+        let head = button(row![words, icon].spacing(6).align_y(Center))
+            .kind(Kind::Quiet)
+            .padding(Padding::from([4, 10]))
+            .width(Fill)
+            .on_press(send(HubMessage::Shut(index, None)));
+        container(head).padding(Padding::ZERO.top(8)).into()
     }
 
     fn stands_out(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> bool {

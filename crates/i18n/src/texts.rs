@@ -751,6 +751,8 @@ pub struct HubTexts {
     pub mode_notices_hint: &'static str,
     pub grade_apart: &'static str,
     pub staff: &'static str,
+    pub voice_shut: &'static str,
+    pub voice_open: &'static str,
     pub quiet_channel: &'static str,
     pub unquiet_channel: &'static str,
     pub marked: fn(&str, &str) -> String,
