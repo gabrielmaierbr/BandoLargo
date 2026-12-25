@@ -77,6 +77,10 @@ pub enum Target {
     Quiet(PublicKey),
     /// E as deste canal de um servidor da lista.
     QuietChannel(usize, i64),
+    /// E as do servidor inteiro.
+    QuietServer(usize),
+    /// Um servidor da lista.
+    Server(usize),
     /// Sala da lista, pelo lugar nela.
     Room(usize),
     /// Um servidor a mais.

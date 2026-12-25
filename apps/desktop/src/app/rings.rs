@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use bandolargo_network::{Invite, Mood, PublicKey};
-use bandolargo_storage::{Bond, Friend};
+use bandolargo_storage::{Bond, Friend, SavedServer};
 use iced::{Task, window};
 
 use super::{App, CallPlace, Goal, Message, Stage, now};
@@ -93,10 +93,15 @@ impl App {
         self.follow_quiet();
     }
 
-    /// O mesmo, para um canal de texto de um servidor da lista.
-    pub(super) fn quiet_channel(&mut self, index: usize, channel: i64, seconds: Option<u64>) {
+    /// O mesmo, para um canal de texto de um servidor da lista. `None`: todos eles.
+    pub(super) fn quiet_channel(
+        &mut self,
+        index: usize,
+        channel: Option<i64>,
+        seconds: Option<u64>,
+    ) {
         let Some(saved) = self.settings.servers.get_mut(index) else { return };
-        let id = channel.to_string();
+        let id = channel.map_or_else(|| SavedServer::WHOLE.to_owned(), |id| id.to_string());
         match seconds {
             Some(time) => {
                 let until = now().saturating_add(time).min(Friend::FOREVER);

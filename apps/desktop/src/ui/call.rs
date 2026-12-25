@@ -430,6 +430,8 @@ impl<'a> CallView<'a> {
             Target::Friend(_)
             | Target::Quiet(_)
             | Target::QuietChannel(..)
+            | Target::QuietServer(_)
+            | Target::Server(_)
             | Target::Me
             | Target::MoodTime
             | Target::Room(_)

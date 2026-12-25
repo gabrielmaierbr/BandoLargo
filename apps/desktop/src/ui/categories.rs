@@ -69,8 +69,7 @@ impl<'a> HubView<'a> {
                 None if !texts.is_empty() => rows.push(Row::Other(head(t.channels, 0.0))),
                 None => {}
             }
-            let has_people =
-                |it: &VoiceChannel| !it.people.is_empty() && !self.is_shut(index, it.id);
+            let has_people = |it: &VoiceChannel| !it.people.is_empty();
             // Fechada, só o que pede atenção: o que há por ler, onde estou e onde há gente.
             let texts: Vec<_> = texts
                 .into_iter()
@@ -130,7 +129,7 @@ impl<'a> HubView<'a> {
     }
 
     fn stands_out(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> bool {
-        let is_quiet = saved.quiet.contains_key(&channel.id.to_string());
+        let is_quiet = saved.is_quiet(channel.id);
         let is_new = channel.last > super::home::seen(saved, channel.id) && !is_quiet;
         is_new || live.channel == Some(channel.id) || self.marks(saved, live, channel.id) > 0
     }

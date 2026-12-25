@@ -39,7 +39,12 @@ use bandolargo_server::copy_data;
 /// O que vai junto na pasta exportada, para quem hospeda.
 const COMPOSE: &str = include_str!("../../../server/docker/compose.yml");
 const READ_ME: &str = include_str!("../../../server/docker/LEIA-ME.txt");
-const UPDATE_SH: &str = include_str!("../../../server/docker/atualizar.sh");
+const UPDATE_SH: [(&str, &str); 3] = [
+    ("atualizar.sh", include_str!("../../../server/docker/atualizar.sh")),
+    // Os mesmos, com as mensagens em inglês.
+    ("update.sh", include_str!("../../../server/docker/update.sh")),
+    ("actualizar.sh", include_str!("../../../server/docker/actualizar.sh")),
+];
 const INSTALL_SH: &str = include_str!("../../../server/docker/instalar.sh");
 const UPDATE_BAT: &str = include_str!("../../../server/docker/atualizar.bat");
 
@@ -103,6 +108,8 @@ pub enum HubMessage {
     Mark(PublicKey, PublicKey),
     /// Silencia um canal de texto de um servidor da lista, ou o traz de volta.
     QuietChannel(usize, i64, Option<u64>),
+    /// O servidor inteiro.
+    QuietServer(usize, Option<u64>),
     /// Desiste, e volta o que estava sendo escrito.
     StopRewrite,
     /// Mostra os textos que ela já teve.
@@ -205,6 +212,8 @@ pub enum HubMessage {
         erase: bool,
     },
     Remove,
+    /// Sai deste servidor da lista, ou só o tira dela, se não estou nele.
+    LeaveFrom(usize),
 }
 
 /// Põe um item antes de outro, ou no fim.
@@ -279,6 +288,8 @@ pub enum HubDialog {
     Bot,
     /// O apelido desta pessoa neste servidor da lista.
     Nick(usize, PublicKey),
+    /// Sair deste servidor da lista?
+    Leave(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,6 +496,11 @@ impl Live {
         true
     }
 
+    /// Estou nele, e não sou o dono: dá para sair.
+    pub fn is_guest(&self) -> bool {
+        self.state.phase == Phase::Open && self.state.role != Role::Owner
+    }
+
     pub(super) fn ask(&self, ask: Ask) {
         if let Some(client) = &self.client {
             client.ask(ask);
@@ -501,8 +517,8 @@ impl Live {
         saved: &'a SavedServer,
     ) -> impl Iterator<Item = &'a Channel> {
         let seen = |id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
-        let is_quiet = |id: i64| saved.quiet.contains_key(&id.to_string());
-        self.state.channels.iter().filter(move |it| it.last > seen(it.id) && !is_quiet(it.id))
+        let is_new = move |it: &&Channel| it.last > seen(it.id) && !saved.is_quiet(it.id);
+        self.state.channels.iter().filter(is_new)
     }
 
     /// O nome de um canal de texto, ou da conversa de um canal de voz.
@@ -554,7 +570,9 @@ fn write_kit_files(folder: &Path, setup: &Setup, data: Option<&Path>) -> std::io
     std::fs::write(folder.join("compose.yml"), COMPOSE)?;
     // O Bloco de Notas antigo só separa as linhas assim.
     std::fs::write(folder.join("LEIA-ME.txt"), READ_ME.replace('\n', "\r\n"))?;
-    std::fs::write(folder.join("atualizar.sh"), UPDATE_SH)?;
+    for (name, script) in UPDATE_SH {
+        std::fs::write(folder.join(name), script)?;
+    }
     std::fs::write(folder.join("instalar.sh"), INSTALL_SH)?;
     std::fs::write(folder.join("atualizar.bat"), UPDATE_BAT.replace('\n', "\r\n"))?;
     Ok(folder.join("compose.yml"))
@@ -745,7 +763,7 @@ impl App {
                 let is_shown = self.is_talk_shown(index) && live.channel == Some(channel);
                 let is_hushed = self.is_quiet(said.author)
                     || self.blocked.iter().any(|(key, _)| *key == said.author)
-                    || self.settings.servers[index].quiet.contains_key(&channel.to_string());
+                    || self.settings.servers[index].is_quiet(channel);
                 if is_shown || is_hushed {
                     return;
                 }
@@ -763,6 +781,9 @@ impl App {
                 }
             }
             Event::Knocked(name) => {
+                if self.settings.servers[index].is_all_quiet() {
+                    return;
+                }
                 let words = (t.knocked)(name, &live.state.server);
                 self.news = Some((words, Instant::now()));
                 self.play(Cue::JoinRequest);
@@ -1122,8 +1143,9 @@ impl App {
             HubMessage::Backup(message) => return self.backup(message),
             HubMessage::Chat(key, message) => return self.write_to(Other::Hub(key), message),
             HubMessage::QuietChannel(index, channel, time) => {
-                self.quiet_channel(index, channel, time);
+                self.quiet_channel(index, Some(channel), time);
             }
+            HubMessage::QuietServer(index, time) => self.quiet_channel(index, None, time),
             HubMessage::Mark(key, who) => {
                 let Some(index) = self.hub_index(key) else { return Task::none() };
                 let live = &mut self.hubs.lives[index];
@@ -1471,37 +1493,70 @@ impl App {
             }
             HubMessage::Ban(key) => ask(self, Ask::Ban { key, on: true }),
             HubMessage::Leave { erase } => {
-                ask(self, Ask::Leave { erase });
-                // Dá tempo de o pedido sair antes de a ligação acabar.
-                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index))
-                    && let Some(client) = live.client.take()
-                {
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_secs(3));
-                        drop(client);
-                    });
+                if let Some(index) = shown {
+                    self.leave_hub(index, erase);
                 }
-                return self.hub(HubMessage::Remove);
             }
             HubMessage::Remove => {
                 if let Some(index) = shown {
-                    // Os dados que ficaram aqui só servem com a chave.
-                    let folder = self.hosting_folder(&self.settings.servers[index]);
-                    if let (Some(folder), Some(setup)) = (folder, self.setup_of(index))
-                        && folder.exists()
-                        && setup.write(&folder).is_err()
-                    {
-                        self.news = Some((self.t().hub.export_failed.to_owned(), Instant::now()));
-                        return Task::none();
-                    }
-                    self.settings.servers.remove(index);
-                    self.hubs.lives.remove(index);
-                    (self.hubs.page, self.hubs.arranging) = (None, None);
-                    self.persist();
+                    self.drop_hub(index);
+                }
+            }
+            HubMessage::LeaveFrom(index) => {
+                self.hubs.dialog = None;
+                let is_inside = |live: &Live| live.is_guest();
+                match self.hubs.lives.get(index).map(is_inside) {
+                    Some(true) => self.leave_hub(index, false),
+                    Some(false) => self.drop_hub(index),
+                    None => {}
                 }
             }
         }
         Task::none()
+    }
+
+    fn leave_hub(&mut self, index: usize, erase: bool) {
+        if let Some(live) = self.hubs.lives.get_mut(index) {
+            live.ask(Ask::Leave { erase });
+            // Dá tempo de o pedido sair antes de a ligação acabar.
+            if let Some(client) = live.client.take() {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    drop(client);
+                });
+            }
+        }
+        self.drop_hub(index);
+    }
+
+    /// Tira da lista este servidor.
+    fn drop_hub(&mut self, index: usize) {
+        let Some(saved) = self.settings.servers.get(index) else { return };
+        // Os dados que ficaram aqui só servem com a chave.
+        let folder = self.hosting_folder(saved);
+        if let (Some(folder), Some(setup)) = (folder, self.setup_of(index))
+            && folder.exists()
+            && setup.write(&folder).is_err()
+        {
+            self.news = Some((self.t().hub.export_failed.to_owned(), Instant::now()));
+            return;
+        }
+        // A conversa do canal dele não tem mais de onde vir.
+        if self.voice_place().is_some_and(|(at, _)| at == index) {
+            self.close_call(false);
+        }
+        self.settings.servers.remove(index);
+        if index < self.hubs.lives.len() {
+            self.hubs.lives.remove(index);
+        }
+        // Os de baixo sobem um lugar, e o que está à vista continua o mesmo.
+        let moved = |at: usize| (at != index).then(|| if at > index { at - 1 } else { at });
+        self.hubs.page = self.hubs.page.and_then(|page| match page {
+            HubPage::Talk(at) => moved(at).map(HubPage::Talk),
+            HubPage::Manage(at) => moved(at).map(HubPage::Manage),
+        });
+        self.hubs.arranging = self.hubs.arranging.and_then(moved);
+        self.persist();
     }
 
     fn start_guard(&self, index: usize) -> Option<Guarding> {
@@ -1734,10 +1789,23 @@ mod tests {
         until([&mut ana, &mut leo], "por ler", |ana, _| {
             ana.hubs.lives[0].unread(&ana.settings.servers[0]) == 1
         });
+        // Silenciado, o servidor inteiro deixa de contar e de avisar.
+        let _ = ana.update(Message::Hub(HubMessage::QuietServer(0, Some(900))));
+        assert_eq!(ana.hubs.lives[0].unread(&ana.settings.servers[0]), 0);
+        let _ = ana.update(Message::Hub(HubMessage::QuietServer(0, None)));
+        assert_eq!(ana.hubs.lives[0].unread(&ana.settings.servers[0]), 1);
         // A chave só fica com quem criou.
         assert!(leo.settings.servers[0].setup.is_empty());
         assert_eq!(leo.settings.servers[0].key, ana.settings.servers[0].key);
-        let _ = leo.update(Message::Hub(HubMessage::Leave { erase: false }));
+        // Sai pelo menu do primeiro, e o segundo, que está à vista, continua à vista.
+        leo.settings.servers.push(SavedServer { name: "Outro".into(), ..SavedServer::default() });
+        leo.hubs.lives.push(Live::default());
+        leo.hubs.page = Some(HubPage::Manage(1));
+        let _ = leo.update(Message::Hub(HubMessage::LeaveFrom(0)));
+        assert_eq!(leo.settings.servers.len(), 1);
+        assert_eq!((leo.hubs.lives.len(), leo.hubs.page), (1, Some(HubPage::Manage(0))));
+        assert_eq!(leo.settings.servers[0].name, "Outro");
+        let _ = leo.update(Message::Hub(HubMessage::Remove));
         assert!(leo.settings.servers.is_empty() && leo.hubs.page.is_none());
         until([&mut ana, &mut leo], "Leo sair", |ana, _| {
             ana.hubs.lives[0].state.members.len() == 1
@@ -3496,7 +3564,7 @@ mod tests {
         assert_eq!(Setup::read(&kit.join("dados")).unwrap(), setup);
         let compose = std::fs::read_to_string(kit.join("compose.yml")).unwrap();
         assert!(compose.contains("./dados:/dados") && compose.contains("47800:47800"));
-        for name in ["LEIA-ME.txt", "atualizar.sh", "atualizar.bat"] {
+        for name in ["LEIA-ME.txt", "atualizar.sh", "update.sh", "actualizar.sh", "atualizar.bat"] {
             assert!(kit.join(name).exists(), "{name}");
         }
         std::fs::remove_dir_all(folder).unwrap();

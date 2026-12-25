@@ -407,6 +407,61 @@ fn categories_fold_and_channels_move_between_them() {
     }
 }
 
+/// No botão direito sobre um servidor: silenciar, o meu apelido nele e sair.
+#[test]
+fn a_server_has_its_own_menu() {
+    for language in Language::ALL {
+        let t = language.texts();
+        for (role, leaves) in
+            [(bandolargo_hub::Role::Member, true), (bandolargo_hub::Role::Owner, false)]
+        {
+            let (mut servers, mut hubs) = hub(role);
+            hubs.lives[0].state.is_newest = true;
+            let label = if leaves { t.hub.leave } else { t.hub.remove };
+            let view = hub_view(t, &servers, &hubs);
+            let (_, items) = view.server_menu(0).unwrap();
+            assert!(matches!(items[0], Item::More(_, Target::QuietServer(0))));
+            assert!(matches!(items[1], Item::Action(name, _) if name == t.hub.nick_edit));
+            assert!(matches!(items[2], Item::Danger(name, _) if name == label));
+            let sent = click(view.dialog(HubDialog::Leave(0), None), SMALLEST, label);
+            assert!(matches!(sent[..], [Message::Hub(HubMessage::LeaveFrom(0))]), "{sent:?}");
+            drop(items);
+            // O que fica neste computador primeiro para de funcionar aqui.
+            servers[0].here = true;
+            servers[0].quiet.insert(SavedServer::WHOLE.into(), u64::MAX);
+            let (_, items) = hub_view(t, &servers, &hubs).server_menu(0).unwrap();
+            assert_eq!(items.len(), if leaves { 3 } else { 2 });
+            assert!(matches!(items[0], Item::Action(name, _) if name == t.hub.unquiet_server));
+        }
+    }
+}
+
+/// Em Privacidade, três conversas. As outras, no quadro que as mostra todas.
+#[test]
+fn only_a_few_conversations_are_listed() {
+    use super::safety::SafetyMessage as Said;
+    let (log, _) = threat();
+    let named = |at: usize| crate::journal::CallLog { room: format!("Sala {at}"), ..log.clone() };
+    let logs: Vec<_> = (1..=5).map(named).collect();
+    let (sounds, devices) = (Sounds::default(), choices());
+    let tall = Size::new(1280.0, 1600.0);
+    for language in Language::ALL {
+        let t = language.texts();
+        let page = |calls| {
+            let safety = Safety { calls: Some(calls), blocked: &[], friends: true, approval: true };
+            Preferences { safety, ..preferences(t, Tab::Privacy, &sounds, &devices) }.view()
+        };
+        assert!(simulate(page(&logs), tall).find("Sala 3").is_ok());
+        assert!(simulate(page(&logs), tall).find("Sala 4").is_err());
+        assert!(simulate(page(&logs[..3]), tall).find(t.safety.record_all).is_err());
+        let sent = click(page(&logs), tall, t.safety.record_all);
+        assert!(matches!(sent[..], [Message::Safety(Said::All(true))]), "{sent:?}");
+        assert!(simulate(safety::all_calls(t, &logs, None), tall).find("Sala 5").is_ok());
+        let sent = click(safety::all_calls(t, &logs, None), SMALLEST, t.actions.close);
+        assert!(matches!(sent[..], [Message::Safety(Said::All(false))]), "{sent:?}");
+    }
+}
+
 /// Recolhido, um canal de voz não diz quem está nele, nem que há alguém. Entrar continua no nome.
 #[test]
 fn a_voice_channel_hides_who_is_in_it() {
@@ -439,9 +494,11 @@ fn a_voice_channel_hides_who_is_in_it() {
             let view = hub_view(t, &servers, &hubs);
             let (_, items) = view.sign_options(0, Sign::Voice(voice)).unwrap();
             assert!(items.iter().any(|it| matches!(it, Item::Action(name, _) if *name == label)));
-            // Na tela inicial, some da lista de servidores.
-            let side = Home { servers: &servers, hubs: &hubs, ..home(t) }.list();
-            assert_eq!(simulate(side, USUAL).find("voz").is_err(), is_shut);
+            // Na tela inicial, o canal continua ali, com a seta que o abre de novo.
+            let side = || Home { servers: &servers, hubs: &hubs, ..home(t) }.list();
+            assert!(simulate(side(), USUAL).find("voz").is_ok());
+            assert_eq!(simulate(side(), USUAL).find("Leo").is_err(), is_shut);
+            assert!(keyboard::sent_by(side(), USUAL).iter().any(is_arrow));
         }
     }
 }
@@ -3847,6 +3904,21 @@ fn photos() {
     photo("servidor-chamada-min", false, SMALLEST, in_call.view(HubPage::Talk(0)));
     let channel = room(4);
     photo("inicio-chamada", true, USUAL, there(pt).view());
+    let mut shut = servers.clone();
+    shut[0].shut = vec![2];
+    shut[0].quiet.insert(SavedServer::WHOLE.into(), u64::MAX);
+    let calm = Home { servers: &shut, hubs: &hubs, ..home(pt) };
+    let (title, items) = calm.hub().server_menu(0).unwrap();
+    let at = Some(iced::Point::new(120.0, 130.0));
+    let menu = super::menu::view(title, items, at, USUAL);
+    photo("servidor-menu", true, USUAL, iced::widget::stack![calm.view(), menu].into());
+    let ask = there(es).hub().dialog(HubDialog::Leave(0), None);
+    photo(
+        "servidor-sair-min-es",
+        false,
+        SMALLEST,
+        iced::widget::stack![there(es).view(), ask].into(),
+    );
     photo("inicio-chamada-min-es", false, SMALLEST, there(es).view());
     // Três por linha, com quem não cabe contado no fim.
     let mut crowd = hub(bandolargo_hub::Role::Member);
@@ -4715,6 +4787,12 @@ fn photos() {
         |t, safety| Preferences { safety, ..preferences(t, Tab::Privacy, &sounds, &devices) };
     photo("privacidade", true, Size::new(1280.0, 1000.0), page(pt, filled).view());
     photo("privacidade-larga", true, WIDE, page(pt, filled).view());
+    let many = vec![log.clone(); 9];
+    let lots = Safety { calls: Some(&many), ..filled };
+    photo("privacidade-muitas", true, Size::new(1280.0, 1000.0), page(pt, lots).view());
+    photo("privacidade-todas", true, USUAL, safety::all_calls(pt, &many, None));
+    photo("privacidade-todas-min-es", false, SMALLEST, safety::all_calls(es, &many, None));
+    photo("sobre", true, USUAL, preferences(pt, Tab::About, &sounds, &devices).view());
     let nothing = Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true };
     photo("privacidade-min-es", false, SMALLEST, page(es, nothing).view());
     let draft = safety::Draft { log, about, blocks: true };

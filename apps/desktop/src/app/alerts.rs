@@ -170,23 +170,28 @@ impl App {
             all.push((Some(Told::NotSaved), toast));
         }
         if matches!(self.stage, Stage::Home) && self.tab.is_none() {
-            let u = &t.update;
-            let update = match &self.update {
-                Status::Found(version) => {
-                    Some((version, (u.found)(version), u.get, Message::DownloadUpdate))
-                }
-                Status::Ready(version) => {
-                    Some((version, (u.ready)(version), u.install, Message::InstallUpdate))
-                }
-                _ => None,
-            };
-            all.extend(update.map(|(version, words, label, message)| {
-                let toast = Toast::new(|c| c.info, words).icon(Icon::Refresh);
-                let toast = toast.action(label, Kind::Primary, message);
-                (Some(Told::Update(version.clone())), toast)
-            }));
+            all.extend(self.update_alert().map(|(told, toast)| (Some(told), toast)));
         }
         all
+    }
+
+    fn update_alert(&self) -> Option<(Told, Toast<'_>)> {
+        let u = &self.t().update;
+        let (version, words, label, message) = match &self.update {
+            Status::Found(version) => (version, (u.found)(version), u.get, Message::DownloadUpdate),
+            Status::Ready(version) => {
+                (version, (u.ready)(version), u.install, Message::InstallUpdate)
+            }
+            _ => return None,
+        };
+        let toast = Toast::new(|c| c.info, words).icon(Icon::Refresh);
+        Some((Told::Update(version.clone()), toast.action(label, Kind::Primary, message)))
+    }
+
+    /// Na escolha do perfil só cabe a versão nova. Ninguém precisa entrar para instalá-la.
+    pub(super) fn gate_toasts(&self) -> Vec<Toast<'_>> {
+        let update = self.update_alert().filter(|(told, _)| !self.told.contains(told));
+        update.into_iter().map(|(told, toast)| toast.close(Message::Dismiss(told))).collect()
     }
 }
 
@@ -194,6 +199,25 @@ impl App {
 mod tests {
     use super::super::tests::app;
     use super::*;
+    use crate::app::Gate;
+
+    /// Na escolha do perfil, a versão nova aparece e se instala. O resto espera alguém entrar.
+    #[test]
+    fn nobody_needs_to_enter_to_update() {
+        let mut app = app("Ana");
+        app.gate = Some(Gate::default());
+        app.not_saved = true;
+        let _ = app.handle(Message::Updated(Status::Ready("9.9.9".into())));
+        assert_eq!(app.update, Status::Ready("9.9.9".into()));
+        let is_shown = iced_test::simulator(app.view()).find(app.t().update.install).is_ok();
+        assert!(is_shown, "o botão está à vista");
+        assert_eq!(app.gate_toasts().len(), 1);
+        assert!(App::passes_gate(&Message::InstallUpdate));
+        let _ = app.handle(Message::Dismiss(Told::Update("9.9.9".into())));
+        assert!(app.gate_toasts().is_empty());
+        let _ = app.handle(Message::Dismiss(Told::NotSaved));
+        assert!(!app.told.contains(&Told::NotSaved), "o que é de um perfil não passa");
+    }
 
     #[test]
     fn alerts_come_go_and_stay_closed() {

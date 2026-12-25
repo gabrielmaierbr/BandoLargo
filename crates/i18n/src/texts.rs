@@ -386,6 +386,8 @@ pub struct AboutTexts {
     pub tab: &'static str,
     pub what: &'static str,
     pub source: &'static str,
+    pub site: &'static str,
+    pub see_site: &'static str,
     pub see_source: &'static str,
     pub trouble: &'static str,
     pub tell: &'static str,
@@ -417,6 +419,7 @@ pub struct TrayTexts {
 #[derive(Debug)]
 pub struct ActionTexts {
     pub cancel: &'static str,
+    pub close: &'static str,
     pub dismiss: &'static str,
 }
 
@@ -773,6 +776,8 @@ pub struct HubTexts {
     pub voice_shut: &'static str,
     pub voice_open: &'static str,
     pub quiet_channel: &'static str,
+    pub quiet_server: &'static str,
+    pub unquiet_server: &'static str,
     pub unquiet_channel: &'static str,
     pub marked: fn(&str, &str) -> String,
     pub create: &'static str,
@@ -925,6 +930,8 @@ pub struct HubTexts {
     pub running: fn(&str) -> String,
     pub old_server: fn(&str) -> String,
     pub used: fn(&str, &str) -> String,
+    pub leave_ask: fn(&str) -> String,
+    pub remove_ask: fn(&str) -> String,
     pub leave: &'static str,
     pub erase: &'static str,
     pub remove: &'static str,
@@ -970,6 +977,7 @@ pub struct HubTexts {
     pub invite_copied: &'static str,
     pub invite_drop: &'static str,
     pub nick: &'static str,
+    pub nick_edit: &'static str,
     pub nick_hint: &'static str,
     pub nick_color: &'static str,
     pub rest: &'static str,
@@ -1121,6 +1129,7 @@ pub struct SafetyTexts {
     pub record_keeps: &'static str,
     pub record_skips: &'static str,
     pub record_proof: &'static str,
+    pub record_all: &'static str,
     pub record_none: &'static str,
     pub record_reading: &'static str,
     pub messages: fn(&str) -> String,

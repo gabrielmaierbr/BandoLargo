@@ -73,6 +73,7 @@ jobs:
           (cd .. && BANDO_SERVIDOR=127.0.0.1:47800 cargo test --locked -q -p bandolargo-server a_running -- --ignored --nocapture) | tee saida
           grep -q 'mensagens de antes: 2' saida
           sh atualizar.sh
+          for script in update actualizar; do sh $script.sh > saida; cat saida; grep -q 'Started again' saida; done
           sleep 3; ./bandolargo-servidor saude
           sudo sh instalar.sh remover; ls dados/servidor.db
           ! ./bandolargo-servidor saude 2> /dev/null

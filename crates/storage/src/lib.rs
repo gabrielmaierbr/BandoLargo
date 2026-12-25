@@ -591,7 +591,7 @@ pub struct SavedServer {
     pub folder: Option<PathBuf>,
     /// A última mensagem lida de cada canal.
     pub seen: BTreeMap<String, i64>,
-    /// Os canais que não avisam, e até quando, em segundos desde 1970.
+    /// Os canais que não avisam, ou [`Self::WHOLE`], e até quando, em segundos desde 1970.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub quiet: BTreeMap<String, u64>,
     /// As categorias fechadas na lista de canais.
@@ -627,6 +627,17 @@ impl Default for SavedBackup {
 
 impl SavedServer {
     pub const MOST: usize = 20;
+    /// Em `quiet`, no lugar do canal: o servidor inteiro.
+    pub const WHOLE: &str = "*";
+
+    /// Este canal não avisa, por ele ou por causa do servidor.
+    pub fn is_quiet(&self, channel: i64) -> bool {
+        self.is_all_quiet() || self.quiet.contains_key(&channel.to_string())
+    }
+
+    pub fn is_all_quiet(&self) -> bool {
+        self.quiet.contains_key(Self::WHOLE)
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]

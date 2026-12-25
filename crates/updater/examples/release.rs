@@ -54,7 +54,13 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                     }
                     let kit: &[&str] = match system {
                         System::Server => &["LEIA-ME.txt", "atualizar.bat"],
-                        System::LinuxServer => &["LEIA-ME.txt", "instalar.sh", "atualizar.sh"],
+                        System::LinuxServer => &[
+                            "LEIA-ME.txt",
+                            "instalar.sh",
+                            "atualizar.sh",
+                            "update.sh",
+                            "actualizar.sh",
+                        ],
                         System::Windows | System::Linux => &[],
                     };
                     let kit: Vec<_> = kit.iter().map(|name| Path::new(KIT).join(name)).collect();

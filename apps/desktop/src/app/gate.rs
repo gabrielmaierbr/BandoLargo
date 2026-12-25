@@ -13,6 +13,7 @@ use iced::widget::image::Handle;
 use iced::widget::{Id, operation};
 use iced::{Task, window};
 
+use super::alerts::Told;
 use super::carry::{self, Luggage};
 use super::{App, Message, Stage};
 use crate::pictures::Film;
@@ -112,11 +113,12 @@ fn show(root: &std::path::Path) -> Vec<Shown> {
     all.collect()
 }
 
-/// O que se sabe antes de alguém entrar: só a aparência, a do primeiro perfil.
+/// O que se sabe antes de alguém entrar: a aparência do primeiro perfil, e se o programa se atualiza.
 fn plain_settings(root: Option<PathBuf>) -> Settings {
     let known = root.map(|root| Store::at(&root).load().interface).unwrap_or_default();
-    let Interface { language, theme, window, .. } = known;
-    let interface = Interface { language, theme, window, friends: false, ..Interface::default() };
+    let Interface { language, theme, window, auto_update, .. } = known;
+    let interface =
+        Interface { language, theme, window, auto_update, friends: false, ..Interface::default() };
     Settings { interface, ..Settings::default() }
 }
 
@@ -157,7 +159,7 @@ pub fn arrive(hidden: bool) -> (Settings, Option<Store>, Option<Gate>) {
 }
 
 impl App {
-    /// O que passa com a porta fechada: ela, a janela e o ícone.
+    /// O que passa com a porta fechada: ela, a janela, o ícone e a versão nova.
     pub(super) const fn passes_gate(message: &Message) -> bool {
         matches!(
             message,
@@ -174,6 +176,11 @@ impl App {
                 | Message::Walk { .. }
                 | Message::Go(_)
                 | Message::Escape
+                | Message::FollowUpdates
+                | Message::Updated(_)
+                | Message::DownloadUpdate
+                | Message::InstallUpdate
+                | Message::Dismiss(Told::Update(_))
         )
     }
 
@@ -293,6 +300,11 @@ impl App {
         next.servers = std::mem::take(&mut self.servers);
         (next.focused, next.away) = (self.focused, self.away);
         next.maximized = self.maximized;
+        // Uma versão nova é do programa, e não de quem entrou: o que já foi baixado continua valendo.
+        next.update = std::mem::take(&mut self.update);
+        next.downloads = self.downloads;
+        next.told = std::mem::take(&mut self.told);
+        next.told.retain(|told| matches!(told, Told::Update(_)));
         (next.system_dark, next.system_contrast) = (self.system_dark, self.system_contrast);
         next.portraits.is_still = self.portraits.is_still;
         // Só há algum se a conta entrou em outro computador: os amigos continuam nele até alguém

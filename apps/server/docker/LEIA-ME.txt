@@ -3,6 +3,8 @@ SERVIDOR DO BANDOLARGO
 O que há aqui
   compose.yml            como o Docker liga o servidor
   atualizar              troca pela versão mais nova: .sh no Linux, .bat no Windows
+  update.sh              o mesmo que atualizar.sh, em inglês (same thing, in English)
+  actualizar.sh          o mesmo também (lo mismo, en inglés)
   instalar.sh            no Linux sem Docker, deixa o servidor sempre ligado
   dados/servidor.toml    a identidade e a configuração deste servidor
 

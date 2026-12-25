@@ -852,6 +852,8 @@ impl App {
             Target::Friend(_)
             | Target::Quiet(_)
             | Target::QuietChannel(..)
+            | Target::QuietServer(_)
+            | Target::Server(_)
             | Target::Me
             | Target::MoodTime
             | Target::Room(_)
@@ -970,6 +972,15 @@ impl App {
                 let name = shorten(&live.channel_name(id)?, 14);
                 Some(((t.friends.quiet_who)(&name), items.into()))
             }
+            Target::QuietServer(index) => {
+                let saved = self.settings.servers.get(index)?;
+                let items = crate::ui::ring::times(t).map(|(label, time)| {
+                    let quiet = HubMessage::QuietServer(index, Some(time));
+                    Item::Action(label, Message::Hub(quiet))
+                });
+                Some(((t.friends.quiet_who)(&shorten(&saved.name, 14)), items.into()))
+            }
+            Target::Server(index) => self.home().hub().server_menu(index),
             Target::Room(index) => self.home().room_options(index),
             Target::Servers => Some(self.home().server_options()),
             Target::Channels(index) => self.home().hub().channel_options(index),

@@ -62,13 +62,19 @@ fn updater() -> Option<bandolargo_updater::Updater> {
 
 fn update() -> Result<()> {
     let updater = updater().ok_or("no Docker, rode atualizar.sh na pasta do compose.yml")?;
-    println!("Procurando…");
+    // Pedido por update.sh ou actualizar.sh.
+    let english = std::env::var("SERVER_LANG").is_ok_and(|it| it == "en");
+    let say = |ours: &str, theirs: &str| println!("{}", if english { theirs } else { ours });
+    say("Procurando…", "Looking for a new version…");
     match updater.fetch(&|_, _| {})? {
         Some(version) => {
             updater.swap()?;
-            println!("Pronto: {version}. Se o servidor estiver aberto, feche e abra de novo.");
+            say(
+                &format!("Pronto: {version}. Se o servidor estiver aberto, feche e abra de novo."),
+                &format!("Done: {version}. If the server is open, close it and open it again."),
+            );
         }
-        None => println!("Já é a mais nova."),
+        None => say("Já é a mais nova.", "Already the latest version."),
     }
     Ok(())
 }

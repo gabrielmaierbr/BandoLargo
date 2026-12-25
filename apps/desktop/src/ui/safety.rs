@@ -21,8 +21,8 @@ use crate::journal::{CallLog, Who};
 /// Onde estão os textos completos.
 const TERMS: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/TERMS.md";
 pub const POLICY: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/PRIVACY.md";
-/// Conversas à mostra na página. O registro guarda todas.
-const MOST: usize = 60;
+/// Conversas à mostra na página. As outras ficam em um quadro por cima.
+const MOST: usize = 3;
 
 #[derive(Debug, Clone)]
 pub enum SafetyMessage {
@@ -38,6 +38,8 @@ pub enum SafetyMessage {
     Save,
     Saved(Option<bool>),
     Cancel,
+    /// Mostra todas as conversas, ou fecha.
+    All(bool),
     Unblock(PublicKey),
     AcceptTerms,
     RefuseTerms,
@@ -113,7 +115,11 @@ impl<'a> Safety<'a> {
             Some([]) => column![quiet(s.record_none)],
             Some(calls) => {
                 let rows = calls.iter().take(MOST).map(|log| line(t, log));
-                column(rows).spacing(10)
+                let all = (calls.len() > MOST).then(|| {
+                    let all = small(s.record_all, Kind::Secondary, 0.0).width(Fill);
+                    all.on_press(send(SafetyMessage::All(true)))
+                });
+                column(rows).push(all).spacing(10)
             }
         };
         card(column![head, content].spacing(16)).width(Fill).into()
@@ -206,6 +212,25 @@ fn window<'a>(
         dialog::over(frost.as_ref(), card, None)
     });
     view.into()
+}
+
+/// Todas as conversas salvas.
+pub fn all_calls<'a>(
+    t: &'a Texts,
+    calls: &'a [CallLog],
+    frost: Option<&Handle>,
+) -> Element<'a, Message> {
+    let content = move || {
+        let rows = calls.iter().map(|log| line(t, log));
+        column![title(t.safety.record), column(rows).spacing(10)].spacing(16).into()
+    };
+    let buttons = move || {
+        let close = action(t.actions.close, Kind::Secondary, theme::MEDIUM);
+        let close = close.on_press(send(SafetyMessage::All(false)));
+        container(close).align_right(Fill).into()
+    };
+    let view = window(frost, REST, content, buttons);
+    opaque(mouse_area(view).on_press(send(SafetyMessage::All(false))))
 }
 
 pub fn report<'a>(t: &'a Texts, draft: &'a Draft, frost: Option<&Handle>) -> Element<'a, Message> {

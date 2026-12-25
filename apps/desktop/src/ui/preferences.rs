@@ -40,6 +40,7 @@ const BANNER: f32 = 200.0;
 const ONE_COLUMN: f32 = 720.0;
 const WIDEST: f32 = 1760.0;
 
+const SITE: &str = "https://nekoyobu.gmaier.com.br/";
 const SOURCE: &str = "https://github.com/gabrielmaierbr/BandoLargo";
 const NEWS: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases/latest";
 pub const BOTS: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/BOTS.md";
@@ -841,6 +842,7 @@ impl<'a> Preferences<'a> {
         let who = column![who.spacing(16).align_y(Center), text(t.what).size(14)].spacing(16);
         let left = vec![
             card(who).width(Fill).into(),
+            Self::link(t.site, "", t.see_site, SITE),
             Self::link(t.source, "", t.see_source, SOURCE),
             Self::link(t.trouble, "", t.tell, TROUBLE),
         ];

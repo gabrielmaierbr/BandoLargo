@@ -674,6 +674,8 @@ pub struct App {
     guide: Option<guide::Guide>,
     /// Falta escolher quem vai usar o programa.
     gate: Option<Gate>,
+    /// Todas as conversas salvas, por cima de Privacidade.
+    shows_calls: bool,
     games: games::Games,
     moods: mood::Moods,
     looks: looks::Looks,
@@ -719,7 +721,7 @@ impl App {
         let start = [
             opening.map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme().map(Message::SystemTheme),
-            if settings.interface.auto_update && gate.is_none() {
+            if settings.interface.auto_update {
                 Task::done(Message::FollowUpdates)
             } else {
                 Task::none()
@@ -783,6 +785,7 @@ impl App {
             language: chosen.unwrap_or_else(Language::detect),
             guide: None,
             gate: None,
+            shows_calls: false,
             games: games::Games::default(),
             moods: mood::Moods::default(),
             looks: looks::Looks::default(),
@@ -2725,6 +2728,7 @@ impl App {
                 }
             }
             SafetyMessage::Cancel => self.report = None,
+            SafetyMessage::All(on) => self.shows_calls = on,
             SafetyMessage::Unblock(key) => self.set_blocked(key, "", false),
             SafetyMessage::AcceptTerms => {
                 self.settings.interface.terms = TERMS;
@@ -3003,6 +3007,7 @@ impl App {
             return Task::none();
         }
         if self.report.take().is_some()
+            || std::mem::take(&mut self.shows_calls)
             || self.guide.take().is_some()
             || self.circle.considering.take().is_some()
             || self.cropping.take().is_some()
@@ -4316,6 +4321,8 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         if let Some(gate) = &self.gate {
             let screen = crate::ui::gate::view(self.t(), self.tone().is_dark(), gate);
+            let toasts = toast::view(self.gate_toasts(), &[]);
+            let screen = iced::widget::stack![screen].push(toasts).into();
             return if frame::IS_OURS {
                 iced::widget::stack![screen, frame::around(self.maximized)].into()
             } else {
@@ -4329,6 +4336,8 @@ impl App {
             Some(safety::terms(self.t(), self.tone().is_dark()))
         } else if let Some(draft) = &self.report {
             Some(safety::report(self.t(), draft, frost))
+        } else if let Some(calls) = self.logs.as_deref().filter(|_| self.shows_calls) {
+            Some(safety::all_calls(self.t(), calls, frost))
         } else if let Some(guide) = &self.guide {
             Some(guide.view(self.t(), self.tone().is_dark(), frost))
         } else if let Some(wants) =

@@ -261,9 +261,8 @@ impl<'a> Home<'a> {
             let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
             let voices = live.into_iter().flat_map(|live| {
                 let hub = self.hub();
-                // Um recolhido nem aparece aqui: a lista só tem os que têm gente.
-                let busy = self.busy(live).filter(move |(voice, _)| !hub.is_shut(index, voice.id));
-                busy.map(move |(voice, people)| hub.voice(index, voice, people, false))
+                // Recolhido, some só a lista de quem está nele.
+                self.busy(live).map(move |(voice, people)| hub.voice(index, voice, people, false))
             });
             let voices: Vec<_> = voices.collect();
             if !voices.is_empty() {
@@ -379,10 +378,12 @@ impl<'a> Home<'a> {
         };
         let detail = detail.wrapping(text::Wrapping::None).into();
         let unread = Some(self.unread(index, saved)).filter(|unread| *unread > 0).map(badge);
+        let quiet = || icons::icon(Icon::BellOff, 14.0, |c| c.secondary).into();
+        let end = unread.or_else(|| saved.is_all_quiet().then(quiet));
         let face = self.server_face(index, saved, SMALL);
-        Self::line(face, shorten(&saved.name, 20), detail, unread)
-            .on_press(go(Some(Self::page_of(index, saved))))
-            .into()
+        let line = Self::line(face, shorten(&saved.name, 20), detail, end)
+            .on_press(go(Some(Self::page_of(index, saved))));
+        menu::spot(line, Target::Server(index))
     }
 
     fn room(self, index: usize, room: &'a SavedRoom) -> Element<'a, Message> {
@@ -428,7 +429,8 @@ impl<'a> Home<'a> {
             let badge = (unread > 0).then(|| {
                 container(badge(unread)).align_right(LARGE + 8.0).align_bottom(LARGE + 8.0)
             });
-            rows.push(center(iced::widget::stack![view].push(badge).into()));
+            let view = iced::widget::stack![view].push(badge);
+            rows.push(center(menu::spot(view, Target::Server(index))));
         }
         rows.push(center(self.add(LARGE)));
         widgets::scroll(container(column(rows).spacing(6)).padding([9, 0]))

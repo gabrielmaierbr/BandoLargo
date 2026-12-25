@@ -357,7 +357,7 @@ pub fn text_room<'a>(
     let is_shown = live.channel == Some(channel.id) && live.state.found.is_none() && !is_covered;
     let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
     let is_quiet = saved.quiet.contains_key(&channel.id.to_string());
-    let is_new = channel.last > seen && !is_shown && !is_quiet;
+    let is_new = channel.last > seen && !is_shown && !saved.is_quiet(channel.id);
     let marks = if is_shown { 0 } else { view.marks(saved, live, channel.id) };
     let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
     let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
@@ -433,6 +433,7 @@ impl<'a> HubView<'a> {
             HubDialog::Invite => self.invite_dialog(),
             HubDialog::Bot => self.bot_dialog(),
             HubDialog::Nick(index, key) => self.nick_dialog(index, key),
+            HubDialog::Leave(index) => self.confirm_leave(index),
         };
         let is_wide = matches!(
             dialog,
@@ -506,6 +507,41 @@ impl<'a> HubView<'a> {
     }
 
     /// Banir tira a pessoa na hora: pergunta antes.
+    fn confirm_leave(self, index: usize) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let name = self.servers.get(index).map_or_else(String::new, |it| shorten(&it.name, 30));
+        let is_guest = self.hubs.lives.get(index).is_some_and(HubLive::is_guest);
+        let (ask, label) = if is_guest { (t.leave_ask, t.leave) } else { (t.remove_ask, t.remove) };
+        let ask = text(ask(&name)).size(18).font(fonts::BOLD);
+        let leave = action(label, Kind::Danger, theme::LARGE);
+        let leave = leave.on_press(send(HubMessage::LeaveFrom(index)));
+        column![ask, footer(self.cancel(), leave)].spacing(20).into()
+    }
+
+    /// No botão direito sobre um servidor da lista.
+    pub fn server_menu(self, index: usize) -> Option<(String, Vec<Item<'a>>)> {
+        let (t, saved) = (&self.t.hub, self.servers.get(index)?);
+        let live = self.hubs.lives.get(index);
+        let mut items = vec![if saved.is_all_quiet() {
+            Item::Action(t.unquiet_server, send(HubMessage::QuietServer(index, None)))
+        } else {
+            Item::More(t.quiet_server, Target::QuietServer(index))
+        }];
+        let open = live.filter(|live| live.state.phase == Phase::Open);
+        if let Some((live, me)) = open.zip(self.me) {
+            let nick = HubMessage::More(MoreMessage::Nick(index, me));
+            let nick = if live.state.is_newest { nick } else { HubMessage::TooOld };
+            items.push(Item::Action(t.nick_edit, send(nick)));
+        }
+        let ask = send(HubMessage::Open(Some(HubDialog::Leave(index))));
+        if live.is_some_and(HubLive::is_guest) {
+            items.push(Item::Danger(t.leave, ask));
+        } else if !saved.here {
+            items.push(Item::Danger(t.remove, ask));
+        }
+        Some((shorten(&saved.name, 24), items))
+    }
+
     fn confirm_ban(self, index: usize, key: PublicKey) -> Element<'a, Message> {
         let t = &self.t.hub;
         let members = self.hubs.lives.get(index).map(|live| &live.state.members);
@@ -999,8 +1035,7 @@ impl<'a> HubView<'a> {
         let line = line.push(lock);
         let talk = voice.talk.as_ref();
         let is_new = talk.zip(self.servers.get(index)).is_some_and(|(talk, saved)| {
-            let is_quiet = saved.quiet.contains_key(&talk.id.to_string());
-            talk.last > super::home::seen(saved, talk.id) && !is_quiet
+            talk.last > super::home::seen(saved, talk.id) && !saved.is_quiet(talk.id)
         });
         let dot = is_new
             .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
