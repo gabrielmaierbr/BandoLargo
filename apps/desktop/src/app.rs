@@ -168,6 +168,8 @@ pub enum CallPlace {
 #[derive(Debug, Clone)]
 pub enum Message {
     Nickname(String),
+    /// A frase do perfil, enquanto se escreve.
+    Phrase(String),
     Invite(String),
     Paste,
     Pasted(Option<String>),
@@ -903,6 +905,7 @@ impl App {
         }
         match message {
             Message::Nickname(name) => self.settings.interface.nickname = name,
+            Message::Phrase(text) => self.write_phrase(text),
             Message::Invite(text) => (self.invite, self.bad_invite) = (text, false),
             Message::Paste => return clipboard::read().map(Message::Pasted),
             Message::Pasted(text) => {
@@ -2883,6 +2886,7 @@ impl App {
             hidden: false,
             lent: None,
             presence: self.standing().clone(),
+            phrase: self.phrase().to_owned(),
         }
     }
 
@@ -2997,6 +3001,7 @@ impl App {
             friends: self.friends_view(),
             game: self.suggested_game().filter(|_| self.settings.video.suggest_games),
             mood: self.mood(),
+            phrase: self.phrase(),
             mute: self.my_mute(),
             only_friends: self.settings.interface.only_friends,
             mini: self.mini(),
@@ -4085,6 +4090,7 @@ impl App {
                 devices: self.lobby(),
                 video: &self.settings.video,
                 show_game: self.settings.interface.show_game,
+                phrase: &self.settings.interface.phrase,
                 cards: &self.cards,
                 auto_update: self.settings.interface.auto_update,
                 update: &self.update,
@@ -4827,6 +4833,18 @@ pub mod tests {
             })
         });
         assert!(!seems_late(&ana) && online(&ana, l));
+        // A frase só vai quando ele para de escrever, e some quando é apagada.
+        let phrase = |app: &App| app.circle.lives[&l].phrase().map(str::to_owned);
+        for text in ["J", "Já volt", "Já volto  "] {
+            let _ = leo.update(Message::Phrase(text.into()));
+        }
+        until([&mut ana, &mut leo], "a frase", |ana, _| {
+            let seen = phrase(ana);
+            assert!(seen.is_none() || seen.as_deref() == Some("Já volto"), "{seen:?}");
+            seen.is_some()
+        });
+        let _ = leo.update(Message::Phrase(String::new()));
+        until([&mut ana, &mut leo], "sem frase", |ana, _| phrase(ana).is_none());
         leo.circle.lives.get_mut(&a).unwrap().talk.chat.read();
         leo.news = None;
         // Silenciado, o que ele escreve chega sem avisar.
@@ -5547,7 +5565,7 @@ pub mod tests {
             assert!(!ana.tiles[0].reduced, "reduziu sem precisar");
             since.elapsed() > Duration::from_secs(6)
         });
-        send(&mut ana, ShareMessage::Bitrate(16_000));
+        send(&mut ana, ShareMessage::Bitrate(20_000));
 
         // Com pouco envio, a imagem diminui em vez de borrar. Com folga, volta.
         let seen = |leo: &App| leo.tiles[0].screen.as_ref().unwrap().stats().size.1;

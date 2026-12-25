@@ -196,6 +196,8 @@ impl App {
             let grades = grades.map(|grade| (grade.name.as_str(), grade.color)).collect();
             Place { server: &saved.name, role, grades }
         });
+        let is_blocked = self.blocked.iter().any(|(blocked, _)| *blocked == key);
+        let phrases = shared.iter().map(|(.., member)| member.phrase.as_str());
         Some(Profile {
             t,
             key,
@@ -222,10 +224,18 @@ impl App {
             } else {
                 live.and_then(crate::friends::Live::playing)
             },
+            phrase: if is_me {
+                Some(self.phrase()).filter(|phrase| !phrase.is_empty())
+            } else {
+                let friend = live.and_then(crate::friends::Live::phrase);
+                let here = person.map(|person| person.phrase.as_str());
+                let mut all = friend.into_iter().chain(here).chain(phrases);
+                all.find(|phrase| !phrase.is_empty()).filter(|_| !is_blocked)
+            },
             places: places.collect(),
             bond: friend.map(|friend| friend.bond),
             has_friends: self.settings.interface.friends,
-            is_blocked: self.blocked.iter().any(|(blocked, _)| *blocked == key),
+            is_blocked,
             copied: self.circle.is_copied(),
         })
     }

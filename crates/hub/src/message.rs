@@ -36,6 +36,9 @@ pub struct Hello {
     /// Como apareço desde o começo. Desde a 0.16.1.
     #[serde(default)]
     pub mood: Mood,
+    /// A frase do meu perfil. Desde a 0.17.1.
+    #[serde(default)]
+    pub phrase: String,
 }
 
 impl Hello {
@@ -76,6 +79,9 @@ pub struct Member {
     /// Quem está invisível vem como fora do ar, e ninguém fica sabendo da diferença.
     #[serde(default)]
     pub mood: Mood,
+    /// A frase do perfil, de quem está à vista.
+    #[serde(default)]
+    pub phrase: String,
     #[serde(default)]
     pub face: Option<Face>,
     /// A imagem larga do perfil.
@@ -616,6 +622,8 @@ pub enum Ask {
     },
     /// Como quero aparecer aos membros. Desde a 0.16.1.
     Mood(Mood),
+    /// A frase do meu perfil. Desde a 0.17.1.
+    Phrase(String),
     /// Tira alguém do canal de voz em que está. Ela pode voltar. Desde a 0.16.0.
     Expel(PublicKey),
     /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.15.2.

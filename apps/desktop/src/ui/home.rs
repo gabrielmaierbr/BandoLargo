@@ -69,6 +69,8 @@ pub struct Home<'a> {
     pub friends: FriendsView<'a>,
     /// Como apareço, e se falo e ouço. Fora de uma chamada, vale para a próxima.
     pub mood: Mood,
+    /// A frase do meu perfil. Vazia, não há.
+    pub phrase: &'a str,
     pub mute: MuteState,
     /// O jogo aberto agora.
     pub game: Option<&'a bandolargo_video::Game>,
@@ -258,7 +260,11 @@ impl<'a> Home<'a> {
 
     /// Embaixo de tudo, do começo ao fim da coluna.
     pub fn me(self) -> Element<'a, Message> {
-        let status = friends::mood_line(self.t, Some(self.mood), "");
+        let status = if self.phrase.is_empty() {
+            friends::mood_line(self.t, Some(self.mood), "")
+        } else {
+            friends::phrase_line(self.phrase, 20)
+        };
         let words = container(column![self.my_name(), status].spacing(1)).width(Fill).clip(true);
         let who = row![self.my_face(36.0), words].spacing(10).align_y(Center);
         let who = button(container(who).center_y(Fill))

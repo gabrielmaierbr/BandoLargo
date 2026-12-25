@@ -108,6 +108,8 @@ pub struct Preferences<'a> {
     pub video: &'a Video,
     /// Os amigos veem o jogo aberto.
     pub show_game: bool,
+    /// A frase do perfil, enquanto se escreve.
+    pub phrase: &'a str,
     /// Nomes das placas de vídeo.
     pub cards: &'a [String],
     pub auto_update: bool,
@@ -233,7 +235,9 @@ impl<'a> Preferences<'a> {
             .on_submit(Message::Persist);
         let later = self.in_call.then(|| caption(t.name_later));
         let name = column![field(t.name, name)].push(later).spacing(6);
-        let who = card(column![photo, banner, name].spacing(20)).width(Fill);
+        let phrase = input(t.phrase_hint, self.phrase, Message::Phrase).on_submit(Message::Persist);
+        let phrase = field(t.phrase, phrase);
+        let who = card(column![photo, banner, name, phrase].spacing(20)).width(Fill);
         let f = &self.t.friends;
         let id = self.code.map(|code| {
             let label = if self.code_copied { f.copied } else { f.copy };

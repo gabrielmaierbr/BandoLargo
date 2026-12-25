@@ -12,7 +12,8 @@ use bandolargo_hub::{
     Phase, Post, Role, Said, Setup, Sign, State, Trouble, upload,
 };
 use bandolargo_network::{
-    FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_text,
+    FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
+    clean_text,
 };
 use bandolargo_storage::SavedServer;
 use iced::Task;
@@ -333,6 +334,13 @@ impl Live {
         }
     }
 
+    /// E a frase do meu perfil.
+    pub fn set_phrase(&self, phrase: &str) {
+        if let Some(client) = &self.client {
+            client.set_phrase(phrase);
+        }
+    }
+
     /// Uma mensagem à vista, na conversa ou no que a busca achou.
     pub fn said(&self, id: i64) -> Option<&Said> {
         self.visible().iter().find(|said| said.id == id)
@@ -461,7 +469,9 @@ impl App {
             let (None, Some(address), Some(seed)) = (&live.client, place, self.seed) else {
                 continue;
             };
-            let me = Key::from_seed(seed).map(|me| me.on_device(&self.device).in_mood(mood));
+            let phrase = clean_phrase(&self.settings.interface.phrase);
+            let me = Key::from_seed(seed);
+            let me = me.map(|me| me.on_device(&self.device).in_mood(mood).with_phrase(&phrase));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
                 let known = saved.key.parse().ok();

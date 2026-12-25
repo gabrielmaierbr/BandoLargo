@@ -83,6 +83,8 @@ pub struct Person {
     /// Como ela quer aparecer. Só entre amigos.
     pub mood: Mood,
     pub playing: Option<Playing>,
+    /// A frase do perfil dela. Vazia, não há.
+    pub phrase: String,
 }
 
 /// Como apareço para os amigos.

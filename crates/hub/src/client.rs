@@ -173,6 +173,7 @@ pub struct Client {
     closed: Arc<AtomicBool>,
     bell: Arc<Mutex<Option<Bell>>>,
     mood: Arc<Mutex<Mood>>,
+    phrase: Arc<Mutex<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -200,7 +201,7 @@ impl Client {
         let state = Arc::new(Mutex::new(State { key: known, ..State::default() }));
         let closed = Arc::new(AtomicBool::new(false));
         let bell = Arc::<Mutex<Option<Bell>>>::default();
-        let mood = me.mood().clone();
+        let (mood, phrase) = (me.mood().clone(), me.phrase().clone());
         let mut worker = Worker {
             address,
             me,
@@ -213,7 +214,7 @@ impl Client {
             bell: bell.clone(),
         };
         thread::spawn(move || worker.run());
-        Self { asks, events: Mutex::new(events), state, closed, bell, mood }
+        Self { asks, events: Mutex::new(events), state, closed, bell, mood, phrase }
     }
 
     fn ring(&self) {
@@ -226,6 +227,16 @@ impl Client {
     pub fn set_mood(&self, mood: Mood) {
         if std::mem::replace(&mut *lock(&self.mood), mood) != mood {
             self.ask(Ask::Mood(mood));
+        }
+    }
+
+    /// A frase do meu perfil agora, e depois de uma queda.
+    pub fn set_phrase(&self, phrase: &str) {
+        let mut mine = lock(&self.phrase);
+        if *mine != phrase {
+            phrase.clone_into(&mut mine);
+            drop(mine);
+            self.ask(Ask::Phrase(phrase.to_owned()));
         }
     }
 
@@ -531,8 +542,8 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
 
 fn hello(me: &Key, name: String, purpose: Purpose) -> Hello {
     let (level, device) = (Hello::LEVEL, me.device().to_owned());
-    let mood = *me.mood().lock().unwrap_or_else(PoisonError::into_inner);
-    Hello { version: VERSION, name, purpose, voice: true, moves: true, level, device, mood }
+    let (mood, phrase) = (*lock(me.mood()), lock(me.phrase()).clone());
+    Hello { version: VERSION, name, purpose, voice: true, moves: true, level, device, mood, phrase }
 }
 
 fn begin(

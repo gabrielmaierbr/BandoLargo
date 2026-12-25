@@ -105,6 +105,15 @@ pub fn clean_text(text: &str) -> String {
     text.trim().to_owned()
 }
 
+/// Letras da frase do perfil.
+pub const MAX_PHRASE: usize = 60;
+
+/// A frase do perfil, em uma linha só.
+pub fn clean_phrase(text: &str) -> String {
+    let words = clean_text(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    words.chars().take(MAX_PHRASE).collect::<String>().trim_end().to_owned()
+}
+
 /// Tira espaços sobrando e caracteres invisíveis, e limita o tamanho.
 pub fn clean_name(name: &str) -> String {
     let visible: String = name.chars().filter(|letter| !letter.is_control()).collect();

@@ -40,6 +40,7 @@ pub struct Key {
     device: String,
     /// Vale também para quando a ligação cair e voltar.
     mood: Arc<Mutex<Mood>>,
+    phrase: Arc<Mutex<String>>,
 }
 
 impl Key {
@@ -53,7 +54,13 @@ impl Key {
 
     pub fn from_seed(seed: [u8; 32]) -> Option<Self> {
         let pair = Ed25519KeyPair::from_seed_unchecked(&seed).ok()?;
-        Some(Self { seed, pair, device: String::new(), mood: Arc::default() })
+        Some(Self {
+            seed,
+            pair,
+            device: String::new(),
+            mood: Arc::default(),
+            phrase: Arc::default(),
+        })
     }
 
     /// Um segredo que só este computador tem. O servidor o reconhece.
@@ -66,6 +73,16 @@ impl Key {
     #[must_use]
     pub fn in_mood(self, mood: Mood) -> Self {
         Self { mood: Arc::new(Mutex::new(mood)), ..self }
+    }
+
+    /// A frase do meu perfil, do mesmo jeito.
+    #[must_use]
+    pub fn with_phrase(self, phrase: &str) -> Self {
+        Self { phrase: Arc::new(Mutex::new(phrase.to_owned())), ..self }
+    }
+
+    pub(crate) const fn phrase(&self) -> &Arc<Mutex<String>> {
+        &self.phrase
     }
 
     pub(crate) const fn mood(&self) -> &Arc<Mutex<Mood>> {

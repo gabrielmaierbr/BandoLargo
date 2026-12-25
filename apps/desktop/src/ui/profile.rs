@@ -21,6 +21,8 @@ const RING: f32 = 4.0;
 /// Quanto da foto fica por cima da imagem larga.
 const RAISED: f32 = 48.0;
 const PADDING: f32 = 18.0;
+/// A mais, embaixo da imagem larga, para a frase caber em duas linhas.
+const GAP: f32 = 6.0;
 
 /// Um servidor em que nós dois estamos.
 #[derive(Debug, Clone)]
@@ -46,6 +48,8 @@ pub struct Profile<'a> {
     /// Como aparece. `None` para quem está fora.
     pub mood: Option<Mood>,
     pub playing: Option<&'a Playing>,
+    /// O que ela escreveu no perfil.
+    pub phrase: Option<&'a str>,
     pub places: Vec<Place<'a>>,
     /// O que há entre nós na lista de amigos.
     pub bond: Option<Bond>,
@@ -91,7 +95,16 @@ impl<'a> Profile<'a> {
         let above = WIDTH / Shape::Wide.ratio() - RAISED;
         let face = container(face).padding(Padding::ZERO.top(above).left(PADDING - RING));
         let rest = FACE + 2.0 * RING - RAISED;
-        let head = stack![column![wide, space().height(rest)], face];
+        // Ao lado da foto, na mesma altura do que sobra dela embaixo da imagem larga.
+        let left = PADDING + FACE + RING + 8.0;
+        let phrase = self.phrase.map(|phrase| {
+            let phrase = container(text(phrase).size(13).line_height(1.2)).padding([6, 10]);
+            let phrase = container(phrase.style(theme::panel)).center_y(rest + GAP);
+            let place = Padding::ZERO.top(WIDTH / Shape::Wide.ratio() + 2.0).left(left);
+            container(phrase).width(Fill).padding(place.right(PADDING))
+        });
+        let more = if phrase.is_some() { GAP } else { 0.0 };
+        let head = stack![column![wide, space().height(rest + more)], face].push(phrase);
         let body = container(self.body()).padding(Padding::new(PADDING).top(10));
         let content = scrollable(column![head, body]).style(theme::scroll).height(Shrink);
         container(content).width(WIDTH).padding(1).style(theme::panel).into()

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use bandolargo_domain::MAX_PEOPLE;
 use bandolargo_protocol::{
     Codec, Control, Invite, Member, Mood, PeerId, Presence, PublicKey, Stream, clean_name,
-    number_of,
+    clean_phrase, number_of,
 };
 
 pub use chat::Chat;
@@ -133,6 +133,7 @@ pub enum Command {
     Decline,
     CallOff,
     Presence(Standing),
+    Phrase(String),
     /// Encerra para todos.
     Close,
     /// Só acorda a thread.
@@ -408,6 +409,9 @@ impl Node {
         if self.network.reduced > 0 {
             self.send(id, &Control::Reduced(self.network.reduced));
         }
+        if !self.network.phrase.is_empty() {
+            self.send(id, &Control::Phrase(self.network.phrase.clone()));
+        }
         if self.network.photo.is_some() {
             self.send(id, &photo::message(&self.network.photo));
         }
@@ -541,6 +545,11 @@ impl Node {
             Control::Reduced(cut) => {
                 if let Some(peer) = self.peer(from) {
                     peer.reduced = if cut < 100 { cut } else { 0 };
+                }
+            }
+            Control::Phrase(text) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.phrase = clean_phrase(&text);
                 }
             }
             Control::Photo(text) => {
@@ -816,6 +825,10 @@ impl Node {
                     self.broadcast(&presence);
                 }
             }
+            Command::Phrase(phrase) => {
+                self.broadcast(&Control::Phrase(phrase.clone()));
+                self.network.phrase = phrase;
+            }
             Command::Decline if self.network.pair => self.broadcast(&Control::Declined),
             Command::CallOff if self.network.pair => self.broadcast(&Control::CallOff),
             Command::Unplug(out) => self.sockets.unplugged = out,
@@ -892,6 +905,7 @@ impl Node {
                 banner: peer.map_or_else(Look::default, |peer| peer.banner.clone()),
                 mood: peer.map_or_else(Mood::default, |peer| peer.mood),
                 playing: peer.and_then(|peer| peer.playing.clone()),
+                phrase: peer.map_or_else(String::new, |peer| peer.phrase.clone()),
             }
         };
         let others = self.members.iter().filter(|member| member.id != self.me.id);

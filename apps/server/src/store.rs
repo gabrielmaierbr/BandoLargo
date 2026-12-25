@@ -281,6 +281,7 @@ impl Store {
                 role,
                 online: false,
                 mood: Default::default(),
+                phrase: String::new(),
                 face,
                 banner,
                 grades,

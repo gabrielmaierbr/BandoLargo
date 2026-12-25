@@ -284,7 +284,10 @@ impl<'a> FriendsView<'a> {
         let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
         let status = match live.and_then(|(_, live)| live.playing()) {
             Some(playing) => playing_line(playing),
-            None => mood_line(self.t, mood, t.offline),
+            None => {
+                let phrase = live.and_then(|(_, live)| live.phrase());
+                phrase.map_or_else(|| mood_line(self.t, mood, t.offline), |it| phrase_line(it, 28))
+            }
         };
         let unread = live.map_or(0, |(_, live)| live.talk.chat.unread);
         let unread = (unread > 0).then(|| {
@@ -371,7 +374,10 @@ impl<'a> FriendsView<'a> {
         let mood = live.mood().filter(|mood| mood.is_visible());
         let status = match live.playing() {
             Some(playing) => playing_line(playing),
-            None => mood_line(self.t, mood, away),
+            None => {
+                let phrase = live.phrase().map(|it| phrase_line(it, 28));
+                phrase.unwrap_or_else(|| mood_line(self.t, mood, away))
+            }
         };
         let back = button(iced::widget::center(mark(Icon::Back, 16.0)))
             .kind(Kind::Quiet)
@@ -410,6 +416,11 @@ pub fn mood_line<'a>(t: &'a Texts, mood: Option<Mood>, away: &'a str) -> Element
         }
         None => caption(away).into(),
     }
+}
+
+/// A frase do perfil, no lugar do status: a cor dele já está ao lado da foto.
+pub fn phrase_line<'a>(phrase: &str, letters: usize) -> Element<'a, Message> {
+    caption(shorten(phrase, letters)).wrapping(text::Wrapping::None).into()
 }
 
 /// Há quanto tempo se joga, sem contar os segundos.

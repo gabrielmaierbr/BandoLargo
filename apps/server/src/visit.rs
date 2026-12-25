@@ -13,6 +13,7 @@ use bandolargo_hub::{
     Ask, Doing, Hello, Line, Packet, Purpose, Refusal, Result, Tell, Trouble, VERSION, accept,
     sha256,
 };
+use bandolargo_protocol::clean_phrase;
 use rustls::ServerConfig;
 
 use crate::files::is_hash;
@@ -182,6 +183,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
             moves,
             level: hello.level,
             mood: hello.mood,
+            phrase: clean_phrase(&hello.phrase),
             device: Some(&hello.device)
                 .filter(|it| !it.is_empty())
                 .map(|it| sha256(it.as_bytes()))

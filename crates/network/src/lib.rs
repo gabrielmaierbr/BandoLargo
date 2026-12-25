@@ -34,8 +34,8 @@ mod wire;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
-    Codec, Invite, Keeping, Lent, MAX_TEXT_LETTERS, Mood, PeerId, PublicKey, Refusal, Stream,
-    Ticket, clean_name, clean_text,
+    Codec, Invite, Keeping, Lent, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, PeerId, PublicKey, Refusal,
+    Stream, Ticket, clean_name, clean_phrase, clean_text,
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
@@ -163,6 +163,8 @@ pub struct Network {
     pub lent: Option<Lent>,
     /// Como apareço para os amigos.
     pub presence: Standing,
+    /// A frase do meu perfil. Vazia, não há.
+    pub phrase: String,
 }
 
 impl Network {

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{Mood, Playing, Standing};
+use bandolargo_network::{MAX_PHRASE, Mood, Playing, Standing, clean_phrase};
 use iced::Task;
 
 use super::{App, Message, Stage, in_background, now};
@@ -12,6 +12,8 @@ use crate::ui::menu::{Item, Menu, Target};
 const IDLE: Duration = Duration::from_secs(10 * 60);
 /// De quanto em quanto tempo olhar isso.
 const LOOK: Duration = Duration::from_secs(10);
+/// Quem ainda está escrevendo a frase não a conta letra por letra.
+const WRITING: Duration = Duration::from_millis(1200);
 
 #[derive(Debug, Default)]
 pub struct Moods {
@@ -23,6 +25,9 @@ pub struct Moods {
     playing: Option<(Option<u32>, Playing)>,
     /// O que já contei aos amigos.
     told: Standing,
+    /// A frase que os outros veem, e quando mexi nela pela última vez.
+    phrase: String,
+    written: Option<Instant>,
 }
 
 impl App {
@@ -55,6 +60,38 @@ impl App {
         }
     }
 
+    /// A frase do meu perfil, como os outros a veem.
+    pub(super) fn phrase(&self) -> &str {
+        &self.moods.phrase
+    }
+
+    pub(super) fn write_phrase(&mut self, text: String) {
+        self.settings.interface.phrase = text.chars().take(MAX_PHRASE).collect();
+        self.moods.written = Some(Instant::now());
+    }
+
+    /// Conta a frase a todos, depois que a pessoa para de escrever.
+    fn follow_phrase(&mut self) {
+        if self.moods.written.is_some_and(|at| at.elapsed() < WRITING) {
+            return;
+        }
+        let phrase = clean_phrase(&self.settings.interface.phrase);
+        if self.moods.written.take().is_some() {
+            self.settings.interface.phrase.clone_from(&phrase);
+            self.persist();
+        }
+        self.hubs.lives.iter().for_each(|live| live.set_phrase(&phrase));
+        if self.moods.phrase != phrase {
+            if let Some(desk) = &self.circle.desk {
+                desk.set_phrase(&phrase);
+            }
+            let friends = self.circle.lives.values().filter_map(|live| live.link.as_ref());
+            friends.for_each(|(_, room)| room.set_phrase(&phrase));
+            self.with_room(|room| room.set_phrase(&phrase));
+            self.moods.phrase = phrase;
+        }
+    }
+
     /// Volta a aparecer online depois deste tempo. `None`: fica até eu mudar.
     pub(super) fn keep_mood(&mut self, seconds: Option<u64>) {
         self.settings.interface.mood_until = seconds.map(|it| now().saturating_add(it));
@@ -67,6 +104,7 @@ impl App {
             self.set_mood(Mood::Online);
         }
         self.follow_presence();
+        self.follow_phrase();
         if self.moods.looked.is_some_and(|at| at.elapsed() < LOOK) {
             return Task::none();
         }

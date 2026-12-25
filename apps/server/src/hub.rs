@@ -14,7 +14,7 @@ use bandolargo_hub::{
     VoiceChannel, clean_title, sha256,
 };
 use bandolargo_protocol::{
-    LentPass, Mood, PublicKey, clean_name, clean_text, group_letters, random_secret,
+    LentPass, Mood, PublicKey, clean_name, clean_phrase, clean_text, group_letters, random_secret,
 };
 
 use crate::Flag;
@@ -60,6 +60,7 @@ pub struct Seat {
     pub level: u32,
     /// Como quer aparecer.
     pub mood: Mood,
+    pub phrase: String,
     /// O resumo do que reconhece o computador.
     pub device: String,
     /// O canal de voz em que está.
@@ -443,11 +444,12 @@ impl Hub {
         let online: Vec<_> = lock(&self.seats)
             .values()
             .filter(|seat| seat.mood.is_visible())
-            .map(|seat| (seat.key, seat.mood))
+            .map(|seat| (seat.key, (seat.mood, seat.phrase.clone())))
             .collect();
         for member in &mut members {
-            let mood = online.iter().find(|(key, _)| *key == member.key).map(|(_, mood)| *mood);
-            (member.online, member.mood) = (mood.is_some(), mood.unwrap_or_default());
+            let seen = online.iter().find(|(key, _)| *key == member.key).map(|(_, it)| it.clone());
+            member.online = seen.is_some();
+            (member.mood, member.phrase) = seen.unwrap_or_default();
         }
         // Só quem pode aceitar fica sabendo de quem espera, e de quem está bloqueado.
         let (greeters, others): (Vec<_>, Vec<_>) =
@@ -980,6 +982,12 @@ impl Hub {
             Ask::Mood(mood) => {
                 if let Some(seat) = lock(&self.seats).get_mut(&seat) {
                     seat.mood = mood;
+                }
+                self.show_members();
+            }
+            Ask::Phrase(phrase) => {
+                if let Some(seat) = lock(&self.seats).get_mut(&seat) {
+                    seat.phrase = clean_phrase(&phrase);
                 }
                 self.show_members();
             }

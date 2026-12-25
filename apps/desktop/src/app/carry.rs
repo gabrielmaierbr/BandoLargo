@@ -53,6 +53,7 @@ pub struct Luggage {
     /// O segredo da identidade, em hexadecimal.
     secret: String,
     nickname: String,
+    phrase: String,
     photo: Option<Vec<u8>>,
     motion: Option<Vec<u8>>,
     banner: Option<Vec<u8>>,
@@ -92,6 +93,9 @@ fn merge<T: Clone, K: PartialEq>(here: &mut Vec<T>, came: Vec<T>, key: impl Fn(&
 fn unpack_into(settings: &mut Settings, luggage: &mut Luggage) {
     if !luggage.nickname.trim().is_empty() {
         settings.interface.nickname = std::mem::take(&mut luggage.nickname);
+    }
+    if !luggage.phrase.is_empty() {
+        settings.interface.phrase = std::mem::take(&mut luggage.phrase);
     }
     merge(&mut settings.friends, std::mem::take(&mut luggage.friends), |it| it.code.clone());
     settings.friends.truncate(Friend::MOST);
@@ -178,6 +182,7 @@ impl App {
         let luggage = Luggage {
             secret: store.secret()?,
             nickname: self.settings.interface.nickname.clone(),
+            phrase: self.settings.interface.phrase.clone(),
             photo: store.photo(),
             motion: store.motion(),
             banner,

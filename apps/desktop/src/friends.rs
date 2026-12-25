@@ -128,6 +128,12 @@ impl Live {
         person.playing.as_ref().filter(|_| self.is_online())
     }
 
+    /// A frase do perfil dele. De quem está invisível, contaria que está aqui.
+    pub fn phrase(&self) -> Option<&str> {
+        let person = self.snapshot.people.first().filter(|_| self.is_online())?;
+        Some(person.phrase.as_str()).filter(|phrase| !phrase.is_empty())
+    }
+
     /// Troca a ligação, ou fica sem nenhuma.
     pub fn relink(&mut self, link: Option<(u64, Room)>, name: &str) {
         self.talk.settle(&self.snapshot, name);

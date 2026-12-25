@@ -1257,7 +1257,9 @@ impl<'a> HubView<'a> {
             })
             .collect();
         let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
-        let words = column![name].push(role.map(caption)).push(grades).spacing(1);
+        let phrase = if is_me { self.home.phrase } else { &member.phrase };
+        let phrase = (!phrase.is_empty()).then(|| super::friends::phrase_line(phrase, 28));
+        let words = column![name].push(role.map(caption)).push(grades).push(phrase).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(mood));
         let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
         let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.danger));

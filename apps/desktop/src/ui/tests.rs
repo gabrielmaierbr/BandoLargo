@@ -90,6 +90,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         here: None,
         game: None,
         mood: Mood::Online,
+        phrase: "",
         mute: MuteState::default(),
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
@@ -165,6 +166,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         role,
         online,
         mood: Mood::default(),
+        phrase: String::new(),
         face: None,
         banner: None,
         grades: Vec::new(),
@@ -484,6 +486,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         voice_lost: 0,
         stream: Each::default(),
         mood: Mood::default(),
+        phrase: String::new(),
         playing: None,
         watched: Each::default(),
         watches_me: Each::default(),
@@ -1759,6 +1762,7 @@ fn anyone_can_be_written_to_from_the_profile() {
             is_me: false,
             screen: None,
             mood: None,
+            phrase: None,
             playing: None,
             places: Vec::new(),
             bond,
@@ -2093,6 +2097,7 @@ fn preferences<'a>(
         devices: lobby(t, devices),
         video: video(),
         show_game: true,
+        phrase: "",
         cards: &[],
         auto_update: true,
         update: &Status::Latest,
@@ -3408,6 +3413,7 @@ fn photos() {
         is_me: false,
         screen: None,
         mood: Some(Mood::Busy),
+        phrase: None,
         playing: Some(playing()),
         places: vec![Place {
             server: "Toca do bando",
@@ -3422,6 +3428,23 @@ fn photos() {
     for (name, t, dark, size, profile) in [
         ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),
         ("perfil-novo", pt, true, USUAL, shown(pt, None, None)),
+        (
+            "perfil-frase",
+            pt,
+            true,
+            USUAL,
+            Profile { phrase: Some("Só mais uma partida"), ..shown(pt, Some(&wide), None) },
+        ),
+        (
+            "perfil-frase-longa-min-es",
+            es,
+            false,
+            SMALLEST,
+            Profile {
+                phrase: Some("Vuelvo a las diez, si el jefe final me deja vivir hoy, amigos"),
+                ..shown(es, None, None)
+            },
+        ),
         (
             "perfil-transmitindo",
             pt,
@@ -3598,6 +3621,8 @@ fn photos() {
             let person = &mut live.snapshot.people[0];
             person.mood = mood;
             person.playing = (index == 1).then(|| playing().clone());
+            person.phrase =
+                if index == 2 { "Só mais uma partida e já vou".into() } else { String::new() };
         }
     }
     photo("amigos", true, USUAL, amid(&saved, &all).view());
@@ -3619,7 +3644,8 @@ fn photos() {
     let list = super::menu::view("Gabriel".into(), options(t), at, USUAL);
     photo("status", true, USUAL, iced::widget::stack![me.view(), list].into());
     quiet.toggle_deafen();
-    let small = Home { mood: Mood::Away, mute: quiet, dark: false, ..amid_es(&all) };
+    let phrase = "Vuelvo a las diez, espérame";
+    let small = Home { mood: Mood::Away, phrase, mute: quiet, dark: false, ..amid_es(&all) };
     let list =
         super::menu::view("Gabriel".into(), options(Language::Spanish.texts()), at, SMALLEST);
     photo("status-min-es", false, SMALLEST, iced::widget::stack![small.view(), list].into());

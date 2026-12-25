@@ -182,6 +182,8 @@ pub enum Control {
     CallOff,
     /// Entre amigos: como quem envia quer aparecer, e o que está jogando. Desde a 0.16.1.
     Presence(Presence),
+    /// A frase do perfil de quem envia. Vazia, não há. Desde a 0.17.1.
+    Phrase(String),
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.
@@ -266,6 +268,7 @@ mod tests {
             Control::Declined,
             Control::CallOff,
             Control::Presence(Presence::default()),
+            Control::Phrase("Já volto".into()),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),

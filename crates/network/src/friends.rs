@@ -79,6 +79,7 @@ enum Ask {
     Book(Book),
     Me(String, Look, Look),
     Presence(Standing),
+    Phrase(String),
     /// A conversa acabou. Verdadeiro quando chegou a existir, e quando a pessoa se despediu.
     Ended {
         key: PublicKey,
@@ -263,6 +264,11 @@ impl Friends {
         let _ = self.asks.send(Ask::Presence(presence));
     }
 
+    /// A frase do perfil, para as próximas ligações.
+    pub fn set_phrase(&self, phrase: &str) {
+        let _ = self.asks.send(Ask::Phrase(phrase.to_owned()));
+    }
+
     /// A conversa `link` acabou. `connected` se ela chegou a existir, e `farewell` se a pessoa se
     /// despediu.
     pub fn ended(&self, key: PublicKey, link: u64, connected: bool, farewell: bool) {
@@ -343,6 +349,7 @@ impl Desk {
                 self.network.banner = banner;
             }
             Ask::Presence(presence) => self.network.presence = presence,
+            Ask::Phrase(phrase) => self.network.phrase = phrase,
             Ask::Ended { key, link, connected, farewell } => {
                 if self.links.get(&key).is_none_or(|known| known.number != link) {
                     return;

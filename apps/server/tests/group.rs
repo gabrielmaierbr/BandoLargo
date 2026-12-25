@@ -635,9 +635,14 @@ fn an_invisible_member_looks_offline() {
     until(&ana, "Bia", |it| it.members.len() == 2);
     let shown = |it: &State| {
         let bia = it.members.iter().find(|it| it.key == key(2).public()).unwrap();
+        // A frase de quem está invisível também o entregaria.
+        assert!(bia.online || bia.phrase.is_empty());
         (bia.online, bia.mood)
     };
     assert_eq!(ana.with(shown), (true, Mood::Online));
+    let phrase = |it: &State| it.members[1].phrase.clone();
+    bia.set_phrase("  Já\n volto \u{202e}");
+    until(&ana, "a frase", |it| phrase(it) == "Já volto");
     for (mood, seen) in [
         (Mood::Busy, (true, Mood::Busy)),
         (Mood::Invisible, (false, Mood::Online)),
@@ -646,6 +651,7 @@ fn an_invisible_member_looks_offline() {
         bia.set_mood(mood);
         until(&ana, "mudar", |it| shown(it) == seen);
     }
+    until(&ana, "a frase de volta", |it| phrase(it) == "Já volto");
     drop(bia);
     until(&ana, "sair", |it| !shown(it).0);
     // Chegando já invisível, nem por um instante.
@@ -653,7 +659,7 @@ fn an_invisible_member_looks_offline() {
         host: server.address.ip().to_string(),
         port: server.address.port(),
     };
-    let hidden = key(2).in_mood(Mood::Invisible);
+    let hidden = key(2).in_mood(Mood::Invisible).with_phrase("Estou aqui");
     let bia = Client::open(address, hidden, "Bia".into(), None, None);
     until(&bia, "entrar", |it| it.phase == Phase::Open);
     for _ in 0..40 {
@@ -756,6 +762,7 @@ fn people_are_carried_between_voice_channels() {
         moves: false,
         level: 0,
         mood: Mood::default(),
+        phrase: String::new(),
         device: String::new(),
     };
     old.send(&hello).unwrap();
@@ -881,6 +888,7 @@ fn waiting_is_silent() {
         moves: true,
         level: 0,
         mood: Mood::default(),
+        phrase: String::new(),
         device: String::new(),
     })
     .unwrap();

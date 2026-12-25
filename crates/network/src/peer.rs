@@ -56,9 +56,9 @@ const SEARCH_LIMIT: Duration = Duration::from_secs(22);
 /// O que as imagens usam da rede de quem hospeda, quando passam por lá. A central corta acima de
 /// 4 Mb/s.
 const RELAYED_VIDEO: u32 = 2_500_000;
-/// O mesmo quando é o único caminho. A central, nesse caso, corta acima de 24 Mb/s. Até a 0.16.0 eram
-/// 16, e ali a conexão cede sozinha.
-const HIDDEN_VIDEO: u32 = 16_000_000;
+/// O mesmo quando é o único caminho. A central, nesse caso, corta acima de 30 Mb/s. Eram 24 na
+/// 0.16.1 e 16 antes dela, e ali a conexão cede sozinha.
+const HIDDEN_VIDEO: u32 = 20_000_000;
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
@@ -157,6 +157,7 @@ pub struct Peer {
     pub arriving_banner: Arriving,
     pub mood: Mood,
     pub playing: Option<Playing>,
+    pub phrase: String,
     /// Partes das minhas imagens de perfil que faltam mandar.
     pub leaving: VecDeque<Control>,
     pub reduced: u8,
@@ -258,6 +259,7 @@ impl Peer {
             reduced: 0,
             mood: Mood::default(),
             playing: None,
+            phrase: String::new(),
             identity: None,
             prints: Prints::default(),
             dig: None,

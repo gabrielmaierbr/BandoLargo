@@ -312,6 +312,11 @@ impl Room {
         self.command(Command::Presence(presence));
     }
 
+    /// Conta a todos a frase do meu perfil.
+    pub fn set_phrase(&self, phrase: &str) {
+        self.command(Command::Phrase(phrase.to_owned()));
+    }
+
     /// Quem não entra nas salas que eu abrir. Quem já estiver em uma sai dela.
     pub fn set_blocked(&self, blocked: Vec<PublicKey>) {
         self.command(Command::Block(blocked));
