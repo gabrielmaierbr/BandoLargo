@@ -3,7 +3,7 @@
 use bandolargo_i18n::Texts;
 use bandolargo_storage::{Audio, Video};
 use bandolargo_window::Firewall;
-use iced::widget::{column, container, progress_bar, responsive, row, space};
+use iced::widget::{column, container, progress_bar, responsive, row};
 use iced::{Center, Element, Fill, Padding, Shrink, Theme};
 
 use super::button::Button;
@@ -13,8 +13,8 @@ use super::icons::{self, Icon};
 use super::motion::enter;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, footer, input, option, scroll, select, slide_with, title,
-    volume, with_icon,
+    action, alert, caption, card, field, footer, input, measured, option, scroll, select,
+    slide_between, title, volume, with_icon,
 };
 use crate::app::{DeviceChoice, Message};
 use crate::camera::MyCamera;
@@ -112,11 +112,11 @@ fn sensitivity(lobby: Lobby<'_>) -> Element<'_, Message> {
     let send = |on: bool| Message::Threshold((!on).then_some(Audio::FIRST_THRESHOLD));
     let choose = option(t.sensitivity, "", lobby.threshold.is_none(), send);
     let bar = lobby.threshold.map(|limit| {
-        let words = row![caption(t.threshold), space::horizontal(), caption(format!("{limit} dB"))];
-        let bar = slide_with(Audio::THRESHOLDS, limit, theme::threshold, |it| {
-            Message::Threshold(Some(it))
-        });
-        column![words, bar].spacing(6)
+        // À esquerda, o que não passa. À direita, o que os outros ouvem.
+        let sides: (theme::Pick, theme::Pick) = (|c| c.warning, |c| c.success);
+        let send = |it| Message::Threshold(Some(it));
+        let bar = slide_between(Audio::THRESHOLDS, limit, sides, send);
+        measured(t.threshold, format!("{limit} dB"), 66.0, send(Audio::FIRST_THRESHOLD), bar)
     });
     column![choose].push(bar).spacing(10).into()
 }

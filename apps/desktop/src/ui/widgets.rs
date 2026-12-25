@@ -135,7 +135,7 @@ where
     reach(list, choose).into()
 }
 
-/// Barra de arrastar. Só grava ao soltar.
+/// Barra de arrastar, com o desenho da de volume. Só grava ao soltar.
 pub fn slide<'a, T>(
     limits: std::ops::RangeInclusive<T>,
     value: T,
@@ -145,41 +145,81 @@ pub fn slide<'a, T>(
 where
     T: Copy + From<u8> + PartialOrd + Into<f64> + num_traits::FromPrimitive + 'a,
 {
-    slider(limits, value, by, theme::slide, on_change)
+    slider(limits, value, by, None, on_change)
 }
 
-/// A mesma, com outras cores, de um em um.
-pub fn slide_with<'a>(
+/// A mesma, com uma cor de cada lado da peça, de um em um.
+pub fn slide_between<'a>(
     limits: std::ops::RangeInclusive<i16>,
     value: i16,
-    style: fn(&Theme, iced::widget::slider::Status) -> iced::widget::slider::Style,
+    sides: (theme::Pick, theme::Pick),
     on_change: impl Fn(i16) -> crate::app::Message + 'a,
 ) -> Element<'a, crate::app::Message> {
-    slider(limits, value, 1, style, on_change)
+    slider(limits, value, 1, Some(sides), on_change)
 }
 
 fn slider<'a, T>(
     limits: std::ops::RangeInclusive<T>,
     value: T,
     by: u8,
-    style: fn(&Theme, iced::widget::slider::Status) -> iced::widget::slider::Style,
+    sides: Option<(theme::Pick, theme::Pick)>,
     on_change: impl Fn(T) -> crate::app::Message + 'a,
 ) -> Element<'a, crate::app::Message>
 where
     T: Copy + From<u8> + PartialOrd + Into<f64> + num_traits::FromPrimitive + 'a,
 {
     let ends = (*limits.start(), *limits.end());
+    let (first, last): (f64, f64) = (ends.0.into(), ends.1.into());
+    #[allow(clippy::cast_possible_truncation)]
+    let part = ((value.into() - first) / (last - first).max(1.0)) as f32;
     let on_change = std::rc::Rc::new(on_change);
     let drag = on_change.clone();
     let bar = iced::widget::slider(limits, value, move |value| drag(value))
         .step(T::from(by))
+        .height(super::volume::HEIGHT)
         .on_release(crate::app::Message::Persist)
-        .style(style);
+        .style(theme::grip);
     let change = move |press| {
         let next = step(value, press, f64::from(by), ends)?;
         T::from_f64(next).map(|next| on_change(next))
     };
+    let bar = super::volume::grip(bar, part);
+    let bar = match sides {
+        Some((left, right)) => bar.sides(left, right),
+        None => bar,
+    };
     reach(bar, change).after(crate::app::Message::Persist).into()
+}
+
+/// O nome e o valor de agora, em cima da barra. Um clique no valor volta ao de sempre.
+pub fn measured<'a>(
+    label: impl text::IntoFragment<'a>,
+    value: String,
+    width: f32,
+    usual: crate::app::Message,
+    bar: Element<'a, crate::app::Message>,
+) -> Element<'a, crate::app::Message> {
+    let label = text(label).size(14).style(theme::tinted(|c| c.secondary)).width(Fill);
+    let label = label.wrapping(text::Wrapping::None);
+    let head = row![label, worth(value, width, usual)].spacing(6).align_y(Center);
+    column![head, bar].spacing(2).into()
+}
+
+/// O valor de uma barra. A largura é fixa, para nada andar enquanto se arrasta.
+fn worth<'a>(
+    value: String,
+    width: f32,
+    usual: crate::app::Message,
+) -> Element<'a, crate::app::Message> {
+    let words = text(value).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None);
+    let reset = crate::app::Message::Settle(Box::new(usual));
+    button(center(words))
+        .kind(Kind::Badge)
+        .padding(0)
+        .width(width)
+        .height(25)
+        .on_press(reset)
+        .into()
 }
 
 /// Volume de 0 a `limit` por cento, com o nome e a porcentagem em cima.
@@ -189,12 +229,8 @@ pub fn volume<'a>(
     limit: u16,
     on_change: impl Fn(u16) -> crate::app::Message + 'a,
 ) -> Element<'a, crate::app::Message> {
-    let badge = percentage(percent, &on_change);
-    let label = text(label).size(14).style(theme::tinted(|c| c.secondary)).width(Fill);
-    let label = label.wrapping(text::Wrapping::None);
-    column![row![label, badge].spacing(6).align_y(Center), grip(percent, limit, on_change)]
-        .spacing(2)
-        .into()
+    let usual = on_change(super::volume::USUAL);
+    measured(label, format!("{percent}%"), 53.0, usual, grip(percent, limit, on_change))
 }
 
 /// Só a barra de volume. Só grava ao soltar.
@@ -214,7 +250,10 @@ pub fn grip<'a>(
         let next = step(percent, press, 5.0, (0, limit))?;
         num_traits::FromPrimitive::from_f64(next).map(|next: u16| on_change(next))
     };
-    let bar = super::volume::grip(bar, percent, limit);
+    let bar = super::volume::grip(bar, super::volume::part(percent, limit));
+    let has_more = limit > super::volume::USUAL;
+    let bar =
+        if has_more { bar.usual(super::volume::part(super::volume::USUAL, limit)) } else { bar };
     reach(bar, change).after(crate::app::Message::Persist).into()
 }
 
@@ -223,10 +262,7 @@ pub fn percentage<'a>(
     percent: u16,
     on_change: &impl Fn(u16) -> crate::app::Message,
 ) -> Element<'a, crate::app::Message> {
-    let words = text(format!("{percent}%")).size(13).font(fonts::BOLD);
-    let usual = on_change(super::volume::USUAL);
-    let reset = crate::app::Message::Settle(Box::new(usual));
-    button(center(words)).kind(Kind::Badge).padding(0).width(53).height(25).on_press(reset).into()
+    worth(format!("{percent}%"), 53.0, on_change(super::volume::USUAL))
 }
 
 /// Liga e desliga, com a explicação embaixo do nome.

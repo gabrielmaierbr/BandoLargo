@@ -98,6 +98,7 @@ mod guide;
 mod hosting;
 mod hubs;
 mod mood;
+mod overlay;
 mod places;
 mod profile;
 mod rings;
@@ -117,6 +118,7 @@ pub use hosting::{Broken, Hosted, read_place};
 pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use mood::{mood_name, my_menu};
+pub use overlay::OverlayMessage;
 pub use profile::ProfileMessage;
 pub use rings::Called;
 pub use shelf::HUB;
@@ -319,6 +321,7 @@ pub enum Message {
     Moved(window::Id, Point),
     Resized(window::Id, Size),
     Float(FloatMessage),
+    Overlay(OverlayMessage),
     /// Tab: vai ao próximo controle, ou ao anterior.
     Walk {
         back: bool,
@@ -552,6 +555,7 @@ pub struct App {
     /// O que o menu dizia da última vez.
     tray_menu: TrayMenu,
     float: Option<window::Id>,
+    overlay: overlay::Overlay,
     /// Onde a flutuante ficou.
     float_place: Option<(Point, Size)>,
     float_hovered: bool,
@@ -808,6 +812,7 @@ impl App {
             tray_window: None,
             tray_menu: TrayMenu::new(),
             float: None,
+            overlay: overlay::Overlay::default(),
             float_place: None,
             float_hovered: false,
             float_shows: None,
@@ -901,6 +906,9 @@ impl App {
             && let Some(float) = self.float.take()
         {
             task = Task::batch([task, window::close(float)]);
+        }
+        if !matches!(self.stage, Stage::Call(_)) && self.overlay.window.is_some() {
+            task = Task::batch([task, self.overlay.close()]);
         }
         if before == screen(self) {
             return task;
@@ -1376,6 +1384,7 @@ impl App {
             }
             Message::Shortcut(action, on) => return self.shortcut(action, on),
             Message::Float(message) => return self.move_float(message),
+            Message::Overlay(message) => self.change_overlay(message),
             Message::Moved(id, point) => {
                 if self.float == Some(id) {
                     let size = self.float_place.map_or(float::USUAL, |(_, size)| size);
@@ -3526,6 +3535,7 @@ impl App {
         self.remember_room(false);
         self.refresh_tiles();
         self.follow_awake();
+        let friends = Task::batch([friends, self.follow_overlay()]);
         let files = Task::batch([friends, self.follow_files(), self.call_attention()]);
         if std::mem::take(&mut self.outdated) {
             self.downloads = true;
@@ -4008,6 +4018,7 @@ impl App {
                 hovered: self.float_hovered,
             }
             .view(),
+            _ if self.overlay.window == Some(id) => self.overlay_view(),
             _ if self.tray_window == Some(id) => ui_tray::view(self.tray_menu.clone()),
             _ if self.rings.window == Some(id) => {
                 self.ringing().map_or_else(|| iced::widget::space().into(), Ring::alone)
@@ -4114,6 +4125,10 @@ impl App {
                 show_game: self.settings.interface.show_game,
                 phrase: &self.settings.interface.phrase,
                 computers: &self.computers.shown,
+                overlay: self.settings.interface.overlay.then(|| {
+                    let it = &self.settings.interface;
+                    (bandolargo_window::Corner::from_code(&it.overlay_corner), it.overlay_opacity)
+                }),
                 cards: &self.cards,
                 auto_update: self.settings.interface.auto_update,
                 update: &self.update,

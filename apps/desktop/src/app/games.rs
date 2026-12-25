@@ -46,7 +46,7 @@ impl App {
         let video = &self.settings.video;
         let is_seen = matches!(self.stage, Stage::Call(_)) || !self.away;
         let is_told = self.settings.interface.show_game && self.circle.desk.is_some();
-        let is_wanted = (video.suggest_games && is_seen) || is_told;
+        let is_wanted = (video.suggest_games && is_seen) || is_told || self.wants_overlay();
         if !is_wanted {
             self.games.open = None;
             return Task::none();
@@ -69,6 +69,11 @@ impl App {
         let game = self.games.open.as_ref()?;
         let is_new = game.source.process != self.games.dismissed;
         is_new.then_some(game)
+    }
+
+    /// O mesmo, ainda que a pessoa não queira vê-lo no cartão.
+    pub(super) const fn open_game(&self) -> Option<&Game> {
+        self.games.open.as_ref()
     }
 
     pub(super) fn game(&mut self, message: GameMessage) -> Task<Message> {

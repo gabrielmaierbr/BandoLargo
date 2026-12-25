@@ -14,6 +14,7 @@ pub struct Texts {
     pub about: AboutTexts,
     pub tray: TrayTexts,
     pub actions: ActionTexts,
+    pub over: OverlayTexts,
     pub share: ShareTexts,
     pub camera: CameraTexts,
     pub keys: KeyTexts,
@@ -407,6 +408,22 @@ pub struct TrayTexts {
 pub struct ActionTexts {
     pub cancel: &'static str,
     pub dismiss: &'static str,
+}
+
+/// Por cima do jogo.
+#[derive(Debug)]
+pub struct OverlayTexts {
+    pub tab: &'static str,
+    pub on: &'static str,
+    pub on_hint: &'static str,
+    pub place: &'static str,
+    pub opacity: &'static str,
+    pub sample: &'static str,
+    pub friend: &'static str,
+    pub top_left: &'static str,
+    pub top_right: &'static str,
+    pub bottom_left: &'static str,
+    pub bottom_right: &'static str,
 }
 
 /// Compartilhar a tela e assistir às dos outros.

@@ -658,25 +658,7 @@ pub fn choice(theme: &Theme, status: radio::Status) -> radio::Style {
     }
 }
 
-pub fn slide(theme: &Theme, status: slider::Status) -> slider::Style {
-    let c = colors(theme);
-    let handle = if status == slider::Status::Active { c.accent } else { c.accent_hover };
-    slider::Style {
-        rail: slider::Rail {
-            backgrounds: (c.accent.into(), c.pressed.into()),
-            width: 6.0,
-            border: border::rounded(3),
-        },
-        handle: slider::Handle {
-            shape: slider::HandleShape::Rectangle { width: 16, border_radius: SMALL_RADIUS.into() },
-            background: handle.into(),
-            border_width: 2.0,
-            border_color: c.surface,
-        },
-    }
-}
-
-/// A barra de volume tem desenho próprio. Do Iced fica só o tamanho da peça.
+/// As barras de arrastar têm desenho próprio. Ver `volume.rs`. Do Iced fica só o tamanho da peça.
 pub fn grip(_: &Theme, _: slider::Status) -> slider::Style {
     let none = iced::Background::Color(Color::TRANSPARENT);
     slider::Style {
@@ -688,14 +670,6 @@ pub fn grip(_: &Theme, _: slider::Status) -> slider::Style {
             border_color: Color::TRANSPARENT,
         },
     }
-}
-
-/// O limite do microfone: à esquerda, o que não passa. À direita, o que os outros ouvem.
-pub fn threshold(theme: &Theme, status: slider::Status) -> slider::Style {
-    let c = colors(theme);
-    let usual = slide(theme, status);
-    let backgrounds = (c.warning.into(), c.success.into());
-    slider::Style { rail: slider::Rail { backgrounds, ..usual.rail }, ..usual }
 }
 
 pub fn meter(theme: &Theme) -> progress_bar::Style {

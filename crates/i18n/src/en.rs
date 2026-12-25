@@ -1,7 +1,8 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
     FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, KeyTexts, LobbyTexts, MoodTexts,
-    ProfileTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    OverlayTexts, ProfileTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts,
+    TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -365,6 +366,19 @@ pub(crate) static TEXTS: Texts = Texts {
         option_hint: "The close button only hides the window, and the call goes on. To quit, use the icon next to the clock.",
     },
     actions: ActionTexts { cancel: "Cancel", dismiss: "Got it" },
+    over: OverlayTexts {
+        tab: "Overlay",
+        on: "Show who is talking over the game",
+        on_hint: "With the game in a window or in borderless full screen.",
+        place: "Position",
+        opacity: "Opacity",
+        sample: "Preview",
+        friend: "Your friend",
+        top_left: "Top left",
+        top_right: "Top right",
+        bottom_left: "Bottom left",
+        bottom_right: "Bottom right",
+    },
     share: ShareTexts {
         button: "Share",
         sharing: "Sharing",

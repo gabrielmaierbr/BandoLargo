@@ -73,6 +73,14 @@ pub fn ring_settings(size: Size) -> window::Settings {
     settings
 }
 
+/// Quem fala, por cima do jogo. Nasce escondida: quem a mostra é [`bandolargo_window::hover`], sem
+/// tirar o jogo da frente.
+pub fn overlay_settings(size: Size) -> window::Settings {
+    let mut settings = ring_settings(size);
+    settings.visible = false;
+    settings
+}
+
 /// A que mostra uma falha, no meio da tela.
 pub fn crash_settings(size: Size) -> window::Settings {
     #[cfg_attr(not(windows), allow(unused_mut))]

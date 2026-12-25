@@ -61,6 +61,10 @@ pub struct Interface {
     pub mood: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood_until: Option<u64>,
+    /// Mostrar quem fala por cima do jogo, em que canto dele e com quanta opacidade, em porcentagem.
+    pub overlay: bool,
+    pub overlay_corner: String,
+    pub overlay_opacity: u8,
     /// A frase do perfil. Vazia, não há.
     pub phrase: String,
     /// Os amigos veem o jogo que estou jogando.
@@ -117,6 +121,9 @@ impl Default for Interface {
             only_friends: false,
             mood: String::new(),
             mood_until: None,
+            overlay: false,
+            overlay_corner: "cima-esquerda".into(),
+            overlay_opacity: 70,
             phrase: String::new(),
             show_game: true,
             skip_lobby: false,
@@ -1028,6 +1035,9 @@ mod tests {
                 only_friends: true,
                 mood: "ocupado".into(),
                 mood_until: Some(1_800_000_000),
+                overlay: true,
+                overlay_corner: "baixo-direita".into(),
+                overlay_opacity: 45,
                 phrase: "Já volto “rápido”".into(),
                 show_game: false,
                 skip_lobby: true,

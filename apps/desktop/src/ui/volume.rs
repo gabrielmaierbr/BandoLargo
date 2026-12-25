@@ -1,4 +1,5 @@
-//! A barra de volume, com ranhuras na peça de arrastar e uma marca fixa em 100%.
+//! O desenho de todas as barras de arrastar, com ranhuras na peça. A de volume tem uma marca fixa em
+//! 100%.
 //!
 //! Quem atende o mouse é a barra do Iced. Aqui só se troca o desenho.
 
@@ -8,7 +9,7 @@ use iced::advanced::{Clipboard, Renderer as _, Shell, renderer};
 use iced::mouse::{self, Cursor, Interaction};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, border};
 
-use super::theme;
+use super::theme::{self, Pick};
 
 pub const HEIGHT: f32 = 26.0;
 /// Largura da peça, com a folga em volta. A barra do Iced precisa usar a mesma.
@@ -18,22 +19,36 @@ pub const USUAL: u16 = 100;
 
 pub struct Grip<'a, Message> {
     bar: Element<'a, Message>,
-    percent: u16,
-    limit: u16,
+    /// De 0 a 1.
+    part: f32,
+    /// Onde fica a marca do valor de sempre, se ela tiver uma.
+    usual: Option<f32>,
+    /// As cores dos dois lados da peça, no lugar da de sempre à esquerda.
+    sides: Option<(Pick, Pick)>,
 }
 
 /// `bar` é a barra do Iced, com [`HEIGHT`] de altura.
-pub fn grip<'a, Message>(
-    bar: impl Into<Element<'a, Message>>,
-    percent: u16,
-    limit: u16,
-) -> Grip<'a, Message> {
-    Grip { bar: bar.into(), percent, limit }
+pub fn grip<'a, Message>(bar: impl Into<Element<'a, Message>>, part: f32) -> Grip<'a, Message> {
+    Grip { bar: bar.into(), part: part.clamp(0.0, 1.0), usual: None, sides: None }
+}
+
+impl<Message> Grip<'_, Message> {
+    pub fn usual(self, part: f32) -> Self {
+        Self { usual: Some(part), ..self }
+    }
+
+    pub fn sides(self, left: Pick, right: Pick) -> Self {
+        Self { sides: Some((left, right)), ..self }
+    }
+}
+
+/// Quanto da barra um volume ocupa.
+pub fn part(percent: u16, limit: u16) -> f32 {
+    f32::from(percent.min(limit)) / f32::from(limit.max(1))
 }
 
 /// Onde fica o meio da peça, a partir da esquerda.
-fn center(width: f32, percent: u16, limit: u16) -> f32 {
-    let part = f32::from(percent.min(limit)) / f32::from(limit.max(1));
+fn center(width: f32, part: f32) -> f32 {
     (width - HANDLE).mul_add(part, HANDLE / 2.0)
 }
 
@@ -130,18 +145,25 @@ impl<Message> Widget<Message, Theme, Renderer> for Grip<'_, Message> {
                 renderer.fill_quad(quad, color);
             }
         };
-        let at = center(all.width, self.percent, self.limit);
+        let at = center(all.width, self.part);
+        let (left, right) =
+            self.sides.map_or((accent, None), |(left, right)| (left(c), Some(right(c))));
         paint(0.0, 7.5, all.width, 11.0, 5.5, c.rail);
         paint(1.5, 9.0, all.width - 3.0, 8.0, 4.0, c.inset);
-        if self.percent > 0 {
-            let full = self.percent >= self.limit;
-            let width = if full { all.width - 6.0 } else { at - 3.0 };
-            paint(3.0, 10.5, width, 5.0, 2.5, accent);
+        if let Some(right) = right {
+            paint(at, 10.5, all.width - 3.0 - at, 5.0, 2.5, right);
         }
-        let usual = center(all.width, USUAL, self.limit);
-        if self.limit > USUAL && (usual - at).abs() > HANDLE / 2.0 {
-            let color = if self.percent > USUAL { c.on_accent } else { c.secondary };
-            paint(usual - 1.0, 6.0, 2.0, 14.0, 1.0, color);
+        if self.part > 0.0 {
+            let full = self.part >= 1.0;
+            let width = if full { all.width - 6.0 } else { at - 3.0 };
+            paint(3.0, 10.5, width, 5.0, 2.5, left);
+        }
+        if let Some(part) = self.usual {
+            let usual = center(all.width, part);
+            if (usual - at).abs() > HANDLE / 2.0 {
+                let color = if self.part > part { c.on_accent } else { c.secondary };
+                paint(usual - 1.0, 6.0, 2.0, 14.0, 1.0, color);
+            }
         }
         paint(at - 10.0, 1.0, HANDLE, 24.0, 7.0, c.surface);
         paint(at - 8.0, 3.0, 16.0, 20.0, 5.0, accent);
@@ -163,6 +185,7 @@ mod tests {
 
     #[test]
     fn the_handle_stays_inside_the_bar() {
+        let center = |width, percent, limit| center(width, part(percent, limit));
         assert_eq!([0, 100, 200].map(|now| center(260.0, now, 200)), [10.0, 130.0, 250.0]);
         // Quem já estava em 250% e desligou o aumento.
         assert_eq!(center(260.0, 250, 200), 250.0);

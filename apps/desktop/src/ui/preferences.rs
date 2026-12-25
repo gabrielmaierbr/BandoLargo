@@ -4,7 +4,7 @@ use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{Nat, PublicKey};
 use bandolargo_storage::{Computer, Shortcuts, Sounds, ThemeChoice, Video};
-use bandolargo_window::Firewall;
+use bandolargo_window::{Corner, Firewall};
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill};
 
@@ -21,11 +21,12 @@ use super::share::{self, ShareMessage};
 use super::shell::{GAP, SIDE, block};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
-    action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
-    select, shorten, slide, small, title, volume,
+    action, alert, avatar, caption, card, columns, field, footer, input, measured, option, scroll,
+    segmented, select, shorten, slide, small, title, volume,
 };
 use crate::app::{
-    Carry, CarryMessage, Computers, GameMessage, Message, PhotoMessage, PinForm, PinMessage,
+    Carry, CarryMessage, Computers, GameMessage, Message, OverlayMessage, PhotoMessage, PinForm,
+    PinMessage,
 };
 use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
@@ -65,6 +66,8 @@ pub enum Tab {
     Voice,
     Keys,
     Stream,
+    /// Só onde se sabe que há um jogo aberto.
+    Overlay,
     Sounds,
     Look,
     Connection,
@@ -75,11 +78,12 @@ pub enum Tab {
 
 impl Tab {
     /// Quem eu sou, e depois do que mais se muda durante uma chamada ao que quase nunca se muda.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Profile,
         Self::Voice,
         Self::Keys,
         Self::Stream,
+        Self::Overlay,
         Self::Sounds,
         Self::Look,
         Self::Connection,
@@ -87,6 +91,25 @@ impl Tab {
         Self::Updates,
         Self::About,
     ];
+
+    /// Sem saber que jogo está aberto, não há o que mostrar por cima dele.
+    pub fn shown() -> impl Iterator<Item = Self> {
+        let has_games = !bandolargo_video::SYSTEM_PICKS;
+        Self::ALL.into_iter().filter(move |tab| has_games || *tab != Self::Overlay)
+    }
+}
+
+/// A opacidade de sempre, em porcentagem.
+const OPACITY: u16 = 70;
+
+/// Um canto do jogo, com o nome dele.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place(Corner, &'static str);
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
 }
 
 /// O dia, no jeito de quem lê.
@@ -138,6 +161,8 @@ pub struct Preferences<'a> {
     pub video: &'a Video,
     /// Os amigos veem o jogo aberto.
     pub show_game: bool,
+    /// Mostrar quem fala por cima do jogo: o canto e a opacidade. `None` desligado.
+    pub overlay: Option<(Corner, u8)>,
     /// Os que podem usar a conta. Vazio enquanto não vinculei nenhum.
     pub computers: &'a Computers,
     /// A frase do perfil, enquanto se escreve.
@@ -178,13 +203,18 @@ impl<'a> Preferences<'a> {
             .align_y(Center);
         let side = responsive(move |size| {
             // Em uma janela baixa, todas continuam à vista.
-            let (height, gap) = if size.height < 440.0 { (34.0, 2) } else { (theme::CONTROL, 4) };
-            let tabs = Tab::ALL.into_iter().map(|tab| {
+            let gap = if size.height < 480.0 { 2.0 } else { 4.0 };
+            #[allow(clippy::cast_precision_loss)]
+            let count = Tab::shown().count() as f32;
+            let height = ((size.height - 24.0 - gap * (count - 1.0)) / count).floor();
+            let height = height.clamp(26.0, theme::CONTROL);
+            let tabs = Tab::shown().map(|tab| {
                 let (icon, label) = match tab {
                     Tab::Profile => (Icon::Person, t.profile),
                     Tab::Voice => (Icon::Mic, t.voice),
                     Tab::Keys => (Icon::Keyboard, self.t.keys.tab),
                     Tab::Stream => (Icon::Screen, self.t.share.settings),
+                    Tab::Overlay => (Icon::Game, self.t.over.tab),
                     Tab::Sounds => (Icon::Sound, t.sounds),
                     Tab::Look => (Icon::Gear, t.look),
                     Tab::Connection => (Icon::Pulse, t.connection),
@@ -208,6 +238,7 @@ impl<'a> Preferences<'a> {
                 Tab::Sounds => self.sounds(size.width),
                 Tab::Keys => self.keys(is_wide),
                 Tab::Stream => self.stream(is_wide),
+                Tab::Overlay => self.overlay(is_wide),
                 Tab::Look => self.look(is_wide),
                 Tab::Connection => self.connection(is_wide),
                 Tab::Privacy => {
@@ -539,15 +570,9 @@ impl<'a> Preferences<'a> {
     fn stream(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.share;
         let send = |limit| Message::Share(ShareMessage::Upload(limit));
-        let upload = column![
-            row![
-                caption(t.upload),
-                space::horizontal(),
-                caption(format!("{} Mbps", self.video.upload))
-            ],
-            slide(Video::UPLOAD, self.video.upload, 5, send),
-        ]
-        .spacing(8);
+        let bar = slide(Video::UPLOAD, self.video.upload, 5, send);
+        let usual = send(Video::default().upload);
+        let upload = measured(t.upload, format!("{} Mbps", self.video.upload), 88.0, usual, bar);
         let format = share::format(self.t, self.video);
         let picture =
             column![share::quality(self.t, self.video), share::bitrate(self.t, self.video)];
@@ -576,6 +601,38 @@ impl<'a> Preferences<'a> {
         let right = std::iter::once(card(encoding).into()).chain(games).collect();
         let cards = [vec![picture.into(), card(upload).into()], right];
         Self::page(title(t.settings), is_wide, cards)
+    }
+
+    /// Quem fala, por cima do jogo, com uma amostra de como fica.
+    fn overlay(self, is_wide: bool) -> Element<'a, Message> {
+        let (t, send) = (&self.t.over, Message::Overlay);
+        let on = option(t.on, t.on_hint, self.overlay.is_some(), move |on| {
+            send(OverlayMessage::Enable(on))
+        });
+        let switch = card(on).width(Fill).into();
+        let Some((corner, opacity)) = self.overlay else {
+            return Self::page(title(t.tab), is_wide, [vec![switch], Vec::new()]);
+        };
+        let name = |corner| match corner {
+            Corner::TopLeft => t.top_left,
+            Corner::TopRight => t.top_right,
+            Corner::BottomLeft => t.bottom_left,
+            Corner::BottomRight => t.bottom_right,
+        };
+        let all = Corner::ALL.map(|corner| Place(corner, name(corner)));
+        let place = select(all.to_vec(), Some(Place(corner, name(corner))), move |place| {
+            send(OverlayMessage::Corner(place.0))
+        });
+        let fade =
+            move |opacity: u16| send(OverlayMessage::Opacity(u8::try_from(opacity).unwrap_or(100)));
+        let bar = slide(30..=100, u16::from(opacity), 5, fade);
+        let bar = measured(t.opacity, format!("{opacity}%"), 53.0, fade(OPACITY), bar);
+        let look = card(column![field(t.place, place), bar].spacing(16)).width(Fill);
+        let people = [self.nickname, t.friend];
+        let sample = super::overlay::sample(people, corner, f32::from(opacity) / 100.0);
+        let head = text(t.sample).size(14).font(fonts::SEMIBOLD);
+        let sample = card(column![head, sample].spacing(12)).width(Fill);
+        Self::page(title(t.tab), is_wide, [vec![switch, look.into()], vec![sample.into()]])
     }
 
     fn connection(self, is_wide: bool) -> Element<'a, Message> {

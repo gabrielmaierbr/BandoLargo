@@ -2134,6 +2134,7 @@ fn preferences<'a>(
         show_game: true,
         phrase: "",
         computers: Box::leak(Box::default()),
+        overlay: None,
         cards: &[],
         auto_update: true,
         update: &Status::Latest,
@@ -3549,6 +3550,20 @@ fn photos() {
     let of = |t, computers| Preferences { computers, ..page(t, &Carry::Idle) };
     photo("computadores", true, TALL, of(pt, &main).view());
     photo("computadores-outro-es", false, TALL, of(es, &guest).view());
+    let over = Some((bandolargo_window::Corner::TopRight, 70));
+    for (name, t, size) in [
+        ("pref-overlay", pt, USUAL),
+        ("pref-overlay-larga-en", en, WIDE),
+        ("pref-overlay-min-es", es, SMALLEST),
+    ] {
+        let page = Preferences { overlay: over, ..preferences(t, Tab::Overlay, &sounds, &devices) };
+        photo(name, true, size, page.view());
+    }
+    let talking = [(0, None, "Gabriel"), (1, None, "Leo"), (2, None, "Um nome comprido demais")];
+    for (name, dark, people) in [("overlay", true, 3), ("overlay-clara", false, 1)] {
+        let some = talking.iter().take(people).copied().collect();
+        photo(name, dark, super::overlay::size(people), super::overlay::view(some, portraits()));
+    }
     let naming = Carry::Naming("Notebook".into());
     photo("computadores-nome", true, TALL, page(pt, &naming).view());
     let linked = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: true };

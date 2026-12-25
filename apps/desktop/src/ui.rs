@@ -24,6 +24,7 @@ pub mod menu;
 pub mod mosaic;
 pub mod motion;
 pub mod order;
+pub mod overlay;
 pub mod pip;
 pub mod preferences;
 pub mod profile;

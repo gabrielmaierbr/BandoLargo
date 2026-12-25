@@ -20,8 +20,8 @@ use super::reach::toggle;
 use super::shell::GAP;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, footer, quiet, scroll, segmented, select, shorten, slide,
-    small, title,
+    action, alert, caption, card, field, footer, measured, quiet, scroll, segmented, select,
+    shorten, slide, small, title,
 };
 use super::{fonts, lobby, region};
 use crate::app::Message;
@@ -350,9 +350,9 @@ pub fn quality<'a>(t: &'a Texts, video: &Video) -> Element<'a, Message> {
 pub fn bitrate<'a>(t: &'a Texts, video: &Video) -> Element<'a, Message> {
     let t = &t.share;
     let send = |rate| Message::Share(ShareMessage::Bitrate(rate));
-    let now = caption(format!("{} kbps", video.bitrate));
-    let head = row![caption(t.bitrate), iced::widget::space::horizontal(), now];
-    column![head, slide(Video::BITRATE, video.bitrate, 250, send)].spacing(8).into()
+    let bar = slide(Video::BITRATE, video.bitrate, 250, send);
+    let usual = send(Video::default().bitrate);
+    measured(t.bitrate, format!("{} kbps", video.bitrate), 98.0, usual, bar)
 }
 
 pub fn encoder<'a>(t: &'a Texts, video: &Video, cards: &[String]) -> Element<'a, Message> {

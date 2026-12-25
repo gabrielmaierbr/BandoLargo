@@ -40,6 +40,8 @@ mod idle;
 pub use idle::idle;
 mod instance;
 pub use instance::{Instance, ONLY};
+mod overlay;
+pub use overlay::{Corner, hover, in_front, vanish};
 mod startup;
 pub use startup::{HIDDEN, follow_folder, start_with_system, starts_with_system};
 #[cfg(not(windows))]

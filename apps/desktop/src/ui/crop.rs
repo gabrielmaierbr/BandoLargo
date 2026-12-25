@@ -10,7 +10,7 @@ use iced::{Element, Fill, Point, Rectangle, Renderer, Size, Theme, border};
 use super::dialog;
 use super::fonts;
 use super::theme::{self, Kind};
-use super::widgets::{action, card, field, footer, slide};
+use super::widgets::{action, card, footer, measured, slide};
 use crate::app::{Message, PhotoMessage};
 use crate::portraits::{Cut, Draft, Shape};
 
@@ -38,16 +38,22 @@ pub fn view<'a>(
         let picture = canvas::Canvas::new(Cropper { draft, cut }).width(width).height(height);
         let guides = canvas::Canvas::new(Guides).width(width).height(height);
         let picture = container(stack![container(picture).clip(true), guides]).center_x(Fill);
-        let zoom = slide(Cut::ZOOM, cut.zoom, 5, move |zoom| {
-            send(PhotoMessage::Cut(Cut { zoom, ..cut }.inside(draft.size)))
-        });
+        let near = move |zoom| send(PhotoMessage::Cut(Cut { zoom, ..cut }.inside(draft.size)));
+        let zoom = slide(Cut::ZOOM, cut.zoom, 5, near);
+        let zoom = measured(
+            t.settings.photo_zoom,
+            format!("{}%", cut.zoom),
+            53.0,
+            near(*Cut::ZOOM.start()),
+            zoom,
+        );
         let buttons = footer(
             action(t.actions.cancel, Kind::Secondary, theme::MEDIUM)
                 .on_press(send(PhotoMessage::Cancel)),
             action(use_it, Kind::Primary, theme::MEDIUM).on_press(send(PhotoMessage::Use)),
         );
         let title = text(title).size(18).font(fonts::BOLD);
-        let content = column![title, picture, field(t.settings.photo_zoom, zoom), buttons];
+        let content = column![title, picture, zoom, buttons];
         let card = card(content.spacing(16)).width(most + 80.0);
         dialog::over(frost, card, Some(send(PhotoMessage::Cancel)))
     });

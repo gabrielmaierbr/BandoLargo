@@ -333,6 +333,7 @@ impl App {
         self.stop_hosting();
         crate::journal::settle(std::time::Duration::from_secs(2));
         let float = self.float.take().map_or_else(Task::none, window::close);
+        let float = Task::batch([float, self.overlay.close()]);
         pin::lock();
         place::choose("");
         let root = place::root();
