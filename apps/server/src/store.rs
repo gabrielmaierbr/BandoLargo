@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Likeness, LinkPreview, Member,
-    Mode, Named, Poll, Post, Reaction, Record, Reply, Report, Result, Role, Said, Sign, Sound,
-    Tally, VoiceChannel,
+    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Likeness,
+    LinkPreview, Member, Mode, Named, Poll, Post, Reaction, Record, Reply, Report, Rest, Result,
+    Role, Said, Sign, Sound, Tally, VoiceChannel,
 };
 use bandolargo_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -143,6 +143,13 @@ CREATE TABLE IF NOT EXISTS sounds (
 CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by TEXT NOT NULL,
     about TEXT NOT NULL, report TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS made (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE) STRICT;
+CREATE TABLE IF NOT EXISTS nicks (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE, name TEXT, color INTEGER) STRICT;
+CREATE TABLE IF NOT EXISTS invites (
+    code TEXT PRIMARY KEY, by TEXT NOT NULL, name TEXT NOT NULL, until INTEGER, left INTEGER,
+    grade INTEGER REFERENCES grades (id) ON DELETE CASCADE) STRICT;
 CREATE TABLE IF NOT EXISTS rosters (key TEXT PRIMARY KEY, roster TEXT NOT NULL) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
@@ -161,6 +168,7 @@ const ORDERS: [&str; 2] = ["ordem-texto", "ordem-voz"];
 const MOVING_IMAGE: &str = "imagem-animada";
 const CATEGORIES: &str = "categorias";
 const APART: &str = "cargos-separados";
+const REST: &str = "ausentes";
 
 /// Quem lê: esta pessoa, com as mensagens que só ela vê, ou alguém que vê todas.
 #[derive(Debug, Clone, Copy)]
@@ -349,9 +357,10 @@ impl Store {
             let (key, voice) = row?;
             hushed.entry(key).or_default().push(voice);
         }
-        let query = "SELECT key, name, role, faces.still, faces.motion, banners.still, \
-            banners.motion, key IN (SELECT key FROM bots) \
-            FROM members LEFT JOIN faces USING (key) LEFT JOIN banners USING (key) \
+        let query = "SELECT key, members.name, role, faces.still, faces.motion, banners.still, \
+            banners.motion, key IN (SELECT key FROM bots), key IN (SELECT key FROM made), \
+            nicks.name, nicks.color FROM members \
+            LEFT JOIN faces USING (key) LEFT JOIN banners USING (key) LEFT JOIN nicks USING (key) \
             WHERE state = ? ORDER BY since, key";
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([state], |row| {
@@ -359,12 +368,18 @@ impl Store {
             let grades = granted.get(&key).cloned().unwrap_or_default();
             let hushed = hushed.get(&key).cloned().unwrap_or_default();
             let key: Option<PublicKey> = key.parse().ok();
-            let (name, role) = (row.get(1)?, role_of(row.get(2)?));
+            let (name, role): (String, _) = (row.get(1)?, role_of(row.get(2)?));
+            let (made, nick): (bool, Option<String>) = (row.get(8)?, row.get(9)?);
+            let (name, real) = match nick {
+                Some(nick) => (nick, Some(name)),
+                None => (name, None),
+            };
+            let color = row.get(10)?;
             let picture = |at: usize| -> Answer<Option<Face>> {
                 let (still, motion): (Option<String>, _) = (row.get(at)?, row.get(at + 1)?);
                 Ok(still.map(|still| Face { still, motion }))
             };
-            let (face, banner, bot) = (picture(3)?, picture(5)?, row.get(7)?);
+            let (face, banner, bot): (_, _, bool) = (picture(3)?, picture(5)?, row.get(7)?);
             Ok(key.map(|key| Member {
                 key,
                 name,
@@ -377,7 +392,10 @@ impl Store {
                 grades,
                 hushed,
                 guarded: false,
-                bot,
+                bot: bot || made,
+                made,
+                real,
+                color,
             }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()
@@ -1060,6 +1078,74 @@ impl Store {
             "DELETE FROM bots WHERE key = ?"
         };
         self.0.execute(query, [key.to_string()]).map(drop)
+    }
+
+    /// Um bot criado aqui.
+    pub fn make_bot(&self, key: PublicKey) -> Answer<()> {
+        let query = "INSERT INTO made VALUES (?) ON CONFLICT DO NOTHING";
+        self.0.execute(query, [key.to_string()]).map(drop)
+    }
+
+    pub fn is_made(&self, key: PublicKey) -> Answer<bool> {
+        let query = "SELECT EXISTS (SELECT 1 FROM made WHERE key = ?)";
+        self.0.query_row(query, [key.to_string()], |row| row.get(0))
+    }
+
+    /// O apelido e a cor de alguém. Sem os dois, não sobra nada.
+    pub fn set_nick(&self, key: PublicKey, name: Option<&str>, color: Option<u8>) -> Answer<()> {
+        let key = key.to_string();
+        if name.is_none() && color.is_none() {
+            return self.0.execute("DELETE FROM nicks WHERE key = ?", [key]).map(drop);
+        }
+        let query = "INSERT INTO nicks VALUES (?1, ?2, ?3) \
+            ON CONFLICT DO UPDATE SET name = ?2, color = ?3";
+        self.0.execute(query, params![key, name, color]).map(drop)
+    }
+
+    /// Os convites que ainda valem.
+    pub fn invites(&self, now: u64) -> Answer<Vec<Invitation>> {
+        self.0.execute("DELETE FROM invites WHERE until < ? OR left < 1", [signed(now)])?;
+        let query = "SELECT code, by, name, until, left, grade FROM invites ORDER BY rowid";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let key = row.get::<_, String>(1)?.parse().unwrap_or(PublicKey([0; 32]));
+            Ok(Invitation {
+                code: row.get(0)?,
+                by: Named { key, name: row.get(2)? },
+                until: row.get::<_, Option<i64>>(3)?.map(i64::unsigned_abs),
+                left: row.get(4)?,
+                grade: row.get(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn add_invite(&self, it: &Invitation) -> Answer<()> {
+        let until = it.until.map(signed);
+        let values = params![it.code, it.by.key.to_string(), it.by.name, until, it.left, it.grade];
+        self.0.execute("INSERT INTO invites VALUES (?, ?, ?, ?, ?, ?)", values).map(drop)
+    }
+
+    pub fn use_invite(&self, code: &str) -> Answer<()> {
+        self.0.execute("UPDATE invites SET left = left - 1 WHERE code = ?", [code]).map(drop)
+    }
+
+    pub fn drop_invite(&self, code: &str) -> Answer<bool> {
+        Ok(self.0.execute("DELETE FROM invites WHERE code = ?", [code])? > 0)
+    }
+
+    /// Para onde vai quem fica parado. Um canal que já não existe não conta.
+    pub fn rest(&self) -> Answer<Option<Rest>> {
+        let rest = self.fact(REST)?.and_then(|text| serde_json::from_str::<Rest>(&text).ok());
+        let Some(rest) = rest else { return Ok(None) };
+        let query = "SELECT EXISTS (SELECT 1 FROM voices WHERE id = ?)";
+        let is_there: bool = self.0.query_row(query, [rest.voice], |row| row.get(0))?;
+        Ok(is_there.then_some(rest))
+    }
+
+    pub fn set_rest(&self, rest: Option<Rest>) -> Answer<()> {
+        let text = rest.and_then(|rest| serde_json::to_string(&rest).ok());
+        self.set_fact(REST, &text.unwrap_or_default())
     }
 
     /// Quem usa a segunda verificação.

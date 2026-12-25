@@ -3,6 +3,8 @@
 use bandolargo_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
+use crate::more::{Invitation, Music, Rest};
+
 use crate::doors::Circles;
 use crate::extra::Category;
 use crate::{Key, Poll, Reaction, Reply, Report, Sound, Tally};
@@ -67,11 +69,12 @@ impl Likeness {
 }
 
 impl Hello {
+    /// 5: convites, apelidos, bots, música, canal de ausentes e quem está digitando. Desde a 0.20.0.
     /// 4: o perfil igual em todos os computadores da conta. Desde a 0.19.0.
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 4;
+    pub const LEVEL: u32 = 5;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,9 +127,18 @@ pub struct Member {
     /// Usa a segunda verificação. Só para quem cuida das pessoas.
     #[serde(default)]
     pub guarded: bool,
-    /// Quem cuida das pessoas disse que isto é um bot. Desde a 0.19.0.
+    /// É um bot: criado aqui, ou marcado como um até a 0.19.0.
     #[serde(default)]
     pub bot: bool,
+    /// Criado aqui, com a chave dele. Desde a 0.20.0, como os de baixo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made: bool,
+    /// O nome que a pessoa usa em todo lugar, se aqui ela tem um apelido.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub real: Option<String>,
+    /// A cor que ela escolheu para o nome, na lista de cores do programa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
 }
 
 impl Member {
@@ -700,6 +712,28 @@ pub enum Deed {
     ReportClosed {
         who: Named,
     },
+    /// Criou um convite.
+    Invited,
+    InviteGone,
+    /// Entrou por um convite desta pessoa.
+    CameBy {
+        who: Named,
+    },
+    /// O apelido desta pessoa aqui. `None`: voltou ao nome dela.
+    Nicknamed {
+        who: Named,
+        to: Option<String>,
+    },
+    BotNew {
+        who: Named,
+    },
+    BotGone {
+        who: Named,
+    },
+    /// Para onde vai quem fica parado na voz. `None`: para lugar nenhum.
+    Rested {
+        place: Option<String>,
+    },
     /// De um servidor mais novo que este programa.
     #[serde(other)]
     Unknown,
@@ -971,6 +1005,42 @@ pub enum Ask {
         id: i64,
         yes: bool,
     },
+    /// Um convite novo. Só para servidores de nível 5, como os de baixo.
+    Invite {
+        /// `None`: não vence.
+        hours: Option<u32>,
+        uses: Option<u32>,
+        grade: Option<i64>,
+    },
+    DropInvite {
+        code: String,
+    },
+    /// Estou escrevendo neste canal.
+    Typing {
+        channel: i64,
+    },
+    /// O apelido e a cor de alguém aqui. Os meus, ou os de quem está abaixo de mim.
+    Nick {
+        key: PublicKey,
+        name: Option<String>,
+        color: Option<u8>,
+    },
+    Rest(Option<Rest>),
+    /// A chave pública de um bot novo. O segredo dela fica com quem o criou.
+    NewBot {
+        key: PublicKey,
+        name: String,
+        grades: Vec<i64>,
+    },
+    DropBot {
+        key: PublicKey,
+    },
+    /// Só um bot toca. O arquivo já foi mandado. `at` começa a partir de um ponto.
+    Play(Music),
+    /// Para a música deste canal: o bot que a pôs, ou quem cuida das pessoas.
+    Stop {
+        voice: i64,
+    },
     Ping,
 }
 
@@ -1038,6 +1108,16 @@ pub enum Tell {
         by: PublicKey,
     },
     Reports(Vec<Report>),
+    /// Os convites que valem, a quem cuida das pessoas. Só para programas de nível 5, como os de
+    /// baixo até `Members`.
+    Invites(Vec<Invitation>),
+    Typing {
+        channel: i64,
+        who: PublicKey,
+    },
+    Rest(Option<Rest>),
+    /// O que toca em cada canal de voz que a pessoa vê.
+    Musics(Vec<Music>),
     Members {
         members: Vec<Member>,
         waiting: Vec<Member>,

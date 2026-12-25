@@ -17,9 +17,9 @@ use crate::doors::{Circles, Proposal};
 use crate::extra::Category;
 use crate::line::Packet;
 use crate::{
-    Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Likeness, Limits,
-    Line, Member, Post, Power, Purpose, Record, Refusal, Report, Result, Role, Rules, Said, Sign,
-    Sound, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
+    Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
+    Likeness, Limits, Line, Member, Music, Post, Power, Purpose, Record, Refusal, Report, Rest,
+    Result, Role, Rules, Said, Sign, Sound, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -30,6 +30,8 @@ const PING: Duration = Duration::from_secs(20);
 /// Sem ouvir nada por este tempo, a ligação caiu sem avisar.
 const SILENCE: Duration = Duration::from_secs(50);
 const ANSWER: Duration = Duration::from_secs(20);
+/// Quem parou de escrever some depois disto. O programa dela avisa de novo a cada [`TYPING`] / 2.
+pub const TYPING: Duration = Duration::from_secs(6);
 /// Pedaço de um arquivo.
 const PIECE: usize = 256 * 1024;
 
@@ -123,6 +125,16 @@ pub struct State {
     pub reports: Vec<Report>,
     /// Os pedidos para separar canais, e os que não vejo. Só para a administração.
     pub circles: Circles,
+    /// O servidor é de nível 5: tem convites, apelidos, bots, e o resto da 0.20.0.
+    pub is_newest: bool,
+    /// Os que valem, a quem cuida das pessoas.
+    pub invites: Vec<Invitation>,
+    /// Para onde vai quem fica parado na voz.
+    pub rest: Option<Rest>,
+    /// O que toca em cada canal de voz, e quando fiquei sabendo.
+    pub musics: Vec<(Music, Instant)>,
+    /// Quem está escrevendo em cada canal, e desde quando não diz de novo.
+    pub typing: Vec<(i64, PublicKey, Instant)>,
     /// O que escrevi e ainda não chegou.
     pub unsent: Vec<(u64, Post)>,
     /// O servidor sabe levar o meu perfil aos meus outros computadores.
@@ -159,6 +171,22 @@ impl State {
     pub fn voice_of(&self, channel: i64) -> Option<&VoiceChannel> {
         let is_it = |voice: &&VoiceChannel| voice.talk.as_ref().is_some_and(|it| it.id == channel);
         self.voices.iter().find(is_it)
+    }
+
+    /// Quem está escrevendo neste canal agora.
+    pub fn writers(&self, channel: i64) -> impl Iterator<Item = &Member> {
+        let is_now = move |(at, _, since): &&(i64, PublicKey, Instant)| {
+            *at == channel && since.elapsed() < TYPING
+        };
+        let all = self.typing.iter().filter(is_now);
+        all.filter_map(|(_, who, _)| self.members.iter().find(|member| member.key == *who))
+    }
+
+    /// O que toca neste canal de voz, e em que ponto está, em milésimos.
+    pub fn music(&self, voice: i64) -> Option<(&Music, u64)> {
+        let (music, since) = self.musics.iter().find(|(music, _)| music.voice == voice)?;
+        let at = music.at + u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
+        (at < music.lasts).then_some((music, at))
     }
 
     /// Uma conversa que deixou de estar à vista não fica na memória.
@@ -463,6 +491,8 @@ impl Worker {
         {
             let mut state = lock(&self.state);
             (state.keeps, state.kept, state.is_behind) = (false, None, false);
+            state.is_newest = false;
+            state.musics.clear();
         }
         line.send(&hello)?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
@@ -619,6 +649,24 @@ impl Worker {
                 }
                 state.reports = all;
             }
+            Tell::Invites(all) => state.invites = all,
+            Tell::Rest(rest) => {
+                // Vem logo depois das boas-vindas, e só de quem conhece tudo isto.
+                (state.rest, state.is_newest) = (rest, true);
+            }
+            Tell::Musics(all) => {
+                let now = Instant::now();
+                state.musics = all.into_iter().map(|music| (music, now)).collect();
+            }
+            // De outro computador meu.
+            Tell::Typing { who, .. } if who == self.me.public() => {}
+            Tell::Typing { channel, who } => {
+                let now = Instant::now();
+                state.typing.retain(|(at, key, since)| {
+                    (*at, *key) != (channel, who) && since.elapsed() < TYPING
+                });
+                state.typing.push((channel, who, now));
+            }
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,
             Tell::Said { said, ticket } => {
@@ -626,6 +674,7 @@ impl Worker {
                 // O que não tem a assinatura de quem diz ter escrito não aparece.
                 let Some(said) = said.proven(line.other) else { return Ok(()) };
                 let channel = said.post.channel;
+                state.typing.retain(|(at, key, _)| (*at, *key) != (channel, said.author));
                 let talks = state.voices.iter_mut().filter_map(|voice| voice.talk.as_mut());
                 let mut talks: Vec<_> = talks.filter(|it| it.id == channel).collect();
                 if let Some(channel) = talks.pop() {

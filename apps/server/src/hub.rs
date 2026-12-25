@@ -12,10 +12,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use bandolargo_hub::{
-    Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard, Likeness,
-    Limits, LinkPreview, Member, Mode, Named, Poll, Post, Power, Proposal, Reaction, Refusal,
-    Report, Result, Role, Rules, Said, Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel,
-    clean_title, is_pin, sha256,
+    Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard,
+    Invitation, Likeness, Limits, LinkPreview, Member, Mode, Music, Named, Poll, Post, Power,
+    Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said, Setup, Sign, Sound, Switch,
+    Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
 use bandolargo_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -55,6 +55,9 @@ const MOST_PINS: usize = 50;
 /// Entre dois sons do grupo, da mesma pessoa.
 const BETWEEN_SOUNDS: Duration = Duration::from_millis(1500);
 const MOST_GRADES: usize = 30;
+const MOST_BOTS: usize = 20;
+/// Seis horas, em milésimos.
+const LONGEST_MUSIC: u64 = 6 * 3600 * 1000;
 /// Os canais de voz do começo já foram criados. Apagados todos, não voltam.
 const VOICES: &str = "voz";
 
@@ -113,6 +116,8 @@ pub struct Hub {
     tries: Mutex<HashMap<PublicKey, (u32, Instant)>>,
     /// E PINs errados, em cada canal.
     knocks: Mutex<HashMap<Knock, (u32, Instant)>>,
+    /// O que toca em cada canal de voz, e desde quando.
+    musics: Mutex<HashMap<i64, (Music, Instant)>>,
     seats: Mutex<HashMap<u64, Seat>>,
     /// De cada conta, as vezes em que entrou e já deram lugar a outra.
     past: Mutex<HashMap<PublicKey, Vec<String>>>,
@@ -204,6 +209,7 @@ impl Hub {
             sounded: Mutex::default(),
             tries: Mutex::default(),
             knocks: Mutex::default(),
+            musics: Mutex::default(),
             seats: Mutex::default(),
             past: Mutex::default(),
             turn: Mutex::default(),
@@ -226,15 +232,25 @@ impl Hub {
         name: &str,
         code: Option<&str>,
     ) -> std::result::Result<Standing, Trouble> {
-        let name = clean_name(name);
-        let store = lock(&self.store);
+        let mut store = lock(&self.store);
+        // O nome de um bot é o que a administração lhe deu.
+        let is_bot = store.is_made(key).map_err(broken)?;
+        let name = if is_bot { String::new() } else { clean_name(name) };
         let known = store.standing(key).map_err(broken)?;
         let right = store.fact(CODE).map_err(broken)?.filter(|code| !code.is_empty());
         let has_code = right.is_some_and(|right| code.is_some_and(|it| plain(it) == plain(&right)));
         let is_open = !self.approval(&store) && store.has_owner().map_err(broken)?;
+        let is_out = known.is_none_or(|known| known == Standing::Waiting);
+        let invites = if is_out && code.is_some() {
+            store.invites(now()).map_err(broken)?
+        } else {
+            Vec::new()
+        };
+        let invite = |it: &Invitation| code.is_some_and(|code| plain(code) == plain(&it.code));
+        let invite = invites.into_iter().find(invite).filter(|_| !has_code);
         let standing = if has_code {
             Standing::In(Role::Owner)
-        } else if is_open && known.is_none_or(|known| known == Standing::Waiting) {
+        } else if invite.is_some() || (is_open && is_out) {
             Standing::In(Role::Member)
         } else if let Some(known) = known {
             known
@@ -247,9 +263,18 @@ impl Hub {
         if has_code {
             store.set_fact(CODE, "").map_err(broken)?;
         }
+        if let Some(invite) = &invite {
+            store.use_invite(&invite.code).map_err(broken)?;
+            if let Some(grade) = invite.grade {
+                store.grant(key, &[grade]).map_err(broken)?;
+            }
+        }
         let was_in = matches!(known, Some(Standing::In(_)));
         drop(store);
-        if matches!(standing, Standing::In(_)) && !was_in {
+        if let Some(invite) = invite {
+            self.note(key, &Deed::CameBy { who: invite.by });
+            self.show_invites();
+        } else if matches!(standing, Standing::In(_)) && !was_in {
             self.note(key, &Deed::Joined);
         }
         Ok(standing)
@@ -476,6 +501,7 @@ impl Hub {
         self.show_approval(|other| other == key);
         self.show_rules(|other| other == key);
         self.show_sounds(|other| other == key);
+        self.show_newest(key);
         if self.rights_of(key).is_some_and(|it| it.can(Power::Messages)) {
             let all = self.reports_for(key);
             self.tell(&Tell::Reports(all), |other| other == key);
@@ -491,6 +517,11 @@ impl Hub {
     pub fn stand(&self, id: u64) {
         let seat = lock(&self.seats).remove(&id);
         if let Some(seat) = seat {
+            let is_gone = lock(&self.seats).values().all(|it| it.key != seat.key);
+            // Sem o bot, ninguém mais poderia parar a música dele.
+            if is_gone && self.quiet_down(|music| music.by == seat.key) {
+                self.show_musics(|_| true);
+            }
             self.show_members();
             // A conversa dele pode continuar sem o servidor, e o repasse também, por um tempo.
             if seat.voice.is_some() {
@@ -532,7 +563,12 @@ impl Hub {
                     | Tell::Played { .. }
                     | Tell::Reports(_)
             );
+            let is_latest = matches!(
+                tell,
+                Tell::Invites(_) | Tell::Typing { .. } | Tell::Rest(_) | Tell::Musics(_)
+            );
             let is_known = (seat.knows_voice || !is_new)
+                && (seat.level > 4 || !is_latest)
                 && (seat.level > 0 || !is_newer)
                 && (seat.level > 2 || !is_newest);
             if !is_known || !wants(seat) {
@@ -721,6 +757,7 @@ impl Hub {
         self.show_signs(|other| other == key);
         self.show_approval(|other| other == key);
         self.show_rules(|other| other == key);
+        self.show_newest(key);
         // A todos: quem está em um canal de voz só deixa entrar quem ele sabe que pode.
         self.show_voices(|_| true);
         Ok(())
@@ -873,7 +910,13 @@ impl Hub {
     /// Se esta pessoa pode baixar isto: uma foto de perfil, ou algo que está em um canal que ela vê.
     pub fn can_read(&self, key: PublicKey, sha256: &str) -> bool {
         let Some(rights) = self.rights_of(key) else { return false };
+        let playing =
+            lock(&self.musics).values().find(|it| it.0.sha256 == sha256).map(|it| it.0.voice);
         let store = lock(&self.store);
+        let hears = |voice| store.door(Kind::Voice, voice).is_ok_and(|door| rights.enters(&door));
+        if playing.is_some_and(hears) {
+            return true;
+        }
         store.is_face(sha256).unwrap_or(false)
             || store.cited_in(sha256, rights.eyes()).unwrap_or_default().into_iter().any(
                 |channel| store.door(Kind::Text, channel).is_ok_and(|door| rights.enters(&door)),
@@ -1003,7 +1046,14 @@ impl Hub {
 
     /// Depois de apagar mensagens, some com os arquivos que só elas citavam.
     fn drop_loose(&self) {
-        let loose = lock(&self.store).drop_loose_files(now(), PATIENCE).unwrap_or_default();
+        let playing: Vec<_> =
+            lock(&self.musics).values().map(|(it, _)| (it.sha256.clone(), it.size)).collect();
+        let store = lock(&self.store);
+        for (sha256, size) in playing {
+            let _ = store.add_file(&sha256, size, now());
+        }
+        let loose = store.drop_loose_files(now(), PATIENCE).unwrap_or_default();
+        drop(store);
         loose.iter().for_each(|sha256| self.files.delete(sha256));
     }
 
@@ -1113,7 +1163,8 @@ impl Hub {
         let role = rights.role;
         // O servidor pode pedir a segunda verificação de quem manda em algo.
         let proven = || {
-            let is_weak = self.is_strict() && !self.is_guarded(key);
+            // Um bot não tem celular: quem o criou já provou quem é.
+            let is_weak = self.is_strict() && !self.is_guarded(key) && !self.is_made(key);
             if is_weak { Err(Trouble::NeedsGuard) } else { Ok(()) }
         };
         let needs = |least: Role| if role >= least { proven() } else { Err(Trouble::NotAllowed) };
@@ -1431,7 +1482,8 @@ impl Hub {
             Ask::Bot { key: other, on } => {
                 can(Power::People)?;
                 let theirs = self.rights_of(other).ok_or(Trouble::Gone)?;
-                if !rights.is_above(&theirs) {
+                // Desde a 0.20.0, um bot é criado como um. A marca de antes só sai.
+                if on || !rights.is_above(&theirs) {
                     return Err(Trouble::NotAllowed);
                 }
                 lock(&self.store).mark_bot(other, on).map_err(broken)?;
@@ -1453,11 +1505,105 @@ impl Hub {
             }
             Ask::Name(name) => {
                 let name = clean_name(&name);
-                if !name.is_empty() {
+                if !name.is_empty() && !self.is_made(key) {
                     let inside = Standing::In(rights.role);
                     lock(&self.store).place(key, &name, inside, now()).map_err(broken)?;
                     self.show_members();
                 }
+            }
+            Ask::Invite { hours, uses, grade } => {
+                can(Power::People)?;
+                self.invite(&rights, hours, uses, grade)?;
+            }
+            Ask::DropInvite { code } => {
+                can(Power::People)?;
+                if !lock(&self.store).drop_invite(&code).map_err(broken)? {
+                    return Err(Trouble::Gone);
+                }
+                self.note(key, &Deed::InviteGone);
+                self.show_invites();
+            }
+            Ask::Typing { channel } => {
+                sees(Kind::Text, channel)?;
+                self.typing(&rights, seat, channel)?;
+            }
+            Ask::Nick { key: other, name, color } => {
+                if other != key {
+                    can(Power::People)?;
+                    let theirs = self.rights_of(other).ok_or(Trouble::Gone)?;
+                    if !rights.is_above(&theirs) {
+                        return Err(Trouble::NotAllowed);
+                    }
+                }
+                let name = name.map(|name| clean_name(&name)).filter(|name| !name.is_empty());
+                let color = color.filter(|color| *color < Grade::COLORS);
+                let who = self.named(other);
+                lock(&self.store).set_nick(other, name.as_deref(), color).map_err(broken)?;
+                if other != key {
+                    self.note(key, &Deed::Nicknamed { who, to: name });
+                }
+                self.show_members();
+            }
+            Ask::Rest(rest) => {
+                can(Power::Channels)?;
+                if let Some(rest) = rest {
+                    sees(Kind::Voice, rest.voice)?;
+                    self.has_channel(Kind::Voice, rest.voice)?;
+                    if !(1..=24 * 60).contains(&rest.minutes) {
+                        return Err(Trouble::NotAllowed);
+                    }
+                }
+                lock(&self.store).set_rest(rest).map_err(broken)?;
+                let place = rest.map(|rest| self.voice_name(rest.voice));
+                self.note(key, &Deed::Rested { place });
+                self.show_rest(|_| true);
+            }
+            Ask::NewBot { key: bot, name, grades } => {
+                needs(Role::Admin)?;
+                let name = title(&name)?;
+                let store = lock(&self.store);
+                let bots = store.members(false).map_err(broken)?;
+                if bots.iter().filter(|it| it.made).count() >= MOST_BOTS {
+                    return Err(Trouble::Full);
+                }
+                if store.standing(bot).map_err(broken)?.is_some() {
+                    return Err(Trouble::NotAllowed);
+                }
+                store.place(bot, &name, Standing::In(Role::Member), now()).map_err(broken)?;
+                store.make_bot(bot).map_err(broken)?;
+                drop(store);
+                self.regroup(|store| {
+                    let known = store.grades().map_err(broken)?.into_iter().map(|it| it.id);
+                    let grades: Vec<_> = known.filter(|id| grades.contains(id)).collect();
+                    store.grant(bot, &grades).map_err(broken)
+                })?;
+                self.note(key, &Deed::BotNew { who: Named { key: bot, name } });
+            }
+            Ask::DropBot { key: bot } => {
+                needs(Role::Admin)?;
+                if !self.is_made(bot) {
+                    return Err(Trouble::Gone);
+                }
+                let who = self.named(bot);
+                lock(&self.store).forget_member(bot).map_err(broken)?;
+                self.note(key, &Deed::BotGone { who });
+                self.tell(&Tell::Refused(Refusal::No), |it| it == bot);
+                self.reseat(bot);
+                self.shut_out(bot);
+                self.show_members();
+            }
+            Ask::Play(music) => {
+                sees(Kind::Voice, music.voice)?;
+                self.play(key, music)?;
+            }
+            Ask::Stop { voice } => {
+                sees(Kind::Voice, voice)?;
+                let by = lock(&self.musics).get(&voice).map(|(music, _)| music.by);
+                if by.ok_or(Trouble::Gone)? != key {
+                    can(Power::People)?;
+                }
+                self.quiet_down(|music| music.voice == voice);
+                self.show_musics(|_| true);
             }
             Ask::Phrase(phrase) => {
                 if let Some(seat) = lock(&self.seats).get_mut(&seat) {
@@ -1494,7 +1640,7 @@ impl Hub {
             }
             Ask::SetRole { key: other, role } => {
                 needs(Role::Owner)?;
-                if other == key || self.role(other).is_none() {
+                if other == key || self.role(other).is_none() || self.is_made(other) {
                     return Err(Trouble::NotAllowed);
                 }
                 self.regroup(|store| {
@@ -1731,6 +1877,8 @@ impl Hub {
                     return Err(Trouble::Gone);
                 }
                 self.note(key, &Deed::ChannelGone { place });
+                self.quiet_down(|music| music.voice == id);
+                self.show_rest(|_| true);
                 self.show_voices(|_| true);
                 self.show_signs(|_| true);
                 self.drop_loose();
@@ -1832,6 +1980,157 @@ impl Hub {
             Ask::Ping => {}
         }
         Ok(())
+    }
+
+    fn is_made(&self, key: PublicKey) -> bool {
+        lock(&self.store).is_made(key).unwrap_or(false)
+    }
+
+    /// Um convite deixa entrar sem ninguém aceitar. Quem só cuida das pessoas não dá por ele um cargo
+    /// que ele mesmo não poderia dar.
+    fn invite(
+        &self,
+        mine: &Rights,
+        hours: Option<u32>,
+        uses: Option<u32>,
+        grade: Option<i64>,
+    ) -> Answer {
+        let store = lock(&self.store);
+        if store.invites(now()).map_err(broken)?.len() >= Invitation::MOST {
+            return Err(Trouble::Full);
+        }
+        if let Some(grade) = grade {
+            if mine.role < Role::Admin {
+                return Err(Trouble::NotAllowed);
+            }
+            if store.grades().map_err(broken)?.iter().all(|it| it.id != grade) {
+                return Err(Trouble::Gone);
+            }
+        }
+        drop(store);
+        let seed = bandolargo_hub::Key::random_seed().map_err(|_| Trouble::Broken)?;
+        let hours = hours.map(|hours| u64::from(hours.clamp(1, Invitation::LONGEST)));
+        let invite = Invitation {
+            code: group_letters(&seed, 4),
+            by: self.named(mine.key),
+            until: hours.map(|hours| now() + hours * 3600 * 1000),
+            left: uses.map(|uses| uses.clamp(1, Invitation::MOST_USES)),
+            grade,
+        };
+        lock(&self.store).add_invite(&invite).map_err(broken)?;
+        self.note(mine.key, &Deed::Invited);
+        self.show_invites();
+        Ok(())
+    }
+
+    /// Só a quem pode criar um: quem tem o código entra.
+    fn show_invites(&self) {
+        let _turn = lock(&self.turn);
+        let all = lock(&self.store).invites(now()).unwrap_or_default();
+        let greeters: Vec<_> =
+            self.rights().into_iter().filter(|it| it.can(Power::People)).map(|it| it.key).collect();
+        self.tell(&Tell::Invites(all), |key| greeters.contains(&key));
+    }
+
+    /// O que só os programas de nível 5 conhecem, a quem acabou de entrar.
+    fn show_newest(&self, key: PublicKey) {
+        self.show_rest(|other| other == key);
+        self.show_musics(|other| other == key);
+        if self.rights_of(key).is_some_and(|it| it.can(Power::People)) {
+            self.show_invites();
+        }
+    }
+
+    fn show_rest(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let rest = lock(&self.store).rest().unwrap_or_default();
+        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        self.tell(&Tell::Rest(rest), |key| wants(key) && inside.contains(&key));
+    }
+
+    /// Conta que alguém está escrevendo, só a quem vai poder ler. Quem está invisível não aparece.
+    fn typing(&self, rights: &Rights, seat: u64, channel: i64) -> Answer {
+        let is_seen = lock(&self.seats).get(&seat).is_some_and(|seat| seat.mood.is_visible());
+        let mode = lock(&self.store).mode(channel).map_err(broken)?;
+        let whose = match mode {
+            Mode::Open => None,
+            Mode::Tickets if !rights.eyes().all => Some(rights.key),
+            Mode::Notices if rights.eyes().all => None,
+            // Para quem seria a resposta, ainda não se sabe.
+            Mode::Tickets | Mode::Notices | Mode::Other => return Ok(()),
+        };
+        if is_seen {
+            let tell = Tell::Typing { channel, who: rights.key };
+            self.tell_channel(&tell, channel, whose);
+        }
+        Ok(())
+    }
+
+    /// Só um bot criado aqui põe música, e só onde ele entra.
+    fn play(&self, key: PublicKey, music: Music) -> Answer {
+        if !self.is_made(key) {
+            return Err(Trouble::NotAllowed);
+        }
+        let store = lock(&self.store);
+        let members = store.members(false).map_err(broken)?;
+        if members.iter().any(|it| it.key == key && it.is_hushed(music.voice)) {
+            return Err(Trouble::NotAllowed);
+        }
+        if !is_hash(&music.sha256)
+            || store.has_file(&music.sha256).map_err(broken)? != Some(music.size)
+        {
+            return Err(Trouble::Gone);
+        }
+        if music.size > Music::BIGGEST || music.lasts > LONGEST_MUSIC {
+            return Err(Trouble::TooBig);
+        }
+        drop(store);
+        let title = clean_text(&music.title).split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = title.chars().take(Music::LONGEST_TITLE).collect();
+        let (voice, at) = (music.voice, music.at.min(music.lasts));
+        let music = Music { by: key, title, at, ..music };
+        lock(&self.musics).insert(voice, (music, Instant::now()));
+        self.show_musics(|_| true);
+        Ok(())
+    }
+
+    /// Tira as músicas que `ends`, e as que já acabaram. Devolve se tirou alguma das primeiras.
+    fn quiet_down(&self, ends: impl Fn(&Music) -> bool) -> bool {
+        let mut all = lock(&self.musics);
+        let before = all.len();
+        all.retain(|_, (music, _)| !ends(music));
+        let changed = all.len() != before;
+        all.retain(|_, (music, since)| {
+            u128::from(music.lasts - music.at) > since.elapsed().as_millis()
+        });
+        changed
+    }
+
+    /// O que toca em cada canal de voz, a quem entra nele.
+    fn show_musics(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        self.quiet_down(|_| false);
+        let all: Vec<_> = lock(&self.musics)
+            .values()
+            .map(|(music, since)| {
+                let at = music.at + u64::try_from(since.elapsed().as_millis()).unwrap_or(0);
+                Music { at, ..music.clone() }
+            })
+            .collect();
+        let doors: Vec<_> = {
+            let store = lock(&self.store);
+            let voices = store.voices().unwrap_or_default();
+            let known = |id| voices.iter().any(|voice| voice.id == id);
+            let door =
+                |it: &Music| store.door(Kind::Voice, it.voice).ok().filter(|_| known(it.voice));
+            all.iter().map(door).collect()
+        };
+        for rights in self.rights().into_iter().filter(|it| wants(it.key)) {
+            let hears = |door: &Option<Door>| door.as_ref().is_some_and(|it| rights.enters(it));
+            let mine = all.iter().zip(&doors).filter(|(_, door)| hears(door));
+            let mine = mine.map(|(music, _)| music.clone()).collect();
+            self.tell(&Tell::Musics(mine), |key| key == rights.key);
+        }
     }
 
     /// O nome de um canal de texto, ou do canal de voz a que a conversa pertence.

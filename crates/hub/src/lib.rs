@@ -11,11 +11,14 @@ mod guard;
 mod key;
 mod line;
 mod message;
+mod more;
 mod setup;
 mod switch;
 
 pub use address::{Address, PORT};
-pub use client::{Client, Event, Pages, Phase, State, download, fetch, upload, upload_bytes};
+pub use client::{
+    Client, Event, Pages, Phase, State, TYPING, download, fetch, upload, upload_bytes,
+};
 pub use doors::{Apart, Circles, Proposal, is_pin};
 pub use extra::{Category, Poll, Reaction, Reply, Report, Sound, Tally};
 pub use guard::Guard;
@@ -28,6 +31,7 @@ pub use message::{
 };
 
 pub use bandolargo_protocol::Mood;
+pub use more::{BotKey, Invitation, Music, Rest};
 pub use setup::Setup;
 pub use switch::Switch;
 

@@ -7,10 +7,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Access, Address, Ask, Attached, Channel, Client, Deed, Doing, Edit, Event, Face, Grade, Guard,
-    Hello, Key, Likeness, LinkPreview, Mode, Mood, Packet, Phase, Poll, Post, Power, Purpose,
-    Refusal, Role, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect, download,
-    fetch, upload, upload_bytes,
+    Access, Address, Ask, Attached, BotKey, Channel, Client, Deed, Doing, Edit, Event, Face, Grade,
+    Guard, Hello, Key, Likeness, LinkPreview, Mode, Mood, Music, Packet, Phase, Poll, Post, Power,
+    Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect,
+    download, fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -2204,26 +2204,207 @@ fn a_channel_for_some_needs_every_admin_to_agree() {
     until(&ana, "a lista", |it| it.circles.apart.is_empty());
 }
 
-/// Quem cuida das pessoas marca um bot. Ele não marca ninguém, nem tira a própria marca.
+/// A administração cria um bot. Ele entra com a chave dele, com o cargo que lhe deram, e fala.
 #[test]
-fn a_bot_is_marked_by_who_runs_the_group() {
+fn a_bot_is_made_by_who_runs_the_group() {
     let place = Place::new("bot");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "abrir", |it| it.is_newest);
+    ana.ask(Ask::NewGrade { name: "Moderação".into() });
+    until(&ana, "o cargo", |it| it.grades.len() == 1);
+    let grade = ana.with(|it| it.grades[0].clone());
+    ana.ask(Ask::ChangeGrade(Grade { powers: vec![Power::Messages], ..grade.clone() }));
+    let bot = BotKey { address: "x".into(), server: ana.with(|it| it.key).unwrap(), seed: [9; 32] };
+    let theirs = bot.key().unwrap().public();
+    let made = Ask::NewBot { key: theirs, name: "Vigia".into(), grades: vec![grade.id, 99] };
+    ana.ask(made.clone());
+    until(&ana, "o bot", |it| {
+        it.members.iter().any(|it| it.made && it.bot && it.grades == [grade.id] && !it.online)
+    });
+    // Uma vez só, e nenhum pode mandar no servidor.
+    ana.ask(made);
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    ana.ask(Ask::SetRole { key: theirs, role: Role::Admin });
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    // Entra sem ninguém aceitar, e não conta como uma pessoa.
+    let robot =
+        Client::open(address(&server), bot.key().unwrap(), "x".into(), Some(bot.server), None);
+    until(&robot, "entrar", |it| it.phase == Phase::Open && it.can(Some(theirs), Power::Messages));
+    until(&ana, "vê-lo", |it| {
+        it.members.iter().any(|it| it.made && it.online) && it.online() == 1
+    });
+    assert!(ana.with(|it| it.members.iter().any(|it| it.made && it.name == "Vigia")));
+    say(&ana, 1, 1, "spam");
+    ana.ask(Ask::History { channel: 1, before: None });
+    until(&ana, "a mensagem", |it| texts(it, 1) == ["spam"]);
+    let id = ana.with(|it| it.pages[&1].all[0].id);
+    robot.ask(Ask::Delete { id });
+    until(&ana, "apagar", |it| texts(it, 1).is_empty());
+    // Marcar uma pessoa como bot já não se faz, e um bot não cria outro.
+    let leo = enter(&server, 2, "Leo", None);
+    until(&ana, "Leo", |it| it.waiting.len() == 1);
+    ana.ask(Ask::Admit { key: key(2).public(), yes: true });
+    until(&leo, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::Bot { key: key(2).public(), on: true });
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    robot.ask(Ask::NewBot { key: key(8).public(), name: "Outro".into(), grades: Vec::new() });
+    assert_eq!(trouble(&robot), Trouble::NotAllowed);
+    // Apagado, a chave dele não abre mais nada.
+    ana.ask(Ask::DropBot { key: theirs });
+    until(&robot, "sair", |it| it.phase.is_over());
+    until(&ana, "a lista", |it| it.members.len() == 2);
+}
+
+/// Só um bot põe música, quem entra no meio pega do ponto certo, e ela para com ele.
+#[test]
+fn a_bot_plays_for_everyone_in_a_voice_channel() {
+    let place = Place::new("musica");
     let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
     let server = start(&place.0, &setup).unwrap();
     let ana = enter(&server, 1, "Ana", None);
-    let bot = enter(&server, 2, "Música", None);
-    for client in [&ana, &bot] {
-        until(client, "abrir", |it| it.phase == Phase::Open && it.members.len() == 2);
+    until(&ana, "abrir", |it| it.is_newest);
+    let voice = ana.with(|it| it.voices[0].id);
+    let theirs = key(9).public();
+    ana.ask(Ask::NewBot { key: theirs, name: "DJ".into(), grades: Vec::new() });
+    let robot = enter(&server, 9, "x", None);
+    until(&robot, "entrar", |it| it.is_newest);
+    let known = robot.with(|it| it.key).unwrap();
+    let to = address(&server);
+    let sha256 = upload_bytes((&to, &key(9), known), b"uma musica").unwrap();
+    let music = Music {
+        voice,
+        by: key(3).public(),
+        title: "  Samba\n do \u{202e} bom ".into(),
+        sha256: sha256.clone(),
+        size: 10,
+        lasts: 60_000,
+        at: 5_000,
+    };
+    ana.ask(Ask::Play(music.clone()));
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    assert!(fetch((&to, &key(1), known), &sha256, 99).is_err(), "nada toca ainda");
+    robot.ask(Ask::Play(music.clone()));
+    until(&ana, "tocar", |it| it.music(voice).is_some());
+    let (title, by) =
+        ana.with(|it| it.music(voice).map(|(it, _)| (it.title.clone(), it.by))).unwrap();
+    assert_eq!((title.as_str(), by), ("Samba do bom", theirs));
+    assert_eq!(fetch((&to, &key(1), known), &sha256, 99).unwrap(), b"uma musica");
+    thread::sleep(Duration::from_millis(300));
+    let leo = enter(&server, 2, "Leo", None);
+    until(&leo, "ouvir do meio", |it| it.music(voice).is_some_and(|(_, at)| at >= 5_300));
+    let apart = |a: &Client, b: &Client| {
+        let at = |it: &Client| it.with(|it| it.music(voice).unwrap().1);
+        at(a).abs_diff(at(b))
+    };
+    assert!(apart(&ana, &leo) < 200);
+    // Uma pessoa qualquer não a para. Quem cuida das pessoas, sim.
+    leo.ask(Ask::Stop { voice });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::Stop { voice });
+    until(&leo, "parar", |it| it.musics.is_empty());
+    robot.ask(Ask::Play(music));
+    until(&leo, "de novo", |it| it.musics.len() == 1);
+    drop(robot);
+    until(&leo, "o bot sair", |it| it.musics.is_empty());
+}
+
+/// Um convite deixa entrar sem ninguém aceitar, com um cargo, e só enquanto vale.
+#[test]
+fn an_invitation_opens_the_door_while_it_lasts() {
+    let place = Place::new("convite");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "abrir", |it| it.is_newest);
+    ana.ask(Ask::NewGrade { name: "Visita".into() });
+    until(&ana, "o cargo", |it| it.grades.len() == 1);
+    let grade = ana.with(|it| it.grades[0].id);
+    ana.ask(Ask::Invite { hours: Some(24), uses: Some(1), grade: Some(grade) });
+    until(&ana, "o convite", |it| it.invites.len() == 1);
+    let invite = ana.with(|it| it.invites[0].clone());
+    assert!(invite.until.unwrap() > now() + 23 * 3600 * 1000 && invite.left == Some(1));
+    let typed = invite.code.to_lowercase().replace('-', " ");
+    let leo = enter(&server, 2, "Leo", Some(typed));
+    until(&leo, "entrar direto", |it| {
+        it.phase == Phase::Open
+            && it.members.iter().any(|it| it.name == "Leo" && it.grades == [grade])
+    });
+    // Leo não vê convites, e o dele acabou.
+    until(&ana, "acabar", |it| it.invites.is_empty());
+    assert!(leo.with(|it| it.invites.is_empty()));
+    let bia = enter(&server, 3, "Bia", Some(invite.code.clone()));
+    until(&bia, "esperar", |it| it.phase == Phase::Waiting);
+    leo.ask(Ask::Invite { hours: None, uses: None, grade: None });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    // Um sem prazo nem limite, e apagado.
+    ana.ask(Ask::Invite { hours: None, uses: None, grade: None });
+    until(&ana, "outro", |it| it.invites.len() == 1);
+    let code = ana.with(|it| it.invites[0].code.clone());
+    ana.ask(Ask::DropInvite { code: code.clone() });
+    until(&ana, "apagar", |it| it.invites.is_empty());
+    let duda = enter(&server, 4, "Duda", Some(code));
+    until(&duda, "esperar", |it| it.phase == Phase::Waiting);
+    // Quem está bloqueado continua de fora, com convite ou sem.
+    ana.ask(Ask::Ban { key: key(3).public(), on: true });
+    until(&bia, "sair", |it| it.phase == Phase::Refused(Refusal::Banned));
+    ana.ask(Ask::Invite { hours: None, uses: None, grade: None });
+    until(&ana, "mais um", |it| it.invites.len() == 1);
+    let code = ana.with(|it| it.invites[0].code.clone());
+    let bia = enter(&server, 3, "Bia", Some(code));
+    until(&bia, "continuar fora", |it| it.phase == Phase::Refused(Refusal::Banned));
+}
+
+/// Apelido e cor só deste servidor, quem está escrevendo, e o canal de quem fica parado.
+#[test]
+fn a_nickname_who_is_writing_and_where_to_rest() {
+    let place = Place::new("apelido");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    let leo = enter(&server, 2, "Leo", None);
+    for client in [&ana, &leo] {
+        until(client, "abrir", |it| it.is_newest && it.members.len() == 2);
     }
-    let is_bot = |it: &State| it.members.iter().any(|it| it.key == key(2).public() && it.bot);
-    ana.ask(Ask::Bot { key: key(2).public(), on: true });
-    until(&bot, "a marca", is_bot);
-    for (who, on) in [(2, false), (1, true)] {
-        bot.ask(Ask::Bot { key: key(who).public(), on });
-        assert_eq!(trouble(&bot), Trouble::NotAllowed);
-    }
-    ana.ask(Ask::Bot { key: key(2).public(), on: false });
-    until(&bot, "sem ela", |it| !is_bot(it));
+    let (ana_key, leo_key) = (key(1).public(), key(2).public());
+    let seen = |it: &State| {
+        let leo = it.members.iter().find(|it| it.key == leo_key).unwrap();
+        (leo.name.clone(), leo.real.clone(), leo.color)
+    };
+    leo.ask(Ask::Nick { key: leo_key, name: Some(" Leozinho \n".into()), color: Some(3) });
+    let nick = ("Leozinho".to_owned(), Some("Leo".to_owned()), Some(3));
+    until(&ana, "o apelido", |it| seen(it) == nick);
+    // O nome de verdade muda por baixo, e o apelido fica.
+    leo.set_name("Leonardo");
+    until(&ana, "o nome", |it| seen(it).1.as_deref() == Some("Leonardo"));
+    assert_eq!(ana.with(seen).0, "Leozinho");
+    leo.ask(Ask::Nick { key: ana_key, name: Some("Chefe".into()), color: None });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::Nick { key: leo_key, name: None, color: Some(99) });
+    until(&leo, "sem apelido", |it| seen(it) == ("Leonardo".into(), None, None));
+    // Quem escreve aparece para os outros, some ao mandar, e invisível nunca aparece.
+    let writes = |it: &State| it.writers(1).map(|it| it.name.clone()).collect::<Vec<_>>();
+    leo.ask(Ask::Typing { channel: 1 });
+    until(&ana, "escrever", |it| writes(it) == ["Leonardo"]);
+    assert!(leo.with(|it| writes(it).is_empty()));
+    say(&leo, 2, 1, "oi");
+    until(&ana, "mandar", |it| writes(it).is_empty());
+    leo.set_mood(Mood::Invisible);
+    until(&ana, "sumir", |it| it.online() == 1);
+    leo.ask(Ask::Typing { channel: 1 });
+    leo.ask(Ask::Nick { key: leo_key, name: None, color: Some(1) });
+    until(&ana, "a cor", |it| seen(it).2 == Some(1));
+    assert!(ana.with(|it| writes(it).is_empty()));
+    // O canal de quem fica parado.
+    let voice = ana.with(|it| it.voices[0].id);
+    leo.ask(Ask::Rest(Some(Rest { voice, minutes: 10 })));
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::Rest(Some(Rest { voice, minutes: 10 })));
+    until(&leo, "o canal", |it| it.rest == Some(Rest { voice, minutes: 10 }));
+    ana.ask(Ask::NewVoice { name: "outra".into() });
+    ana.ask(Ask::DropVoice { id: voice });
+    until(&leo, "sem ele", |it| it.rest.is_none());
 }
 
 /// O último computador em que a conta entra fica com ela. O outro sabe por quê, e não volta sozinho.
