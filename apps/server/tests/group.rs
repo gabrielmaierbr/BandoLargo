@@ -2,6 +2,7 @@
 
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -10,7 +11,7 @@ use bandolargo_hub::{
     Key, LinkPreview, Mood, Phase, Post, Power, Refusal, Role, Setup, Sign, State, Trouble,
     download, fetch, upload, upload_bytes,
 };
-use bandolargo_protocol::{READY_WORD, Ticket, wrap_relayed};
+use bandolargo_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use bandolargo_server::Server;
 
 /// Só para este computador: para a rede toda, o Windows perguntaria do firewall.
@@ -668,6 +669,60 @@ fn an_invisible_member_looks_offline() {
     }
 }
 
+/// A conta de Bia vale em dois computadores ao mesmo tempo, até ela desvincular um.
+#[test]
+fn an_unlinked_computer_loses_the_server_at_once() {
+    let place = Place::new("vinculados");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    let account = Pair::from_seed([2; 32]).unwrap();
+    assert_eq!(account.public(), key(2).public());
+    let [keeper, desktop, laptop] = [(); 3].map(|()| Pair::random().unwrap());
+    let roster = |version, all: &[&Pair]| {
+        Roster::new(&account, &keeper, version, all.iter().map(|it| it.public()).collect())
+    };
+    let (both, one) = (roster(1, &[&desktop, &laptop]), roster(2, &[&desktop]));
+    let desktop_again = Pair::from_seed(desktop.seed()).unwrap();
+    let on = |device, roster: &Roster| Some(Arc::new(Linked { device, roster: roster.clone() }));
+    let (on_desktop, on_laptop) = (on(desktop, &both), on(laptop, &both));
+    let open = |linked: Option<Arc<Linked>>| {
+        let me = key(2).linked_by(linked);
+        Client::open(address(&server), me, "Bia".into(), None, None)
+    };
+    let (main, other) = (open(on_desktop), open(on_laptop.clone()));
+    for bia in [&main, &other] {
+        until(bia, "entrar", |it| it.phase == Phase::Open && !it.voices.is_empty());
+    }
+    let (voice, secret) = other.with(|it| (it.voices[0].id, it.voices[0].secret.clone()));
+    let ticket = Ticket::random().unwrap().to_string();
+    other.ask(Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() });
+    until(&ana, "na voz", |it| it.voices[0].people.len() == 1);
+
+    main.set_linked(on(desktop_again, &one));
+    until(&other, "desligado", |it| {
+        it.phase == Phase::Unlinked && it.unlinked.as_ref() == Some(&one)
+    });
+    // Sai da voz, e a senha que ele conhecia não vale mais.
+    until(&ana, "fora da voz", |it| it.voices[0].people.is_empty());
+    until(&main, "outra senha", |it| it.voices[0].secret != secret);
+    assert_eq!(main.with(|it| it.phase), Phase::Open);
+    // Voltar não adianta, nem calando, e nem para baixar um arquivo.
+    for linked in [on_laptop.clone(), None] {
+        let again = open(linked.clone());
+        until(&again, "recusado", |it| it.phase == Phase::Unlinked);
+        let me = key(2).linked_by(linked);
+        let known = main.with(|it| it.key).unwrap();
+        assert!(upload_bytes((&address(&server), &me, known), b"oi").is_err());
+    }
+    // A lista fica salva: vale também depois de o servidor reiniciar.
+    drop((ana, main, other, server));
+    let server = start(&place.0, &setup).unwrap();
+    let me = key(2).linked_by(on_laptop);
+    let again = Client::open(address(&server), me, "Bia".into(), None, None);
+    until(&again, "ainda recusado", |it| it.phase == Phase::Unlinked);
+}
+
 /// Quem cuida das pessoas tira alguém do canal de voz, e ela pode voltar.
 #[test]
 fn someone_can_be_expelled_from_a_voice_channel() {
@@ -763,6 +818,7 @@ fn people_are_carried_between_voice_channels() {
         level: 0,
         mood: Mood::default(),
         phrase: String::new(),
+        badge: None,
         device: String::new(),
     };
     old.send(&hello).unwrap();
@@ -889,6 +945,7 @@ fn waiting_is_silent() {
         level: 0,
         mood: Mood::default(),
         phrase: String::new(),
+        badge: None,
         device: String::new(),
     })
     .unwrap();

@@ -10,11 +10,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Ask, Bell, Channel, Deed, Doing, Edit, Face, Grade, Guard, Limits, LinkPreview, Member,
-    Named, Post, Power, Result, Role, Rules, Said, Setup, Sign, Switch, Tell, Trouble,
+    Named, Post, Power, Refusal, Result, Role, Rules, Said, Setup, Sign, Switch, Tell, Trouble,
     VoiceChannel, clean_title, sha256,
 };
 use bandolargo_protocol::{
-    LentPass, Mood, PublicKey, clean_name, clean_phrase, clean_text, group_letters, random_secret,
+    Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
+    judge, random_secret,
 };
 
 use crate::Flag;
@@ -63,6 +64,8 @@ pub struct Seat {
     pub phrase: String,
     /// O resumo do que reconhece o computador.
     pub device: String,
+    /// O que mostrou para provar que pode usar a conta.
+    pub badge: Option<Badge>,
     /// O canal de voz em que está.
     pub voice: Option<i64>,
     pub doing: Doing,
@@ -249,6 +252,64 @@ impl Hub {
         !self.is_guarded(key)
             || (!device.is_empty()
                 && lock(&self.store).knows_device(key, &sha256(device.as_bytes())).unwrap_or(false))
+    }
+
+    /// Se este computador pode usar a conta. Quando não pode, devolve a lista em que ele não está.
+    pub fn recognizes(&self, key: PublicKey, badge: Option<&Badge>) -> Option<Roster> {
+        let known = lock(&self.store).roster(key).ok().flatten();
+        let verdict = judge(key, known.as_ref(), badge, &self.key.0);
+        verdict.roster.filter(|_| !verdict.is_welcome)
+    }
+
+    /// Guarda a lista que alguém de dentro mostrou, e desliga quem ela deixou de fora.
+    pub fn learn(&self, key: PublicKey, badge: Option<&Badge>) {
+        let known = {
+            let store = lock(&self.store);
+            let known = store.roster(key).ok().flatten();
+            let verdict = judge(key, known.as_ref(), badge, &self.key.0);
+            let Some(roster) = verdict.roster.filter(|roster| known.as_ref() != Some(roster))
+            else {
+                return;
+            };
+            if store.set_roster(key, &roster).is_err() {
+                return;
+            }
+            known
+        };
+        // Decide antes de mexer nos lugares, para nunca segurar os dois ao mesmo tempo.
+        let mine: Vec<_> = {
+            let seats = lock(&self.seats);
+            let mine = seats.iter().filter(|(_, seat)| seat.key == key);
+            mine.map(|(id, seat)| (*id, seat.badge.clone())).collect()
+        };
+        let mut rooms = Vec::new();
+        for (id, badge) in mine {
+            let Some(roster) = self.recognizes(key, badge.as_ref()) else { continue };
+            let Some(seat) = lock(&self.seats).remove(&id) else { continue };
+            let is_new = seat.level > 1;
+            let out = if is_new { Tell::Unlinked(roster) } else { Tell::Refused(Refusal::No) };
+            let _ = seat.out.try_send(out);
+            seat.bell.ring();
+            rooms.extend(seat.voice);
+        }
+        if let Some(switch) = &self.switch {
+            rooms.iter().for_each(|room| lock(switch).dismiss_from(key, *room));
+        }
+        // Quem saiu da lista conhecia as senhas dos canais de voz.
+        if known.is_some() {
+            self.renew_voices();
+        }
+        self.show_members();
+        self.show_voices(|_| true);
+    }
+
+    fn renew_voices(&self) {
+        let store = lock(&self.store);
+        for voice in store.voices().unwrap_or_default() {
+            if let Ok(secret) = random_secret() {
+                let _ = store.set_voice_secret(voice.id, &secret);
+            }
+        }
     }
 
     /// Confere um código, ou gasta uma senha de reserva.
@@ -651,12 +712,8 @@ impl Hub {
         let store = lock(&self.store);
         let _ = store.set_face(key, None);
         let _ = store.set_banner(key, None);
-        for voice in store.voices().unwrap_or_default() {
-            if let Ok(secret) = random_secret() {
-                let _ = store.set_voice_secret(voice.id, &secret);
-            }
-        }
         drop(store);
+        self.renew_voices();
         self.show_voices(|other| other != key);
     }
 
@@ -984,6 +1041,14 @@ impl Hub {
                     seat.mood = mood;
                 }
                 self.show_members();
+            }
+            Ask::Badge(badge) => {
+                if self.recognizes(key, Some(&badge)).is_none() {
+                    if let Some(seat) = lock(&self.seats).get_mut(&seat) {
+                        seat.badge = Some(badge.clone());
+                    }
+                    self.learn(key, Some(&badge));
+                }
             }
             Ask::Phrase(phrase) => {
                 if let Some(seat) = lock(&self.seats).get_mut(&seat) {

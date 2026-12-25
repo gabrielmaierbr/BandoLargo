@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ::aws_lc_rs::digest::{SHA256, digest};
 use ::aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
-use bandolargo_protocol::{Mood, PublicKey};
+use bandolargo_protocol::{Linked, Mood, PublicKey};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{AlwaysResolvesClientRawPublicKeys, ClientConfig};
 use rustls::crypto::aws_lc_rs as crypto;
@@ -41,6 +41,7 @@ pub struct Key {
     /// Vale também para quando a ligação cair e voltar.
     mood: Arc<Mutex<Mood>>,
     phrase: Arc<Mutex<String>>,
+    linked: Arc<Mutex<Option<Arc<Linked>>>>,
 }
 
 impl Key {
@@ -60,6 +61,7 @@ impl Key {
             device: String::new(),
             mood: Arc::default(),
             phrase: Arc::default(),
+            linked: Arc::default(),
         })
     }
 
@@ -83,6 +85,16 @@ impl Key {
 
     pub(crate) const fn phrase(&self) -> &Arc<Mutex<String>> {
         &self.phrase
+    }
+
+    /// Este computador, se a conta tiver uma lista dos que podem usá-la.
+    #[must_use]
+    pub fn linked_by(self, linked: Option<Arc<Linked>>) -> Self {
+        Self { linked: Arc::new(Mutex::new(linked)), ..self }
+    }
+
+    pub(crate) const fn linked(&self) -> &Arc<Mutex<Option<Arc<Linked>>>> {
+        &self.linked
     }
 
     pub(crate) const fn mood(&self) -> &Arc<Mutex<Mood>> {

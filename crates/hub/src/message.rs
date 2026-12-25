@@ -1,6 +1,6 @@
 //! O que se diz pela ligação. Campos novos entram com valor padrão, e uma versão antiga os ignora.
 
-use bandolargo_protocol::{Mood, PublicKey};
+use bandolargo_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
 use crate::Key;
@@ -39,11 +39,15 @@ pub struct Hello {
     /// A frase do meu perfil. Desde a 0.17.1.
     #[serde(default)]
     pub phrase: String,
+    /// Que este computador é um dos que podem usar a conta. Desde a 0.17.1.
+    #[serde(default)]
+    pub badge: Option<Badge>,
 }
 
 impl Hello {
+    /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 1;
+    pub const LEVEL: u32 = 2;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -624,6 +628,8 @@ pub enum Ask {
     Mood(Mood),
     /// A frase do meu perfil. Desde a 0.17.1.
     Phrase(String),
+    /// A lista dos computadores da minha conta mudou. Desde a 0.17.1.
+    Badge(Badge),
     /// Tira alguém do canal de voz em que está. Ela pode voltar. Desde a 0.16.0.
     Expel(PublicKey),
     /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.15.2.
@@ -737,6 +743,8 @@ pub enum Tell {
         server: String,
     },
     Refused(Refusal),
+    /// A conta tem esta lista, e este computador não está nela. Só para programas de nível 2.
+    Unlinked(Roster),
     Members {
         members: Vec<Member>,
         waiting: Vec<Member>,

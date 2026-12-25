@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{Context, SHA256};
-use bandolargo_protocol::{Mood, PublicKey};
+use bandolargo_protocol::{Linked, Mood, PublicKey, Roster};
 
 use crate::line::Packet;
 use crate::{
@@ -43,6 +43,8 @@ pub enum Phase {
     /// Caiu, e está tentando voltar.
     Lost,
     Refused(Refusal),
+    /// A minha conta não pode mais ser usada neste computador.
+    Unlinked,
     /// Neste endereço há agora outro servidor, com outra chave.
     Changed,
 }
@@ -50,7 +52,7 @@ pub enum Phase {
 impl Phase {
     /// Não adianta tentar de novo.
     pub const fn is_over(self) -> bool {
-        matches!(self, Self::Refused(_) | Self::Changed)
+        matches!(self, Self::Refused(_) | Self::Unlinked | Self::Changed)
     }
 }
 
@@ -66,6 +68,8 @@ pub struct Pages {
 
 #[derive(Debug, Clone, Default)]
 pub struct State {
+    /// Ver [`Phase::Unlinked`]. Quem recebe confere se foi mesmo a conta que a fez.
+    pub unlinked: Option<Roster>,
     /// Muda junto com qualquer outra coisa aqui, para quem desenha saber quando copiar.
     pub version: u64,
     pub phase: Phase,
@@ -174,6 +178,7 @@ pub struct Client {
     bell: Arc<Mutex<Option<Bell>>>,
     mood: Arc<Mutex<Mood>>,
     phrase: Arc<Mutex<String>>,
+    linked: Arc<Mutex<Option<Arc<Linked>>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -201,7 +206,7 @@ impl Client {
         let state = Arc::new(Mutex::new(State { key: known, ..State::default() }));
         let closed = Arc::new(AtomicBool::new(false));
         let bell = Arc::<Mutex<Option<Bell>>>::default();
-        let (mood, phrase) = (me.mood().clone(), me.phrase().clone());
+        let (mood, phrase, linked) = (me.mood().clone(), me.phrase().clone(), me.linked().clone());
         let mut worker = Worker {
             address,
             me,
@@ -214,7 +219,7 @@ impl Client {
             bell: bell.clone(),
         };
         thread::spawn(move || worker.run());
-        Self { asks, events: Mutex::new(events), state, closed, bell, mood, phrase }
+        Self { asks, events: Mutex::new(events), state, closed, bell, mood, phrase, linked }
     }
 
     fn ring(&self) {
@@ -227,6 +232,15 @@ impl Client {
     pub fn set_mood(&self, mood: Mood) {
         if std::mem::replace(&mut *lock(&self.mood), mood) != mood {
             self.ask(Ask::Mood(mood));
+        }
+    }
+
+    /// A lista dos computadores da minha conta mudou.
+    pub fn set_linked(&self, linked: Option<Arc<Linked>>) {
+        let badge = lock(&self.state).key.and_then(|key| Some(linked.as_ref()?.badge(&key.0)));
+        *lock(&self.linked) = linked;
+        if let Some(badge) = badge {
+            self.ask(Ask::Badge(badge));
         }
     }
 
@@ -348,7 +362,7 @@ impl Worker {
         }
         *lock(&self.bell) = Some(line.bell());
         let purpose = Purpose::Talk { code: self.code.clone() };
-        line.send(&hello(&self.me, self.name.clone(), purpose))?;
+        line.send(&hello(&self.me, line.other, self.name.clone(), purpose))?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
         while !self.is_closed() {
             loop {
@@ -406,6 +420,9 @@ impl Worker {
             }
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
             Tell::Refused(why) => state.phase = Phase::Refused(why),
+            Tell::Unlinked(roster) => {
+                (state.phase, state.unlinked) = (Phase::Unlinked, Some(roster));
+            }
             Tell::Members { members, waiting } => {
                 let known = |key| state.waiting.iter().any(|it| it.key == key);
                 for new in waiting.iter().filter(|it| !known(it.key)) {
@@ -540,10 +557,22 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(len)
 }
 
-fn hello(me: &Key, name: String, purpose: Purpose) -> Hello {
+fn hello(me: &Key, server: PublicKey, name: String, purpose: Purpose) -> Hello {
     let (level, device) = (Hello::LEVEL, me.device().to_owned());
     let (mood, phrase) = (*lock(me.mood()), lock(me.phrase()).clone());
-    Hello { version: VERSION, name, purpose, voice: true, moves: true, level, device, mood, phrase }
+    let badge = lock(me.linked()).as_ref().map(|linked| linked.badge(&server.0));
+    Hello {
+        version: VERSION,
+        name,
+        purpose,
+        voice: true,
+        moves: true,
+        level,
+        device,
+        mood,
+        phrase,
+        badge,
+    }
 }
 
 fn begin(
@@ -551,7 +580,7 @@ fn begin(
     purpose: Purpose,
 ) -> Result<(Line, u64)> {
     let mut line = connect(address, me, Some(known))?;
-    line.send(&hello(me, String::new(), purpose))?;
+    line.send(&hello(me, line.other, String::new(), purpose))?;
     match line.wait::<Tell>(ANSWER)? {
         Packet::Message(Tell::Ready { from }) => Ok((line, from)),
         Packet::Message(Tell::Sorry { why, .. }) => Err(format!("{why:?}").into()),

@@ -7,7 +7,7 @@ use bandolargo_hub::{
     Access, Attached, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Named, Post, Record,
     Result, Role, Said, Sign, VoiceChannel,
 };
-use bandolargo_protocol::PublicKey;
+use bandolargo_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const DAY: u64 = 24 * 3600 * 1000;
@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS guards (
 CREATE TABLE IF NOT EXISTS devices (
     key TEXT NOT NULL, device TEXT NOT NULL, since INTEGER NOT NULL,
     PRIMARY KEY (key, device)) STRICT;
+CREATE TABLE IF NOT EXISTS rosters (key TEXT PRIMARY KEY, roster TEXT NOT NULL) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS learn AFTER INSERT ON messages BEGIN
@@ -682,6 +683,19 @@ impl Store {
         let rows = query.query_map([], |row| row.get::<_, String>(0))?;
         let all: Vec<_> = rows.collect::<Answer<_>>()?;
         Ok(all.iter().filter_map(|key| key.parse().ok()).collect())
+    }
+
+    /// Os computadores que podem usar esta conta, se ela tiver uma lista.
+    pub fn roster(&self, key: PublicKey) -> Answer<Option<Roster>> {
+        let query = "SELECT roster FROM rosters WHERE key = ?";
+        let text = self.0.query_row(query, [key.to_string()], |row| row.get::<_, String>(0));
+        Ok(text.optional()?.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    pub fn set_roster(&self, key: PublicKey, roster: &Roster) -> Answer<()> {
+        let text = serde_json::to_string(roster).unwrap_or_default();
+        let query = "INSERT OR REPLACE INTO rosters VALUES (?, ?)";
+        self.0.execute(query, params![key.to_string(), text]).map(drop)
     }
 
     /// `device` já é um resumo: quem lê o banco não consegue se passar por ele.

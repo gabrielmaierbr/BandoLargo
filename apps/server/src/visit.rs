@@ -112,6 +112,13 @@ fn visit(line: &mut Line, hub: &Hub) -> Result<()> {
         line.send(&Tell::Refused(Refusal::Version))?;
         return Ok(());
     }
+    // A conta tem uma lista de computadores, e este não está nela.
+    if let Some(roster) = hub.recognizes(line.other, hello.badge.as_ref()) {
+        let is_new = hello.level > 1;
+        let out = if is_new { Tell::Unlinked(roster) } else { Tell::Refused(Refusal::No) };
+        line.send(&out)?;
+        return Ok(());
+    }
     // A chave é da pessoa, mas o computador é novo: alguém pode tê-la copiado.
     if !hub.trusts(line.other, &hello.device) {
         let is_talk = matches!(hello.purpose, Purpose::Talk { .. });
@@ -170,6 +177,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
         },
         Err(_) => return Ok(line.send(&Tell::Refused(Refusal::No))?),
     }
+    hub.learn(me, hello.badge.as_ref());
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (out, waiting) = sync_channel(QUEUE);
     let (bell, knows_voice, moves) = (line.bell(), hello.voice, hello.moves);
@@ -188,6 +196,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
                 .filter(|it| !it.is_empty())
                 .map(|it| sha256(it.as_bytes()))
                 .unwrap_or_default(),
+            badge: hello.badge.clone(),
             voice: None,
             doing: Doing::default(),
         },
