@@ -192,7 +192,9 @@ impl App {
             }
             GateMessage::Enter => return self.confirm(),
             GateMessage::Back => {
-                *gate = Gate { managing: gate.managing, all: show(&root), ..Gate::default() };
+                let all = show(&root);
+                let managing = gate.managing && all.len() > 1;
+                *gate = Gate { managing, all, ..Gate::default() };
             }
             GateMessage::New => match profiles::create(&root) {
                 Ok(id) => return self.enter_profile(&id),
@@ -262,9 +264,11 @@ impl App {
     fn remove_profile(&mut self, root: &std::path::Path, id: &str) {
         let is_gone = profiles::remove(root, id).is_ok();
         if let Some(gate) = &mut self.gate {
+            let all = show(root);
             *gate = Gate {
-                managing: true,
-                all: show(root),
+                // Sobrou só um: não há mais o que gerenciar.
+                managing: all.len() > 1,
+                all,
                 trouble: (!is_gone).then_some(Trouble::Broken),
                 ..Gate::default()
             };

@@ -47,7 +47,7 @@ pub enum Carry {
     Naming(String),
     Saved {
         code: String,
-        copied: bool,
+        copied: Option<Instant>,
         /// Vincula um computador. Senão, é uma cópia da conta.
         links: bool,
     },
@@ -170,14 +170,14 @@ impl App {
                 if links.is_some_and(|links| !self.set_links(Some(links))) {
                     return self.carry(CarryMessage::Saved(None));
                 }
-                self.carrying = Carry::Saved { code, copied: false, links: is_link };
+                self.carrying = Carry::Saved { code, copied: None, links: is_link };
             }
             CarryMessage::Saved(None) | CarryMessage::Read(None) => {
                 self.news = Some((self.t().settings.carry_failed.to_owned(), Instant::now()));
             }
             CarryMessage::Copy => {
                 if let Carry::Saved { code, copied, .. } = &mut self.carrying {
-                    *copied = true;
+                    *copied = Some(Instant::now());
                     return clipboard::write(code.clone());
                 }
             }

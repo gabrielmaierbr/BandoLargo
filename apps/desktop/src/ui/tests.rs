@@ -11,7 +11,8 @@ use bandolargo_network::{
 };
 use bandolargo_session::MuteState;
 use bandolargo_storage::{
-    Audio, Bond, Friend, SavedRoom, SavedServer, SharedSound, Shortcuts, Sounds, ThemeChoice, Video,
+    Audio, Bond, Folder, Friend, SavedRoom, SavedServer, SharedSound, Shortcuts, Sounds,
+    ThemeChoice, Video,
 };
 use bandolargo_video::{CameraInfo, Region, Source, SourceId};
 use bandolargo_window::Firewall;
@@ -81,6 +82,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         portraits: portraits(),
         invite: "BANDO-K7QWMRT4XH2PZN8CASWAVABKXLRHTKY",
         bad_invite: false,
+        pasted: None,
         rooms: &[],
         now: 1_800_000_000,
         forgetting: None,
@@ -147,6 +149,7 @@ fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
         code,
         portraits: portraits(),
         friends: &ALL,
+        folders: &[],
         circle,
         can_invite: false,
         elsewhere: false,
@@ -1890,7 +1893,7 @@ fn anyone_can_be_written_to_from_the_profile() {
             bond,
             has_friends: true,
             is_blocked,
-            copied: false,
+            copied: None,
         };
         for bond in [None, Some(Bond::Friends), Some(Bond::Asked), Some(Bond::Wants)] {
             let sent = click(profile(bond, false).view(), USUAL, t.friends.message);
@@ -2019,6 +2022,42 @@ fn my_call_comes_first_among_what_is_happening() {
     }
 }
 
+/// Os fixados no alto, uma pasta aberta, uma fechada e o resto como sempre.
+fn sorted_friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
+    static SORTED: LazyLock<(Vec<Friend>, Vec<Folder>)> = LazyLock::new(|| {
+        let mut all =
+            friends(Language::English.texts(), Box::leak(Box::default())).friends.to_vec();
+        all[1].pinned = true;
+        all[0].folder = "Time do CS".into();
+        all[2].folder = "Trabalho".into();
+        let folder = |name: &str, folded| Folder { name: name.into(), folded };
+        (all, vec![folder("Time do CS", false), folder("Trabalho", true)])
+    });
+    FriendsView { friends: &SORTED.0, folders: &SORTED.1, ..friends(t, circle) }
+}
+
+#[test]
+fn friends_are_kept_in_folders_and_pinned_on_top() {
+    let all = circle();
+    let size = Size::new(300.0, 1200.0);
+    for language in Language::ALL {
+        let t = language.texts();
+        let view = || sorted_friends(t, &all).view();
+        let place = |words: &str| {
+            let found = simulate(view(), size).find(words);
+            found.map(|it| it.visible_bounds().unwrap().y)
+        };
+        // Um fixado vem antes das pastas, e uma pasta, antes de quem não está em nenhuma.
+        let (pinned, folder) = (place("Bia Fernandes").unwrap(), place("Time do CS").unwrap());
+        let (inside, loose) = (place("Leo").unwrap(), place(&super::widgets::shorten("Um nome comprido demais", 22)));
+        assert!(pinned < folder && folder < inside);
+        assert!(loose.is_ok_and(|loose| inside < loose));
+        assert!(place("Garçom Anônimo").is_err(), "a pasta dele está fechada");
+        let sent = click(view(), size, "Trabalho");
+        assert!(matches!(sent[..], [Message::Friends(FriendsMessage::Fold(1))]), "{sent:?}");
+    }
+}
+
 /// A foto de um amigo é a mesma na lista e em Conversas recentes.
 #[test]
 fn a_friend_shows_the_same_photo_everywhere() {
@@ -2038,7 +2077,7 @@ fn a_friend_shows_the_same_photo_everywhere() {
 fn a_profile_leaves_and_arrives_by_the_buttons() {
     let (devices, sounds) = (choices(), Sounds::default());
     let tall = Size::new(1280.0, 1400.0);
-    let saved = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: false };
+    let saved = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: None, links: false };
     let opening = |code: &str| {
         let file = std::sync::Arc::default();
         Carry::Opening { file, code: code.into(), is_wrong: false }
@@ -2261,6 +2300,8 @@ fn preferences<'a>(
     devices: &'a [DeviceChoice],
 ) -> Preferences<'a> {
     Preferences {
+        servers: &[],
+        hubs: no_hubs(),
         pin_form: None,
         has_pin: false,
         t,
@@ -2292,7 +2333,7 @@ fn preferences<'a>(
         only_friends: false,
         starts: false,
         code: Some("9BE7-N63F-9MHS"),
-        code_copied: false,
+        code_copied: None,
         servers_test: None,
         safety: Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true },
         show_level: true,
@@ -3618,7 +3659,17 @@ fn photos() {
     let form = crate::app::PinForm { new: "4321".into(), ..Default::default() };
     let quiet = bandolargo_storage::Sounds::default();
     let usual = || preferences(pt, Tab::Profile, &quiet, &[]);
-    let asking = Preferences { pin_form: Some(&form), has_pin: true, ..usual() };
+    let (listed, guards) = lively_hub();
+    let mut guards = guards;
+    guards.lives[0].state.rules =
+        Some(bandolargo_hub::Rules { relay: true, hidden: true, strict: false, guarded: true });
+    let safe = |t| {
+        let base = preferences(t, Tab::Security, &quiet, &[]);
+        Preferences { servers: &listed, hubs: &guards, ..base }
+    };
+    photo("pref-seguranca", true, USUAL, safe(pt).view());
+    photo("pref-seguranca-min-es", false, SMALLEST, safe(es).view());
+    let asking = Preferences { pin_form: Some(&form), has_pin: true, ..safe(pt) };
     photo("perfis-trocar-pin", true, USUAL, asking.view());
     photo("perfis-meu-perfil", true, USUAL, usual().view());
     let guide = crate::app::Guide::default();
@@ -3774,7 +3825,7 @@ fn photos() {
         bond,
         has_friends: true,
         is_blocked: false,
-        copied: false,
+        copied: None,
     };
     for (name, t, dark, size, profile) in [
         ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),
@@ -3813,6 +3864,10 @@ fn photos() {
     let spoken = talked();
     let one =
         Home { servers: &joined, hubs: &guest, now, friends: friends(pt, &spoken), ..with_servers };
+    let filed = Home { friends: sorted_friends(pt, &spoken), invite: "", ..one };
+    photo("inicio-pastas", true, USUAL, filed.view());
+    let filed = Home { dark: false, t: es, friends: sorted_friends(es, &spoken), ..filed };
+    photo("inicio-pastas-min-es", false, Size::new(1280.0, 720.0), filed.view());
     photo("inicio-desfoque", true, Size::new(1280.0, 1000.0), Home { blurs: true, ..one }.view());
     // No tema todo preto, a tela inicial, um servidor, a chamada e as Preferências.
     for (name, view) in [
@@ -3839,7 +3894,7 @@ fn photos() {
         ..preferences(es, Tab::Profile, &sounds, &devices)
     };
     photo("pref-perfil-min-es", false, SMALLEST, mine.view());
-    let carried = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: false };
+    let carried = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: None, links: false };
     let file = std::sync::Arc::default();
     let opening = Carry::Opening { file, code: "K7QW".into(), is_wrong: true };
     let page =
@@ -3857,7 +3912,7 @@ fn photos() {
         ("pref-overlay-larga-en", en, WIDE),
         ("pref-overlay-min-es", es, SMALLEST),
     ] {
-        let page = Preferences { overlay: over, ..preferences(t, Tab::Overlay, &sounds, &devices) };
+        let page = Preferences { overlay: over, ..preferences(t, Tab::Games, &sounds, &devices) };
         photo(name, true, size, page.view());
     }
     let talking = [(0, None, "Gabriel"), (1, None, "Leo"), (2, None, "Um nome comprido demais")];
@@ -3867,7 +3922,7 @@ fn photos() {
     }
     let naming = Carry::Naming("Notebook".into());
     photo("computadores-nome", true, TALL, page(pt, &naming).view());
-    let linked = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: true };
+    let linked = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: None, links: true };
     photo("computadores-codigo", true, TALL, page(pt, &linked).view());
     let ask = super::preferences::unlink(pt, (PublicKey([2; 32]), "Notebook da sala"), None);
     let layers = iced::widget::stack![of(pt, &main).view(), ask];

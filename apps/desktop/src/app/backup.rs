@@ -149,7 +149,7 @@ impl App {
             BackupMessage::Keep(keep) => self.hubs.backup.keep = keep,
             BackupMessage::Lock(on) => self.hubs.backup.locked = on,
             BackupMessage::CopyCode => {
-                self.news = Some((self.t().room.copied.to_owned(), Instant::now()));
+                self.hubs.backup_copied = Some(Instant::now());
                 return clipboard::write(self.hubs.backup.code.clone());
             }
             BackupMessage::Save => {

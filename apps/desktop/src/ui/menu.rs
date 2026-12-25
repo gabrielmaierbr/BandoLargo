@@ -43,6 +43,9 @@ pub enum Target {
     Post(i64),
     /// Alguém da lista de amigos.
     Friend(PublicKey),
+    /// Uma pasta da lista de amigos, e em qual pôr um deles.
+    Folder(usize),
+    Filing(PublicKey),
     /// O meu cartão: como apareço, e o meu perfil.
     Me,
     /// Por quanto tempo ficar com este status.

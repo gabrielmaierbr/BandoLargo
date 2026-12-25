@@ -172,6 +172,8 @@ pub enum HubMessage {
     Friends,
     Strict(bool),
     Proof(String),
+    /// Das Preferências, vai a este servidor para ligar ou desligar a segunda verificação.
+    GuardOf(usize),
     /// Liga a segunda verificação com o código escrito, ou desliga.
     Guard(bool),
     Unguard(PublicKey),
@@ -336,6 +338,8 @@ pub struct Hubs {
     /// As cópias automáticas em andamento, pela chave do servidor, e a que está sendo mudada.
     pub backups: HashMap<String, Kept>,
     pub backup: SavedBackup,
+    /// Quando copiei o código dele.
+    pub backup_copied: Option<Instant>,
     /// Como está o do servidor à vista.
     pub backup_status: Option<bandolargo_server::backup::Status>,
     pub restoring: Restoring,
@@ -1009,6 +1013,12 @@ impl App {
                     live.state.found = None;
                 }
                 self.follow_hubs();
+            }
+            HubMessage::GuardOf(index) => {
+                self.close_settings();
+                let there = self.hub(HubMessage::Go(Some(HubPage::Manage(index))));
+                let open = self.hub(HubMessage::Open(Some(HubDialog::Guard)));
+                return Task::batch([there, open]);
             }
             HubMessage::Extra(message) => return self.extra(message),
             HubMessage::Backup(message) => return self.backup(message),

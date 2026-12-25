@@ -95,7 +95,8 @@ fn choose<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message> 
             let remove = small(p.remove, Kind::Danger, theme::SMALL);
             remove.on_press(send(GateMessage::AskRemove(profile.id.clone())))
         });
-        let message = (!gate.managing).then(|| GateMessage::Pick(profile.id.clone()));
+        // Gerenciando também se entra: apagar tem o próprio botão, e ninguém fica preso aqui.
+        let message = Some(GateMessage::Pick(profile.id.clone()));
         let face = stack![face].push(lock).into();
         column![tile(face, name_of(t, shown), message)]
             .push(remove)
@@ -109,7 +110,7 @@ fn choose<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message> 
         .then(|| tile(blank(Icon::Download), p.import.to_owned(), Some(GateMessage::Import)));
     let tiles = row(gate.all.iter().enumerate().map(one)).extend(new).extend(import).spacing(12);
     let label = if gate.managing { p.done } else { p.manage };
-    let manage = (gate.all.len() > 1)
+    let manage = (gate.all.len() > 1 || gate.managing)
         .then(|| small(label, Kind::Quiet, theme::LARGE).on_press(send(GateMessage::Manage)));
     let trouble = gate.trouble.map(|it| caption(trouble(t, it)).style(theme::tinted(|c| c.danger)));
     let content = column![

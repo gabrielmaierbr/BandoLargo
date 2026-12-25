@@ -54,6 +54,8 @@ pub struct Home<'a> {
     pub portraits: &'a Portraits,
     pub invite: &'a str,
     pub bad_invite: bool,
+    /// Quando algo foi colado no campo.
+    pub pasted: Option<std::time::Instant>,
     pub rooms: &'a [SavedRoom],
     /// Segundos desde 1970.
     pub now: u64,
@@ -475,25 +477,19 @@ impl<'a> Home<'a> {
     fn start(self) -> Element<'a, Message> {
         let t = &self.t.home;
         let ready = self.has_invite();
+        let press = if ready { Message::PrepareJoin } else { Message::PrepareRoom };
         let invite = row![
-            input(t.invite_hint, self.invite, Message::Invite)
-                .on_submit_maybe(ready.then_some(Message::PrepareJoin)),
-            action(t.paste, Kind::Secondary, theme::SMALL).on_press(Message::Paste),
+            input(t.invite_hint, self.invite, Message::Invite).on_submit(press.clone()),
+            super::done::done(Icon::Paste, self.pasted, t.paste, theme::CONTROL, Message::Paste),
         ]
         .spacing(8);
         let warning = self.bad_invite.then(|| {
             text(t.bad_invite).size(12).font(fonts::MEDIUM).style(theme::tinted(|c| c.danger))
         });
-        // A principal é a que dá para fazer agora.
-        let (join, create) = if self.has_invite() {
-            (Kind::Primary, Kind::Secondary)
-        } else {
-            (Kind::Secondary, Kind::Primary)
-        };
-        let join = action(t.join_room, join, theme::LARGE)
-            .on_press_maybe(ready.then_some(Message::PrepareJoin));
-        let create = action(t.create, create, theme::LARGE).on_press(Message::PrepareRoom);
-        let buttons = row![space::horizontal(), join, create].spacing(10);
+        // Um botão só: com um convite no campo, entra na sala dele. Sem nada, cria uma.
+        let label = if ready { t.join_room } else { t.create };
+        let go = action(label, Kind::Primary, theme::LARGE).on_press(press);
+        let buttons = row![space::horizontal(), go];
         let content = column![title(t.join_title), invite].push(warning).push(buttons);
         card(content.spacing(12)).width(Fill).into()
     }

@@ -8,6 +8,7 @@ use iced::{Center, Element, Fill};
 use super::extra::check;
 use super::fonts;
 use super::hubs::{HubView, chips, send, when};
+use super::icons::Icon;
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, field, footer, input, quiet, select, small, title};
 use crate::app::backup::BackupMessage;
@@ -67,8 +68,9 @@ impl<'a> HubView<'a> {
             let lock = check(t.backup_lock, draft.locked, |on| backup(BackupMessage::Lock(on)));
             let code = draft.locked.then(|| {
                 let code = text(&draft.code).size(14).font(fonts::SEMIBOLD);
-                let copy = small(self.t.friends.copy, Kind::Secondary, theme::SMALL);
-                let copy = copy.on_press(backup(BackupMessage::CopyCode));
+                let copy = backup(BackupMessage::CopyCode);
+                let (copied, words) = (self.hubs.backup_copied, self.t.friends.copy);
+                let copy = super::done::done(Icon::Copy, copied, words, theme::CONTROL_SMALL, copy);
                 let line = row![container(code).padding([0, 6]).width(Fill), copy]
                     .spacing(10)
                     .align_y(Center);

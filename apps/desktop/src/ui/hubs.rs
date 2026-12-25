@@ -42,7 +42,7 @@ use crate::mention;
 use crate::people::is_silenced;
 use crate::portraits::{Portraits, Shape};
 
-const PEOPLE: f32 = 280.0;
+const PEOPLE: f32 = super::friends::PANEL;
 /// Os três botões da janela, e a margem da barra do topo ao lado deles.
 const CONTROLS_AT_MOST: f32 = 138.0;
 const BAR_MARGIN: f32 = 16.0;

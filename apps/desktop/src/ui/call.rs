@@ -400,6 +400,8 @@ impl<'a> CallView<'a> {
             | Target::Channel(..)
             | Target::Post(_)
             | Target::Category(..)
+            | Target::Folder(_)
+            | Target::Filing(_)
             | Target::Member(..)
             | Target::Carry(..)
             | Target::Game

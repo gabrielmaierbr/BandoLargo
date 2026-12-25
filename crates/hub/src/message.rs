@@ -46,7 +46,7 @@ pub struct Hello {
 }
 
 impl Hello {
-    /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.17.2.
+    /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
     pub const LEVEL: u32 = 3;
@@ -282,7 +282,7 @@ pub struct Post {
     #[serde(default)]
     pub files: Vec<Attached>,
     pub signature: String,
-    /// Cada um com a própria assinatura. Desde a 0.17.2.
+    /// Cada um com a própria assinatura. Desde a 0.18.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<Reply>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -698,7 +698,7 @@ pub enum Ask {
     Phrase(String),
     /// A lista dos computadores da minha conta mudou. Desde a 0.17.1.
     Badge(Badge),
-    /// Fixa uma mensagem no canal, ou a solta. Desde a 0.17.2, como os de baixo até `Expel`.
+    /// Fixa uma mensagem no canal, ou a solta. Desde a 0.18.0, como os de baixo até `Expel`.
     Pin {
         id: i64,
         on: bool,
@@ -716,7 +716,7 @@ pub enum Ask {
     ClosePoll {
         id: i64,
     },
-    /// Os grupos de canais. Desde a 0.17.2, como o que vem depois.
+    /// Os grupos de canais. Desde a 0.18.0, como o que vem depois.
     NewCategory {
         name: String,
     },

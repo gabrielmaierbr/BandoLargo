@@ -21,7 +21,6 @@ pub const SLOW: Duration = Duration::from_millis(500);
 /// Com uma conversa aberta.
 pub const QUICK: Duration = Duration::from_millis(100);
 /// Quanto tempo o botão mostra “Copiado”.
-const COPIED: Duration = Duration::from_secs(2);
 
 /// Dono dos arquivos de uma ligação que já acabou. Nenhuma pessoa tem este número.
 pub const PAST: PeerId = PeerId(0);
@@ -165,6 +164,16 @@ pub enum Doubt {
     Erase,
 }
 
+/// Uma pasta da lista ganhando nome.
+#[derive(Debug, Clone, Default)]
+pub struct Naming {
+    pub name: String,
+    /// O nome de antes. Sem ele, é uma pasta nova.
+    pub old: Option<String>,
+    /// Quem vai para ela, pelo ID.
+    pub friend: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Circle {
     /// `None` com a lista desligada.
@@ -188,6 +197,7 @@ pub struct Circle {
     pub fresh: Vec<String>,
     /// O pedido aberto no meio da tela.
     pub considering: Option<String>,
+    pub naming: Option<Naming>,
     /// Pelo ID.
     pub asking: Option<(String, Doubt)>,
     /// Amigos cujas mensagens não avisam agora.
@@ -197,10 +207,6 @@ pub struct Circle {
 }
 
 impl Circle {
-    pub fn is_copied(&self) -> bool {
-        self.copied.is_some_and(|at| at.elapsed() < COPIED)
-    }
-
     pub fn talk(&self, key: PublicKey) -> Option<&Talk> {
         self.lives.get(&key).map(|live| &live.talk)
     }

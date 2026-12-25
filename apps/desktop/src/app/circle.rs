@@ -7,19 +7,20 @@ use bandolargo_network::{
     Book, Contact, End, Event, FriendEvent, Friends, Mood, Network, Online, Person, PublicKey,
     Room, clean_name, code, read_code,
 };
-use bandolargo_storage::{Bond, Friend};
+use bandolargo_storage::{Bond, Folder, Friend};
 use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
 use super::{App, HubMessage, HubPage, Message, ProfileMessage, Stage, TERMS, in_background, line};
 use crate::chat::{Author, ChatMessage, Line, Recipient};
-use crate::friends::{Doubt, Live, Other, Talk, Trouble};
+use crate::friends::{Doubt, Live, Naming, Other, Talk, Trouble};
 use crate::journal::now;
 use crate::past::{erase, recall};
 use crate::ui::call::Side;
 use crate::ui::chat::TO_FRIEND;
 use crate::ui::dialog;
 use crate::ui::files::{self, Files};
+use crate::ui::friends::FOLDER_FIELD;
 use crate::ui::friends::{FriendsMessage, FriendsView, quiet_item};
 use crate::ui::menu::{self, Item, Menu, Target};
 use crate::ui::reach::behind;
@@ -605,6 +606,39 @@ impl App {
         None
     }
 
+    fn friend_mut(&mut self, key: PublicKey) -> Option<&mut Friend> {
+        self.settings.friends.iter_mut().find(|it| key_of(it) == Some(key))
+    }
+
+    /// Cria a pasta, ou troca o nome dela. Com o nome de uma que já existe, vira aquela.
+    fn save_folder(&mut self) {
+        let Some(naming) = self.circle.naming.take() else { return };
+        let name = clean_name(&naming.name);
+        if name.is_empty() {
+            return;
+        }
+        let folders = &mut self.settings.folders;
+        let is_known = folders.iter().any(|it| it.name == name);
+        if let Some(old) = &naming.old {
+            if is_known {
+                folders.retain(|it| it.name != *old || it.name == name);
+            } else if let Some(folder) = folders.iter_mut().find(|it| it.name == *old) {
+                folder.name.clone_from(&name);
+            }
+            for friend in self.settings.friends.iter_mut().filter(|it| it.folder == *old) {
+                friend.folder.clone_from(&name);
+            }
+        } else if !is_known && folders.len() < Folder::MOST {
+            folders.push(Folder { name: name.clone(), folded: false });
+        }
+        if let Some(code) = naming.friend
+            && let Some(friend) = self.settings.friends.iter_mut().find(|it| it.code == code)
+        {
+            friend.folder = name;
+        }
+        self.persist();
+    }
+
     pub(super) fn friends(&mut self, message: FriendsMessage) -> Task<Message> {
         match message {
             FriendsMessage::Draft(text) => {
@@ -655,6 +689,45 @@ impl App {
                     live.talk.chat.read();
                 }
                 return operation::focus(TO_FRIEND);
+            }
+            FriendsMessage::Pin(key, on) => {
+                if let Some(friend) = self.friend_mut(key) {
+                    friend.pinned = on;
+                    self.persist();
+                }
+            }
+            FriendsMessage::File(key, folder) => {
+                if let Some(friend) = self.friend_mut(key) {
+                    friend.folder = folder.unwrap_or_default();
+                    self.persist();
+                }
+            }
+            FriendsMessage::Name(naming) => {
+                let opens = naming.is_some();
+                self.circle.naming = naming;
+                if opens {
+                    return operation::focus(FOLDER_FIELD);
+                }
+            }
+            FriendsMessage::FolderName(name) => {
+                if let Some(naming) = &mut self.circle.naming {
+                    naming.name = name.chars().take(32).collect();
+                }
+            }
+            FriendsMessage::SaveFolder => self.save_folder(),
+            FriendsMessage::Fold(index) => {
+                if let Some(folder) = self.settings.folders.get_mut(index) {
+                    folder.folded = !folder.folded;
+                    self.persist();
+                }
+            }
+            FriendsMessage::DropFolder(index) => {
+                if index < self.settings.folders.len() {
+                    let gone = self.settings.folders.remove(index).name;
+                    let inside = self.settings.friends.iter_mut().filter(|it| it.folder == gone);
+                    inside.for_each(|it| it.folder.clear());
+                    self.persist();
+                }
             }
             FriendsMessage::Close => self.close_talk(),
             FriendsMessage::Ask(doubt) => {
@@ -740,6 +813,7 @@ impl App {
             code: self.code.as_deref(),
             portraits: &self.portraits,
             friends: &self.settings.friends,
+            folders: &self.settings.folders,
             circle: &self.circle,
             elsewhere: self.computers.elsewhere,
             can_invite: self.voice.is_none()
@@ -761,6 +835,8 @@ impl App {
             | Target::Channel(..)
             | Target::Post(_)
             | Target::Category(..)
+            | Target::Folder(_)
+            | Target::Filing(_)
             | Target::Member(..)
             | Target::Carry(..)
             | Target::Game
@@ -794,6 +870,10 @@ impl App {
                     items.push(Item::Action(t.friends.call, send(FriendsMessage::Call(key))));
                 }
                 if friend.bond == Bond::Friends {
+                    let label = if friend.pinned { t.friends.unpin } else { t.friends.pin };
+                    let pin = FriendsMessage::Pin(key, !friend.pinned);
+                    items.push(Item::Action(label, send(pin)));
+                    items.push(Item::More(t.friends.folder_move, Target::Filing(key)));
                     items.push(quiet_item(t, &self.circle, key));
                 }
                 if has_lines {
@@ -805,6 +885,42 @@ impl App {
                     Item::Danger(t.friends.remove, ask(Doubt::Remove)),
                 ]);
                 Some((shorten(&friend.name, 24), items))
+            }
+            Target::Filing(key) => {
+                let friend = self.settings.friends.iter().find(|it| key_of(it) == Some(key))?;
+                let send = |message| Message::Friends(message);
+                let others = self.settings.folders.iter().filter(|it| it.name != friend.folder);
+                let mut items: Vec<_> = others
+                    .map(|it| {
+                        let to = FriendsMessage::File(key, Some(it.name.clone()));
+                        Item::Named(shorten(&it.name, 26), send(to))
+                    })
+                    .collect();
+                if self.settings.folders.len() < Folder::MOST {
+                    let friend = Some(friend.code.clone());
+                    let new = Naming { friend, ..Naming::default() };
+                    items.push(Item::Action(
+                        t.friends.folder_new,
+                        send(FriendsMessage::Name(Some(new))),
+                    ));
+                }
+                if !friend.folder.is_empty() {
+                    let out = send(FriendsMessage::File(key, None));
+                    items.push(Item::Action(t.friends.folder_out, out));
+                }
+                Some((t.friends.folder_move.to_owned(), items))
+            }
+            Target::Folder(index) => {
+                let name = self.settings.folders.get(index)?.name.clone();
+                let (old, friend) = (Some(name.clone()), None);
+                let rename = Naming { name: name.clone(), old, friend };
+                let rename = Message::Friends(FriendsMessage::Name(Some(rename)));
+                let drop = Message::Friends(FriendsMessage::DropFolder(index));
+                let items = vec![
+                    Item::Action(t.friends.folder_rename, rename),
+                    Item::Danger(t.friends.folder_drop, drop),
+                ];
+                Some((shorten(&name, 24), items))
             }
             Target::Me => Some(self.my_options()),
             Target::MoodTime => Some(self.mood_times()),

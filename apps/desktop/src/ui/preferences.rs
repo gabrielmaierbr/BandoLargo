@@ -3,14 +3,13 @@
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{Nat, PublicKey};
-use bandolargo_storage::{Computer, Shortcuts, Sounds, ThemeChoice, Video};
+use bandolargo_storage::{Computer, SavedServer, Shortcuts, Sounds, ThemeChoice, Video};
 use bandolargo_window::{Corner, Firewall};
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill};
 
 use super::fonts;
 use super::frame::bar;
-use super::friends::FriendsMessage;
 use super::icons::Icon;
 use super::loader::loader;
 use super::lobby::{self, Lobby};
@@ -25,8 +24,8 @@ use super::widgets::{
     segmented, select, shorten, slide, small, title, volume,
 };
 use crate::app::{
-    Carry, CarryMessage, Computers, GameMessage, Message, OverlayMessage, PhotoMessage, PinForm,
-    PinMessage,
+    Carry, CarryMessage, Computers, GameMessage, HubMessage, Hubs, Message, OverlayMessage,
+    PhotoMessage, PinForm, PinMessage,
 };
 use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
@@ -66,11 +65,13 @@ pub enum Tab {
     Voice,
     Keys,
     Stream,
-    /// Só onde se sabe que há um jogo aberto.
-    Overlay,
+    /// O jogo aberto e o que aparece por cima dele. Só onde se sabe que há um.
+    Games,
     Sounds,
     Look,
     Connection,
+    /// O PIN deste perfil e a verificação em duas etapas.
+    Security,
     Privacy,
     Updates,
     About,
@@ -78,15 +79,16 @@ pub enum Tab {
 
 impl Tab {
     /// Quem eu sou, e depois do que mais se muda durante uma chamada ao que quase nunca se muda.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Profile,
         Self::Voice,
         Self::Keys,
         Self::Stream,
-        Self::Overlay,
+        Self::Games,
         Self::Sounds,
         Self::Look,
         Self::Connection,
+        Self::Security,
         Self::Privacy,
         Self::Updates,
         Self::About,
@@ -95,7 +97,7 @@ impl Tab {
     /// Sem saber que jogo está aberto, não há o que mostrar por cima dele.
     pub fn shown() -> impl Iterator<Item = Self> {
         let has_games = !bandolargo_video::SYSTEM_PICKS;
-        Self::ALL.into_iter().filter(move |tab| has_games || *tab != Self::Overlay)
+        Self::ALL.into_iter().filter(move |tab| has_games || *tab != Self::Games)
     }
 }
 
@@ -140,7 +142,7 @@ pub fn unlink<'a>(
     super::dialog::over(frost, container(content).width(440), Some(close))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Preferences<'a> {
     pub t: &'a Texts,
     pub tab: Tab,
@@ -161,6 +163,9 @@ pub struct Preferences<'a> {
     pub video: &'a Video,
     /// Os amigos veem o jogo aberto.
     pub show_game: bool,
+    /// Para a verificação em duas etapas de cada um.
+    pub servers: &'a [SavedServer],
+    pub hubs: &'a Hubs,
     /// Mostrar quem fala por cima do jogo: o canto e a opacidade. `None` desligado.
     pub overlay: Option<(Corner, u8)>,
     /// Os que podem usar a conta. Vazio enquanto não vinculei nenhum.
@@ -183,7 +188,7 @@ pub struct Preferences<'a> {
     pub only_friends: bool,
     /// O meu ID, e se acabou de ser copiado.
     pub code: Option<&'a str>,
-    pub code_copied: bool,
+    pub code_copied: Option<std::time::Instant>,
     /// Resultado do último teste.
     pub servers_test: Option<&'a ServersTest>,
     pub nat: Option<NatTest>,
@@ -214,10 +219,11 @@ impl<'a> Preferences<'a> {
                     Tab::Voice => (Icon::Mic, t.voice),
                     Tab::Keys => (Icon::Keyboard, self.t.keys.tab),
                     Tab::Stream => (Icon::Screen, self.t.share.settings),
-                    Tab::Overlay => (Icon::Game, self.t.over.tab),
+                    Tab::Games => (Icon::Game, self.t.over.games),
                     Tab::Sounds => (Icon::Sound, t.sounds),
                     Tab::Look => (Icon::Gear, t.look),
                     Tab::Connection => (Icon::Pulse, t.connection),
+                    Tab::Security => (Icon::Lock, t.security),
                     Tab::Privacy => (Icon::Shield, self.t.safety.tab),
                     Tab::Updates => (Icon::Refresh, self.t.update.tab),
                     Tab::About => (Icon::Heart, self.t.about.tab),
@@ -238,7 +244,8 @@ impl<'a> Preferences<'a> {
                 Tab::Sounds => self.sounds(size.width),
                 Tab::Keys => self.keys(is_wide),
                 Tab::Stream => self.stream(is_wide),
-                Tab::Overlay => self.overlay(is_wide),
+                Tab::Games => self.games(is_wide),
+                Tab::Security => self.security(is_wide),
                 Tab::Look => self.look(is_wide),
                 Tab::Connection => self.connection(is_wide),
                 Tab::Privacy => {
@@ -303,29 +310,38 @@ impl<'a> Preferences<'a> {
         let who = card(column![photo, banner, name, phrase].spacing(20)).width(Fill);
         let f = &self.t.friends;
         let id = self.code.map(|code| {
-            let label = if self.code_copied { f.copied } else { f.copy };
-            let copy = action(label, Kind::Secondary, theme::MEDIUM)
-                .on_press(Message::Friends(FriendsMessage::CopyId));
-            let code = text(code).size(18).font(super::fonts::BOLD);
-            let words = column![caption(f.your_id), code, caption(f.id_hint)].spacing(4);
-            card(row![words.width(Fill), copy].spacing(16).align_y(Center)).width(Fill).into()
+            let line = super::friends::id_line(self.t, code, self.code_copied, theme::CONTROL);
+            card(column![line, caption(f.id_hint)].spacing(6)).width(Fill).into()
         });
         let right = id.into_iter().chain([self.others(), self.carry()]).collect();
         Self::page(title(t.profile), is_wide, [vec![who.into()], right])
     }
 
-    /// Os outros perfis deste computador, e o PIN deste.
+    /// Os outros perfis deste computador.
     fn others(self) -> Element<'a, Message> {
+        let p = &self.t.profiles;
+        let head = text(p.head).size(14).font(super::fonts::SEMIBOLD).width(Fill);
+        let switch = (!self.in_call).then_some(Message::SwitchProfile);
+        let switch = action(p.switch, Kind::Secondary, theme::LARGE).on_press_maybe(switch);
+        card(row![head, switch].spacing(16).align_y(Center)).width(Fill).into()
+    }
+
+    /// Pôr, trocar ou tirar o PIN deste perfil.
+    fn pin(self) -> Element<'a, Message> {
         let (p, send) = (&self.t.profiles, Message::Pin);
-        let head = text(p.head).size(14).font(super::fonts::SEMIBOLD);
+        let head = text(p.pin).size(14).font(super::fonts::SEMIBOLD);
         let Some(form) = self.pin_form else {
             let label = if self.has_pin { p.pin_change } else { p.pin_put };
-            let switch = (!self.in_call).then_some(Message::SwitchProfile);
-            let buttons = footer(
-                action(label, Kind::Secondary, theme::LARGE).on_press(send(PinMessage::Open)),
-                action(p.switch, Kind::Secondary, theme::LARGE).on_press_maybe(switch),
-            );
-            return card(column![head, buttons].spacing(12)).width(Fill).into();
+            let (words, color): (_, Pick) = if self.has_pin {
+                (self.t.settings.is_on, |c| c.success)
+            } else {
+                (self.t.settings.is_off, |c| c.secondary)
+            };
+            let words = column![head, caption(words).style(theme::tinted(color))].spacing(2);
+            let put = action(label, Kind::Secondary, theme::LARGE);
+            let put = put.on_press(send(PinMessage::Open));
+            let line = row![words.width(Fill), put].spacing(16).align_y(Center);
+            return card(line).width(Fill).into();
         };
         let is_ready = !form.new.is_empty()
             && form.new == form.again
@@ -407,17 +423,18 @@ impl<'a> Preferences<'a> {
             }
             Carry::Saved { code, copied, links } => {
                 let f = &self.t.friends;
-                let label = if *copied { f.copied } else { f.copy };
+                let copy = send(CarryMessage::Copy);
+                let copy = super::done::done(Icon::Copy, *copied, f.copy, theme::CONTROL, copy);
+                let code = text(code).size(18).font(super::fonts::BOLD).width(Fill);
                 let words = column![
                     caption(t.carry_code),
-                    text(code).size(18).font(super::fonts::BOLD),
+                    row![code, copy].spacing(12).align_y(Center),
                     caption(t.carry_note).style(theme::tinted(|c| c.warning)),
                 ];
                 let hint = links.then(|| text(t.link_hint).size(14));
-                column![head].push(hint).push(words.spacing(4)).push(footer(
-                    action(t.back, Kind::Quiet, theme::MEDIUM).on_press(send(CarryMessage::Close)),
-                    action(label, Kind::Primary, theme::MEDIUM).on_press(send(CarryMessage::Copy)),
-                ))
+                let back = action(t.back, Kind::Secondary, theme::MEDIUM);
+                let back = back.on_press(send(CarryMessage::Close));
+                column![head].push(hint).push(words.spacing(4)).push(back)
             }
             Carry::Opening { code, is_wrong, .. } => {
                 let typed = input(t.carry_code, code, move |code| send(CarryMessage::Code(code)))
@@ -578,40 +595,45 @@ impl<'a> Preferences<'a> {
             column![share::quality(self.t, self.video), share::bitrate(self.t, self.video)];
         let picture = card(picture.spacing(16));
         let encoding = column![format, share::encoder(self.t, self.video, self.cards)].spacing(16);
-        // No Linux quem escolhe a janela é a pessoa, em uma pergunta do sistema.
-        let games = (!bandolargo_video::SYSTEM_PICKS).then(|| {
-            let send = Message::Game;
-            let suggest = option(t.suggest, t.suggest_hint, self.video.suggest_games, |on| {
-                Message::Game(GameMessage::Suggest(on))
-            });
-            let ignored = self.video.not_games.iter().rev().map(|program| {
-                let name = text(shorten(program, 30)).size(13).width(Fill);
-                let drop = small(self.t.friends.yes_remove, Kind::Quiet, theme::SMALL)
-                    .on_press(send(GameMessage::Allow(program.clone())));
-                row![name, drop].align_y(Center).into()
-            });
-            let ignored: Vec<_> = ignored.collect();
-            let show = option(self.t.moods.show_game, "", self.show_game, |on| {
-                Message::Game(GameMessage::Show(on))
-            });
-            let list = (!ignored.is_empty())
-                .then(|| column![caption(t.not_games)].extend(ignored).spacing(4));
-            card(column![suggest, show].push(list).spacing(14)).width(Fill).into()
-        });
-        let right = std::iter::once(card(encoding).into()).chain(games).collect();
+        let right = vec![card(encoding).into()];
         let cards = [vec![picture.into(), card(upload).into()], right];
         Self::page(title(t.settings), is_wide, cards)
     }
 
-    /// Quem fala, por cima do jogo, com uma amostra de como fica.
-    fn overlay(self, is_wide: bool) -> Element<'a, Message> {
+    /// O jogo aberto: sugerir a janela dele, mostrar aos amigos e quem fala por cima.
+    fn games(self, is_wide: bool) -> Element<'a, Message> {
+        let (t, o) = (&self.t.share, &self.t.over);
+        let send = Message::Game;
+        let suggest = option(t.suggest, t.suggest_hint, self.video.suggest_games, |on| {
+            Message::Game(GameMessage::Suggest(on))
+        });
+        let ignored = self.video.not_games.iter().rev().map(|program| {
+            let name = text(shorten(program, 30)).size(13).width(Fill);
+            let drop = small(self.t.friends.yes_remove, Kind::Quiet, theme::SMALL)
+                .on_press(send(GameMessage::Allow(program.clone())));
+            row![name, drop].align_y(Center).into()
+        });
+        let ignored: Vec<_> = ignored.collect();
+        let show = option(self.t.moods.show_game, "", self.show_game, |on| {
+            Message::Game(GameMessage::Show(on))
+        });
+        let list =
+            (!ignored.is_empty()).then(|| column![caption(t.not_games)].extend(ignored).spacing(4));
+        let found = card(column![suggest, show].push(list).spacing(14)).width(Fill).into();
+        let [over, sample] = self.overlay();
+        let sample = sample.into_iter().collect();
+        let left = std::iter::once(found).chain(over).collect();
+        Self::page(title(o.games), is_wide, [left, sample])
+    }
+
+    /// Quem fala, por cima do jogo, e uma amostra de como fica.
+    fn overlay(self) -> [Option<Element<'a, Message>>; 2] {
         let (t, send) = (&self.t.over, Message::Overlay);
         let on = option(t.on, t.on_hint, self.overlay.is_some(), move |on| {
             send(OverlayMessage::Enable(on))
         });
-        let switch = card(on).width(Fill).into();
         let Some((corner, opacity)) = self.overlay else {
-            return Self::page(title(t.tab), is_wide, [vec![switch], Vec::new()]);
+            return [Some(card(on).width(Fill).into()), None];
         };
         let name = |corner| match corner {
             Corner::TopLeft => t.top_left,
@@ -627,12 +649,41 @@ impl<'a> Preferences<'a> {
             move |opacity: u16| send(OverlayMessage::Opacity(u8::try_from(opacity).unwrap_or(100)));
         let bar = slide(30..=100, u16::from(opacity), 5, fade);
         let bar = measured(t.opacity, format!("{opacity}%"), 53.0, fade(OPACITY), bar);
-        let look = card(column![field(t.place, place), bar].spacing(16)).width(Fill);
+        let look = card(column![on, field(t.place, place), bar].spacing(16)).width(Fill);
         let people = [self.nickname, t.friend];
         let sample = super::overlay::sample(people, corner, f32::from(opacity) / 100.0);
         let head = text(t.sample).size(14).font(fonts::SEMIBOLD);
         let sample = card(column![head, sample].spacing(12)).width(Fill);
-        Self::page(title(t.tab), is_wide, [vec![switch, look.into()], vec![sample.into()]])
+        [Some(look.into()), Some(sample.into())]
+    }
+
+    /// O PIN deste perfil, e a verificação em duas etapas de cada servidor.
+    fn security(self, is_wide: bool) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let head = text(t.guard).size(14).font(fonts::SEMIBOLD);
+        let mut rows: Vec<Element<'a, Message>> = Vec::new();
+        for (index, (saved, live)) in self.servers.iter().zip(&self.hubs.lives).enumerate() {
+            let Some(rules) = live.state.rules else { continue };
+            let (words, color): (_, Pick) = if rules.guarded {
+                (self.t.settings.is_on, |c| c.success)
+            } else {
+                (self.t.settings.is_off, |c| c.secondary)
+            };
+            let label = if rules.guarded { t.guard_off } else { t.guard_on };
+            let turn = small(label, Kind::Secondary, theme::SMALL)
+                .on_press(Message::Hub(HubMessage::GuardOf(index)));
+            let words = column![
+                text(shorten(&saved.name, 28)).size(14),
+                caption(words).style(theme::tinted(color))
+            ];
+            let line = row![words.spacing(1).width(Fill), turn].spacing(12).align_y(Center);
+            rows.push(container(line).padding([8, 12]).width(Fill).style(theme::inset).into());
+        }
+        let none = rows.is_empty().then(|| super::widgets::quiet(self.t.settings.guard_none));
+        let guard = column![column![head, caption(t.guard_hint)].spacing(2)].push(none);
+        let guard = card(guard.push(column(rows).spacing(6)).spacing(12)).width(Fill);
+        let cards = [vec![self.pin()], vec![guard.into()]];
+        Self::page(title(self.t.settings.security), is_wide, cards)
     }
 
     fn connection(self, is_wide: bool) -> Element<'a, Message> {

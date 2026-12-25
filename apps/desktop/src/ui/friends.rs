@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use bandolargo_i18n::Texts;
 use bandolargo_network::{Mood, Playing, PublicKey};
-use bandolargo_storage::{Bond, Friend};
+use bandolargo_storage::{Bond, Folder, Friend};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
@@ -20,13 +20,14 @@ use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_icon,
 };
 use crate::app::{Message, ProfileMessage, mood_name, to_friend};
-use crate::friends::{Circle, Doubt, Live, Trouble};
+use crate::friends::{Circle, Doubt, Live, Naming, Trouble};
 use crate::past::Past;
 use crate::portraits::Portraits;
 
 /// O mesmo dos painéis da chamada.
 pub const PANEL: f32 = 300.0;
 const FACE: f32 = 36.0;
+pub const FOLDER_FIELD: &str = "pasta";
 /// Aceitar e Recusar, lado a lado.
 pub const ANSWER: f32 = 126.0;
 
@@ -98,6 +99,18 @@ pub enum FriendsMessage {
     Call(PublicKey),
     /// Silencia as mensagens por tantos segundos, ou as traz de volta.
     Quiet(PublicKey, Option<u64>),
+    /// Prende no alto da lista, ou solta.
+    Pin(PublicKey, bool),
+    /// Põe em uma pasta, pelo nome dela, ou tira.
+    File(PublicKey, Option<String>),
+    /// Pergunta o nome de uma pasta, nova ou não, ou desiste.
+    Name(Option<Naming>),
+    FolderName(String),
+    SaveFolder,
+    /// Abre ou fecha esta pasta.
+    Fold(usize),
+    /// Quem está nela continua na lista.
+    DropFolder(usize),
     /// Liga ou desliga a lista.
     Enable(bool),
 }
@@ -114,11 +127,50 @@ pub struct FriendsView<'a> {
     pub code: Option<&'a str>,
     pub portraits: &'a Portraits,
     pub friends: &'a [Friend],
+    pub folders: &'a [Folder],
     pub circle: &'a Circle,
     /// Estou em uma sala, e dá para chamar alguém.
     pub can_invite: bool,
     /// Outro computador meu atende os amigos.
     pub elsewhere: bool,
+}
+
+/// “Seu ID:”, o ID em destaque e o botão que o copia, em uma linha.
+pub fn id_line<'a>(
+    t: &'a Texts,
+    code: &'a str,
+    copied: Option<std::time::Instant>,
+    side: f32,
+) -> Element<'a, Message> {
+    let f = &t.friends;
+    let words = text(format!("{}:", f.your_id)).size(13).style(theme::tinted(|c| c.secondary));
+    let code = text(code).size(15).font(fonts::BOLD).style(theme::tinted(|c| c.accent));
+    let words = row![words, code.wrapping(text::Wrapping::None)].spacing(8).align_y(Center);
+    let copy = super::done::done(Icon::Copy, copied, f.copy, side, send(FriendsMessage::CopyId));
+    row![words.width(Fill), copy].spacing(8).align_y(Center).into()
+}
+
+/// O nome de uma pasta, no meio da tela.
+pub fn naming<'a>(
+    t: &'a Texts,
+    naming: &'a Naming,
+    frost: Option<&Handle>,
+) -> Element<'a, Message> {
+    let f = &t.friends;
+    let name = naming.name.trim();
+    let is_new = !name.is_empty() && naming.old.as_deref() != Some(name);
+    let ready = is_new.then(|| send(FriendsMessage::SaveFolder));
+    let field = input(f.folder_name, &naming.name, |name| send(FriendsMessage::FolderName(name)))
+        .id(FOLDER_FIELD)
+        .on_submit_maybe(ready.clone());
+    let head = if naming.old.is_some() { f.folder_rename } else { f.folder_new };
+    let close = send(FriendsMessage::Name(None));
+    let buttons = footer(
+        action(t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(close.clone()),
+        action(t.hub.save, Kind::Primary, theme::MEDIUM).on_press_maybe(ready),
+    );
+    let content = column![title(head), field, buttons].spacing(18);
+    super::dialog::over(frost, card(content).max_width(400), Some(close))
 }
 
 impl<'a> FriendsView<'a> {
@@ -181,14 +233,7 @@ impl<'a> FriendsView<'a> {
     fn list(self) -> Element<'a, Message> {
         let t = &self.t.friends;
         let circle = self.circle;
-        let id = self.code.map(|code| {
-            let label = if circle.is_copied() { t.copied } else { t.copy };
-            let copy = small(label, Kind::Secondary, theme::SMALL);
-            let copy = hinted(copy.on_press(send(FriendsMessage::CopyId)), t.id_hint);
-            let words =
-                column![caption(t.your_id), text(code).size(14).font(fonts::BOLD)].spacing(2);
-            row![words.width(Fill), copy].spacing(8).align_y(Center)
-        });
+        let id = self.code.map(|code| id_line(self.t, code, circle.copied, theme::CONTROL_SMALL));
         let ready = (!circle.draft.trim().is_empty()).then(|| send(FriendsMessage::Add));
         let field = input(t.add_hint, &circle.draft, |text| send(FriendsMessage::Draft(text)));
         let add = row![
@@ -211,7 +256,10 @@ impl<'a> FriendsView<'a> {
             let content = row![words, here].spacing(8).align_y(Center);
             container(content).padding(10).width(Fill).style(theme::panel)
         });
-        let top = column![title(t.title)]
+        let folder = super::hubs::tool(Icon::Folder, Kind::Quiet)
+            .on_press(send(FriendsMessage::Name(Some(Naming::default()))));
+        let head = row![title(t.title), space::horizontal(), hinted(folder, t.folder_new)];
+        let top = column![head.align_y(Center)]
             .push(elsewhere)
             .push(id)
             .push(column![add.spacing(8)].push(trouble).spacing(6))
@@ -226,23 +274,51 @@ impl<'a> FriendsView<'a> {
         let asked: Vec<_> = with(Bond::Asked).map(|(_, friend)| self.asked(friend)).collect();
         let is_online =
             |friend: &Friend| self.live(friend).is_some_and(|(_, live)| live.is_online());
-        let named = |online: bool| {
-            let mut some: Vec<_> =
-                with(Bond::Friends).filter(|(_, friend)| is_online(friend) == online).collect();
-            some.sort_by_key(|(_, friend)| friend.name.to_lowercase());
-            some.into_iter().map(|(index, friend)| self.friend(index, friend)).collect::<Vec<_>>()
+        // Os de cada parte, quem está aberto primeiro e, entre iguais, pelo nome.
+        let sorted = |wants: &dyn Fn(&Friend) -> bool| {
+            let mut some: Vec<_> = with(Bond::Friends).filter(|(_, it)| wants(it)).collect();
+            some.sort_by_key(|(_, it)| (!is_online(it), it.name.to_lowercase()));
+            some
         };
+        let shown = |some: Vec<(usize, &'a Friend)>| -> Vec<_> {
+            some.into_iter().map(|(index, friend)| self.friend(index, friend)).collect()
+        };
+        // Um fixado aparece uma vez só, no alto, mesmo que esteja em uma pasta.
+        let is_loose =
+            |it: &Friend| !it.pinned && self.folders.iter().all(|folder| folder.name != it.folder);
         let requests: Vec<_> = wants.into_iter().chain(asked).collect();
-        let groups = [(t.requests, requests), (t.online, named(true)), (t.offline, named(false))];
-        let is_empty = groups.iter().all(|(_, rows)| rows.is_empty());
-        let groups = groups.into_iter().filter(|(_, rows)| !rows.is_empty());
-        let list = groups.fold(column![].spacing(16), |list, (name, rows)| {
-            let count = caption(rows.len().to_string());
+        let pinned = shown(sorted(&|it| it.pinned));
+        let online = shown(sorted(&|it| is_loose(it) && is_online(it)));
+        let offline = shown(sorted(&|it| is_loose(it) && !is_online(it)));
+        let head = |name: &'a str, count: String| {
             let name = text(name).size(12).font(fonts::BOLD).style(theme::tinted(|c| c.secondary));
-            let head = row![name, count].spacing(6);
-            let head = container(head).padding(Padding::ZERO.left(8));
-            list.push(column![head, column(rows).spacing(2)].spacing(6))
+            row![name.wrapping(text::Wrapping::None), caption(count)].spacing(6)
+        };
+        let part = |name: &'a str, rows: Vec<Element<'a, Message>>| {
+            (!rows.is_empty()).then(|| {
+                let head = container(head(name, rows.len().to_string()));
+                column![head.padding(Padding::ZERO.left(8)), column(rows).spacing(2)].spacing(6)
+            })
+        };
+        let folders = self.folders.iter().enumerate().map(|(index, folder)| {
+            let inside = sorted(&|it| !it.pinned && it.folder == folder.name);
+            let open = inside.iter().filter(|(_, it)| is_online(it)).count();
+            let icon = if folder.folded { Icon::Forward } else { Icon::ChevronDown };
+            let icon = super::icons::icon(icon, 11.0, |c| c.secondary);
+            let count = format!("{open}/{}", inside.len());
+            let line = row![icon, head(&folder.name, count)].spacing(6).align_y(Center);
+            let line = button(line)
+                .kind(Kind::Quiet)
+                .padding([4, 8])
+                .width(Fill)
+                .on_press(send(FriendsMessage::Fold(index)));
+            let rows = (!folder.folded).then(|| column(shown(inside)).spacing(2));
+            column![spot(line, Target::Folder(index))].push(rows).spacing(4).into()
         });
+        let is_empty = self.friends.iter().all(|friend| friend.bond == Bond::Refused);
+        let list = column![].push(part(t.requests, requests)).push(part(t.pinned, pinned));
+        let list = list.extend(folders).push(part(t.online, online)).push(part(t.offline, offline));
+        let list = list.spacing(16);
         let list = list.push(is_empty.then(|| container(quiet(t.none)).padding([0, 8])));
         column![top, edge, scroll(container(list).padding([12, 8]))].into()
     }

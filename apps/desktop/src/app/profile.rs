@@ -43,6 +43,7 @@ impl App {
             || self.guide.is_some()
             || self.circle.considering.is_some()
             || self.cropping.is_some()
+            || self.circle.naming.is_some()
             || self.question.is_some()
             || self.camera_page.is_some()
             || self.forgetting.is_some()
@@ -237,7 +238,7 @@ impl App {
             bond: friend.map(|friend| friend.bond),
             has_friends: self.settings.interface.friends,
             is_blocked,
-            copied: self.circle.is_copied(),
+            copied: self.circle.copied,
         })
     }
 }

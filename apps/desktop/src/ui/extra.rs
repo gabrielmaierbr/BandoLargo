@@ -18,7 +18,7 @@ use crate::app::extra::ExtraMessage;
 use crate::app::{HubDialog, HubLive, HubMessage, Message};
 
 /// A partir desta, o servidor aceita respostas, fixadas, enquetes, sons e denúncias.
-const TALKS: [u32; 3] = [0, 17, 2];
+const TALKS: [u32; 3] = [0, 18, 0];
 /// Largura do painel de sons, ao lado da chamada.
 const SOUNDS: f32 = 252.0;
 const ACT: f32 = 26.0;

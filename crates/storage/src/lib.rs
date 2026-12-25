@@ -487,6 +487,24 @@ pub struct Friend {
     /// Até quando as mensagens dela não avisam, em segundos desde 1970.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiet_until: Option<u64>,
+    /// Fica no alto da lista.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// A pasta em que está, pelo nome dela. Vazia, nenhuma.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+}
+
+/// Um grupo de amigos na lista.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    pub name: String,
+    pub folded: bool,
+}
+
+impl Folder {
+    pub const MOST: usize = 20;
 }
 
 impl Friend {
@@ -503,6 +521,8 @@ impl Friend {
 #[serde(default)]
 struct FriendsFile {
     friends: Vec<Friend>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<Folder>,
 }
 
 /// Servidor de um grupo, em `servers.toml`.
@@ -667,6 +687,8 @@ pub struct Settings {
     pub quiet: BTreeMap<String, u64>,
     /// Na ordem em que chegaram à lista.
     pub friends: Vec<Friend>,
+    /// As pastas da lista de amigos, na ordem.
+    pub folders: Vec<Folder>,
     pub servers: Vec<SavedServer>,
 }
 
@@ -725,6 +747,7 @@ impl Store {
     pub fn load(&self) -> Settings {
         let AudioFile { audio, alerts } = self.read("audio");
         let PeopleFile { people, quiet } = self.read("people");
+        let (friends, folders) = self.read_friends();
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
@@ -734,7 +757,8 @@ impl Store {
             rooms: self.read_rooms(),
             people,
             quiet,
-            friends: self.read_friends(),
+            friends,
+            folders,
             servers: self.read_servers(),
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
@@ -758,7 +782,7 @@ impl Store {
             self.write("people", &PeopleFile { people, quiet })?;
         }
         if !settings.friends.is_empty() || self.path("friends", "toml").exists() {
-            self.write_friends(&settings.friends)?;
+            self.write_friends(&settings.friends, &settings.folders)?;
         }
         self.write_servers(&settings.servers)?;
         self.write_rooms(&settings.rooms)
@@ -919,16 +943,16 @@ impl Store {
         }
     }
 
-    fn read_friends(&self) -> Vec<Friend> {
-        let FriendsFile { mut friends } = self.read("friends");
+    fn read_friends(&self) -> (Vec<Friend>, Vec<Folder>) {
+        let FriendsFile { mut friends, folders } = self.read("friends");
         for friend in &mut friends {
             let open = friend.waiting.iter().map(|text| secret::unprotect(text));
             friend.waiting = open.filter(|text| !text.is_empty()).collect();
         }
-        friends
+        (friends, folders)
     }
 
-    fn write_friends(&self, friends: &[Friend]) -> io::Result<()> {
+    fn write_friends(&self, friends: &[Friend], folders: &[Folder]) -> io::Result<()> {
         // A cifra só muda quando a mensagem muda.
         let saved =
             self.read::<FriendsFile>("friends").friends.into_iter().flat_map(|it| it.waiting);
@@ -942,7 +966,7 @@ impl Store {
             let waiting = friend.waiting.iter().map(hide).filter(|text| !text.is_empty());
             Friend { waiting: waiting.collect(), ..friend.clone() }
         });
-        self.write("friends", &FriendsFile { friends: hidden.collect() })
+        self.write("friends", &FriendsFile { friends: hidden.collect(), folders: folders.to_vec() })
     }
 
     /// Sem as que vieram de outro computador, que aqui não abrem.
@@ -1163,7 +1187,10 @@ mod tests {
                 bond: Bond::Wants,
                 waiting: vec!["até “amanhã”".into()],
                 quiet_until: Some(Friend::FOREVER),
+                pinned: true,
+                folder: "Time".into(),
             }],
+            folders: vec![Folder { name: "Time".into(), folded: true }],
         };
         fs::create_dir_all(&store.0).unwrap();
         fs::write(store.path(OLD_NETWORK, "toml"), "turn_password = \"x\"").unwrap();

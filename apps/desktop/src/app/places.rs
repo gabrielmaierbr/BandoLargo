@@ -94,6 +94,7 @@ impl App {
             || self.guide.is_some()
             || self.circle.considering.is_some()
             || self.cropping.is_some()
+            || self.circle.naming.is_some()
             || self.hubs.dialog.is_some()
             || self.profile.is_some()
             || self.full_screen.is_some()

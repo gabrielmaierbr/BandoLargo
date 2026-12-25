@@ -9,8 +9,9 @@ use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
 
 use super::fonts;
 use super::friends::{FriendsMessage, mood_line, playing_line};
+use super::icons::Icon;
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, avatar, caption, shorten, small};
+use super::widgets::{action, avatar, caption, shorten};
 use crate::app::{Message, ProfileMessage};
 use crate::portraits::Shape;
 
@@ -56,7 +57,7 @@ pub struct Profile<'a> {
     /// A lista de amigos está ligada.
     pub has_friends: bool,
     pub is_blocked: bool,
-    pub copied: bool,
+    pub copied: Option<std::time::Instant>,
 }
 
 const fn send(message: ProfileMessage) -> Message {
@@ -115,10 +116,11 @@ impl<'a> Profile<'a> {
         let name = text(shorten(&self.name, 32)).size(20).font(fonts::BOLD);
         let status = mood_line(self.t, self.mood, f.offline);
         let playing = self.playing.map(playing_line);
-        let label = if self.copied { f.copied } else { f.copy };
-        let copy = small(label, Kind::Secondary, theme::SMALL).on_press(send(ProfileMessage::Copy));
-        let id = column![caption("ID"), text(code(self.key)).size(14).font(fonts::BOLD)];
-        let id = row![id.spacing(2).width(Fill), copy].spacing(8).align_y(Center);
+        let copy = send(ProfileMessage::Copy);
+        let copy = super::done::done(Icon::Copy, self.copied, f.copy, theme::CONTROL_SMALL, copy);
+        let code = text(code(self.key)).size(14).font(fonts::BOLD);
+        let id = row![caption("ID:"), code.style(theme::tinted(|c| c.accent))];
+        let id = row![id.spacing(8).align_y(Center).width(Fill), copy].spacing(8).align_y(Center);
         let id = container(id).padding(12).width(Fill).style(theme::inset);
         let places = self.places.iter().map(|place| {
             let role = place.role.map(caption);

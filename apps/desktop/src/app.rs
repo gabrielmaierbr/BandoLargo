@@ -472,6 +472,8 @@ pub struct App {
     inputs: Vec<DeviceChoice>,
     outputs: Vec<DeviceChoice>,
     copied: Option<Instant>,
+    /// Colei algo no campo de convite.
+    pasted: Option<Instant>,
     question: Option<Question>,
     leave_menu: bool,
     /// Onde a chamada aparece.
@@ -765,6 +767,7 @@ impl App {
             inputs: Vec::new(),
             outputs: Vec::new(),
             copied: None,
+            pasted: None,
             question: None,
             leave_menu: false,
             call_place: CallPlace::Large,
@@ -939,6 +942,7 @@ impl App {
                 if let Some(text) = text {
                     self.invite = text.trim().to_owned();
                     self.bad_invite = self.invite.parse::<Invite>().is_err();
+                    self.pasted = Some(Instant::now());
                 }
             }
             Message::PrepareRoom => self.begin(Goal::Create),
@@ -2886,6 +2890,7 @@ impl App {
             || self.guide.take().is_some()
             || self.circle.considering.take().is_some()
             || self.cropping.take().is_some()
+            || self.circle.naming.take().is_some()
             || self.forgetting.take().is_some()
             || self.unlinking.take().is_some()
             || self.renaming.take().is_some()
@@ -3085,6 +3090,7 @@ impl App {
             portraits: &self.portraits,
             invite: &self.invite,
             bad_invite: self.bad_invite,
+            pasted: self.pasted,
             rooms: &self.settings.rooms,
             now: now(),
             forgetting: self.forgetting,
@@ -4137,6 +4143,8 @@ impl App {
             self.circle.considering.as_ref().and_then(|code| self.request(code))
         {
             Some(crate::ui::friends::request(self.t(), wants, frost))
+        } else if let Some(naming) = &self.circle.naming {
+            Some(crate::ui::friends::naming(self.t(), naming, frost))
         } else {
             let channel = || self.cropped_channel();
             let crop = self.cropping.as_ref();
@@ -4211,6 +4219,8 @@ impl App {
                 devices: self.lobby(),
                 video: &self.settings.video,
                 show_game: self.settings.interface.show_game,
+                servers: &self.settings.servers,
+                hubs: &self.hubs,
                 phrase: &self.settings.interface.phrase,
                 computers: &self.computers.shown,
                 overlay: self.settings.interface.overlay.then(|| {
@@ -4225,7 +4235,7 @@ impl App {
                 only_friends: self.settings.interface.only_friends,
                 starts: self.starts,
                 code: self.code.as_deref(),
-                code_copied: self.circle.is_copied(),
+                code_copied: self.circle.copied,
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
                 servers_test: self.servers_test.as_ref(),
                 nat: self.nat,
