@@ -23,7 +23,7 @@ use super::home::Home;
 use super::icons::Icon;
 use super::loader::loader;
 use super::menu::{self, Item, Target, Wish};
-use super::motion::{enter, glide, slide};
+use super::motion::{enter, fold, glide, slide};
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::stage::{Status, voice_of};
@@ -985,10 +985,10 @@ impl<'a> HubView<'a> {
     ) -> seats::Channel<'a> {
         let can_carry = self.can_carry(live);
         let people = Home::talking(live, voice);
-        let people = if self.is_shut(index, voice.id) { Vec::new() } else { people };
+        let is_shut = self.is_shut(index, voice.id);
         let people = people.into_iter().map(|(place, member)| {
-            let can_go = can_carry || Some(member.key) == self.me;
-            (member.key, can_go, self.seated(index, voice, place, member))
+            let can_go = (can_carry || Some(member.key) == self.me) && !is_shut;
+            (member.key, can_go, fold(is_shut, self.seated(index, voice, place, member)))
         });
         let head = self.voice_head(index, voice, false, true);
         let of = Target::Channel(index, Sign::Voice(voice.id));
@@ -1004,12 +1004,12 @@ impl<'a> HubView<'a> {
         is_free: bool,
     ) -> Element<'a, Message> {
         let head = self.voice_head(index, voice, is_free, is_free);
-        let people = if self.is_shut(index, voice.id) { Vec::new() } else { people };
         let has_people = !people.is_empty();
         let people = people.into_iter();
         let people = people.map(|(place, member)| self.seated(index, voice, place, member));
-        let people = column(people).padding(Padding::ZERO.left(20).bottom(4));
-        column![head].push(has_people.then_some(people)).spacing(4).into()
+        let people = column(people).padding(Padding::ZERO.left(20).top(4).bottom(4));
+        let people = has_people.then(|| fold(self.is_shut(index, voice.id), people));
+        column![head].push(people).into()
     }
 
     /// Recolhido: não mostra quem está nele, nem quantos.

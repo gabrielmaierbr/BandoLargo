@@ -748,6 +748,190 @@ impl<Message> Widget<Message, Theme, Renderer> for Passing<'_, Message> {
     }
 }
 
+/// Uma parte da lista que se recolhe e se abre: a altura muda aos poucos, e o que vem embaixo
+/// acompanha. Recolhida, continua ali sem ocupar lugar, e nada nela responde.
+pub fn fold<'a, Message: 'a>(
+    is_shut: bool,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Element::new(Fold { is_shut, content: content.into() })
+}
+
+struct Fold<'a, Message> {
+    is_shut: bool,
+    content: Element<'a, Message>,
+}
+
+struct Folding {
+    is_shut: bool,
+    /// Quanto aparecia quando mudou, e quando foi. `None`: parada.
+    from: f32,
+    since: Option<Instant>,
+}
+
+impl Folding {
+    /// Quanto aparece, de 0 a 1.
+    fn shown(&self, now: Instant) -> f32 {
+        let to = if self.is_shut { 0.0 } else { 1.0 };
+        let part = self.since.map_or(1.0, |since| progress_at(since, now, SCREEN));
+        self.from + (to - self.from) * part
+    }
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Fold<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Folding>()
+    }
+
+    fn state(&self) -> tree::State {
+        // O que já estava recolhido aparece recolhido.
+        let from = if self.is_shut { 0.0 } else { 1.0 };
+        tree::State::new(Folding { is_shut: self.is_shut, from, since: None })
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<Folding>();
+        if state.is_shut != self.is_shut {
+            // No meio do caminho, volta de onde está.
+            let now = Instant::now();
+            let from = state.shown(now);
+            *state = Folding { is_shut: self.is_shut, from, since: Some(now) };
+        }
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(self.content.as_widget().size().width, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let shown = tree.state.downcast_ref::<Folding>().shown(Instant::now());
+        let limits = limits.loose();
+        let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, &limits);
+        let Size { width, height } = child.size();
+        layout::Node::with_children(Size::new(width, height * shown), vec![child])
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        if let Some(inside) = layout.children().next().filter(|_| !self.is_shut) {
+            let child = &mut tree.children[0];
+            self.content.as_widget_mut().operate(child, inside, renderer, operation);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<Folding>();
+        let is_redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
+        if let Some(since) = state.since.filter(|_| is_redraw) {
+            // A última volta também arruma a lista, já no tamanho certo.
+            shell.invalidate_layout();
+            if progress(since, SCREEN) < 1.0 {
+                shell.request_redraw();
+            } else {
+                state.from = if state.is_shut { 0.0 } else { 1.0 };
+                state.since = None;
+            }
+        }
+        let Some(inside) = layout.children().next() else { return };
+        if self.is_shut && !is_redraw {
+            return;
+        }
+        let is_over = !self.is_shut && cursor.is_over(layout.bounds());
+        let cursor = if is_over { cursor } else { mouse::Cursor::Unavailable };
+        let child = &mut tree.children[0];
+        self.content
+            .as_widget_mut()
+            .update(child, event, inside, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let inside = layout.children().next();
+        let Some(inside) = inside.filter(|_| !self.is_shut && cursor.is_over(layout.bounds()))
+        else {
+            return mouse::Interaction::None;
+        };
+        let child = &tree.children[0];
+        self.content.as_widget().mouse_interaction(child, inside, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+
+        let bounds = layout.bounds();
+        let Some(inside) = layout.children().next().filter(|_| bounds.height >= 1.0) else {
+            return;
+        };
+        let (content, child) = (self.content.as_widget(), &tree.children[0]);
+        let hidden = inside.bounds().height - bounds.height;
+        if hidden < 0.5 {
+            content.draw(child, renderer, theme, style, inside, cursor, viewport);
+            return;
+        }
+        let Some(seen) = bounds.intersection(viewport) else { return };
+        // Como uma gaveta: some por baixo do nome do canal.
+        renderer.with_layer(seen, |renderer| {
+            renderer.with_translation(Vector::new(0.0, -hidden), |renderer| {
+                let cursor = mouse::Cursor::Unavailable;
+                content.draw(child, renderer, theme, style, inside, cursor, &inside.bounds());
+            });
+        });
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let inside = layout.children().next().filter(|_| !self.is_shut)?;
+        let child = &mut tree.children[0];
+        self.content.as_widget_mut().overlay(child, inside, renderer, viewport, translation)
+    }
+}
+
 /// A parte do menu à vista neste momento.
 fn opening(bounds: Rectangle, from: f32, part: f32) -> Rectangle {
     let height = bounds.height * part;

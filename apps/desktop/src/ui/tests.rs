@@ -1548,6 +1548,76 @@ impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Nudge<'_> 
     }
 }
 
+/// Recolher um canal de voz esconde quem está nele aos poucos, e o que vem embaixo sobe junto. Nos dois
+/// lugares em que ele aparece.
+#[test]
+#[ignore = "liga a animação no programa inteiro: rodar sozinho"]
+fn a_voice_channel_folds_little_by_little() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    super::motion::enable(true);
+    let t = Language::PortugueseBrazil.texts();
+    let (open, mut hubs) = lively_hub();
+    hubs.page = Some(HubPage::Talk(0));
+    let mut shut = open.clone();
+    shut[0].shut = hubs.lives[0].state.voices.iter().map(|voice| voice.id).collect();
+    let (is_shut, changed) = (Cell::new(false), Cell::new(false));
+    let servers = |is_shut| if is_shut { &shut } else { &open };
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    for (name, below) in [("inicio", "Só ideias"), ("servidor", "voz dois")] {
+        hubs.lives[0].state.voices.truncate(1);
+        let mut second = hubs.lives[0].state.voices[0].clone();
+        (second.id, second.name) = (99, "voz dois".into());
+        second.people.clear();
+        hubs.lives[0].state.voices.push(second);
+        is_shut.set(false);
+        let view = iced::widget::responsive(|_| {
+            let home = Home { servers: servers(is_shut.get()), hubs: &hubs, ..home(t) };
+            if name == "inicio" { home.list() } else { home.hub().view(HubPage::Talk(0)) }
+        });
+        let mut screen = simulate(Element::new(Nudge(view.into(), &changed)), USUAL);
+        let draw = |screen: &mut Simulator<'_, Message>| {
+            let now = iced::window::Event::RedrawRequested(Instant::now());
+            let _ = screen.simulate([iced::Event::Window(now)]);
+        };
+        let low = |screen: &mut Simulator<'_, Message>| {
+            screen.find(below).unwrap().visible_bounds().unwrap().y
+        };
+        std::thread::sleep(Duration::from_millis(250));
+        draw(&mut screen);
+        let mut ends = vec![low(&mut screen)];
+        for (word, next) in [("recolhe", true), ("abre", false)] {
+            is_shut.set(next);
+            changed.set(true);
+            draw(&mut screen);
+            let (start, mut path) = (Instant::now(), vec![low(&mut screen)]);
+            let mut is_shot = false;
+            while start.elapsed() < Duration::from_millis(280) {
+                std::thread::sleep(Duration::from_millis(12));
+                draw(&mut screen);
+                path.push(low(&mut screen));
+                if !std::mem::replace(&mut is_shot, true) {
+                    let place = folder.join(format!("voz-{name}-{word}"));
+                    let _ =
+                        std::fs::remove_file(folder.join(format!("voz-{name}-{word}-wgpu.png")));
+                    let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+                    assert!(shot.matches_image(place).unwrap());
+                }
+            }
+            println!("{name} {word}: {path:?}");
+            let goes_one_way = |pair: &[f32]| {
+                if next { pair[1] <= pair[0] + 0.01 } else { pair[1] >= pair[0] - 0.01 }
+            };
+            assert!(path.windows(2).all(goes_one_way), "{name}: {path:?}");
+            assert!(path.iter().any(|y| *y != path[0] && *y != path[path.len() - 1]), "saltou");
+            ends.push(path[path.len() - 1]);
+            assert_eq!(screen.find("Leo").is_err(), next && name == "inicio");
+        }
+        assert!(ends[1] < ends[0] - 40.0 && (ends[2] - ends[0]).abs() < 0.01, "{ends:?}");
+    }
+    super::motion::enable(false);
+}
+
 /// A transmissão cresce do lugar dela até ocupar o palco, e volta pelo mesmo caminho. Sozinho,
 /// porque liga as animações, que valem para todos os testes.
 #[test]

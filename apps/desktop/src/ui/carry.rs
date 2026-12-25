@@ -130,13 +130,13 @@ impl Widget<Message, Theme, Renderer> for Carry<'_> {
     ) -> layout::Node {
         let width = limits.max().width;
         let mut y = 0.0;
-        let mut last = 0;
+        let (mut last, mut rest) = (0, GAP);
         let all = self.elements.iter_mut().zip(&mut tree.children).enumerate();
         let children = all.map(|(index, (element, tree))| {
             let is_head = index == 0 || self.pieces[index - 1].0 != self.pieces[index].0;
             // Depois de quem está em um canal, um respiro até o seguinte.
             if is_head && index > 0 && index - last > 1 {
-                y += GAP;
+                y += rest;
             }
             if is_head {
                 last = index;
@@ -146,11 +146,13 @@ impl Widget<Message, Theme, Renderer> for Carry<'_> {
             let limits = layout::Limits::new(Size::ZERO, most);
             let node = element.as_widget_mut().layout(tree, renderer, &limits);
             let node = node.move_to(Point::new(x, y));
-            y += node.size().height + GAP;
+            // Recolhida, a pessoa não ocupa nem o espaço em volta.
+            rest = if is_head { GAP } else { GAP.min(node.size().height) };
+            y += node.size().height + rest;
             node
         });
         let children: Vec<_> = children.collect();
-        layout::Node::with_children(Size::new(width, (y - GAP).max(0.0)), children)
+        layout::Node::with_children(Size::new(width, (y - rest).max(0.0)), children)
     }
 
     fn operate(
