@@ -68,6 +68,7 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e
 Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a lista de amigos ligada:
 
 - **Os seus amigos** veem o seu status (online, ausente ou ocupado), o jogo aberto e há quanto tempo você joga. O status **Ausente** entra sozinho depois de 10 minutos sem ninguém mexer no computador. Dá para não mostrar o jogo em Preferências, Transmissão.
+- **A frase do perfil**, se você escrever uma, aparece para os amigos, para quem está em uma sala com você e para os membros dos seus servidores.
 - **Invisível:** você aparece como offline para os amigos e nos servidores, e continua recebendo mensagens. O programa dos seus amigos sabe que você está ligado, e só não mostra. Quem hospeda um servidor em que você está também pode saber.
 - **Os seus amigos** veem quando você está com o programa aberto, e os computadores de vocês ficam ligados direto. Por isso, **eles podem ver o seu IP mesmo fora de uma sala**.
 - **Um amigo** pode chamar você para conversar. Se você estiver com outro programa na frente, o aviso aparece por cima dele. A chamada vai direto ao seu computador, e quem chama sabe se você recusou.
@@ -82,7 +83,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\BandoLargo` no Windows, e `~/.loc
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
 - **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
-- **Preferências:** nome, status, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
+- **Preferências:** nome, status, frase do perfil, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
@@ -102,6 +103,7 @@ A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apaga
 
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
 - **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, o banner, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
+- **Usar em mais de um computador:** Preferências, Meu perfil, Vincular computador. O arquivo é cifrado e leva o mesmo que o de exportar. O nome de cada computador fica só nos seus. Seus amigos e os servidores recebem uma chave de cada um, que não diz o nome nem o modelo, para recusar o que você desvincular. Desvincular não apaga o que já está salvo no outro computador.
 - **Corrigir:** nome, foto e banner em Preferências, Meu perfil.
 - **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para apagar tudo, para ninguém perder uma prova sem querer.
 - **Apagar a conversa com um amigo:** botão direito no amigo, Apagar conversa. Ela sai da tela e do registro deste computador, e deixa de servir de prova.

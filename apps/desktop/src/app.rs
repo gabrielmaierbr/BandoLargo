@@ -2558,6 +2558,7 @@ impl App {
             return;
         }
         let name = person.map(|person| person.name.clone()).unwrap_or_default();
+        let identity = person.and_then(|person| person.identity);
         let trusted = person.is_some_and(|person| self.is_trusted(person));
         let sent = file.as_ref().map(|(_, name, _)| (self.t().files.sent_you)(name));
         let file = file.map(|(id, file, size)| {
@@ -2595,7 +2596,10 @@ impl App {
             self.add_line((from, number), name.clone(), text.clone(), private, file);
         }
         // De quem eu silenciei, a mensagem só espera na lista.
-        let is_quiet = matches!(self.talking, Some(Other::Friend(key)) if self.is_quiet(key));
+        let is_quiet = match self.talking {
+            Some(Other::Friend(key)) => self.is_quiet(key),
+            _ => identity.is_some_and(|key| self.is_quiet(key)),
+        };
         if !self.is_chat_open() {
             let words = sent.as_deref().unwrap_or(&text);
             let in_call = matches!(self.stage, Stage::Call(_));

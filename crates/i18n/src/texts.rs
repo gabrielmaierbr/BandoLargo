@@ -634,6 +634,9 @@ pub struct FriendTexts {
 #[derive(Debug)]
 pub struct HubTexts {
     pub title: &'static str,
+    pub quiet_channel: &'static str,
+    pub unquiet_channel: &'static str,
+    pub marked: fn(&str, &str) -> String,
     pub create: &'static str,
     pub name: &'static str,
     pub open: &'static str,

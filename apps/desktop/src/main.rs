@@ -12,6 +12,7 @@ mod fit;
 mod friends;
 mod graphics;
 mod journal;
+mod mention;
 mod past;
 mod people;
 mod pictures;

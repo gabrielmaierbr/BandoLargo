@@ -436,6 +436,8 @@ impl Default for KnownPerson {
 #[serde(default)]
 struct PeopleFile {
     people: Vec<KnownPerson>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    quiet: BTreeMap<String, u64>,
 }
 
 /// Em que pé está uma amizade.
@@ -509,6 +511,9 @@ pub struct SavedServer {
     pub folder: Option<PathBuf>,
     /// A última mensagem lida de cada canal.
     pub seen: BTreeMap<String, i64>,
+    /// Os canais que não avisam, e até quando, em segundos desde 1970.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub quiet: BTreeMap<String, u64>,
 }
 
 impl SavedServer {
@@ -618,6 +623,8 @@ pub struct Settings {
     pub rooms: Vec<SavedRoom>,
     /// As últimas primeiro.
     pub people: Vec<KnownPerson>,
+    /// Quem não é amigo e não avisa, pela chave, e até quando, em segundos desde 1970.
+    pub quiet: BTreeMap<String, u64>,
     /// Na ordem em que chegaram à lista.
     pub friends: Vec<Friend>,
     pub servers: Vec<SavedServer>,
@@ -677,6 +684,7 @@ impl Store {
     /// não ser sobrescrito.
     pub fn load(&self) -> Settings {
         let AudioFile { audio, alerts } = self.read("audio");
+        let PeopleFile { people, quiet } = self.read("people");
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
@@ -684,7 +692,8 @@ impl Store {
             video: self.read::<Video>("video").checked(),
             shortcuts: self.read("hotkeys"),
             rooms: self.read_rooms(),
-            people: self.read::<PeopleFile>("people").people,
+            people,
+            quiet,
             friends: self.read_friends(),
             servers: self.read_servers(),
         };
@@ -703,8 +712,10 @@ impl Store {
         self.write("hotkeys", &settings.shortcuts)?;
         // Tinha a senha de um retransmissor, que o programa não usa mais.
         let _ = fs::remove_file(self.path(OLD_NETWORK, "toml"));
-        if !settings.people.is_empty() || self.path("people", "toml").exists() {
-            self.write("people", &PeopleFile { people: settings.people.clone() })?;
+        let has_people = !settings.people.is_empty() || !settings.quiet.is_empty();
+        if has_people || self.path("people", "toml").exists() {
+            let (people, quiet) = (settings.people.clone(), settings.quiet.clone());
+            self.write("people", &PeopleFile { people, quiet })?;
         }
         if !settings.friends.is_empty() || self.path("friends", "toml").exists() {
             self.write_friends(&settings.friends)?;

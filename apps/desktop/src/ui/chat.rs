@@ -1,5 +1,6 @@
 //! Painel do chat, ao lado do palco.
 
+use bandolargo_hub::Member;
 use bandolargo_i18n::Texts;
 use bandolargo_links::find;
 use bandolargo_network::Snapshot;
@@ -23,6 +24,7 @@ use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
 use crate::film::Showing;
+use crate::mention;
 use crate::preview::LinkCard;
 
 /// Para o cursor já estar no campo quando o painel abre.
@@ -42,6 +44,9 @@ pub struct ChatView<'a> {
     pub later: Option<fn(&str) -> String>,
     /// O máximo que uma imagem ou prévia ocupa.
     pub width: f32,
+    /// Quem pode ser marcado com @. Vazio fora dos servidores.
+    pub members: &'a [Member],
+    pub dark: bool,
 }
 
 /// A hora, e o dia quando não foi hoje.
@@ -149,20 +154,33 @@ impl<'a> ChatView<'a> {
     /// O texto, com os links sublinhados, e a prévia do primeiro.
     pub fn words(self, index: usize, line: &'a Line) -> Element<'a, Message> {
         let links = find(&line.text);
-        if links.is_empty() {
+        let marks = mention::find(&line.text, self.members);
+        if links.is_empty() && marks.is_empty() {
             return text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into();
         }
         let mut spans = Vec::new();
         let mut from = 0;
-        for range in links {
+        let has_links = !links.is_empty();
+        let links = links.into_iter().map(|range| (range, false));
+        let marks = marks.into_iter().map(|mark| (mark.range, true));
+        let mut all: Vec<_> = links.chain(marks).collect();
+        all.sort_by_key(|(range, _)| range.start);
+        for (range, is_mark) in all {
             spans.push(span(&line.text[from..range.start]));
-            let link = &line.text[range.clone()];
-            spans.push(span(link).underline(true).link(link.to_owned()));
+            let words = &line.text[range.clone()];
+            spans.push(if is_mark {
+                span(words).font(fonts::BOLD).color(theme::accent(self.dark))
+            } else {
+                span(words).underline(true).link(words.to_owned())
+            });
             from = range.end;
         }
         spans.push(span(&line.text[from..]));
         let press = move |link| send(ChatMessage::Link(index, link));
         let words = rich_text(spans).size(13).wrapping(text::Wrapping::WordOrGlyph);
+        if !has_links {
+            return words.on_link_click(press).into();
+        }
         let words = hint(words.on_link_click(press), self.t.chat.link_hint, hint::Side::Above);
         let preview = line.preview.as_ref().map(|card| self.preview(index, card));
         column![words].push(preview).spacing(8).into()

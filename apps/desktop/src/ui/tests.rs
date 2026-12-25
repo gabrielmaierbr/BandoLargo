@@ -1885,7 +1885,7 @@ fn a_friend_shows_the_same_photo_everywhere() {
 #[test]
 fn a_profile_leaves_and_arrives_by_the_buttons() {
     let (devices, sounds) = (choices(), Sounds::default());
-    let tall = Size::new(1280.0, 900.0);
+    let tall = Size::new(1280.0, 1400.0);
     let saved = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: false };
     let opening = |code: &str| {
         let file = std::sync::Arc::default();
@@ -3011,6 +3011,32 @@ fn photos() {
     let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
+    // Alguém me marcou aqui e em outro canal, e um terceiro está silenciado.
+    let (mut listed, mut marked) = hub(bandolargo_hub::Role::Member);
+    {
+        let live = &mut marked.lives[0];
+        let pages = live.state.pages.get_mut(&1).unwrap();
+        pages.all[2].post.text =
+            "@Gabriel, leva a @Leo também? O mapa é https://exemplo.com".into();
+        let mut other = pages.clone();
+        other.all.iter_mut().for_each(|said| said.post.channel = 2);
+        live.state.pages.insert(2, other);
+        live.state.channels[2].last = 5;
+        live.talk.chat.lines.clear();
+        live.arrange(Some(PublicKey([1; 32])));
+        live.talk.chat.draft = "bora @".into();
+        listed[0].quiet.insert("3".into(), u64::MAX);
+    }
+    photo("servidor-marcas", true, USUAL, hub_view(pt, &listed, &marked).view(HubPage::Talk(0)));
+    let light = hub_view(es, &listed, &marked);
+    let light = HubView { home: Home { dark: false, ..light.home }, ..light };
+    photo("servidor-marcas-min-es", false, SMALLEST, light.view(HubPage::Talk(0)));
+    let (title, items) = light.sign_options(0, bandolargo_hub::Sign::Text(2)).unwrap();
+    assert!(matches!(items[..], [Item::More(_, Target::QuietChannel(0, 2))]), "só o silenciar");
+    let at = Some(iced::Point::new(420.0, 260.0));
+    let menu = super::menu::view(title, items, at, SMALLEST);
+    let below = light.view(HubPage::Talk(0));
+    photo("servidor-canal-menu", false, SMALLEST, iced::widget::stack![below, menu].into());
     photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
     let mut graded = hub(bandolargo_hub::Role::Owner).1;
     {

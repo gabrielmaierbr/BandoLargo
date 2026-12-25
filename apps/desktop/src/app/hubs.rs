@@ -1,6 +1,6 @@
 //! Servidores de grupo: criar, entrar, conversar e guardar a configuração dos que são meus.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -23,12 +23,13 @@ use super::shelf::Shelf;
 use super::{App, CallPlace, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
 use crate::friends::{Other, Talk};
-use crate::journal;
 use crate::preview;
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
 use crate::ui::files::size;
 use crate::ui::hubs::{carries_live, has_previews};
+use crate::ui::widgets::shorten;
+use crate::{journal, mention};
 use bandolargo_server::copy_data;
 
 /// O que vai junto na pasta exportada, para quem hospeda.
@@ -85,6 +86,10 @@ pub enum HubMessage {
     Delete(i64),
     /// Põe o texto desta mensagem no campo, para mudá-lo.
     Rewrite(i64),
+    /// Marca esta pessoa no que está sendo escrito neste servidor.
+    Mark(PublicKey, PublicKey),
+    /// Silencia um canal de texto de um servidor da lista, ou o traz de volta.
+    QuietChannel(usize, i64, Option<u64>),
     /// Desiste, e volta o que estava sendo escrito.
     StopRewrite,
     /// Mostra os textos que ela já teve.
@@ -390,7 +395,33 @@ impl Live {
         saved: &'a SavedServer,
     ) -> impl Iterator<Item = &'a Channel> {
         let seen = |id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
-        self.state.channels.iter().filter(move |it| it.last > seen(it.id))
+        let is_quiet = |id: i64| saved.quiet.contains_key(&id.to_string());
+        self.state.channels.iter().filter(move |it| it.last > seen(it.id) && !is_quiet(it.id))
+    }
+
+    /// O nome de um canal de texto, ou da conversa de um canal de voz.
+    pub fn channel_name(&self, id: i64) -> Option<String> {
+        let voices = || self.state.voices.iter();
+        let talk = voices().find(|it| it.talk.as_ref().is_some_and(|talk| talk.id == id));
+        let text = self.state.channels.iter().find(|it| it.id == id);
+        text.map(|it| format!("# {}", it.name)).or_else(|| Some(talk?.name.clone()))
+    }
+
+    /// Quantas vezes me marcaram neste canal desde que o li. Quem silenciei não conta.
+    pub fn marks(
+        &self,
+        saved: &SavedServer,
+        channel: i64,
+        me: Option<PublicKey>,
+        quiet: &HashSet<PublicKey>,
+    ) -> usize {
+        let seen = saved.seen.get(&channel.to_string()).copied().unwrap_or(0);
+        let pages = self.state.pages.get(&channel);
+        let new = pages.into_iter().flat_map(|it| it.all.iter().rev());
+        let new = new.take_while(|said| said.id > seen);
+        let new = new.filter(|said| Some(said.author) != me && !quiet.contains(&said.author));
+        new.filter(|said| me.is_some_and(|me| mention::calls(said.text(), &self.state.members, me)))
+            .count()
     }
 }
 
@@ -578,6 +609,16 @@ impl App {
                 live.opened.push(id);
             }
         }
+        // Do que falta ler, para saber se me marcaram enquanto eu estava fora.
+        if live.state.phase == Phase::Open {
+            let seen = |id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
+            let new = live.state.channels.iter().filter(|it| it.last > seen(it.id));
+            let new = new.map(|it| it.id).filter(|id| !live.opened.contains(id));
+            for id in new.take(1).collect::<Vec<_>>() {
+                live.ask(Ask::History { channel: id, before: None });
+                live.opened.push(id);
+            }
+        }
         let has_changed = *saved != before;
         if over {
             live.stop_rewriting();
@@ -594,9 +635,24 @@ impl App {
         let live = &self.hubs.lives[index];
         match event {
             Event::Said(said) => {
-                if !self.is_talk_shown(index) || live.channel != Some(said.post.channel) {
-                    self.is_calling |= !self.focused;
-                    self.play(Cue::MessageGroup);
+                let channel = said.post.channel;
+                let is_shown = self.is_talk_shown(index) && live.channel == Some(channel);
+                let is_hushed = self.is_quiet(said.author)
+                    || self.blocked.iter().any(|(key, _)| *key == said.author)
+                    || self.settings.servers[index].quiet.contains_key(&channel.to_string());
+                if is_shown || is_hushed {
+                    return;
+                }
+                let me = self.identity.as_ref().map(|it| it.key());
+                let calls_me =
+                    me.is_some_and(|me| mention::calls(said.text(), &live.state.members, me));
+                let place = live.channel_name(channel).filter(|_| calls_me);
+                let words = place.map(|place| (t.marked)(&shorten(&said.name, 20), &place));
+                self.is_calling |= !self.focused;
+                self.play(if calls_me { Cue::MessagePrivate } else { Cue::MessageGroup });
+                // Ocupado, nada aparece por cima: a marca fica contada ao lado do canal.
+                if let Some(words) = words.filter(|_| !self.is_busy()) {
+                    self.news = Some((words, Instant::now()));
                 }
             }
             Event::Knocked(name) => {
@@ -901,6 +957,22 @@ impl App {
                 self.follow_hubs();
             }
             HubMessage::Chat(key, message) => return self.write_to(Other::Hub(key), message),
+            HubMessage::QuietChannel(index, channel, time) => {
+                self.quiet_channel(index, channel, time);
+            }
+            HubMessage::Mark(key, who) => {
+                let Some(index) = self.hub_index(key) else { return Task::none() };
+                let live = &mut self.hubs.lives[index];
+                let members = &live.state.members;
+                if let Some(member) = members.iter().find(|member| member.key == who) {
+                    let draft = mention::complete(&live.talk.chat.draft, member, members);
+                    live.talk.chat.write(&draft);
+                }
+                return Task::batch([
+                    iced::widget::operation::focus(FIELD),
+                    iced::widget::operation::move_cursor_to_end(FIELD),
+                ]);
+            }
             HubMessage::Seen(key, id) => {
                 if let Some(index) = self.hub_index(key) {
                     self.hubs.lives[index].see(id);
@@ -1448,6 +1520,85 @@ mod tests {
         assert!(leo.settings.servers.is_empty() && leo.hubs.page.is_none());
         until([&mut ana, &mut leo], "Leo sair", |ana, _| {
             ana.hubs.lives[0].state.members.len() == 1
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Marcado com @, Leo fica sabendo, a não ser que tenha pedido silêncio.
+    #[test]
+    fn a_mark_calls_whoever_did_not_ask_for_silence() {
+        let (mut ana, mut leo, server, folder) = toca("marca");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo].iter().all(|app| !app.hubs.lives[0].opened.is_empty())
+                && ana.hubs.lives[0].state.members.len() == 2
+        });
+        let (a, l) = (ana.identity.as_ref().unwrap().key(), leo.identity.as_ref().unwrap().key());
+        let channel = leo.hubs.lives[0].channel.unwrap();
+        press(&mut leo, HubMessage::Go(None));
+        // Ana escreve o começo do nome e o escolhe na lista.
+        let server_key = ana.hubs.lives[0].state.key.unwrap();
+        chat(&mut ana, ChatMessage::Draft("oi @le".into()));
+        press(&mut ana, HubMessage::Mark(server_key, l));
+        assert_eq!(ana.hubs.lives[0].talk.chat.draft, "oi @Leo ");
+        chat(&mut ana, ChatMessage::Send);
+        let marks = |leo: &App| {
+            let live = &leo.hubs.lives[0];
+            live.marks(&leo.settings.servers[0], channel, Some(l), &leo.circle.quiet)
+        };
+        let heard = |leo: &App| leo.hubs.lives[0].state.channels[0].last;
+        until([&mut ana, &mut leo], "a marca", |_, leo| marks(leo) == 1 && leo.news.is_some());
+        let words = leo.news.take().unwrap().0;
+        assert!(words.contains("Ana") && words.contains("# geral"), "{words}");
+
+        // Sem marca, só fica por ler. Ocupado, a marca conta e nada aparece por cima.
+        let mut last = heard(&leo);
+        let mut tell = |ana: &mut App, leo: &mut App, text: &str| {
+            say(ana, text);
+            until([ana, leo], text, |_, leo| heard(leo) > last);
+            // O aviso, se houver, vem junto.
+            for _ in 0..5 {
+                let _ = leo.update(Message::Tick);
+            }
+            last = heard(leo);
+            leo.news.take().is_some()
+        };
+        assert!(!tell(&mut ana, &mut leo, "e o Leo?") && marks(&leo) == 1);
+        let _ = leo.update(Message::Mood(Mood::Busy));
+        leo.news = None;
+        assert!(!tell(&mut ana, &mut leo, "@leo?") && marks(&leo) == 2);
+        let _ = leo.update(Message::Mood(Mood::Online));
+        assert!(tell(&mut ana, &mut leo, "@Leo!") && marks(&leo) == 3);
+
+        // Canal silenciado: não avisa nem fica por ler, e a marca continua contada.
+        let unread = |leo: &App| leo.hubs.lives[0].unread(&leo.settings.servers[0]);
+        assert_eq!(unread(&leo), 1);
+        press(&mut leo, HubMessage::QuietChannel(0, channel, Some(3600)));
+        assert!(!tell(&mut ana, &mut leo, "@Leo, cadê?") && marks(&leo) == 4);
+        assert_eq!(unread(&leo), 0);
+        press(&mut leo, HubMessage::QuietChannel(0, channel, None));
+        assert_eq!(unread(&leo), 1);
+
+        // Ana silenciada, mesmo sem ser amiga: nada dela avisa nem conta.
+        assert!(leo.settings.friends.is_empty());
+        let quiet = |time| Message::Friends(crate::ui::friends::FriendsMessage::Quiet(a, time));
+        let _ = leo.update(quiet(Some(3600)));
+        assert!(leo.is_quiet(a) && !tell(&mut ana, &mut leo, "@Leo, oi") && marks(&leo) == 0);
+        // O prazo acaba sozinho.
+        leo.settings.quiet.insert(a.to_string(), 1);
+        leo.follow_quiet();
+        assert!(!leo.is_quiet(a) && leo.settings.quiet.is_empty() && marks(&leo) == 5);
+        // Lido o canal, não sobra nada.
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "lido", |_, leo| marks(leo) == 0);
+        // Marcado enquanto estava fora, sabe ao voltar.
+        press(&mut leo, HubMessage::Go(None));
+        leo.hubs.lives.clear();
+        say(&mut ana, "@Leo, amanhã?");
+        until([&mut ana, &mut leo], "voltar", |_, leo| {
+            !leo.hubs.lives.is_empty() && marks(leo) == 1
         });
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();

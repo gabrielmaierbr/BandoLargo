@@ -450,6 +450,11 @@ pub fn dot(mood: Option<Mood>) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// A cor de destaque, para quem não recebe o tema ao desenhar.
+pub const fn accent(dark: bool) -> Color {
+    if dark { DARK.accent } else { LIGHT.accent }
+}
+
 /// A cor de cada status.
 pub fn mood_color(mood: Option<Mood>) -> Pick {
     match mood {

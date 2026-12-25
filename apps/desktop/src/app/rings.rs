@@ -62,22 +62,49 @@ impl App {
                 has_ended = true;
             }
         }
-        let quiet = self.settings.friends.iter().filter(|friend| friend.quiet_until.is_some());
-        self.circle.quiet = quiet.filter_map(|friend| friend.key.parse().ok()).collect();
+        let servers = self.settings.servers.iter_mut().map(|server| &mut server.quiet);
+        for all in std::iter::once(&mut self.settings.quiet).chain(servers) {
+            let before = all.len();
+            all.retain(|_, until| !is_over(*until));
+            has_ended |= all.len() != before;
+        }
+        let friends = self.settings.friends.iter().filter(|friend| friend.quiet_until.is_some());
+        let all = friends.map(|friend| &friend.key).chain(self.settings.quiet.keys());
+        self.circle.quiet = all.filter_map(|key| key.parse().ok()).collect();
         if has_ended {
             self.persist();
         }
     }
 
-    /// Silencia as mensagens deste amigo por tantos segundos. `None` as traz de volta.
+    /// Silencia as mensagens desta pessoa por tantos segundos. `None` as traz de volta.
     pub(super) fn quiet(&mut self, key: PublicKey, seconds: Option<u64>) {
         let hex = key.to_string();
         let until = seconds.map(|it| now().saturating_add(it).min(Friend::FOREVER));
         if let Some(friend) = self.settings.friends.iter_mut().find(|friend| friend.key == hex) {
             friend.quiet_until = until;
-            self.persist();
+            // O que se escolheu antes da amizade não vale mais.
+            self.settings.quiet.remove(&hex);
+        } else if let Some(until) = until {
+            self.settings.quiet.insert(hex, until);
+        } else {
+            self.settings.quiet.remove(&hex);
         }
+        self.persist();
         self.follow_quiet();
+    }
+
+    /// O mesmo, para um canal de texto de um servidor da lista.
+    pub(super) fn quiet_channel(&mut self, index: usize, channel: i64, seconds: Option<u64>) {
+        let Some(saved) = self.settings.servers.get_mut(index) else { return };
+        let id = channel.to_string();
+        match seconds {
+            Some(time) => {
+                let until = now().saturating_add(time).min(Friend::FOREVER);
+                saved.quiet.insert(id, until);
+            }
+            None => _ = saved.quiet.remove(&id),
+        }
+        self.persist();
     }
 
     /// Este amigo me chamou para uma sala.

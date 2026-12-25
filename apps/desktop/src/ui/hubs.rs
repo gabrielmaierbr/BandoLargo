@@ -39,6 +39,7 @@ use crate::app::{
 };
 use crate::chat::ChatMessage;
 use crate::friends::Other;
+use crate::mention;
 use crate::people::is_silenced;
 use crate::portraits::{Portraits, Shape};
 
@@ -78,6 +79,15 @@ pub struct HubView<'a> {
 
 const fn send(message: HubMessage) -> Message {
     Message::Hub(message)
+}
+
+/// Quantas marcas há por ler.
+fn marked<'a>(count: usize) -> Element<'a, Message> {
+    let count = if count > 9 { "9+".to_owned() } else { format!("@{count}") };
+    container(text(count).size(11).font(fonts::BOLD))
+        .padding([1, 6])
+        .style(theme::badge(|c| c.accent))
+        .into()
 }
 
 /// Quanto tempo cada canal guarda.
@@ -599,20 +609,24 @@ impl<'a> HubView<'a> {
             let is_shown =
                 live.channel == Some(channel.id) && live.state.found.is_none() && !is_covered;
             let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
-            let is_new = channel.last > seen && !is_shown;
+            let is_quiet = saved.quiet.contains_key(&channel.id.to_string());
+            let is_new = channel.last > seen && !is_shown && !is_quiet;
+            let marks = if is_shown { 0 } else { self.marks(saved, live, channel.id) };
             let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
             let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
             let lock = lock(channel.access.as_ref());
-            let dot = is_new.then(|| {
+            let dot = (is_new && marks == 0).then(|| {
                 container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online)))
             });
+            let marks = (marks > 0).then(|| marked(marks));
+            let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
             let line = row![].push(grip(is_free));
             let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
-            let line = line.push(lock).push(dot).spacing(6);
+            let line = line.push(lock).push(hushed).push(dot).push(marks).spacing(6);
             let of = Sign::Text(channel.id);
             let row = self.entry(live, of, line.align_y(Center), is_shown);
             let row = row.on_press(send(HubMessage::OpenChannel(index, channel.id)));
-            if can_move { menu::spot(row, Target::Channel(index, of)) } else { row.into() }
+            menu::spot(row, Target::Channel(index, of))
         });
         let head = |words, above| {
             let head = text(words).size(12).font(fonts::BOLD);
@@ -660,6 +674,11 @@ impl<'a> HubView<'a> {
         column![list].push(done).into()
     }
 
+    /// Quantas vezes me marcaram neste canal desde que o li.
+    fn marks(self, saved: &SavedServer, live: &HubLive, channel: i64) -> usize {
+        live.marks(saved, channel, self.me, &self.home.friends.circle.quiet)
+    }
+
     /// Só em um servidor que sabe guardar a ordem.
     fn can_arrange(self, live: &HubLive) -> bool {
         live.state.approval.is_some()
@@ -669,14 +688,35 @@ impl<'a> HubView<'a> {
 
     /// No botão direito sobre um canal: a imagem dele, e o que vale para todos.
     pub fn sign_options(self, index: usize, of: Sign) -> Option<(String, Vec<Item<'a>>)> {
-        let (_, mut items) = self.channel_options(index)?;
         let state = &self.hubs.lives.get(index)?.state;
+        let talk = match of {
+            Sign::Text(id) => Some(id),
+            Sign::Voice(id) => {
+                let voice = state.voices.iter().find(|it| it.id == id)?;
+                voice.talk.as_ref().map(|talk| talk.id)
+            }
+            Sign::Server => None,
+        };
+        let quiet = talk.map(|id| {
+            let is_quiet = self.servers[index].quiet.contains_key(&id.to_string());
+            if is_quiet {
+                let back = send(HubMessage::QuietChannel(index, id, None));
+                Item::Action(self.t.hub.unquiet_channel, back)
+            } else {
+                Item::More(self.t.hub.quiet_channel, Target::QuietChannel(index, id))
+            }
+        });
         let name = match of {
             Sign::Text(id) => format!("# {}", state.channels.iter().find(|it| it.id == id)?.name),
             Sign::Voice(id) => state.voices.iter().find(|it| it.id == id)?.name.clone(),
             Sign::Server => state.server.clone(),
         };
         let t = &self.t.hub;
+        let Some((_, mut items)) = self.channel_options(index) else {
+            // Quem não cuida dos canais só escolhe se eles avisam.
+            return quiet.map(|quiet| (shorten(&name, 24), vec![quiet]));
+        };
+        items.extend(quiet);
         if !has_signs(&state.running) {
             items.insert(0, Item::Action(t.sign_choose, send(HubMessage::TooOld)));
             return Some((shorten(&name, 24), items));
@@ -821,7 +861,8 @@ impl<'a> HubView<'a> {
         let head = self.voice_head(index, voice, false, true);
         let of = Target::Channel(index, Sign::Voice(voice.id));
         // Quem não pode mudar nada não abre opções vazias.
-        let head = if self.can_arrange(live) { menu::spot(head, of) } else { head };
+        let has_options = voice.talk.is_some() || self.can_arrange(live);
+        let head = if has_options { menu::spot(head, of) } else { head };
         seats::Channel { id: voice.id, head, people: people.collect() }
     }
 
@@ -857,9 +898,10 @@ impl<'a> HubView<'a> {
         let line = line.push(super::icons::icon(Icon::Sound, 14.0, color)).push(name);
         let line = line.push(lock(voice.access.as_ref()));
         let talk = voice.talk.as_ref();
-        let is_new = talk
-            .zip(self.servers.get(index))
-            .is_some_and(|(talk, saved)| talk.last > super::home::seen(saved, talk.id));
+        let is_new = talk.zip(self.servers.get(index)).is_some_and(|(talk, saved)| {
+            let is_quiet = saved.quiet.contains_key(&talk.id.to_string());
+            talk.last > super::home::seen(saved, talk.id) && !is_quiet
+        });
         let dot = is_new
             .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
         let of = Sign::Voice(voice.id);
@@ -1152,7 +1194,14 @@ impl<'a> HubView<'a> {
         });
         let content = column![head].push(inside).spacing(4).width(Fill);
         let face = self.face(index.unwrap_or(0), said.author, name, FACE);
-        row![known_by(face, said.author), content].spacing(10).into()
+        let line = row![known_by(face, said.author), content].spacing(10);
+        let members = &live.state.members;
+        let calls_me =
+            !is_mine && self.me.is_some_and(|me| mention::calls(said.text(), members, me));
+        if calls_me {
+            return container(line).padding(8).style(theme::alert(|c| c.accent)).into();
+        }
+        line.into()
     }
 
     /// As peças do chat da chamada, com a conversa deste servidor.
@@ -1165,7 +1214,40 @@ impl<'a> HubView<'a> {
             friend: Some(""),
             later: None,
             width: WIDE,
+            members: &live.state.members,
+            dark: self.home.dark,
         }
+    }
+
+    /// Quem dá para marcar com o que se escreveu até agora.
+    fn offered(self, live: &'a HubLive) -> Vec<&'a Member> {
+        let channel = live.channel.and_then(|id| live.state.channel(id));
+        let access = channel.and_then(|channel| channel.access.as_ref());
+        mention::offer(&live.talk.chat.draft, &live.state.members, access, self.me)
+    }
+
+    fn people_to_mark(self, live: &'a HubLive, offered: &[&'a Member]) -> Element<'a, Message> {
+        let members = &live.state.members;
+        let rows = offered.iter().enumerate().map(|(at, member)| {
+            let index = members.iter().position(|it| it.key == member.key).unwrap_or(0);
+            let name = text(shorten(&member.name, 28)).size(13).font(fonts::SEMIBOLD);
+            let twin = mention::is_shared(member, members).then(|| caption(code(member.key)));
+            let mood = member.online.then_some(member.mood);
+            let dot = container(space()).width(10).height(10).style(theme::dot(mood));
+            let line = row![self.face(index, member.key, &member.name, 24.0), name]
+                .push(twin)
+                .push(space::horizontal())
+                .push(dot);
+            button(line.spacing(10).align_y(Center))
+                .kind(if at == 0 { Kind::Selected } else { Kind::Quiet })
+                .padding([4, 8])
+                .width(Fill)
+                .on_press_maybe(
+                    live.state.key.map(|key| Message::Hub(HubMessage::Mark(key, member.key))),
+                )
+                .into()
+        });
+        container(column(rows).spacing(2)).padding(6).width(Fill).style(theme::panel).into()
     }
 
     fn compose(self, live: &'a HubLive) -> Element<'a, Message> {
@@ -1194,18 +1276,23 @@ impl<'a> HubView<'a> {
         };
         let has_something = !chat.draft.trim().is_empty() || can_be_empty;
         let is_ready = has_something && live.sending.is_none() && live.channel.is_some();
+        let offered = self.offered(live);
+        // Com a lista aberta, Enter marca a primeira pessoa, em vez de mandar.
+        let first = offered.first().zip(live.state.key);
+        let first = first.map(|(member, key)| Message::Hub(HubMessage::Mark(key, member.key)));
         let ready = is_ready.then(|| send(ChatMessage::Send));
         let field =
             input(self.t.chat.hint, &chat.draft, move |text| send(ChatMessage::Draft(text)))
                 .id(super::chat::FIELD)
-                .on_submit_maybe(ready.clone());
+                .on_submit_maybe(first.or_else(|| ready.clone()));
         let wide = |icon, kind| tool(icon, kind).width(theme::CONTROL).height(theme::CONTROL);
         let go = wide(Icon::Send, Kind::Primary).on_press_maybe(ready);
         let clip = wide(Icon::Clip, Kind::Secondary).on_press(send(ChatMessage::Attach));
         // Mudando uma mensagem, só o texto muda.
         let clip = is_new.then(|| hinted(clip, self.t.files.attach));
         let line = row![].push(clip).push(field).push(go).spacing(8).align_y(Center);
-        let content = column![].push(rewriting).push(files).push(going).push(line);
+        let people = (!offered.is_empty()).then(|| self.people_to_mark(live, &offered));
+        let content = column![].push(people).push(rewriting).push(files).push(going).push(line);
         let content = content.spacing(8).padding(12);
         let key = live.state.key;
         Element::from(content).map(move |message| match key {

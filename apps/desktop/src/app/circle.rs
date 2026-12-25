@@ -20,7 +20,7 @@ use crate::ui::call::Side;
 use crate::ui::chat::TO_FRIEND;
 use crate::ui::dialog;
 use crate::ui::files::{self, Files};
-use crate::ui::friends::{FriendsMessage, FriendsView};
+use crate::ui::friends::{FriendsMessage, FriendsView, quiet_item};
 use crate::ui::menu::{self, Item, Menu, Target};
 use crate::ui::reach::behind;
 use crate::ui::safety::SafetyMessage;
@@ -752,6 +752,7 @@ impl App {
         self.menu.is_some_and(|menu| match menu.target {
             Target::Friend(_)
             | Target::Quiet(_)
+            | Target::QuietChannel(..)
             | Target::Me
             | Target::MoodTime
             | Target::Room(_)
@@ -791,11 +792,7 @@ impl App {
                     items.push(Item::Action(t.friends.call, send(FriendsMessage::Call(key))));
                 }
                 if friend.bond == Bond::Friends {
-                    items.push(if self.is_quiet(key) {
-                        Item::Action(t.friends.unquiet, send(FriendsMessage::Quiet(key, None)))
-                    } else {
-                        Item::More(t.friends.quiet, Target::Quiet(key))
-                    });
+                    items.push(quiet_item(t, &self.circle, key));
                 }
                 if has_lines {
                     items.push(Item::Danger(t.friends.erase, ask(Doubt::Erase)));
@@ -813,7 +810,17 @@ impl App {
                 let items = crate::ui::ring::times(t).map(|(label, time)| {
                     Item::Action(label, Message::Friends(FriendsMessage::Quiet(key, Some(time))))
                 });
-                Some(((t.friends.quiet_who)(&shorten(&self.name_of(key), 14)), items.into()))
+                let name = self.known_name(key).unwrap_or_else(|| code(key));
+                Some(((t.friends.quiet_who)(&shorten(&name, 14)), items.into()))
+            }
+            Target::QuietChannel(index, id) => {
+                let live = self.hubs.lives.get(index)?;
+                let items = crate::ui::ring::times(t).map(|(label, time)| {
+                    let quiet = HubMessage::QuietChannel(index, id, Some(time));
+                    Item::Action(label, Message::Hub(quiet))
+                });
+                let name = shorten(&live.channel_name(id)?, 14);
+                Some(((t.friends.quiet_who)(&name), items.into()))
             }
             Target::Room(index) => self.home().room_options(index),
             Target::Servers => Some(self.home().server_options()),
@@ -879,7 +886,9 @@ impl App {
         let items = here.map_or_else(
             || {
                 let more = self.home().hub().member_options(index, key);
-                std::iter::once(Item::Profile(key)).chain(more).collect()
+                let is_me = self.identity.as_ref().is_some_and(|it| it.key() == key);
+                let quiet = (!is_me).then(|| quiet_item(self.t(), &self.circle, key));
+                std::iter::once(Item::Profile(key)).chain(quiet).chain(more).collect()
             },
             |(_, items)| items,
         );

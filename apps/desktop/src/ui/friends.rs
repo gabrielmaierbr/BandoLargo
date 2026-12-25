@@ -14,7 +14,7 @@ use super::call::hinted;
 use super::chat::ChatView;
 use super::fonts;
 use super::icons::Icon;
-use super::menu::{Target, spot, with_menu};
+use super::menu::{Item, Target, spot, with_menu};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_icon,
@@ -29,6 +29,15 @@ pub const PANEL: f32 = 300.0;
 const FACE: f32 = 36.0;
 /// Aceitar e Recusar, lado a lado.
 pub const ANSWER: f32 = 126.0;
+
+/// Silenciar as mensagens de alguém, ou trazê-las de volta.
+pub fn quiet_item<'a>(t: &'a Texts, circle: &Circle, key: PublicKey) -> Item<'a> {
+    if circle.quiet.contains(&key) {
+        Item::Action(t.friends.unquiet, send(FriendsMessage::Quiet(key, None)))
+    } else {
+        Item::More(t.friends.quiet, Target::Quiet(key))
+    }
+}
 
 /// O pedido de amizade no meio da tela. Um clique fora deixa para depois.
 pub fn request<'a>(
@@ -413,6 +422,8 @@ impl<'a> FriendsView<'a> {
             friend: Some(name),
             later: Some(later),
             width: super::files::WIDTH,
+            members: &[],
+            dark: true,
         };
         let chat = chat.view().map(move |message| to_friend(key, message));
         column![head, edge, space().height(12), chat].into()

@@ -47,6 +47,8 @@ pub enum Target {
     MoodTime,
     /// Por quanto tempo silenciar as mensagens dele.
     Quiet(PublicKey),
+    /// E as deste canal de um servidor da lista.
+    QuietChannel(usize, i64),
     /// Sala da lista, pelo lugar nela.
     Room(usize),
     /// Um servidor a mais.

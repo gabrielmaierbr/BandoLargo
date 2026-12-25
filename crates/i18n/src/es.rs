@@ -583,6 +583,9 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     hub: HubTexts {
         title: "Servidores",
+        quiet_channel: "Silenciar canal",
+        unquiet_channel: "Reactivar canal",
+        marked: |a0, a1| format!("{a0} te mencionó en {a1}"),
         create: "Crear servidor",
         name: "Nombre del servidor",
         open: "Abrir",

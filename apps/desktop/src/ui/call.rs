@@ -19,6 +19,7 @@ use super::chat::ChatView;
 use super::dialog;
 use super::files::Files;
 use super::float::FloatMessage;
+use super::friends::quiet_item;
 use super::friends::{self, FriendsView};
 use super::hint::{self, hint};
 use super::home::Home;
@@ -388,6 +389,7 @@ impl<'a> CallView<'a> {
             // Quem mostra é a lista deles.
             Target::Friend(_)
             | Target::Quiet(_)
+            | Target::QuietChannel(..)
             | Target::Me
             | Target::MoodTime
             | Target::Room(_)
@@ -429,6 +431,8 @@ impl<'a> CallView<'a> {
             let label = if is_checked { t.uncheck } else { t.check };
             Item::Action(label, Message::Checked(key, !is_checked))
         }));
+        let circle = self.home.friends.circle;
+        items.extend(person.identity.map(|key| quiet_item(self.t, circle, key)));
         items.extend(self.safety_options(person));
         // No canal de um servidor, também o que quem cuida dele pode fazer.
         if let (Some((index, _)), Some(key)) =
@@ -944,6 +948,8 @@ impl<'a> CallView<'a> {
                     friend: None,
                     later: None,
                     width: super::files::WIDTH,
+                    members: &[],
+                    dark: self.dark,
                 }
                 .view()
             }
