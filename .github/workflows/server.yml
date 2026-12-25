@@ -61,6 +61,7 @@ jobs:
           docker compose down && docker compose up -d --pull never; sleep 4
           test | tee saida; grep -q 'mensagens de antes: 1' saida
           docker exec bandolargo /servidor saude
+          docker run --rm "$image" atualizador | cmp - ../apps/server/docker/atualizar.sh
           docker images "$image"; docker stats --no-stream bandolargo; sudo ls -la dados
       - name: Prova sem Docker
         run: |

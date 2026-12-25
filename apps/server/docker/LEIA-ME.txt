@@ -36,6 +36,8 @@ NO DIA A DIA (com Docker)
   Ver as mensagens       docker compose logs
   Atualizar              sh atualizar.sh   (com ou sem Docker) ou, no Windows, dois cliques em atualizar.bat
   Desligar               docker compose down
+  O atualizar.sh também muda. Para ter o desta versão, com Docker no Linux:
+      docker run --rm ghcr.io/gabrielmaierbr/bandolargo-servidor atualizador > novo.sh && mv novo.sh atualizar.sh
 
 BACKUP
   Sozinho: em dados/servidor.toml, escreva onde ele fica e ligue de novo.

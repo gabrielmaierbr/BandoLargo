@@ -15,7 +15,9 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Webcam, com prévia antes de aparecer para os outros
 - Telas e câmeras em mosaico: arraste para trocar de lugar, puxe o canto para mudar o tamanho e use o botão direito para as opções
 - Chat de grupo e privado, com imagens, vídeos e prévia dos links na conversa, até dez por mensagem, que não passa por servidor
-- Servidor de grupo opcional, no seu próprio PC com um clique, em Docker, no Windows ou no Linux, com canais de texto e de voz, cargos, canais fechados, histórico, busca, imagens, vídeos e arquivos
+- Servidor de grupo opcional, no seu próprio PC com um clique, em Docker, no Windows ou no Linux, com canais de texto e de voz, cargos, convites, canais fechados, histórico, busca, imagens, vídeos e arquivos
+- [Bots](BOTS.md) de música, avisos e moderação nos servidores de grupo
+- Os últimos 30 segundos da tela a que você assiste, em vídeo e com o som, com aviso a quem está na chamada
 - Lista de amigos pelo ID, que mostra quem está online, com conversa particular e chamada com toque
 - Vários perfis no mesmo computador, cada um com PIN se quiser
 - Nos servidores de grupo, ninguém vê o IP de ninguém, com verificação em duas etapas e registro da administração

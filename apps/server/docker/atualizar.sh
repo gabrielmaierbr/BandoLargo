@@ -13,4 +13,10 @@ for program in bandolargo-servidor nekoyobu-servidor; do
     done
     exit 0
 done
+# No Docker, o nome novo é outra imagem. Se ela já existe, o compose.yml passa a usá-la.
+old=ghcr.io/gabrielmaierbr/bandolargo-servidor
+new=ghcr.io/gabrielmaierbr/nekoyobu-servidor
+if grep -q "$old:latest" compose.yml && docker pull -q "$new:latest" > /dev/null 2>&1; then
+    cp compose.yml compose.yml.antes && sed "s#$old#$new#" compose.yml.antes > compose.yml
+fi
 docker compose pull && docker compose up -d && docker image prune -f

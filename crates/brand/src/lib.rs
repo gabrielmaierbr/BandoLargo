@@ -18,9 +18,9 @@ pub struct Brand {
     pub server: &'static str,
     /// Onde ficam o código e os lançamentos, no GitHub.
     pub repository: &'static str,
-    /// A descrição da versão mais nova. São arquivos diferentes de propósito: as versões até a
-    /// 0.18.0 só sabem baixar pacotes com o primeiro nome. Depois da troca, `update.json` fica
-    /// parado na última versão com ele, e quem é antigo passa por ela antes de seguir.
+    /// A descrição da versão mais nova. São arquivos diferentes de propósito: `update.json` para na
+    /// 0.20.0, a última com o primeiro nome, e só ela em diante conhece o outro. Quem é mais antigo
+    /// passa por ela antes de seguir.
     pub manifest: &'static str,
     /// Começo do código de uma sala.
     pub invite: &'static str,
@@ -50,7 +50,7 @@ pub const NEW: Brand = Brand {
     name: "Nekoyobu",
     server: "nekoyobu-servidor",
     repository: "gabrielmaierbr/Nekoyobu",
-    manifest: "nekoyobu.json",
+    manifest: "neko.json",
     invite: "NEKO-",
     file: "nekoyobu",
     backup: ".neko",

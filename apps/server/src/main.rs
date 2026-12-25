@@ -13,6 +13,7 @@ Servidor do BandoLargo
   bandolargo-servidor [pasta]           liga, com os dados nesta pasta (padrão: dados)
   bandolargo-servidor saude [porta]     confere se há um ligado neste computador
   bandolargo-servidor atualizar         baixa a versão mais nova (no Docker, use atualizar.sh)
+  bandolargo-servidor atualizador       escreve o atualizar.sh desta versão
   bandolargo-servidor copia [pasta]     faz agora o backup descrito em servidor.toml
   bandolargo-servidor bot <chave> [-- programa do bot]
                                         liga um bot, que conversa em linhas de JSON. Ver BOTS.md
@@ -32,6 +33,9 @@ fn main() {
         ["bot", key, "--", ref command @ ..] => bot::run(key, command),
         ["bot", key] => bot::run(key, &[]),
         ["bot", ..] => Err("uso: bot <chave> -- <programa do bot>".into()),
+        // Da imagem, que ninguém troca por dentro: na pasta dos dados, uma falha do servidor viraria
+        // um comando no computador de quem hospeda.
+        ["atualizador", ..] => return print!("{}", include_str!("../docker/atualizar.sh")),
         ["codigo", ..] => backup::new_code().map(|code| println!("{code}")),
         ["restaurar", from, to, ref rest @ ..] => restore(from.as_ref(), to.as_ref(), rest),
         ["restaurar", ref rest @ ..] => list(rest.first().map(PathBuf::from)),
@@ -71,9 +75,13 @@ fn update() -> Result<()> {
 
 /// Conta, ao ligar e uma vez por dia, que há uma versão nova. Quem hospeda decide quando trocar.
 fn look_for_updates() {
-    let Some(updater) = updater() else { return };
+    let is_docker = brand::data_variable().is_some();
+    let updater = bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION"));
+    let Some(updater) = updater else { return };
     let script = if cfg!(windows) { "atualizar.bat" } else { "atualizar.sh" };
-    updater.clean_up();
+    if !is_docker {
+        updater.clean_up();
+    }
     std::thread::spawn(move || {
         loop {
             if let Ok(Some(version)) = updater.check() {

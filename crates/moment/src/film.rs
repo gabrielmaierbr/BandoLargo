@@ -332,7 +332,7 @@ pub fn write(cut: &Cut, size: (u32, u32), sound: &[Vec<u8>]) -> Option<Vec<u8>> 
     about.extend(words(&[3]));
     let index = |offsets: [&[u32]; 2]| {
         let has_sound = !sound.is_empty();
-        let voice = has_sound.then(|| voice.atom(offsets[1])).unwrap_or_default();
+        let voice = if has_sound { voice.atom(offsets[1]) } else { Vec::new() };
         atom(b"moov", &[&atom(b"mvhd", &[&about]), &video.atom(offsets[0]), &voice])
     };
     // O índice vem antes, e o tamanho dele não depende do que há nele.

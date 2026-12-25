@@ -46,12 +46,22 @@ struct Home {
 }
 
 impl Home {
-    fn of(brand: &Brand) -> Self {
+    fn of(repository: &str, manifest: &str) -> Self {
         Self {
-            news: format!("https://raw.githubusercontent.com/{}/atualizacoes", brand.repository),
-            manifest: brand.manifest.to_owned(),
-            releases: format!("https://github.com/{}/releases", brand.repository),
+            news: format!("https://raw.githubusercontent.com/{repository}/atualizacoes"),
+            manifest: manifest.to_owned(),
+            releases: format!("https://github.com/{repository}/releases"),
         }
+    }
+
+    /// Os dois repositórios valem. O nome novo começa no de sempre, e um dia ele próprio muda.
+    fn all() -> Vec<Self> {
+        let (old, new) = (&brand::OLD, &brand::NEW);
+        vec![
+            Self::of(old.repository, old.manifest),
+            Self::of(old.repository, new.manifest),
+            Self::of(new.repository, new.manifest),
+        ]
     }
 }
 
@@ -168,6 +178,9 @@ pub struct Manifest {
     /// versões até a 0.18.0 e esta leem a mesma descrição.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A versão mais antiga que sabe instalar esta. As outras passam antes por uma no meio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// O programa, conferido depois de sair do pacote. Fica fora de `package` porque era só isto
     /// que as versões até a 0.3.0 liam. O `.exe` solto delas acompanhou até a 0.6.0.
     #[serde(flatten)]
@@ -213,7 +226,23 @@ impl Manifest {
         let (program, package) = (windows.program, Some(windows.package));
         // Só um nome diferente do primeiro precisa ser dito.
         let name = (brand::NOW != brand::OLD).then(|| brand::NOW.name.to_owned());
-        Self { version: version.to_owned(), name, program, package, linux, server, linux_server }
+        let from = None;
+        Self {
+            version: version.to_owned(),
+            name,
+            from,
+            program,
+            package,
+            linux,
+            server,
+            linux_server,
+        }
+    }
+
+    /// Esta versão sabe instalá-la.
+    fn suits(&self, current: &str) -> bool {
+        let from = self.from.as_deref().map(Version::parse);
+        from.is_none_or(|from| from.is_some_and(|from| Version::parse(current) >= Some(from)))
     }
 
     /// `None` para um nome que esta versão não conhece.
@@ -316,7 +345,7 @@ impl Updater {
                     releases: format!("{releases}{other}"),
                 })
                 .collect(),
-            None => brand::ALL.iter().map(Home::of).collect(),
+            None => Home::all(),
         };
         Self::at(homes, unhex(KEY)?, current, (system, program))
     }
@@ -362,6 +391,8 @@ impl Updater {
         let (mut best, mut failure): (Option<Description>, _) = (None, None);
         for home in &self.homes {
             match self.newest(agent, &home.news, &home.manifest) {
+                // Há outra antes dela, que vem no outro arquivo.
+                Ok(found) if !found.0.suits(&self.current) => {}
                 Ok(found) => {
                     let is_better =
                         best.as_ref().is_none_or(|(old, ..)| found.0.is_newer_than(&old.version));
@@ -894,6 +925,58 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Até a 0.19.0, só se chega à 0.20.0. Dela em diante, à primeira com o nome novo, que ainda está
+    /// no repositório de sempre. O que pede uma versão no meio não aparece para quem não a tem.
+    #[test]
+    fn the_new_name_is_only_for_who_knows_the_way() {
+        let homes = Home::all();
+        let place = |home: &Home| format!("{}/{}", home.news, home.manifest);
+        let (old, new) = (brand::OLD.repository, brand::NEW.repository);
+        let raw = "https://raw.githubusercontent.com";
+        let expected = [
+            format!("{raw}/{old}/atualizacoes/update.json"),
+            format!("{raw}/{old}/atualizacoes/neko.json"),
+            format!("{raw}/{new}/atualizacoes/neko.json"),
+        ];
+        assert_eq!(homes.iter().map(place).collect::<Vec<_>>(), expected);
+        // Onde a 0.19.0 procura o nome novo: esse arquivo não pode existir nunca.
+        assert_ne!(brand::NEW.manifest, "nekoyobu.json");
+
+        let owner = Ed25519KeyPair::generate().unwrap();
+        let contents = Contents { size: 1, sha256: "00".repeat(32) };
+        let release = || Release { program: contents.clone(), package: contents.clone() };
+        let version = |version: &str, from: Option<&str>| Manifest {
+            from: from.map(str::to_owned),
+            ..Manifest::new(version, release(), None, None, None)
+        };
+        let mut files = HashMap::new();
+        for (name, manifest) in [
+            ("update.json", version("0.20.0", None)),
+            ("neko.json", version("0.21.0", Some("0.20.0"))),
+        ] {
+            let text = serde_json::to_vec(&manifest).unwrap();
+            files.insert(format!("/news/{name}.sig"), owner.sign(&text).as_ref().to_vec());
+            files.insert(format!("/news/{name}"), text);
+        }
+        let at = serve(files, usize::MAX);
+        let homes = ["update.json", "neko.json", "nada.json"].map(|name| Home {
+            news: format!("{at}/news"),
+            manifest: name.to_owned(),
+            releases: at.clone(),
+        });
+        let key = owner.public_key().as_ref().to_vec();
+        for (current, found) in [
+            ("0.18.0", Some("0.20.0")),
+            ("0.19.0", Some("0.20.0")),
+            ("0.20.0", Some("0.21.0")),
+            ("0.21.0", None),
+        ] {
+            let mine = (System::Windows, std::env::temp_dir().join("BandoLargo.exe"));
+            let updater = Updater::at(homes.to_vec(), key.clone(), current, mine).unwrap();
+            assert_eq!(updater.check().unwrap().as_deref(), found, "{current}");
+        }
+    }
+
     /// Um lançamento sem a parte deste sistema não troca nada.
     #[test]
     fn release_without_this_system_is_left_alone() {
@@ -1016,7 +1099,7 @@ mod tests {
             let program = folder.join(system.program(&brand::NOW));
             fs::write(&program, b"programa velho").unwrap();
             let key = unhex(KEY).unwrap();
-            let places = brand::ALL.iter().map(Home::of).collect();
+            let places = Home::all();
             let updater = Updater::at(places, key, "0.0.1", (system, program.clone())).unwrap();
             let version = updater.fetch(&|_, _| ()).unwrap().expect("nenhuma versão publicada");
             updater.swap().unwrap();

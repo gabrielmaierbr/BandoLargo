@@ -123,7 +123,7 @@ impl Recent {
         let from = now.saturating_sub(SPAN).max(shown(&self.pictures[start]));
         // A última imagem completa que ainda vem antes do começo.
         let before = self.pictures.iter().enumerate().skip(start);
-        let first = before.filter(|(_, it)| it.is_keyframe && shown(it) <= from).last()?.0;
+        let first = before.rev().find(|(_, it)| it.is_keyframe && shown(it) <= from)?.0;
         let pictures: Vec<_> = self
             .pictures
             .iter()
