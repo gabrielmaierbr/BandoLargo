@@ -90,6 +90,11 @@ impl Faces {
         self.banners.get(&key)
     }
 
+    /// Os resumos da minha foto e da minha imagem larga.
+    pub fn my_faces(&mut self, photo: Look, banner: Look) -> [Option<Face>; 2] {
+        [self.mine(Kind::Photo, photo), self.mine(Kind::Banner, banner)]
+    }
+
     fn mine(&mut self, kind: Kind, look: Look) -> Option<Face> {
         let known = self.mine.get(&kind).map(|(known, _)| known);
         let is_old = known.is_none_or(|known| {
@@ -157,6 +162,10 @@ impl App {
             for member in &state.members {
                 if Some(member.key) == me {
                     for (kind, face) in &mine {
+                        // A nova está vindo de outro computador meu: a daqui não a desfaz.
+                        if self.looks.is_waiting(*kind == Kind::Banner) {
+                            continue;
+                        }
                         let of = (*kind, server);
                         let sent = self.hub_faces.sent.get(&of);
                         let is_due = sent.is_none_or(|at| at.elapsed() > AGAIN);

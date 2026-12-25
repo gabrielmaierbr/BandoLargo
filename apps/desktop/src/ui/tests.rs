@@ -4669,3 +4669,55 @@ fn photos() {
     wide.reach = Reach::Checking;
     photo("vazia-preparando", true, USUAL, call(pt, &wide, &[]).view());
 }
+
+/// Algo que aparece em cima do campo, como a lista de quem marcar, não tira o cursor dele.
+#[test]
+fn what_shows_above_the_field_keeps_the_cursor_in_it() {
+    use iced::advanced::text::Renderer as Words;
+    use iced::advanced::widget::tree::{Tag, Tree};
+    type Field = iced::widget::text_input::State<<iced::Renderer as Words>::Paragraph>;
+    fn field(tree: &mut Tree) -> Option<&mut Field> {
+        if tree.tag == Tag::of::<Field>() {
+            return Some(tree.state.downcast_mut());
+        }
+        tree.children.iter_mut().find_map(field)
+    }
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = lively_hub();
+    let mut tree = Tree::new(hub_view(t, &servers, &hubs).compose(&hubs.lives[0]));
+    field(&mut tree).unwrap().focus();
+    for (draft, offers) in [("oi ", false), ("oi @", true), ("oi @b", true), ("oi ", false)] {
+        hubs.lives[0].talk.chat.write(draft);
+        let view = hub_view(t, &servers, &hubs).compose(&hubs.lives[0]);
+        tree.diff(&view);
+        assert!(field(&mut tree).unwrap().is_focused(), "{draft}");
+        drop(view);
+        let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+        assert_eq!(simulate(page, USUAL).find("Leo").is_ok() && draft.contains('@'), offers);
+    }
+}
+
+/// O nome no alto das opções de uma mensagem abre o perfil de quem escreveu, mesmo que seja eu.
+#[test]
+fn a_message_leads_to_its_author() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = lively_hub();
+    hubs.page = Some(HubPage::Talk(0));
+    let all = hubs.lives[0].state.pages[&1].all.clone();
+    let me = hub_view(t, &servers, &hubs).me.unwrap();
+    assert!(all.iter().any(|it| it.author == me) && all.iter().any(|it| it.author != me));
+    for running in [env!("CARGO_PKG_VERSION"), "0.17.0"] {
+        hubs.lives[0].state.running = running.into();
+        for said in &all {
+            let (_, items) = hub_view(t, &servers, &hubs).said_options(said.id).unwrap();
+            assert!(matches!(items[0], Item::Profile(key) if key == said.author));
+            // Reagir está sempre ali. Em um servidor antigo, diz o que falta.
+            let reacts = items.iter().any(|item| match item {
+                Item::More(label, _) => *label == t.hub.react && running != "0.17.0",
+                Item::Action(label, Message::Hub(HubMessage::TooOld)) => *label == t.hub.react,
+                _ => false,
+            });
+            assert!(reacts, "{running}");
+        }
+    }
+}

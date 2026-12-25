@@ -85,10 +85,15 @@ impl<'a> HubView<'a> {
         // No que a busca achou, a conversa em que ela está não está à vista.
         let is_here = live.state.found.is_none();
         let is_poll = said.post.poll.is_some();
-        let mut items = Vec::new();
-        if is_open && is_new && is_here {
-            items.push(Item::More(t.react, Target::Emoji(Wish::React(id))));
-            items.push(Item::Action(t.reply, extra(ExtraMessage::Reply(id))));
+        // O nome, lá em cima, abre o perfil de quem escreveu, mesmo que seja eu.
+        let mut items = vec![Item::Profile(said.author)];
+        if is_open && is_here {
+            // Em um servidor antigo, melhor dizer por que não dá do que esconder.
+            let old = || send(HubMessage::TooOld);
+            let react = Item::More(t.react, Target::Emoji(Wish::React(id)));
+            items.push(if is_new { react } else { Item::Action(t.react, old()) });
+            let reply = if is_new { extra(ExtraMessage::Reply(id)) } else { old() };
+            items.push(Item::Action(t.reply, reply));
         }
         if is_open && is_mine && is_here && !is_poll {
             let press = if version(&live.state.running) < super::hubs::EDITS {
@@ -114,7 +119,7 @@ impl<'a> HubView<'a> {
         }
         let name = live.state.members.iter().find(|it| it.key == said.author);
         let name = name.map_or(&said.name, |member| &member.name);
-        (!items.is_empty()).then(|| (shorten(name, 24), items))
+        Some((shorten(name, 24), items))
     }
 
     /// Responder e o resto, só com o mouse em cima da mensagem. O botão direito abre o mesmo.
@@ -133,11 +138,12 @@ impl<'a> HubView<'a> {
                 .width(ACT)
                 .height(ACT)
         };
-        let can_reply = live.state.phase == Phase::Open
-            && live.state.found.is_none()
-            && talks(&live.state.running);
+        let can_reply = live.state.phase == Phase::Open && live.state.found.is_none();
+        let is_new = talks(&live.state.running);
+        let old = || send(HubMessage::TooOld);
         let reply = can_reply.then(|| {
-            let reply = act(Icon::Reply, 13.0).on_press(extra(ExtraMessage::Reply(id)));
+            let press = if is_new { extra(ExtraMessage::Reply(id)) } else { old() };
+            let reply = act(Icon::Reply, 13.0).on_press(press);
             hint::hint(reply, t.reply, hint::Side::Above)
         });
         let more =
@@ -146,8 +152,9 @@ impl<'a> HubView<'a> {
         let react = can_reply.then(|| {
             let target = Target::Emoji(Wish::React(id));
             let open = Message::Menu(Some(menu::Menu { target, at: None }));
-            let react = act(Icon::Smile, 14.0).on_press(open);
-            hint::hint(menu::opener(react, target), t.react, hint::Side::Above)
+            let react = act(Icon::Smile, 14.0).on_press(if is_new { open } else { old() });
+            let react = if is_new { menu::opener(react, target) } else { react.into() };
+            hint::hint(react, t.react, hint::Side::Above)
         });
         let acts =
             container(row![].push(react).push(reply).push(more)).padding(1).style(theme::panel);

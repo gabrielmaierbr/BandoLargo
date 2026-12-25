@@ -10,6 +10,7 @@ use bandolargo_protocol::group_letters;
 use crate::Result;
 
 const MARK: &[u8] = b"BandoLargo perfil 1\0";
+const OWN: &[u8] = b"BandoLargo conta 1\0";
 /// Dezesseis letras: 80 bits sorteados.
 const GROUPS: usize = 4;
 
@@ -18,9 +19,34 @@ fn plain(code: &str) -> String {
     code.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_uppercase()
 }
 
-fn key_of(code: &str) -> Option<LessSafeKey> {
-    let key = digest(&SHA256, &[MARK, plain(code).as_bytes()].concat());
+fn key_from(mark: &[u8], secret: &[u8]) -> Option<LessSafeKey> {
+    let key = digest(&SHA256, &[mark, secret].concat());
     Some(LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key.as_ref()).ok()?))
+}
+
+fn key_of(code: &str) -> Option<LessSafeKey> {
+    key_from(MARK, plain(code).as_bytes())
+}
+
+/// Fecha algo que só os computadores desta conta abrem. `seed` é o segredo dela.
+pub fn seal_own(seed: &[u8; 32], content: &[u8]) -> Option<Vec<u8>> {
+    let mut nonce = [0; NONCE_LEN];
+    aws_lc_rs::rand::fill(&mut nonce).ok()?;
+    let mut sealed = content.to_vec();
+    let once = Nonce::assume_unique_for_key(nonce);
+    let key = key_from(OWN, seed)?;
+    key.seal_in_place_append_tag(once, Aad::from(OWN), &mut sealed).ok()?;
+    Some([&nonce[..], &sealed].concat())
+}
+
+/// `None` se veio de outra conta, ou estragado.
+pub fn open_own(seed: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, sealed) = sealed.split_first_chunk::<NONCE_LEN>()?;
+    let mut content = sealed.to_vec();
+    let once = Nonce::assume_unique_for_key(*nonce);
+    let len = key_from(OWN, seed)?.open_in_place(once, Aad::from(OWN), &mut content).ok()?.len();
+    content.truncate(len);
+    Some(content)
 }
 
 /// O arquivo e o código que o abre.
@@ -54,6 +80,14 @@ pub fn unpack(file: &[u8], code: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_account_opens_its_own() {
+        let sealed = seal_own(&[1; 32], b"frase").unwrap();
+        assert_eq!(open_own(&[1; 32], &sealed).unwrap(), b"frase");
+        assert!(open_own(&[2; 32], &sealed).is_none() && open_own(&[1; 32], b"x").is_none());
+        assert_ne!(sealed, seal_own(&[1; 32], b"frase").unwrap());
+    }
 
     #[test]
     fn only_the_code_opens_the_file() {

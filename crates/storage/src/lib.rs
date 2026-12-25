@@ -79,12 +79,24 @@ pub struct Interface {
     pub skip_lobby: bool,
     /// Última versão dos termos de uso que a pessoa aceitou.
     pub terms: u32,
+    /// O perfil mais novo que já vi em um servidor.
+    pub look_at: u64,
     /// Como a janela estava da última vez.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
     /// Volta a esta sala ao abrir, depois de trocar de versão no meio da chamada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
+    /// Quando cada parte do meu perfil mudou, para a mais nova valer em todos os meus computadores.
+    pub looks: BTreeMap<String, Stamp>,
+}
+
+/// De quando é uma parte do perfil.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stamp {
+    pub at: u64,
+    /// O resumo do valor. Se ele mudou, a pessoa mexeu.
+    pub is: String,
 }
 
 /// A janela fora do modo maximizado, e se ela estava nele.
@@ -136,8 +148,10 @@ impl Default for Interface {
             show_game: true,
             skip_lobby: false,
             terms: 0,
+            look_at: 0,
             window: None,
             resume: None,
+            looks: BTreeMap::new(),
         }
     }
 }
@@ -1081,6 +1095,8 @@ mod tests {
         assert_eq!(store.load(), Settings::default());
         let settings = Settings {
             interface: Interface {
+                look_at: 7,
+                looks: [("frase".to_owned(), Stamp { at: 5, is: "ab".into() })].into(),
                 nickname: "Zé “Aspas” \\ 🐱".into(),
                 language: Some("es".into()),
                 theme: ThemeChoice::System,

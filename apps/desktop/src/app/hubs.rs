@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Key, Mood, Pages,
-    Phase, Poll, Post, Role, Said, Setup, Sign, State, Trouble, upload,
+    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Key, Likeness, Mood,
+    Pages, Phase, Poll, Post, Role, Said, Setup, Sign, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
@@ -396,6 +396,26 @@ impl Live {
         }
     }
 
+    pub fn set_name(&self, name: &str) {
+        if let Some(client) = &self.client {
+            client.set_name(name);
+        }
+    }
+
+    /// Manda o meu perfil aos meus outros computadores.
+    pub fn keep(&self, likeness: Likeness) {
+        if let Some(client) = &self.client {
+            client.keep(likeness);
+        }
+    }
+
+    /// Já apareço como no perfil mais novo que ele tem.
+    pub fn catch_up(&self, at: u64) {
+        if let Some(client) = &self.client {
+            client.catch_up(at);
+        }
+    }
+
     /// E a frase do meu perfil.
     pub fn set_phrase(&self, phrase: &str) {
         if let Some(client) = &self.client {
@@ -562,7 +582,8 @@ impl App {
             let phrase = clean_phrase(&self.settings.interface.phrase);
             let me = Key::from_seed(seed);
             let me = me.map(|me| me.on_device(&self.device).in_mood(mood).with_phrase(&phrase));
-            let me = me.map(|me| me.linked_by(self.computers.linked()));
+            let look = self.settings.interface.look_at;
+            let me = me.map(|me| me.linked_by(self.computers.linked()).looking(look));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
                 let known = saved.key.parse().ok();
@@ -2682,6 +2703,69 @@ mod tests {
             })
         });
         (ana, leo, server, folder)
+    }
+
+    /// O laptop é a mesma conta de Leo, com um perfil antigo. Cada um muda uma parte, e os dois ficam
+    /// iguais, sem que o antigo apareça para ninguém.
+    #[test]
+    fn a_profile_is_the_same_on_every_computer() {
+        let (mut ana, mut leo, server, folder) = toca("perfil-igual");
+        let who = leo.identity.as_ref().unwrap().key();
+        let seen = |ana: &App| {
+            let mut all = ana.hubs.lives[0].state.members.iter();
+            all.find(|it| it.key == who).cloned()
+        };
+        leo.write_phrase("no computador".into());
+        let _ = leo.update(Message::Mood(Mood::Busy));
+        let _ = leo.update(Message::Nickname("Leonardo".into()));
+        until([&mut ana, &mut leo], "Leo mudar", |ana, leo| {
+            let kept = leo.hubs.lives[0].state.kept.is_some();
+            kept && seen(ana).is_some_and(|it| {
+                let is_new = it.name == "Leonardo" && it.phrase == "no computador";
+                is_new && it.mood == Mood::Busy && it.face.is_some()
+            })
+        });
+
+        let mut laptop = app("Leo velho");
+        (laptop.seed, laptop.code) = (leo.seed, leo.code.clone());
+        laptop.identity.clone_from(&leo.identity);
+        laptop.settings.servers.clone_from(&leo.settings.servers);
+        // Vinculado: o principal é o outro.
+        laptop.computers.shown.is_main = false;
+        until([&mut laptop, &mut ana], "o laptop ficar igual", |laptop, ana| {
+            let it = seen(ana).unwrap();
+            assert!(it.name == "Leonardo" && !it.phrase.contains("velho"), "{it:?}");
+            let mine = &laptop.settings.interface;
+            let is_same = mine.nickname == "Leonardo" && mine.phrase == "no computador";
+            is_same && laptop.chosen_mood() == Mood::Busy && laptop.portraits.mine().0.is_some()
+        });
+        assert_eq!(laptop.portraits.mine().0, leo.portraits.mine().0);
+
+        // O laptop muda a frase e tira a foto. No outro, o que ele não mexeu continua.
+        laptop.write_phrase("no laptop".into());
+        laptop.change_photo(None);
+        until([&mut laptop, &mut leo], "chegar ao outro", |_, leo| {
+            leo.settings.interface.phrase == "no laptop" && leo.portraits.mine().0.is_none()
+        });
+        assert_eq!(leo.settings.interface.nickname, "Leonardo");
+        assert_eq!(leo.chosen_mood(), Mood::Busy);
+        let _ = leo.update(Message::Mood(Mood::Invisible));
+        until([&mut laptop, &mut leo], "o status", |laptop, _| {
+            laptop.chosen_mood() == Mood::Invisible
+        });
+        until([&mut ana, &mut laptop], "sumir para Ana", |ana, _| {
+            seen(ana).is_some_and(|it| !it.online && it.face.is_none())
+        });
+        // Parados, não ficam mandando um ao outro.
+        let at = |app: &App| app.settings.interface.look_at;
+        let before = at(&leo);
+        let start = Instant::now();
+        until([&mut laptop, &mut leo], "um tempo", |_, _| {
+            start.elapsed() > std::time::Duration::from_secs(3)
+        });
+        assert!(at(&leo) == before && at(&laptop) == before);
+        drop((ana, leo, laptop, server));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Imagem, arquivo e link no canal: aparecem para o outro, e o que ele salva é o original.

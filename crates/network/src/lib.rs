@@ -41,7 +41,7 @@ pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of}
 pub use feed::{Each, Feed};
 pub use friends::{Book, Contact, Door, FriendEvent, Friends, read_code};
 pub use identity::{Identity, code};
-pub use luggage::{pack, unpack};
+pub use luggage::{open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, is_open};
 pub use stamp::{STAMP_KEY, Stamp, hash, link, stamp};
 

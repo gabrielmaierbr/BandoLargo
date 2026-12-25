@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -16,9 +16,9 @@ use bandolargo_protocol::{Linked, Mood, PublicKey, Roster};
 use crate::extra::Category;
 use crate::line::Packet;
 use crate::{
-    Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Limits, Line,
-    Member, Post, Power, Purpose, Record, Refusal, Report, Result, Role, Rules, Said, Sign, Sound,
-    Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
+    Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Likeness, Limits,
+    Line, Member, Post, Power, Purpose, Record, Refusal, Report, Result, Role, Rules, Said, Sign,
+    Sound, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -120,6 +120,12 @@ pub struct State {
     pub reports: Vec<Report>,
     /// O que escrevi e ainda não chegou.
     pub unsent: Vec<(u64, Post)>,
+    /// O servidor sabe levar o meu perfil aos meus outros computadores.
+    pub keeps: bool,
+    /// O último que ele tem.
+    pub kept: Option<Likeness>,
+    /// O dele é mais novo que o que eu tinha ao chegar. Até eu dizer como apareço, ninguém me vê.
+    pub is_behind: bool,
 }
 
 impl State {
@@ -193,6 +199,8 @@ pub struct Client {
     mood: Arc<Mutex<Mood>>,
     phrase: Arc<Mutex<String>>,
     linked: Arc<Mutex<Option<Arc<Linked>>>>,
+    look: Arc<AtomicU64>,
+    name: Arc<Mutex<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -221,11 +229,14 @@ impl Client {
         let closed = Arc::new(AtomicBool::new(false));
         let bell = Arc::<Mutex<Option<Bell>>>::default();
         let (mood, phrase, linked) = (me.mood().clone(), me.phrase().clone(), me.linked().clone());
+        let (look, name) = (me.look().clone(), Arc::new(Mutex::new(name)));
+        let mine = name.clone();
         let mut worker = Worker {
             address,
             me,
             name,
             code,
+            told: String::new(),
             asked,
             tells,
             state: state.clone(),
@@ -233,7 +244,18 @@ impl Client {
             bell: bell.clone(),
         };
         thread::spawn(move || worker.run());
-        Self { asks, events: Mutex::new(events), state, closed, bell, mood, phrase, linked }
+        Self {
+            asks,
+            events: Mutex::new(events),
+            state,
+            closed,
+            bell,
+            mood,
+            phrase,
+            linked,
+            look,
+            name: mine,
+        }
     }
 
     fn ring(&self) {
@@ -265,6 +287,37 @@ impl Client {
             phrase.clone_into(&mut mine);
             drop(mine);
             self.ask(Ask::Phrase(phrase.to_owned()));
+        }
+    }
+
+    /// O meu nome agora, e depois de uma queda. Um servidor antigo só o vê quando a ligação volta.
+    pub fn set_name(&self, name: &str) {
+        let mut mine = lock(&self.name);
+        if *mine != name {
+            name.clone_into(&mut mine);
+            drop(mine);
+            if self.with(|state| state.keeps && state.phase == Phase::Open) {
+                self.ask(Ask::Name(name.to_owned()));
+            }
+        }
+    }
+
+    /// Manda o meu perfil aos meus outros computadores.
+    pub fn keep(&self, likeness: Likeness) {
+        self.look.fetch_max(likeness.at, Ordering::Relaxed);
+        lock(&self.state).kept = Some(likeness.clone());
+        self.ask(Ask::Keep(likeness));
+    }
+
+    /// Já apareço como no perfil mais novo, de `at`. Se o servidor esperava por isso, conto como é.
+    pub fn catch_up(&self, at: u64) {
+        self.look.fetch_max(at, Ordering::Relaxed);
+        if std::mem::take(&mut lock(&self.state).is_behind) {
+            let (name, phrase, mood) =
+                (lock(&self.name).clone(), lock(&self.phrase).clone(), *lock(&self.mood));
+            self.ask(Ask::Name(name));
+            self.ask(Ask::Phrase(phrase));
+            self.ask(Ask::Mood(mood));
         }
     }
 
@@ -313,7 +366,9 @@ impl Client {
 struct Worker {
     address: Address,
     me: Key,
-    name: String,
+    name: Arc<Mutex<String>>,
+    /// O nome com que me apresentei.
+    told: String,
     code: Option<String>,
     asked: Receiver<Ask>,
     tells: Sender<Event>,
@@ -376,7 +431,13 @@ impl Worker {
         }
         *lock(&self.bell) = Some(line.bell());
         let purpose = Purpose::Talk { code: self.code.clone() };
-        line.send(&hello(&self.me, line.other, self.name.clone(), purpose))?;
+        self.told = lock(&self.name).clone();
+        let hello = hello(&self.me, line.other, self.told.clone(), purpose);
+        {
+            let mut state = lock(&self.state);
+            (state.keeps, state.kept, state.is_behind) = (false, None, false);
+        }
+        line.send(&hello)?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
         // Como apareço, se mudou depois da apresentação e antes de o servidor responder.
         let mut later = Vec::new();
@@ -427,6 +488,10 @@ impl Worker {
                 self.code = None;
                 (state.phase, state.server, state.role) = (Phase::Open, server, role);
                 (state.limits, state.channels) = (Some(limits), channels);
+                let name = lock(&self.name).clone();
+                if state.keeps && !state.is_behind && name != self.told {
+                    line.send(&Ask::Name(name))?;
+                }
                 // Do que estava aberto, pede de novo: algo pode ter mudado enquanto isso.
                 let opened: Vec<_> = state.pages.keys().copied().collect();
                 state.pages.clear();
@@ -439,6 +504,13 @@ impl Worker {
                 if let Some((channel, ticket, doing)) = state.voice.clone() {
                     line.send(&Ask::Voice { channel: Some(channel), ticket, doing })?;
                 }
+            }
+            Tell::Kept(kept) => {
+                if state.phase != Phase::Open {
+                    let look = self.me.look().load(Ordering::Relaxed);
+                    state.is_behind = kept.as_ref().is_some_and(|it| it.at > look);
+                }
+                (state.keeps, state.kept) = (true, kept);
             }
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
             Tell::Refused(why) => state.phase = Phase::Refused(why),
@@ -631,6 +703,7 @@ fn hello(me: &Key, server: PublicKey, name: String, purpose: Purpose) -> Hello {
         mood,
         phrase,
         badge,
+        look: me.look().load(Ordering::Relaxed),
     }
 }
 

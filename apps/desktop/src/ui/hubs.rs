@@ -1286,7 +1286,7 @@ impl<'a> HubView<'a> {
         container(column(rows).spacing(2)).padding(6).width(Fill).style(theme::panel).into()
     }
 
-    fn compose(self, live: &'a HubLive) -> Element<'a, Message> {
+    pub(super) fn compose(self, live: &'a HubLive) -> Element<'a, Message> {
         if self.is_mute_here(live) {
             let words = quiet(self.t.hub.notices_note);
             return container(words).center_x(Fill).padding([20, 12]).into();
@@ -1340,15 +1340,16 @@ impl<'a> HubView<'a> {
             None => line.into(),
         };
         let people = (!offered.is_empty()).then(|| self.people_to_mark(live, &offered));
-        let content = column![].push(people).push(rewriting).push(files).push(going).push(line);
+        let above = [people, rewriting.map(Into::into), files, going.map(Into::into)];
+        let content = super::widgets::under(above, line);
         let key = live.state.key;
-        let content = Element::from(content.spacing(8)).map(move |message| match key {
+        let content = content.map(move |message| match key {
             Some(key) => to_other(Other::Hub(key), message),
             None => message,
         });
         let answering = self.answering(live).filter(|_| is_new);
         let desk = self.desk(live).filter(|_| is_new);
-        column![].push(desk).push(answering).push(content).spacing(8).padding(12).into()
+        container(super::widgets::under([desk, answering], content)).padding(12).into()
     }
 
     /// Algum servidor em que estou é antigo, e mostra a todos que estou aqui.

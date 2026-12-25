@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Mode, Named,
-    Poll, Post, Reaction, Record, Reply, Report, Result, Role, Said, Sign, Sound, Tally,
-    VoiceChannel,
+    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Likeness, LinkPreview, Member,
+    Mode, Named, Poll, Post, Reaction, Record, Reply, Report, Result, Role, Said, Sign, Sound,
+    Tally, VoiceChannel,
 };
 use bandolargo_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -83,6 +83,9 @@ CREATE TABLE IF NOT EXISTS faces (
 CREATE TABLE IF NOT EXISTS banners (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
+CREATE TABLE IF NOT EXISTS likenesses (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
+    at INTEGER NOT NULL, sealed TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS signs (
     kind INTEGER NOT NULL, target INTEGER NOT NULL,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256),
@@ -447,6 +450,29 @@ impl Store {
 
     pub fn set_banner(&self, key: PublicKey, banner: Option<&Face>) -> Answer<()> {
         self.set_picture("banners", key, banner)
+    }
+
+    /// Como esta conta aparece, fechado: só os computadores dela abrem.
+    pub fn likeness(&self, key: PublicKey) -> Answer<Option<Likeness>> {
+        let query = "SELECT at, sealed FROM likenesses WHERE key = ?";
+        let read = |row: &Row| {
+            let at = row.get::<_, i64>(0)?.unsigned_abs();
+            Ok(Likeness { at, sealed: row.get(1)? })
+        };
+        self.0.query_row(query, [key.to_string()], read).optional()
+    }
+
+    /// Devolve se era mais nova que a de antes.
+    pub fn set_likeness(&self, key: PublicKey, new: &Likeness) -> Answer<bool> {
+        let query = "INSERT INTO likenesses VALUES (?1, ?2, ?3) \
+            ON CONFLICT DO UPDATE SET at = ?2, sealed = ?3 WHERE at < ?2";
+        let changed =
+            self.0.execute(query, params![key.to_string(), signed(new.at), new.sealed])?;
+        Ok(changed > 0)
+    }
+
+    pub fn drop_likeness(&self, key: PublicKey) -> Answer<()> {
+        self.0.execute("DELETE FROM likenesses WHERE key = ?", [key.to_string()]).map(drop)
     }
 
     /// `table` é sempre um dos nomes acima.

@@ -494,6 +494,9 @@ impl<'a> CallView<'a> {
             items.extend(person.identity.map(Item::Profile));
             items.extend(self.person_sound(person));
         }
+        if matches!(owner, Owner::Camera(None) | Owner::Person(None)) {
+            items.extend(self.home.hub().me.map(Item::Profile));
+        }
         if let (Owner::Peer(id), Some(volume)) = (owner, tile.volume) {
             items.push(Item::Slider(widgets::volume(
                 t.volume,
@@ -742,6 +745,10 @@ impl<'a> CallView<'a> {
     }
 
     fn me(self, size: Size) -> Element<'a, Message> {
+        with_menu(self.my_card(size), Target::Me)
+    }
+
+    fn my_card(self, size: Size) -> Element<'a, Message> {
         let host = (self.snapshot.is_host && self.server.is_none()).then_some(self.t.room.host);
         let status = Status::mine(self.mute);
         let cut = status.reduced.to_string();

@@ -291,18 +291,15 @@ impl<'a> ChatView<'a> {
         };
         let warning = warning.map(|words| caption(words).style(theme::tinted(|c| c.warning)));
         let note = later.zip(self.friend).map(|(words, name)| caption(words(name)));
-        column![]
-            .push((!self.chat.files.is_empty()).then(|| self.attachments(room)))
-            .push(self.friend.is_none().then(|| row![caption(t.to), to].spacing(8).align_y(Center)))
-            .push(match &self.chat.recorder {
-                Some(recorder) => self.recording(recorder),
-                None => row![clip, field, go].spacing(8).align_y(Center).into(),
-            })
-            .push(warning)
-            .push(note)
-            .spacing(8)
-            .padding(12)
-            .into()
+        let files = (!self.chat.files.is_empty()).then(|| self.attachments(room));
+        let to = row![caption(t.to), to].spacing(8).align_y(Center);
+        let to = self.friend.is_none().then(|| to.into());
+        let line = match &self.chat.recorder {
+            Some(recorder) => self.recording(recorder),
+            None => row![clip, field, go].spacing(8).align_y(Center).into(),
+        };
+        let below = column![line].push(warning).push(note).spacing(8);
+        container(widgets::under([files, to], below)).padding(12).into()
     }
 }
 

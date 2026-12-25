@@ -13,7 +13,7 @@ use bandolargo_hub::{
     Ask, Doing, Hello, Line, Packet, Purpose, Refusal, Result, Tell, Trouble, VERSION, accept,
     sha256,
 };
-use bandolargo_protocol::clean_phrase;
+use bandolargo_protocol::{Mood, clean_phrase};
 use rustls::ServerConfig;
 
 use crate::files::is_hash;
@@ -168,7 +168,17 @@ fn prove(line: &mut Line, hub: &Hub, device: &str) -> Result<bool> {
 fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let me = line.other;
-    match hub.greet(me, &hello.name, code) {
+    let knows_likeness = hello.level > 3;
+    let kept = hub.likeness(me).filter(|_| knows_likeness);
+    // O perfil mudou em outro computador: o nome, a frase e o status que este traz são os antigos.
+    // Até ele se acertar, em um instante, não aparece: a pessoa pode ter escolhido ficar invisível.
+    let is_behind = kept.as_ref().is_some_and(|kept| kept.at > hello.look);
+    let name = if is_behind { "" } else { &hello.name };
+    let standing = hub.greet(me, name, code);
+    if knows_likeness && !matches!(standing, Ok(Standing::Banned) | Err(_)) {
+        line.send(&Tell::Kept(kept.clone()))?;
+    }
+    match standing {
         Ok(Standing::Banned) => return Ok(line.send(&Tell::Refused(Refusal::Banned))?),
         Ok(Standing::Waiting) => line.send(&Tell::Waiting { server: hub.name() })?,
         Ok(Standing::In(_)) => match hub.welcome(me) {
@@ -190,8 +200,8 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
             knows_voice,
             moves,
             level: hello.level,
-            mood: hello.mood,
-            phrase: clean_phrase(&hello.phrase),
+            mood: if is_behind { Mood::Invisible } else { hello.mood },
+            phrase: if is_behind { String::new() } else { clean_phrase(&hello.phrase) },
             device: Some(&hello.device)
                 .filter(|it| !it.is_empty())
                 .map(|it| sha256(it.as_bytes()))
@@ -201,6 +211,11 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
             doing: Doing::default(),
         },
     );
+    // Pode ter mudado entre a apresentação e agora.
+    let newer = hub.likeness(me).filter(|_| knows_likeness);
+    if newer != kept {
+        line.send(&Tell::Kept(newer))?;
+    }
     let result = (|| {
         let (mut heard, mut left, mut counted) = (Instant::now(), BURST, Instant::now());
         while !hub.closing() {

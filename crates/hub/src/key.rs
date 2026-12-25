@@ -1,5 +1,6 @@
 //! A chave de um servidor ou de uma pessoa, e o que o TLS precisa dela.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ::aws_lc_rs::digest::{SHA256, digest};
@@ -42,6 +43,7 @@ pub struct Key {
     mood: Arc<Mutex<Mood>>,
     phrase: Arc<Mutex<String>>,
     linked: Arc<Mutex<Option<Arc<Linked>>>>,
+    look: Arc<AtomicU64>,
 }
 
 impl Key {
@@ -62,6 +64,7 @@ impl Key {
             mood: Arc::default(),
             phrase: Arc::default(),
             linked: Arc::default(),
+            look: Arc::default(),
         })
     }
 
@@ -91,6 +94,16 @@ impl Key {
     #[must_use]
     pub fn linked_by(self, linked: Option<Arc<Linked>>) -> Self {
         Self { linked: Arc::new(Mutex::new(linked)), ..self }
+    }
+
+    /// De quando é o meu perfil aqui.
+    #[must_use]
+    pub fn looking(self, at: u64) -> Self {
+        Self { look: Arc::new(AtomicU64::new(at)), ..self }
+    }
+
+    pub(crate) const fn look(&self) -> &Arc<AtomicU64> {
+        &self.look
     }
 
     pub(crate) const fn linked(&self) -> &Arc<Mutex<Option<Arc<Linked>>>> {

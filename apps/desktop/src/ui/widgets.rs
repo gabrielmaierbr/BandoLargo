@@ -341,6 +341,18 @@ pub fn shorten(name: &str, most: usize) -> String {
 }
 
 /// Rodapé: ação principal embaixo à direita, as outras embaixo à esquerda.
+/// `below`, com o que houver em cima dele. O campo de escrever fica sempre no mesmo lugar da árvore:
+/// quando algo aparece em cima, ele não é refeito, e o cursor não sai de lá.
+pub fn under<'a, Message: 'a>(
+    above: impl IntoIterator<Item = Option<Element<'a, Message>>>,
+    below: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let above: Vec<_> = above.into_iter().flatten().collect();
+    let gap = if above.is_empty() { 0.0 } else { 8.0 };
+    let above = container(column(above).spacing(8)).padding(iced::Padding::ZERO.bottom(gap));
+    column![above, below.into()].into()
+}
+
 pub fn footer<'a, Message: 'a>(
     others: impl Into<Element<'a, Message>>,
     main: impl Into<Element<'a, Message>>,

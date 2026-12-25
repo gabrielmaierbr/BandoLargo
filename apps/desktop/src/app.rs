@@ -101,6 +101,7 @@ mod gate;
 mod guide;
 mod hosting;
 mod hubs;
+mod looks;
 mod mood;
 mod overlay;
 pub mod picker;
@@ -659,6 +660,7 @@ pub struct App {
     gate: Option<Gate>,
     games: games::Games,
     moods: mood::Moods,
+    looks: looks::Looks,
     /// Pôr, trocar ou tirar o PIN.
     pin_form: Option<PinForm>,
     /// A janela mudou, e o novo tamanho ainda vai ser salvo.
@@ -761,6 +763,7 @@ impl App {
             gate: None,
             games: games::Games::default(),
             moods: mood::Moods::default(),
+            looks: looks::Looks::default(),
             pin_form: None,
             window_moved: None,
             other_account: None,
@@ -3689,6 +3692,7 @@ impl App {
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         let rings = self.follow_calls();
         self.follow_hubs();
+        self.follow_looks();
         self.follow_sounds();
         let friends = Task::batch([
             friends,

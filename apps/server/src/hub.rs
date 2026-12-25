@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
-    Access, Ask, Bell, Category, Channel, Deed, Doing, Edit, Face, Grade, Guard, Limits,
+    Access, Ask, Bell, Category, Channel, Deed, Doing, Edit, Face, Grade, Guard, Likeness, Limits,
     LinkPreview, Member, Mode, Named, Poll, Post, Power, Reaction, Refusal, Report, Result, Role,
     Rules, Said, Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, sha256,
 };
@@ -413,6 +413,11 @@ impl Hub {
         }
     }
 
+    /// O perfil desta conta, para os outros computadores dela.
+    pub fn likeness(&self, key: PublicKey) -> Option<Likeness> {
+        lock(&self.store).likeness(key).ok().flatten()
+    }
+
     pub fn sit(&self, id: u64, seat: Seat) {
         let key = seat.key;
         lock(&self.seats).insert(id, seat);
@@ -528,11 +533,13 @@ impl Hub {
             let read = |waiting| store.members(waiting).unwrap_or_default();
             (read(false), read(true), store.banned().unwrap_or_default())
         };
-        let online: Vec<_> = lock(&self.seats)
+        let mut online: Vec<_> = lock(&self.seats)
             .values()
             .filter(|seat| seat.mood.is_visible())
             .map(|seat| (seat.key, (seat.mood, seat.phrase.clone())))
             .collect();
+        // Com a conta em dois computadores, o que ficou parado não faz a pessoa parecer ausente.
+        online.sort_by_key(|(_, (mood, _))| *mood == Mood::Away);
         for member in &mut members {
             let seen = online.iter().find(|(key, _)| *key == member.key).map(|(_, it)| it.clone());
             member.online = seen.is_some();
@@ -789,6 +796,7 @@ impl Hub {
         let store = lock(&self.store);
         let _ = store.set_face(key, None);
         let _ = store.set_banner(key, None);
+        let _ = store.drop_likeness(key);
         drop(store);
         self.renew_voices();
         self.show_voices(|other| other != key);
@@ -1303,6 +1311,23 @@ impl Hub {
                 lock(&self.store).drop_report(id).map_err(broken)?;
                 self.note(key, &Deed::ReportClosed { who: report.about });
                 self.show_reports();
+            }
+            Ask::Keep(new) => {
+                if new.sealed.len() > Likeness::MOST {
+                    return Err(Trouble::TooBig);
+                }
+                if lock(&self.store).set_likeness(key, &new).map_err(broken)? {
+                    let tell = Tell::Kept(Some(new));
+                    self.tell_seats(&tell, |seat| seat.key == key && seat.level > 3);
+                }
+            }
+            Ask::Name(name) => {
+                let name = clean_name(&name);
+                if !name.is_empty() {
+                    let inside = Standing::In(rights.role);
+                    lock(&self.store).place(key, &name, inside, now()).map_err(broken)?;
+                    self.show_members();
+                }
             }
             Ask::Phrase(phrase) => {
                 if let Some(seat) = lock(&self.seats).get_mut(&seat) {

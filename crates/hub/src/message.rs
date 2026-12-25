@@ -43,13 +43,30 @@ pub struct Hello {
     /// Que este computador é um dos que podem usar a conta. Desde a 0.17.1.
     #[serde(default)]
     pub badge: Option<Badge>,
+    /// De quando é o meu perfil neste computador. Ver [`Likeness::at`]. Desde a 0.18.1.
+    #[serde(default)]
+    pub look: u64,
+}
+
+/// Como uma conta aparece, para os outros computadores dela. Só eles abrem: o servidor não sabe o
+/// que há dentro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Likeness {
+    /// Só cresce. O servidor recusa uma mais antiga que a que tem.
+    pub at: u64,
+    pub sealed: String,
+}
+
+impl Likeness {
+    pub const MOST: usize = 8 * 1024;
 }
 
 impl Hello {
+    /// 4: o perfil igual em todos os computadores da conta. Desde a 0.18.1.
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 3;
+    pub const LEVEL: u32 = 4;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -882,6 +899,10 @@ pub enum Ask {
     Leave {
         erase: bool,
     },
+    /// O meu perfil, para os meus outros computadores. Só para servidores de nível 4, como o de baixo.
+    Keep(Likeness),
+    /// O meu nome mudou.
+    Name(String),
     Ping,
 }
 
@@ -906,6 +927,9 @@ pub enum Tell {
         #[serde(default)]
         version: String,
     },
+    /// O que outro computador meu mandou por último. Vem antes do `Welcome`, só para programas de
+    /// nível 4.
+    Kept(Option<Likeness>),
     /// Um administrador precisa aceitar. A ligação continua, à espera.
     Waiting {
         server: String,

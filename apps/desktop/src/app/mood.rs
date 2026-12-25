@@ -101,7 +101,7 @@ impl App {
     /// Olha se há alguém no computador, e conta a todos o que mudou.
     pub(super) fn follow_mood(&mut self) -> Task<Message> {
         if self.settings.interface.mood_until.is_some_and(|until| until <= now()) {
-            self.set_mood(Mood::Online);
+            self.end_mood();
         }
         self.follow_presence();
         self.follow_phrase();
@@ -158,9 +158,10 @@ impl App {
     /// As opções do meu cartão.
     pub(super) fn my_options(&self) -> (String, Vec<Item<'_>>) {
         let (t, now) = (self.t(), self.chosen_mood());
-        let mut items: Vec<_> = Mood::ALL
-            .map(|mood| Item::Mood(mood_name(t, mood), mood, mood == now, Message::Mood(mood)))
-            .into();
+        let me = self.identity.as_ref().map(|identity| Item::Profile(identity.key()));
+        let moods = Mood::ALL
+            .map(|mood| Item::Mood(mood_name(t, mood), mood, mood == now, Message::Mood(mood)));
+        let mut items: Vec<_> = me.into_iter().chain(moods).collect();
         if now != Mood::Online {
             items.push(Item::More(t.moods.how_long, Target::MoodTime));
         }

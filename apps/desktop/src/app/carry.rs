@@ -1,5 +1,6 @@
 //! Leva o perfil para outro computador: ID, nome, foto, amigos, bloqueios e salas.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -7,13 +8,15 @@ use std::time::Instant;
 use bandolargo_network::{Identity, PublicKey, Roster, clean_name, code, pack, unpack};
 use bandolargo_storage::pin::{self, Carried};
 use bandolargo_storage::{
-    Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Store, place, profiles,
+    Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Stamp, Store, place,
+    profiles,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use iced::{Task, clipboard};
 use serde::{Deserialize, Serialize};
 
+use super::looks::{self, Looks};
 use super::{App, Message, Stage, blocked, dialog, in_background};
 use crate::portraits::Made;
 use crate::stickers;
@@ -73,6 +76,12 @@ pub struct Luggage {
     secret: String,
     nickname: String,
     phrase: String,
+    mood: String,
+    mood_until: Option<u64>,
+    /// `None` nas versões até a 0.18.0.
+    show_game: Option<bool>,
+    /// De quando é cada parte do perfil.
+    looks: BTreeMap<String, Stamp>,
     photo: Option<Vec<u8>>,
     motion: Option<Vec<u8>>,
     banner: Option<Vec<u8>>,
@@ -128,12 +137,6 @@ fn merge<T: Clone, K: PartialEq>(here: &mut Vec<T>, came: Vec<T>, key: impl Fn(&
 }
 
 fn unpack_into(settings: &mut Settings, luggage: &mut Luggage) {
-    if !luggage.nickname.trim().is_empty() {
-        settings.interface.nickname = std::mem::take(&mut luggage.nickname);
-    }
-    if !luggage.phrase.is_empty() {
-        settings.interface.phrase = std::mem::take(&mut luggage.phrase);
-    }
     merge(&mut settings.friends, std::mem::take(&mut luggage.friends), |it| it.code.clone());
     settings.friends.truncate(Friend::MOST);
     merge(&mut settings.folders, std::mem::take(&mut luggage.folders), |it| it.name.clone());
@@ -260,6 +263,10 @@ impl App {
             secret: store.secret()?,
             nickname: self.settings.interface.nickname.clone(),
             phrase: self.settings.interface.phrase.clone(),
+            mood: self.settings.interface.mood.clone(),
+            mood_until: self.settings.interface.mood_until,
+            show_game: Some(self.settings.interface.show_game),
+            looks: self.settings.interface.looks.clone(),
             photo: store.photo(),
             motion: store.motion(),
             banner,
@@ -322,6 +329,41 @@ impl App {
         self.news = Some((words.to_owned(), Instant::now()));
     }
 
+    /// Aparece como no arquivo, no que ele não for mais velho que o daqui.
+    fn wear_luggage(&mut self, luggage: &mut Luggage) {
+        let mine = std::mem::take(&mut self.settings.interface.looks);
+        let theirs = std::mem::take(&mut luggage.looks);
+        let at = |all: &BTreeMap<String, Stamp>, part| all.get(part).map_or(0, |it| it.at);
+        let wins = |part| at(&theirs, part) >= at(&mine, part);
+        let it = &mut self.settings.interface;
+        if wins(looks::NAME) && !luggage.nickname.trim().is_empty() {
+            it.nickname = std::mem::take(&mut luggage.nickname);
+        }
+        if wins(looks::PHRASE) {
+            it.phrase = std::mem::take(&mut luggage.phrase);
+        }
+        if wins(looks::MOOD) {
+            it.mood = std::mem::take(&mut luggage.mood);
+            it.mood_until = luggage.mood_until;
+        }
+        if let Some(shows) = luggage.show_game.filter(|_| wins(looks::GAME)) {
+            it.show_game = shows;
+        }
+        if let Some(photo) = luggage.photo.take().filter(|_| wins(looks::PHOTO)) {
+            self.change_photo(Some(Made { photo, motion: luggage.motion.take() }));
+        }
+        if let Some(photo) = luggage.banner.take().filter(|_| wins(looks::BANNER)) {
+            self.change_banner(Some(Made { photo, motion: luggage.moving_banner.take() }));
+        }
+        let mut all = mine;
+        for (part, stamp) in theirs {
+            if all.get(&part).is_none_or(|it| it.at <= stamp.at) {
+                all.insert(part, stamp);
+            }
+        }
+        self.settings.interface.looks = all;
+    }
+
     /// O perfil aberto passa a ser quem veio no arquivo. Falso, e nada muda, se ele não servir.
     pub(super) fn adopt(&mut self, mut luggage: Luggage) -> bool {
         // Em uma chamada, os outros me conhecem por quem eu era.
@@ -337,6 +379,13 @@ impl App {
         for thread in self.circle.close() {
             let _ = thread.join();
         }
+        // De outra conta, tudo vem do arquivo. Da mesma, só o que lá for mais novo.
+        let known = self.identity.as_ref().is_some_and(|mine| mine.key() == identity.key());
+        if !known {
+            self.settings.interface.looks.clear();
+            self.settings.interface.look_at = 0;
+        }
+        self.looks = Looks::default();
         self.seed = Some(secret.0);
         self.reopen_hubs();
         self.code = Some(code(identity.key()));
@@ -344,14 +393,9 @@ impl App {
         self.circle.erased.clear();
         // A lista que valia aqui era a da outra conta.
         self.set_links(luggage.links.take());
+        self.wear_luggage(&mut luggage);
         unpack_into(&mut self.settings, &mut luggage);
         self.blocked = blocked(&self.settings.people);
-        if let Some(photo) = luggage.photo {
-            self.change_photo(Some(Made { photo, motion: luggage.motion }));
-        }
-        if let Some(photo) = luggage.banner {
-            self.change_banner(Some(Made { photo, motion: luggage.moving_banner }));
-        }
         if let Some(data) = self.store.as_ref().and_then(Store::folder) {
             let open = |(name, it): (String, String)| Some((name, STANDARD.decode(it).ok()?));
             let all: Vec<_> = luggage.stickers.into_iter().filter_map(open).collect();
@@ -400,6 +444,9 @@ mod tests {
         }];
         ana.settings.rooms = vec![SavedRoom { key: "sala".into(), ..SavedRoom::default() }];
         other.settings.friends = vec![friend("BBBB", "nome velho"), friend("CCCC", "Zé")];
+        ana.settings.interface.phrase = "Já volto".into();
+        ana.settings.interface.mood = "ocupado".into();
+        ana.settings.interface.show_game = false;
         assert_ne!(ana.code, other.code);
 
         let (file, code) = ana.luggage().unwrap();
@@ -412,6 +459,11 @@ mod tests {
         assert!(other.adopt(Luggage::open(&file, &code.to_lowercase()).unwrap()));
         assert_eq!(ana.code, other.code);
         assert_eq!(other.settings.interface.nickname, "Ana");
+        let it = &other.settings.interface;
+        assert_eq!(
+            (it.phrase.as_str(), it.mood.as_str(), it.show_game),
+            ("Já volto", "ocupado", false)
+        );
         let names: Vec<_> = other.settings.friends.iter().map(|it| it.name.as_str()).collect();
         assert_eq!(names, ["Leo", "Bia", "Zé"]);
         assert!(other.settings.rooms.len() == 1 && other.blocked.len() == 1);

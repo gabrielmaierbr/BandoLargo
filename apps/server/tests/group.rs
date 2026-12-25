@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Address, Ask, Attached, Channel, Client, Deed, Doing, Edit, Event, Face, Grade, Guard,
-    Key, LinkPreview, Mode, Mood, Phase, Poll, Post, Power, Refusal, Role, Said, Setup, Sign,
-    Sound, State, Trouble, download, fetch, upload, upload_bytes,
+    Key, Likeness, LinkPreview, Mode, Mood, Phase, Poll, Post, Power, Refusal, Role, Said, Setup,
+    Sign, Sound, State, Trouble, download, fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -1359,6 +1359,7 @@ fn people_are_carried_between_voice_channels() {
         mood: Mood::default(),
         phrase: String::new(),
         badge: None,
+        look: 0,
         device: String::new(),
     };
     old.send(&hello).unwrap();
@@ -1488,6 +1489,7 @@ fn waiting_is_silent() {
         mood: Mood::default(),
         phrase: String::new(),
         badge: None,
+        look: 0,
         device: String::new(),
     })
     .unwrap();
@@ -1941,4 +1943,64 @@ fn a_slow_channel_makes_people_wait() {
     thread::sleep(Duration::from_millis(2100));
     say(&leo, 2, 3, "agora sim");
     until(&leo, "passar", |it| count(it) == 5 && it.unsent.is_empty());
+}
+
+/// O perfil de uma conta em dois computadores: o servidor o leva fechado, e só troca pelo mais novo.
+#[test]
+fn a_likeness_reaches_the_other_computers_of_an_account() {
+    let place = Place::new("perfil");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let new = |at, sealed: &str| Likeness { at, sealed: sealed.into() };
+    let desk = enter(&server, 1, "Ana", None);
+    let leo = enter(&server, 2, "Leo", None);
+    until(&desk, "abrir", |it| it.phase == Phase::Open && it.keeps && it.members.len() == 2);
+    assert!(desk.with(|it| it.kept.is_none() && !it.is_behind));
+    desk.keep(new(50, "aa"));
+    desk.set_name("Ana Maria");
+    desk.set_mood(Mood::Invisible);
+    let ana = |it: &State| it.members.iter().find(|it| it.key == key(1).public()).cloned();
+    until(&leo, "sumir, com o nome novo", |it| {
+        ana(it).is_some_and(|it| it.name == "Ana Maria" && !it.online)
+    });
+
+    // Outro computador chega com o que sabia: nada disso aparece para ninguém.
+    let old = key(1).in_mood(Mood::Online).with_phrase("frase velha").looking(20);
+    let laptop = Client::open(address(&server), old, "Ana".into(), None, None);
+    until(&laptop, "abrir", |it| it.phase == Phase::Open && it.is_behind);
+    assert_eq!(laptop.with(|it| it.kept.clone()), Some(new(50, "aa")));
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(400) {
+        let seen = leo.with(ana).unwrap();
+        assert!(!seen.online && seen.name == "Ana Maria" && seen.phrase.is_empty());
+        thread::sleep(Duration::from_millis(5));
+    }
+    laptop.set_name("Ana Maria");
+    laptop.set_mood(Mood::Busy);
+    laptop.set_phrase("frase nova");
+    laptop.catch_up(50);
+    until(&leo, "aparecer de novo", |it| {
+        ana(it).is_some_and(|it| it.mood == Mood::Busy && it.phrase == "frase nova")
+    });
+
+    // O que muda em um chega ao outro, e a mais ninguém. O antigo e o enorme não entram.
+    laptop.keep(new(60, "bb"));
+    until(&desk, "chegar", |it| it.kept.as_ref().is_some_and(|it| it.at == 60));
+    desk.ask(Ask::Keep(new(55, "cc")));
+    desk.ask(Ask::Keep(new(70, &"d".repeat(Likeness::MOST + 1))));
+    assert_eq!(trouble(&desk), Trouble::TooBig);
+    assert!(leo.with(|it| it.keeps && it.kept.is_none()));
+    drop((desk, laptop));
+    let again = Client::open(address(&server), key(1).looking(60), "Ana Maria".into(), None, None);
+    until(&again, "voltar", |it| it.phase == Phase::Open);
+    assert_eq!(again.with(|it| (it.kept.clone(), it.is_behind)), (Some(new(60, "bb")), false));
+
+    // Quem sai não deixa nada disso para trás.
+    leo.keep(new(10, "ee"));
+    leo.ask(Ask::Leave { erase: false });
+    until(&again, "Leo sair", |it| it.members.len() == 1);
+    drop(leo);
+    let leo = enter(&server, 2, "Leo", None);
+    until(&leo, "Leo voltar", |it| it.phase == Phase::Open && it.keeps);
+    assert!(leo.with(|it| it.kept.is_none()));
 }
