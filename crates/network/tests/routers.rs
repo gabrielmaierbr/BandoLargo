@@ -356,54 +356,6 @@ fn hidden_people_never_touch_each_other() {
     assert!(run([true, false], false) < 40);
 }
 
-/// Um servidor no computador de alguém, com uma pessoa em uma versão antiga já no canal: ela não sabe
-/// mandar a voz por ele. O motivo é esse, e não uma porta fechada.
-#[test]
-fn someone_outdated_in_the_channel_is_told_apart_from_a_closed_port() {
-    let run = |answers: bool| {
-        let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
-        let world = World::start([Kind::Steady; 2], 53, tickets);
-        let meeting = meeting_point::Server::start();
-        let network = |at: usize| Network {
-            meeting: vec![meeting.address.clone()],
-            gateway: Some(world.doors[at]),
-            stun: OUTSIDE.map(str::to_owned).to_vec(),
-            // Quem chega depois está em dia. Sem resposta, o bilhete é um que ninguém conhece.
-            relay: (at == 1).then(|| RelayPass {
-                server: RELAY.into(),
-                ticket: if answers { tickets[1] } else { Ticket::random().unwrap() },
-                lent: None,
-            }),
-            hidden: at == 1,
-            ..Network::default()
-        };
-        let sinks = || Box::new(|_| Box::new(Counter(Arc::default())) as Box<dyn Sink>);
-        let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
-        let limit = Instant::now() + Duration::from_secs(40);
-        let invite = loop {
-            assert!(Instant::now() < limit, "sem convite");
-            match host.snapshot().invite {
-                Some(invite) => break invite,
-                None => thread::sleep(Duration::from_millis(20)),
-            }
-        };
-        let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
-        let end = loop {
-            assert!(Instant::now() < limit, "{:?}", guest.snapshot());
-            if let Some(Event::Over(end)) = guest.poll() {
-                break end;
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        host.close();
-        end
-    };
-    let runs = [true, false].map(|answers| thread::spawn(move || run(answers)));
-    let ends = runs.map(|run| run.join().unwrap());
-    println!("{ends:?}");
-    assert_eq!(ends, [Why::Outdated, Why::NoRelay].map(End::NoDirectPath));
-}
-
 /// Com ele a voz começa logo, e passa a ir direto quando dá.
 #[test]
 fn a_direct_path_is_taken_as_soon_as_there_is_one() {

@@ -624,48 +624,6 @@ fn someone_can_be_hushed_for_everyone() {
     until(&leo, "voltar calado", |it| it.phase == Phase::Open && is_hushed(it, voice));
 }
 
-/// No computador de alguém, quem está em uma versão antiga não vê os canais de voz: preso em um,
-/// impediria os outros de entrar. O resto do servidor continua dele.
-#[test]
-fn an_old_program_does_not_block_a_voice_channel_at_home() {
-    use bandolargo_hub::{Hello, Packet, Purpose, Tell, VERSION, connect};
-    let place = Place::new("antigo-em-casa");
-    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
-    let server = start(&place.0, &setup).unwrap();
-    let ana = enter(&server, 1, "Ana", None);
-    until(&ana, "Ana", |it| !it.voices.is_empty());
-    let mut old = connect(&address(&server), &key(5), None).unwrap();
-    let hello = Hello {
-        version: VERSION,
-        name: "Eva".into(),
-        purpose: Purpose::Talk { code: None },
-        voice: true,
-        moves: true,
-        level: 0,
-        device: String::new(),
-        mood: Mood::default(),
-    };
-    old.send(&hello).unwrap();
-    let (mut has_channels, mut voices, mut refused) = (false, None, false);
-    let start = Instant::now();
-    while !(has_channels && voices.is_some() && refused) {
-        assert!(start.elapsed() < Duration::from_secs(10), "{has_channels} {voices:?} {refused}");
-        match old.wait::<Tell>(Duration::from_secs(5)).unwrap() {
-            Packet::Message(Tell::Welcome { channels, .. }) => {
-                has_channels = !channels.is_empty();
-                let ticket = Ticket::random().unwrap().to_string();
-                let channel = Some(ana.with(|it| it.voices[0].id));
-                old.send(&Ask::Voice { channel, ticket, doing: Doing::default() }).unwrap();
-            }
-            Packet::Message(Tell::Voices { all, .. }) => voices = Some(all.len()),
-            Packet::Message(Tell::Sorry { why: Trouble::Old, .. }) => refused = true,
-            _ => {}
-        }
-    }
-    assert_eq!(voices, Some(0));
-    assert!(ana.with(|it| it.voices[0].people.is_empty()));
-}
-
 /// Quem está invisível nunca aparece aqui, nem ao chegar, e ninguém sabe a diferença.
 #[test]
 fn an_invisible_member_looks_offline() {
@@ -748,8 +706,7 @@ fn someone_can_be_expelled_from_a_voice_channel() {
 fn people_are_carried_between_voice_channels() {
     use bandolargo_hub::{Hello, Purpose, VERSION, connect};
     let place = Place::new("levar");
-    // Sem repasse, também as versões antigas entram nos canais daqui.
-    let setup = Setup { owner: Some(key(1).public()), approval: false, relay: false, ..setup() };
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
     let server = start(&place.0, &setup).unwrap();
     let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
         .map(|(number, name)| enter(&server, number, name, None));

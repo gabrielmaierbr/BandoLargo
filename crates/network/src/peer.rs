@@ -95,11 +95,6 @@ fn relayed_only(sdp: &str) -> String {
         .fold(String::with_capacity(sdp.len()), |all, line| all + line.trim_end() + "\r\n")
 }
 
-/// Se há algum caminho oferecido.
-fn has_ways(sdp: &str) -> bool {
-    sdp.lines().any(|line| line.trim().starts_with("a=candidate:"))
-}
-
 /// Tipo e metade do endereço de cada caminho do outro lado, para o registro.
 fn offered(sdp: &str) -> String {
     let mut known = HashSet::new();
@@ -174,9 +169,6 @@ pub struct Peer {
     rtc: Rtc,
     /// Só pelo repasse, sem contar endereços.
     is_hidden: bool,
-    /// O servidor respondeu para levar os meus pacotes, e a outra pessoa também fala por ele.
-    has_relay: bool,
-    they_relay: bool,
     /// O caminho dos pacotes soltos, em um túnel.
     packets: Option<ChannelId>,
     offer: Option<SdpPendingOffer>,
@@ -271,8 +263,6 @@ impl Peer {
             ways: Default::default(),
             rtc,
             is_hidden: sockets.hidden,
-            has_relay: sockets.has_relay(),
-            they_relay: false,
             packets: None,
             offer: None,
             attempt: 0,
@@ -322,7 +312,6 @@ impl Peer {
         let kept = sockets.hidden.then(|| relayed_only(offer));
         let offer = kept.as_deref().unwrap_or(offer);
         let mut peer = Self::new(member, sink, sockets)?;
-        peer.they_relay = has_ways(offer);
         let answer = peer.rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer)?)?;
         let answer = with_count(answer.to_sdp_string(), sockets);
         peer.prints = Prints { mine: print_of(&answer), theirs: print_of(offer) };
@@ -344,7 +333,6 @@ impl Peer {
         let offer = self.offer.take().ok_or("resposta sem oferta")?;
         let kept = self.is_hidden.then(|| relayed_only(answer));
         let answer = kept.as_deref().unwrap_or(answer);
-        self.they_relay = has_ways(answer);
         self.prints.theirs = print_of(answer);
         self.ways = (mine.to_vec(), public(answer));
         self.dig = Dig::new(&self.ways.0, &self.ways.1, self.created);
@@ -420,11 +408,7 @@ impl Peer {
     /// Por que a conexão não se formou, pelo que se sabe das duas redes.
     pub fn why(&self) -> Why {
         if self.is_hidden {
-            return match (self.has_relay, self.they_relay) {
-                (false, _) => Why::NoRelay,
-                (true, false) => Why::Outdated,
-                (true, true) => Why::Unknown,
-            };
+            return Why::NoRelay;
         }
         let (mine, theirs) = &self.ways;
         match (mine.as_slice(), theirs.as_slice()) {

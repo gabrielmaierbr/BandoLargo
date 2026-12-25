@@ -3793,13 +3793,7 @@ impl App {
                     Why::TheirsBlocked => t.path_theirs_blocked,
                     Why::BothStrict => t.path_both_strict,
                     Why::SameAddress => t.path_same_address,
-                    // Estes já passam por um servidor: não adianta sugerir um.
-                    Why::Outdated => return Some(t.path_outdated.to_owned()),
-                    // No computador de alguém não há porta para abrir.
-                    Why::NoRelay if self.is_voice_at_home() => {
-                        return Some(t.path_no_answer.to_owned());
-                    }
-                    Why::NoRelay => return Some(t.path_no_relay.to_owned()),
+                    Why::NoRelay => t.path_no_relay,
                 };
                 format!("{why} {}", t.path_server)
             }

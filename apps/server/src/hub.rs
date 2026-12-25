@@ -373,12 +373,6 @@ impl Hub {
         self.tell_seats(tell, |seat| wants(seat.key));
     }
 
-    /// Este programa consegue falar com os outros por aqui. No computador de alguém, a voz vai pelo
-    /// túnel, que as versões até a 0.15.4 não usam: uma delas no canal impediria todos de entrar.
-    const fn speaks(&self, seat: &Seat) -> bool {
-        !self.is_inside || self.switch.is_none() || seat.level > 0
-    }
-
     fn tell_seats(&self, tell: &Tell, wants: impl Fn(&Seat) -> bool) {
         lock(&self.seats).retain(|_, seat| {
             let is_new = matches!(
@@ -590,10 +584,7 @@ impl Hub {
         let relay = self.switch.is_some() && !self.is_inside;
         for Rights { key, .. } in rights.iter().filter(|it| wants(it.key)) {
             let all = all.iter().filter(|voice| voice.allowed.contains(key)).cloned().collect();
-            let mine = |seat: &Seat| seat.key == *key;
-            self.tell_seats(&Tell::Voices { all, relay }, |seat| mine(seat) && self.speaks(seat));
-            let none = Tell::Voices { all: Vec::new(), relay };
-            self.tell_seats(&none, |seat| mine(seat) && !self.speaks(seat));
+            self.tell(&Tell::Voices { all, relay }, |other| other == *key);
         }
     }
 
@@ -678,9 +669,6 @@ impl Hub {
         let may = |id| allowed.iter().any(|(known, who)| *known == id && who.contains(&key));
         if channel.is_some_and(|id| !may(id)) {
             return Err(Trouble::Gone);
-        }
-        if channel.is_some() && lock(&self.seats).get(&id).is_some_and(|seat| !self.speaks(seat)) {
-            return Err(Trouble::Old);
         }
         if let (Some(switch), Ok(ticket)) = (&self.switch, ticket.parse()) {
             match channel {

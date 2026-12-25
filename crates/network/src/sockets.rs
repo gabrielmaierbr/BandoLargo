@@ -209,11 +209,6 @@ impl Sockets {
         }
     }
 
-    /// O servidor respondeu para levar os pacotes.
-    pub fn has_relay(&self) -> bool {
-        self.relay.as_ref().is_some_and(|relay| relay.is_ready)
-    }
-
     /// Como nos veem de fora. Mais de um endereço quer dizer que a rede troca de porta conforme
     /// o destino.
     pub fn public(&self) -> Vec<SocketAddr> {

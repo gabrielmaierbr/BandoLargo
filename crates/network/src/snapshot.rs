@@ -319,8 +319,6 @@ pub enum Why {
     SameAddress,
     /// O servidor esconde os endereços, e o repasse dele não respondeu.
     NoRelay,
-    /// Ele responde, mas o programa da outra pessoa é antigo e não sabe falar por ele.
-    Outdated,
 }
 
 /// Por que a chamada acabou ou nem começou.
