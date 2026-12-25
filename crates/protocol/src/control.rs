@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::file::FileNote;
 use crate::mood::Presence;
+use crate::roster::{Badge, Roster};
 use crate::who::PublicKey;
 
 /// Nenhuma mensagem legítima chega perto disto.
@@ -191,6 +192,11 @@ pub enum Control {
         key: PublicKey,
         proof: Vec<u8>,
     },
+    /// Este computador é um dos que podem usar a conta. Vem antes de `Identity`, de quem vinculou
+    /// algum, e de novo quando a lista muda. Desde a 0.17.1, como o de baixo.
+    Badge(Badge),
+    /// A conta de quem recebe tem esta lista, e o computador dela não está nela.
+    Unlinked(Roster),
     /// Sou o dono da sala e quero ser o anfitrião.
     Claim,
     /// O anfitrião vai passar a sala para `to`.

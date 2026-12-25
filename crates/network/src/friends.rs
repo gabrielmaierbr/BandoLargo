@@ -24,7 +24,7 @@ use crate::meeting::{self, Meeting, Status};
 use crate::node::Command;
 use crate::room::newest_epoch;
 use crate::seal::Seal;
-use crate::{Identity, Look, Network, Room, Standing};
+use crate::{Identity, Linked, Look, Network, Room, Rosters, Standing};
 
 /// Tempo entre as voltas, quando nada acontece.
 const TICK: Duration = Duration::from_millis(500);
@@ -62,6 +62,8 @@ pub enum FriendEvent {
     Accepted(Contact),
     /// O pedido para este ID chegou, ou espera por ela, e falta a pessoa responder.
     Delivered(String),
+    /// Outro computador com a minha conta atende os amigos, ou deixou de atender.
+    Elsewhere(bool),
     /// Uma conversa com este amigo está se formando. Troca a anterior.
     Linked { key: PublicKey, link: u64, room: Room },
 }
@@ -80,6 +82,9 @@ enum Ask {
     Me(String, Look, Look),
     Presence(Standing),
     Phrase(String),
+    Link(Option<Arc<Linked>>, Rosters),
+    /// Passo a atender aqui, no lugar do outro computador.
+    Claim,
     /// A conversa acabou. Verdadeiro quando chegou a existir, e quando a pessoa se despediu.
     Ended {
         key: PublicKey,
@@ -233,6 +238,7 @@ impl Friends {
             swept: None,
             reopen: None,
             epoch: newest_epoch(),
+            is_elsewhere: false,
             wanted: Vec::new(),
             meetings: Vec::new(),
             door,
@@ -262,6 +268,16 @@ impl Friends {
     /// Como apareço nas próximas ligações.
     pub fn set_presence(&self, presence: Standing) {
         let _ = self.asks.send(Ask::Presence(presence));
+    }
+
+    /// Os computadores das contas, para as próximas ligações.
+    pub fn set_links(&self, linked: Option<Arc<Linked>>, rosters: Rosters) {
+        let _ = self.asks.send(Ask::Link(linked, rosters));
+    }
+
+    /// Outro computador atende pela minha conta. Passa a ser este.
+    pub fn claim(&self) {
+        let _ = self.asks.send(Ask::Claim);
     }
 
     /// A frase do perfil, para as próximas ligações.
@@ -306,6 +322,7 @@ struct Desk {
     /// Outra cópia minha atende. Quando tentar de novo.
     reopen: Option<Instant>,
     epoch: u64,
+    is_elsewhere: bool,
     /// Quem já pediu amizade desde que o programa abriu.
     wanted: Vec<PublicKey>,
     meetings: Vec<Meeting>,
@@ -350,6 +367,15 @@ impl Desk {
             }
             Ask::Presence(presence) => self.network.presence = presence,
             Ask::Phrase(phrase) => self.network.phrase = phrase,
+            Ask::Link(linked, rosters) => {
+                (self.network.linked, self.network.rosters) = (linked, rosters);
+            }
+            Ask::Claim => {
+                self.epoch = newest_epoch();
+                (self.reopen, self.swept) = (None, None);
+                self.status.fill(Status::Connecting);
+                self.attend();
+            }
             Ask::Ended { key, link, connected, farewell } => {
                 if self.links.get(&key).is_none_or(|known| known.number != link) {
                     return;
@@ -366,6 +392,12 @@ impl Desk {
             Ask::Door(Command::Meeting(place, status)) => {
                 if let Some(known) = self.status.get_mut(place) {
                     *known = status;
+                }
+                let is_elsewhere =
+                    self.status.contains(&Status::Taken) && !self.status.contains(&Status::Online);
+                if self.is_elsewhere != is_elsewhere && status != Status::Connecting {
+                    self.is_elsewhere = is_elsewhere;
+                    let _ = self.events.send(FriendEvent::Elsewhere(is_elsewhere));
                 }
                 let is_fresh = self.swept.is_none_or(|at| now - at > REOPEN);
                 match status {

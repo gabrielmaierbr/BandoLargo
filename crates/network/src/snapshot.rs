@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use bandolargo_domain::Role;
 use bandolargo_protocol::{
-    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Stream, clean_name,
+    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Roster, Stream, clean_name,
 };
 
 use crate::feed::{Each, Feed};
@@ -298,6 +298,10 @@ pub enum Event {
     Declined,
     /// O amigo que me chamou desistiu.
     CallOff,
+    /// Fiquei sabendo quais computadores podem usar esta conta.
+    Listed(PublicKey, Box<Roster>),
+    /// A minha conta tem esta lista, e este computador não está nela.
+    Unlinked(Box<Roster>),
     /// Um arquivo que aceitei está guardado.
     FileKept(FileId),
     /// Alguém pediu para entrar.

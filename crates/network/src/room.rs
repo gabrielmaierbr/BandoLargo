@@ -24,7 +24,7 @@ use crate::snapshot::{
     self, About, Board, End, Event, FileId, Key, Phase, Snapshot, Standing, View,
 };
 use crate::sockets::Sockets;
-use crate::{Look, Network, Photo, Preview, Result, Sink, Sinks};
+use crate::{Linked, Look, Network, Photo, Preview, Result, Rosters, Sink, Sinks};
 
 /// Depois de tantos conflitos seguidos, a sala reabre com outro convite.
 const MAX_CONFLICTS: u8 = 2;
@@ -310,6 +310,11 @@ impl Room {
     /// Conta ao amigo desta conversa como apareço, e o que estou jogando.
     pub fn set_presence(&self, presence: Standing) {
         self.command(Command::Presence(presence));
+    }
+
+    /// Os computadores da minha conta, e as listas que conheço das outras.
+    pub fn set_links(&self, linked: Option<Arc<Linked>>, rosters: Rosters) {
+        self.command(Command::Link(linked, rosters));
     }
 
     /// Conta a todos a frase do meu perfil.

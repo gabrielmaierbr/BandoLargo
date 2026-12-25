@@ -43,6 +43,18 @@ fn statement(signer: &str, other: &str) -> Vec<u8> {
     [PURPOSE, signer.as_bytes(), b"\0", other.as_bytes()].concat()
 }
 
+impl Prints {
+    /// Esta conexão, para quem está deste lado provar algo nela.
+    pub(crate) fn mine_first(&self) -> Option<Vec<u8>> {
+        Some(statement(self.mine.as_ref()?, self.theirs.as_ref()?))
+    }
+
+    /// E como o outro lado a vê.
+    pub(crate) fn theirs_first(&self) -> Option<Vec<u8>> {
+        Some(statement(self.theirs.as_ref()?, self.mine.as_ref()?))
+    }
+}
+
 /// A impressão digital anunciada em uma proposta ou resposta. Duas diferentes não valem: alguém no
 /// meio anunciaria a de outra pessoa ao lado da dele.
 pub fn print_of(sdp: &str) -> Option<String> {

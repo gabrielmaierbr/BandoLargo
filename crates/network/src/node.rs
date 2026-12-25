@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_domain::MAX_PEOPLE;
 use bandolargo_protocol::{
-    Codec, Control, Invite, Member, Mood, PeerId, Presence, PublicKey, Stream, clean_name,
-    clean_phrase, number_of,
+    Codec, Control, Invite, Linked, Member, Mood, PeerId, Presence, PublicKey, Stream, clean_name,
+    clean_phrase, judge, number_of,
 };
 
 pub use chat::Chat;
@@ -39,7 +39,7 @@ use crate::snapshot::{
     About, Arrival, Board, End, Event, FileId, Key, Path, Person, Phase, Playing, Standing,
 };
 use crate::sockets::Sockets;
-use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Sinks, photo};
+use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Rosters, Sinks, photo};
 
 const TICK: Duration = Duration::from_millis(500);
 const PUMP: Duration = Duration::from_millis(2);
@@ -134,6 +134,8 @@ pub enum Command {
     CallOff,
     Presence(Standing),
     Phrase(String),
+    /// A lista da minha conta mudou, ou a de outras.
+    Link(Option<Arc<Linked>>, Rosters),
     /// Encerra para todos.
     Close,
     /// Só acorda a thread.
@@ -604,11 +606,35 @@ impl Node {
             Control::Identity { key, proof } => {
                 if let Some(peer) = self.peer(from).filter(|peer| peer.identity.is_none())
                     && is_proven(key, &proof, &peer.prints)
+                    && self.is_listed(from, key)
                 {
-                    peer.identity = Some(key);
+                    if let Some(peer) = self.peer(from) {
+                        peer.identity = Some(key);
+                    }
                     if self.is_host() && self.network.refuses(key) {
                         self.turn_away(from);
                     }
+                }
+            }
+            Control::Badge(badge) => {
+                let peer = self.peer(from)?;
+                let known = peer.identity;
+                peer.badge = Some(badge);
+                if let Some(key) = known
+                    && self.is_listed(from, key)
+                {
+                    // A lista nova pode ter deixado alguém de fora.
+                    self.review_all();
+                }
+            }
+            Control::Unlinked(roster) => {
+                let me = self.network.identity.as_ref().map(|it| it.key());
+                let mine = self.network.linked.as_deref();
+                let is_newer = mine.is_none_or(|mine| roster.replaces(&mine.roster));
+                let is_out =
+                    mine.is_none_or(|mine| !roster.devices.contains(&mine.device.public()));
+                if is_newer && is_out && me.is_some_and(|me| roster.is_from(me)) {
+                    self.board.tell(Event::Unlinked(Box::new(roster)));
                 }
             }
             Control::Claim => self.claimed(from),
@@ -673,8 +699,50 @@ impl Node {
 
     fn prove_myself(&mut self, to: PeerId) {
         let Some(identity) = self.network.identity.clone() else { return };
+        self.show_badge(to);
         if let Some(proof) = self.peer(to).and_then(|peer| identity.prove(&peer.prints)) {
             self.send(to, &Control::Identity { key: identity.key(), proof });
+        }
+    }
+
+    /// Mostra que este computador pode usar a minha conta.
+    fn show_badge(&mut self, to: PeerId) {
+        let Some(linked) = self.network.linked.clone() else { return };
+        if let Some(place) = self.peer(to).and_then(|peer| peer.prints.mine_first()) {
+            self.send(to, &Control::Badge(linked.badge(&place)));
+        }
+    }
+
+    /// Quem provou ter esta chave está em um computador da conta. Se não estiver, fica sabendo.
+    fn is_listed(&mut self, id: PeerId, key: PublicKey) -> bool {
+        let Some(peer) = self.peers.iter().find(|peer| peer.member.id == id) else { return false };
+        let known = self.network.rosters.get(&key);
+        let Some(place) = peer.prints.theirs_first() else { return known.is_none() };
+        let verdict = judge(key, known, peer.badge.as_ref(), &place);
+        let Some(roster) = verdict.roster else { return verdict.is_welcome };
+        if known != Some(&roster) {
+            self.board.tell(Event::Listed(key, Box::new(roster.clone())));
+            self.network.rosters.insert(key, roster.clone());
+        }
+        if !verdict.is_welcome {
+            self.send(id, &Control::Unlinked(roster));
+            if self.is_host() && !self.network.pair {
+                self.turn_away(id);
+            }
+        }
+        verdict.is_welcome
+    }
+
+    /// Confere de novo todos os que já provaram quem são.
+    fn review_all(&mut self) {
+        let all: Vec<_> =
+            self.peers.iter().filter_map(|it| Some((it.member.id, it.identity?))).collect();
+        for (id, key) in all {
+            if !self.is_listed(id, key)
+                && let Some(peer) = self.peer(id)
+            {
+                peer.identity = None;
+            }
         }
     }
 
@@ -828,6 +896,12 @@ impl Node {
             Command::Phrase(phrase) => {
                 self.broadcast(&Control::Phrase(phrase.clone()));
                 self.network.phrase = phrase;
+            }
+            Command::Link(linked, rosters) => {
+                (self.network.linked, self.network.rosters) = (linked, rosters);
+                let ids: Vec<_> = self.peers.iter().map(|peer| peer.member.id).collect();
+                ids.into_iter().for_each(|id| self.show_badge(id));
+                self.review_all();
             }
             Command::Decline if self.network.pair => self.broadcast(&Control::Declined),
             Command::CallOff if self.network.pair => self.broadcast(&Control::CallOff),

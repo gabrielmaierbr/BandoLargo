@@ -547,6 +547,7 @@ version = "0.0.0"
 name = "bandolargo-protocol"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "getrandom 0.4.4",
  "serde",
  "serde_json",

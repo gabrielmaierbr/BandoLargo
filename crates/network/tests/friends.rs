@@ -6,12 +6,16 @@ use std::time::{Duration, Instant};
 
 use bandolargo_meeting_point::Server;
 use bandolargo_network::{
-    Book, Contact, End, Event, FriendEvent, Friends, Identity, Invite, Network, PublicKey, Room,
-    code,
+    Book, Contact, End, Event, FriendEvent, Friends, Identity, Invite, Linked, Network, Pair,
+    PublicKey, Room, Roster, Rosters, code,
 };
 
 struct Friend {
     identity: Arc<Identity>,
+    linked: Option<Arc<Linked>>,
+    rosters: Rosters,
+    unlinked: Option<Roster>,
+    elsewhere: bool,
     name: &'static str,
     servers: Vec<String>,
     desk: Option<Friends>,
@@ -31,6 +35,10 @@ impl Friend {
         let identity = Identity::from_seed(&Identity::new_seed().unwrap()).unwrap();
         let mut friend = Self {
             identity: Arc::new(identity),
+            linked: None,
+            rosters: Rosters::default(),
+            unlinked: None,
+            elsewhere: false,
             name,
             servers: match std::env::var("BANDO_MEETING") {
                 // O de verdade, rodando neste computador.
@@ -55,6 +63,8 @@ impl Friend {
     fn open(&mut self) {
         let network = Network {
             identity: Some(self.identity.clone()),
+            linked: self.linked.clone(),
+            rosters: self.rosters.clone(),
             meeting: self.servers.clone(),
             ..Network::default()
         };
@@ -90,6 +100,7 @@ impl Friend {
                 FriendEvent::Wants(contact) => self.wants.push(contact),
                 FriendEvent::Accepted(contact) => self.befriend(&contact),
                 FriendEvent::Delivered(code) => self.delivered.push(code),
+                FriendEvent::Elsewhere(on) => self.elsewhere = on,
                 FriendEvent::Linked { key, link, room } => {
                     self.links += 1;
                     self.room = Some((key, link, room));
@@ -104,6 +115,12 @@ impl Friend {
                 }
                 Some(Event::Called { invite, room }) => self.called = Some((invite, room)),
                 Some(Event::Ringing) => self.ringing = true,
+                Some(Event::Listed(key, roster)) => {
+                    self.rosters.insert(key, *roster);
+                    let desk = self.desk.as_ref().unwrap();
+                    desk.set_links(self.linked.clone(), self.rosters.clone());
+                }
+                Some(Event::Unlinked(roster)) => self.unlinked = Some(*roster),
                 Some(Event::Over(end)) => {
                     let farewell = end == End::Closed;
                     self.desk.as_ref().unwrap().ended(*key, *link, true, farewell);
@@ -186,6 +203,76 @@ fn friends_meet_by_code_and_talk() {
     until(&mut [&mut ana, &mut leo], "conversa nova", |it| {
         it[1].said.last().is_some_and(|it| it == "voltei")
     });
+}
+
+/// Ana usa a conta em dois computadores. Leo a reconhece nos dois, até ela desvincular um.
+#[test]
+fn an_unlinked_computer_is_nobody_to_the_friends() {
+    let server = Server::start();
+    let seed = Identity::new_seed().unwrap();
+    let account = Pair::from_seed(seed).unwrap();
+    let [keeper, desktop, laptop] = [(); 3].map(|()| Pair::random().unwrap());
+    let roster = |version, all: &[&Pair]| {
+        Roster::new(&account, &keeper, version, all.iter().map(|it| it.public()).collect())
+    };
+    let (both, one) = (roster(1, &[&desktop, &laptop]), roster(2, &[&desktop]));
+    let desktop_seed = desktop.seed();
+    let on = |device, roster: &Roster| Some(Arc::new(Linked { device, roster: roster.clone() }));
+
+    let mut leo = Friend::new("Leo", &[&server]);
+    let mut main = Friend::new("Ana", &[&server]);
+    main.quit(false);
+    main.identity = Arc::new(Identity::from_seed(&seed).unwrap());
+    main.linked = on(desktop, &both);
+    main.open();
+    main.ask(&leo);
+    until(&mut [&mut main, &mut leo], "pedido", |it| !it[1].wants.is_empty());
+    let contact = leo.wants.remove(0);
+    leo.befriend(&contact);
+    until(&mut [&mut main, &mut leo], "ligados", together);
+    assert_eq!(leo.rosters.get(&account.public()), Some(&both));
+
+    // Abre o outro: ele passa a atender, e o primeiro fica sabendo.
+    let mut other = Friend::new("Ana", &[&server]);
+    other.quit(false);
+    (other.identity, other.linked) = (main.identity.clone(), on(laptop, &both));
+    other.book.clone_from(&main.book);
+    other.open();
+    until(&mut [&mut other, &mut leo, &mut main], "no outro", |it| together(it) && it[2].elsewhere);
+    // E o primeiro pode tomar de volta.
+    main.desk.as_ref().unwrap().claim();
+    until(&mut [&mut main, &mut leo, &mut other], "de volta", |it| {
+        together(it) && it[2].elsewhere && !it[0].elsewhere
+    });
+
+    // Desvincula o outro, com Leo por perto.
+    main.linked = on(Pair::from_seed(desktop_seed).unwrap(), &one);
+    let (linked, rosters) = (main.linked.clone(), Rosters::default());
+    main.desk.as_ref().unwrap().set_links(linked.clone(), rosters.clone());
+    main.room.as_ref().unwrap().2.set_links(linked, rosters);
+    until(&mut [&mut main, &mut leo], "a lista nova", |it| {
+        it[1].rosters.get(&account.public()) == Some(&one)
+    });
+    assert!(together(&[&mut main, &mut leo]) && main.unlinked.is_none());
+    main.quit(false);
+    until(&mut [&mut leo], "despedida", |it| it[0].room.is_none());
+    // O que ficou de fora ainda tem a chave da conta, mas Leo não o aceita, e ele fica sabendo.
+    other.desk.as_ref().unwrap().claim();
+    until(&mut [&mut other, &mut leo], "recusado", |it| {
+        assert!(!it[1].sees(it[0]), "aceitou quem ficou de fora");
+        it[0].unlinked.as_ref() == Some(&one)
+    });
+    // Nem fingindo ser de uma versão que não conhece a lista, e nem abrindo de novo.
+    other.quit(false);
+    (other.linked, other.unlinked) = (None, None);
+    other.open();
+    until(&mut [&mut other, &mut leo], "recusado sem lista", |it| {
+        assert!(!it[1].sees(it[0]), "aceitou quem calou");
+        it[0].unlinked.is_some()
+    });
+    other.quit(false);
+    main.open();
+    until(&mut [&mut main, &mut leo], "o principal continua", together);
 }
 
 /// O pedido espera por quem está fora, chega uma vez só, e a resposta também.

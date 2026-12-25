@@ -34,8 +34,8 @@ mod wire;
 
 pub use bandolargo_domain::{Action, Role};
 pub use bandolargo_protocol::{
-    Codec, Invite, Keeping, Lent, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, PeerId, PublicKey, Refusal,
-    Stream, Ticket, clean_name, clean_phrase, clean_text,
+    Codec, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair, PeerId,
+    PublicKey, Refusal, Roster, Stream, Ticket, clean_name, clean_phrase, clean_text,
 };
 pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
@@ -117,6 +117,7 @@ pub struct Picture {
 }
 
 /// Cria a saída de cada pessoa que chega.
+pub type Rosters = std::collections::HashMap<PublicKey, Roster>;
 pub type Sinks = Box<dyn Fn(PeerId) -> Box<dyn Sink> + Send>;
 
 /// Como esta pessoa se liga aos outros.
@@ -163,6 +164,10 @@ pub struct Network {
     pub lent: Option<Lent>,
     /// Como apareço para os amigos.
     pub presence: Standing,
+    /// Este computador, se a conta tiver uma lista dos que podem usá-la.
+    pub linked: Option<Arc<Linked>>,
+    /// As listas que já conheço, de outras contas. Quem não estiver na dela não é ela.
+    pub rosters: Rosters,
     /// A frase do meu perfil. Vazia, não há.
     pub phrase: String,
 }

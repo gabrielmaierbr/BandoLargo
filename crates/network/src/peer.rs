@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use bandolargo_clock as clock;
 use bandolargo_protocol::{
-    Block, Codec, Control, Member, Mood, PeerId, PublicKey, Stream, number_of,
+    Badge, Block, Codec, Control, Member, Mood, PeerId, PublicKey, Stream, number_of,
 };
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -163,6 +163,8 @@ pub struct Peer {
     pub reduced: u8,
     /// Quem ela provou ser.
     pub identity: Option<PublicKey>,
+    /// O que ela mostrou do computador em que está.
+    pub badge: Option<Badge>,
     pub prints: Prints,
     /// A procura por uma porta, se as redes pedirem.
     dig: Option<Dig>,
@@ -261,6 +263,7 @@ impl Peer {
             playing: None,
             phrase: String::new(),
             identity: None,
+            badge: None,
             prints: Prints::default(),
             dig: None,
             ways: Default::default(),
