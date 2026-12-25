@@ -3,6 +3,7 @@
 //! Tudo fica em uma pasta só. Ver `backup.rs` para as cópias automáticas.
 
 pub mod backup;
+pub mod bot;
 mod files;
 mod hub;
 mod rights;

@@ -2310,6 +2310,110 @@ fn a_bot_plays_for_everyone_in_a_voice_channel() {
     until(&leo, "o bot sair", |it| it.musics.is_empty());
 }
 
+/// A ponte: o programa do bot só vê linhas, e com elas conversa, responde, reage, modera e toca.
+#[test]
+fn a_bot_is_any_program_that_reads_and_writes_lines() {
+    use serde_json::{Value, json};
+    use std::sync::mpsc::channel;
+
+    let place = Place::new("ponte");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "abrir", |it| it.is_newest);
+    ana.ask(Ask::NewGrade { name: "Moderação".into() });
+    until(&ana, "o cargo", |it| it.grades.len() == 1);
+    let grade = ana.with(|it| it.grades[0].clone());
+    let powers = vec![Power::Messages, Power::People];
+    ana.ask(Ask::ChangeGrade(Grade { powers, ..grade.clone() }));
+    let bot = BotKey {
+        address: address(&server).to_string(),
+        server: ana.with(|it| it.key).unwrap(),
+        seed: [9; 32],
+    };
+    let theirs = bot.key().unwrap().public();
+    ana.ask(Ask::NewBot { key: theirs, name: "Vigia".into(), grades: vec![grade.id] });
+    until(&ana, "criar", |it| it.members.iter().any(|it| it.made));
+    let ((orders, lines), (told, heard)) = (channel::<String>(), channel::<Value>());
+    let bridge = thread::spawn(move || {
+        bandolargo_server::bot::serve(bot, &lines, &mut |words| Ok(told.send(words)?))
+            .map_err(|error| error.to_string())
+    });
+    let wait = |event: &str| loop {
+        let words = heard.recv_timeout(Duration::from_secs(15)).expect(event);
+        if words["event"] == event {
+            return words;
+        }
+    };
+    let order = |words: Value| orders.send(words.to_string()).unwrap();
+    let ready = wait("ready");
+    assert_eq!(
+        (&ready["me"]["name"], &ready["channels"][0]["name"]),
+        (&json!("Vigia"), &json!("geral"))
+    );
+    // Ana marca o bot, e ele responde à mensagem dela.
+    say(&ana, 1, 1, "oi, @vigia");
+    let said = wait("message");
+    assert_eq!((&said["text"], &said["mentions_me"]), (&json!("oi, @vigia"), &json!(true)));
+    assert_eq!(said["author"]["name"], "Ana");
+    order(json!({ "do": "react", "message": said["id"], "emoji": "👍" }));
+    order(json!({ "do": "say", "channel": "#geral", "text": "pois não", "reply_to": said["id"] }));
+    ana.ask(Ask::History { channel: 1, before: None });
+    until(&ana, "a resposta", |it| {
+        let Some(pages) = it.pages.get(&1) else { return false };
+        pages.all.last().is_some_and(|it| it.post.text == "pois não" && it.quoted.is_some())
+            && pages.all[0].reactions.len() == 1
+    });
+    // Leo entra na voz, diz o que não pode, e o bot o cala e apaga.
+    let leo = enter(&server, 2, "Leo", None);
+    let joined = wait("joined");
+    assert_eq!(joined["member"]["name"], "Leo");
+    until(&leo, "abrir", |it| it.phase == Phase::Open && !it.voices.is_empty());
+    let voice = leo.with(|it| it.voices[0].id);
+    leo.ask(Ask::Voice { channel: Some(voice), ticket: String::new(), doing: Doing::default() });
+    assert_eq!(wait("voice")["member"]["voice"], json!(voice));
+    say(&leo, 2, 1, "spam");
+    let said = wait("message");
+    order(json!({ "do": "delete", "message": said["id"] }));
+    order(json!({ "do": "hush", "member": said["author"]["key"] }));
+    until(&leo, "ser calado", |it| {
+        it.members.iter().any(|it| it.key == key(2).public() && it.is_hushed(voice))
+    });
+    until(&ana, "apagar", |it| texts(it, 1).iter().all(|it| it != "spam"));
+    // Uma música curta, já no formato certo: toca e, no fim, ele fica sabendo.
+    let song = place.0.join("samba.ogg");
+    std::fs::write(&song, silence(30)).unwrap();
+    order(json!({ "do": "play", "voice": "voz", "file": song, "title": "Samba" }));
+    until(&leo, "tocar", |it| it.musics.iter().any(|(it, _)| it.title == "Samba"));
+    assert_eq!(wait("music_end")["voice"], json!(voice));
+    // O que não existe ou não se entende só vira um aviso.
+    for wrong in ["{", r#"{"do":"voar"}"#, r#"{"do":"say","channel":"nenhum","text":"a"}"#] {
+        orders.send(wrong.into()).unwrap();
+        assert!(!wait("error")["why"].as_str().unwrap().is_empty());
+    }
+    order(json!({ "do": "play", "voice": "voz", "file": "nao-existe.ogg" }));
+    wait("error");
+    // Apagado, a ponte se encerra.
+    ana.ask(Ask::DropBot { key: theirs });
+    assert!(bridge.join().unwrap().unwrap_err().contains("chave"));
+}
+
+/// Um Ogg com pacotes de Opus de 10 ms, sem som nenhum.
+fn silence(packets: usize) -> Vec<u8> {
+    let page = |packets: &[&[u8]]| {
+        let mut page = b"OggS\0\0".to_vec();
+        page.extend([0; 20]);
+        page.push(u8::try_from(packets.len()).unwrap());
+        page.extend(packets.iter().map(|it| u8::try_from(it.len()).unwrap()));
+        packets.iter().for_each(|it| page.extend(*it));
+        page
+    };
+    // CELT, 10 ms, dois canais.
+    let empty: &[u8] = &[0b1111_0100, 0xff, 0xfe];
+    let head = b"OpusHead\x01\x02\0\0\x80\xbb\0\0\0\0\0";
+    [page(&[head]), page(&[b"OpusTags"]), page(&vec![empty; packets])].concat()
+}
+
 /// Um convite deixa entrar sem ninguém aceitar, com um cargo, e só enquanto vale.
 #[test]
 fn an_invitation_opens_the_door_while_it_lasts() {

@@ -571,6 +571,7 @@ dependencies = [
  "bandolargo-protocol",
  "bandolargo-updater",
  "brand",
+ "ogg",
  "rusqlite",
  "rustls",
  "serde",

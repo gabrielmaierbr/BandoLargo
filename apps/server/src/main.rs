@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bandolargo_hub::{Address, Key, PORT, Result, Setup, connect};
 use bandolargo_server::backup::{self, Backups, Plan};
-use bandolargo_server::{DATABASE, Server};
+use bandolargo_server::{DATABASE, Server, bot};
 
 const HELP: &str = "\
 Servidor do BandoLargo
@@ -14,6 +14,8 @@ Servidor do BandoLargo
   bandolargo-servidor saude [porta]     confere se há um ligado neste computador
   bandolargo-servidor atualizar         baixa a versão mais nova (no Docker, use atualizar.sh)
   bandolargo-servidor copia [pasta]     faz agora o backup descrito em servidor.toml
+  bandolargo-servidor bot <chave> [-- programa do bot]
+                                        liga um bot, que conversa em linhas de JSON. Ver BOTS.md
   bandolargo-servidor codigo            sorteia um código para backup_code
   bandolargo-servidor restaurar <backup> <pasta nova> [código] [número]
                                         traz um backup de volta: sem número, o mais novo
@@ -27,6 +29,9 @@ fn main() {
         ["ajuda" | "-h" | "--help", ..] => return println!("{HELP}"),
         ["atualizar", ..] => update(),
         ["copia", ref rest @ ..] => copy(rest.first().map(PathBuf::from)),
+        ["bot", key, "--", ref command @ ..] => bot::run(key, command),
+        ["bot", key] => bot::run(key, &[]),
+        ["bot", ..] => Err("uso: bot <chave> -- <programa do bot>".into()),
         ["codigo", ..] => backup::new_code().map(|code| println!("{code}")),
         ["restaurar", from, to, ref rest @ ..] => restore(from.as_ref(), to.as_ref(), rest),
         ["restaurar", ref rest @ ..] => list(rest.first().map(PathBuf::from)),
