@@ -4321,7 +4321,8 @@ impl App {
         let me = self.identity.as_ref().map(|identity| identity.key());
         let friends = self.circle.lives.iter().filter(|(_, live)| live.is_online());
         let members = self.hubs.lives.iter().filter(|live| live.state.phase == HubPhase::Open);
-        let members = members.flat_map(|live| &live.state.members).filter(|it| it.online);
+        let members =
+            members.flat_map(|live| &live.state.members).filter(|it| it.online && !it.bot);
         let seen: HashSet<_> =
             friends.map(|(key, _)| *key).chain(members.map(|it| it.key)).chain(me).collect();
         Some(counted.max(u32::try_from(seen.len()).unwrap_or(u32::MAX)))

@@ -2049,6 +2049,13 @@ fn voices_show_only_who_the_person_wants() {
     let (ana, me) = (Some(PublicKey([9; 32])), Some(PublicKey([1; 32])));
     assert!(has(&hubs, false, me, "Leo") && has(&hubs, true, me, "Leo"), "é amigo");
     assert!(!has(&hubs, false, me, "jogos"), "vazio");
+    // Com um amigo no canal, quem está com ele também aparece.
+    let state = &mut hubs.lives[0].state;
+    state.members[2].online = true;
+    state.members[2].key.0[31] = 77;
+    let bia = state.members[2].key;
+    state.voices[0].people.push(bia);
+    assert!(has(&hubs, true, ana, "Leo") && has(&hubs, true, ana, "Bia Fernandes"));
     // Uma lista em que ninguém é amigo.
     for member in &mut hubs.lives[0].state.members {
         member.key.0[31] = 77;
@@ -3707,6 +3714,34 @@ fn photos() {
     let at = Some(iced::Point::new(420.0, 260.0));
     let menu = super::menu::view(title, items, at, SMALLEST);
     let below = light.view(HubPage::Talk(0));
+    let (_, mut moods) = hub(bandolargo_hub::Role::Member);
+    let state = &mut moods.lives[0].state;
+    state.grades = vec![bandolargo_hub::Grade {
+        id: 1,
+        name: "Moderador".into(),
+        color: 3,
+        powers: Vec::new(),
+        apart: None,
+    }];
+    let looks = [(Mood::Online, ""), (Mood::Away, "volto às nove"), (Mood::Busy, "")];
+    for (member, (mood, phrase)) in state.members.iter_mut().zip(looks) {
+        (member.mood, member.phrase, member.online) = (mood, phrase.into(), true);
+        member.grades = vec![1];
+    }
+    let robot = bandolargo_hub::Member {
+        key: PublicKey([8; 32]),
+        name: "Robô da toca".into(),
+        bot: true,
+        grades: Vec::new(),
+        ..state.members[0].clone()
+    };
+    state.members.push(bandolargo_hub::Member { role: bandolargo_hub::Role::Member, ..robot });
+    for (name, t, dark, size) in
+        [("membros-status", pt, true, USUAL), ("membros-status-min-es", es, false, SMALLEST)]
+    {
+        moods.friends = false;
+        photo(name, dark, size, hub_view(t, &servers, &moods).view(HubPage::Talk(0)));
+    }
     photo("servidor-canal-menu", false, SMALLEST, iced::widget::stack![below, menu].into());
     photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
     let mut graded = hub(bandolargo_hub::Role::Owner).1;
@@ -4842,6 +4877,53 @@ fn photos() {
     wide.invite = None;
     wide.reach = Reach::Checking;
     photo("vazia-preparando", true, USUAL, call(pt, &wide, &[]).view());
+}
+
+/// Quem está ausente ou ocupado se lê na lista de membros. Quem está online tem só a bolinha.
+#[test]
+fn members_tell_how_they_are() {
+    let (servers, mut hubs) = lively_hub();
+    let leo = |hubs: &mut Hubs, mood, online| {
+        (hubs.lives[0].state.members[1].mood, hubs.lives[0].state.members[1].online) =
+            (mood, online);
+    };
+    for language in Language::ALL {
+        let t = language.texts();
+        let has = |hubs: &Hubs, words: &str| {
+            let page = hub_view(t, &servers, hubs).view(HubPage::Talk(0));
+            simulate(page, USUAL).find(words).is_ok()
+        };
+        for (mood, words) in [(Mood::Away, t.moods.away), (Mood::Busy, t.moods.busy)] {
+            leo(&mut hubs, Mood::Online, true);
+            assert!(!has(&hubs, words), "{words}");
+            leo(&mut hubs, mood, true);
+            assert!(has(&hubs, words), "{words}");
+            // Fora do ar, o que havia antes não vale mais.
+            leo(&mut hubs, mood, false);
+            assert!(!has(&hubs, words), "{words}");
+        }
+    }
+}
+
+/// Um bot aparece na lista, e não conta como uma pessoa online.
+#[test]
+fn bots_are_not_counted_as_people() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = lively_hub();
+    let has = |hubs: &Hubs, words: &str| {
+        let page = hub_view(t, &servers, hubs).view(HubPage::Talk(0));
+        simulate(page, USUAL).find(words).is_ok()
+    };
+    let staff = |count: usize| format!("{} — {count}", t.hub.staff);
+    hubs.lives[0].state.members[2].online = true;
+    assert_eq!(hubs.lives[0].state.online(), 3);
+    assert!(has(&hubs, &staff(2)) && has(&hubs, &format!("{} — 1", t.moods.online)));
+    hubs.lives[0].state.members[1].bot = true;
+    hubs.lives[0].state.members[2].bot = true;
+    assert_eq!(hubs.lives[0].state.online(), 1);
+    assert!(has(&hubs, &(t.hub.online)("1")) && has(&hubs, &staff(1)));
+    // Só com bots, o grupo fica sem número.
+    assert!(has(&hubs, t.moods.online) && has(&hubs, "Bia Fernandes"));
 }
 
 /// Um bot tem a marca ao lado do nome, e ninguém lhe pede amizade por ali.

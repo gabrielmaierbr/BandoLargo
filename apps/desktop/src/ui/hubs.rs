@@ -614,7 +614,7 @@ impl<'a> HubView<'a> {
         has_people: bool,
     ) -> Element<'a, Message> {
         let t = &self.t.hub;
-        let members = live.state.members.iter().filter(|member| member.online).count();
+        let members = live.state.online();
         let below = match status(self.t, saved, Some(live)) {
             Some((words, color)) => caption(words).style(theme::tinted(color)),
             None => caption((t.online)(&members.to_string())),
@@ -1434,7 +1434,10 @@ impl<'a> HubView<'a> {
     fn people(self, live: &'a HubLive) -> Element<'a, Message> {
         let groups = grouped(self.t, &live.state.members, &live.state.grades);
         let groups = groups.into_iter().map(|(name, all)| {
-            let head = format!("{} — {}", shorten(name, 24), all.len());
+            // Um bot não é uma pessoa: um grupo só deles fica sem número.
+            let people = all.iter().filter(|(_, member)| !member.bot).count();
+            let name = shorten(name, 24);
+            let head = if people == 0 { name } else { format!("{name} — {people}") };
             let head = text(head).size(12).font(fonts::BOLD);
             let head = container(head.style(theme::tinted(|c| c.secondary)));
             let head = head.padding(Padding::from([0, 8]).bottom(4));
@@ -1474,7 +1477,13 @@ impl<'a> HubView<'a> {
         let phrase = if is_me { self.home.phrase } else { &member.phrase };
         let phrase = (!phrase.is_empty()).then(|| super::friends::phrase_line(phrase, 28));
         let name = row![name].push(bot_tag(self.t, member.bot)).spacing(6).align_y(Center);
-        let words = column![name].push(role.map(caption)).push(grades).push(phrase).spacing(1);
+        // Quem está online tem só a bolinha verde: o resto se lê.
+        let away = mood.filter(|mood| *mood != Mood::Online);
+        let away = away.map(|mood| super::friends::mood_line(self.t, Some(mood), ""));
+        let dash = (role.is_some() && away.is_some()).then(|| caption("·"));
+        let status = (role.is_some() || away.is_some())
+            .then(|| row![].push(role.map(caption)).push(dash).push(away).spacing(4));
+        let words = column![name].push(status).push(grades).push(phrase).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(mood));
         let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
         let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.danger));
@@ -1584,10 +1593,7 @@ impl<'a> HubView<'a> {
         let face = avatar(&saved.name, index + 1, 72.0, Voice::Quiet, photo);
         let status = match status(self.t, saved, Some(live)) {
             Some((words, color)) => caption(words).style(theme::tinted(color)),
-            None => {
-                let members = live.state.members.iter().filter(|member| member.online).count();
-                caption((t.online)(&members.to_string()))
-            }
+            None => caption((t.online)(&live.state.online().to_string())),
         };
         let name = text(shorten(&saved.name, 40)).size(16).font(fonts::BOLD);
         let head = row![face, column![name, status].spacing(4).width(Fill)];

@@ -2918,6 +2918,18 @@ mod tests {
         // Quem eu vejo online conta, mesmo que o servidor de encontro não saiba.
         leo.online = Some(bandolargo_network::Online::open("localhost:9".into()));
         assert_eq!(leo.people_online(), Some(2));
+        // Um bot, não: nem para os outros, nem na conta dele mesmo.
+        let ana_key = ana.identity.as_ref().unwrap().key();
+        let leo_key = leo.identity.as_ref().unwrap().key();
+        let mark = |app: &mut App, key, on| {
+            let mut members = app.hubs.lives[0].state.members.iter_mut();
+            members.find(|it| it.key == key).unwrap().bot = on;
+        };
+        mark(&mut leo, ana_key, true);
+        assert!(leo.people_online() == Some(1) && !leo.am_bot());
+        mark(&mut leo, leo_key, true);
+        assert!(leo.am_bot());
+        mark(&mut leo, leo_key, false);
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

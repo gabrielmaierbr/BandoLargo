@@ -267,10 +267,20 @@ impl App {
             .map(|done| Message::Friends(FriendsMessage::Erased(done == Some(true))))
     }
 
+    /// Esta conta é um bot em todos os servidores em que está agora. Um só não basta: quem cuida dele
+    /// pode ter marcado por engano.
+    pub(super) fn am_bot(&self) -> bool {
+        let Some(me) = self.identity.as_ref().map(|identity| identity.key()) else { return false };
+        let open = || {
+            self.hubs.lives.iter().filter(|live| live.state.phase == bandolargo_hub::Phase::Open)
+        };
+        open().next().is_some() && open().all(|live| live.state.is_bot(me))
+    }
+
     /// Fica online, se for para ficar, e acompanha cada conversa.
     pub(super) fn follow_friends(&mut self) -> Task<Message> {
-        // Quem não quer ficar online também não é contado.
-        if !self.wants_circle() {
+        // Quem não quer ficar online também não é contado, nem um bot.
+        if !self.wants_circle() || self.am_bot() {
             self.online = None;
         } else if self.online.is_none() {
             self.online = self.servers.first().cloned().map(Online::open);

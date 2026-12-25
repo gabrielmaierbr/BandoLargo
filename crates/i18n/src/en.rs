@@ -234,7 +234,7 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     settings: SettingsTexts {
         photo: "Profile photo",
-        only_friends: "Show only friends in voice channels",
+        only_friends: "Show only voice channels with friends",
         only_friends_hint: "On the home screen.",
         previews: "Previews of the links I send",
         previews_hint: "When you send a link, the others see the page title and picture. Your computer is the one that opens the page for that, and the site sees your IP. The people who receive it do not connect to the site.",

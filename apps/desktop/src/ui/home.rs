@@ -224,17 +224,17 @@ impl<'a> Home<'a> {
         members.filter(|(_, member)| voice.people.contains(&member.key)).collect()
     }
 
-    /// Os canais de voz com gente, e quem está neles. Quem escolheu só ver amigos não vê os outros.
+    /// Os canais de voz com gente, e quem está neles. Quem escolheu só ver os que têm amigos vê neles
+    /// também as outras pessoas.
     fn busy(
         self,
         live: &'a HubLive,
     ) -> impl Iterator<Item = (&'a VoiceChannel, Vec<(usize, &'a Member)>)> {
-        let is_shown =
+        let counts =
             move |key| !self.only_friends || Some(key) == self.me || self.friends.knows(key);
         live.state.voices.iter().filter_map(move |voice| {
-            let mut people = Self::talking(live, voice);
-            people.retain(|(_, member)| is_shown(member.key));
-            (!people.is_empty()).then_some((voice, people))
+            let people = Self::talking(live, voice);
+            people.iter().any(|(_, member)| counts(member.key)).then_some((voice, people))
         })
     }
 
@@ -371,9 +371,7 @@ impl<'a> Home<'a> {
         let detail = match status(self.t, saved, live) {
             Some((words, color)) => caption(shorten(words, 26)).style(theme::tinted(color)),
             None => {
-                let members = live.map_or(0, |live| {
-                    live.state.members.iter().filter(|member| member.online).count()
-                });
+                let members = live.map_or(0, |live| live.state.online());
                 caption((self.t.hub.online)(&members.to_string()))
             }
         };

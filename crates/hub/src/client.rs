@@ -134,6 +134,16 @@ pub struct State {
 }
 
 impl State {
+    /// Quantas pessoas estão aqui. Um bot não é uma.
+    pub fn online(&self) -> usize {
+        self.members.iter().filter(|member| member.online && !member.bot).count()
+    }
+
+    /// Esta conta está aqui, e aqui ela é um bot.
+    pub fn is_bot(&self, key: PublicKey) -> bool {
+        self.members.iter().any(|member| member.key == key && member.bot)
+    }
+
     /// A imagem larga deste lugar, se houver.
     pub fn sign(&self, of: Sign) -> Option<&Face> {
         self.signs.iter().find(|(known, _)| *known == of).map(|(_, face)| face)
