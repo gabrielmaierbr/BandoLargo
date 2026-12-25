@@ -808,6 +808,12 @@ fn a_poll_counts_each_one_once() {
     }
     ana.ask(Ask::Vote { id, options: vec![0] });
     assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    // Nem se muda a pergunta depois dos votos.
+    let of = bia
+        .with(|it| it.pages[&1].all.iter().find(|it| it.id == id).unwrap().post.signature.clone());
+    let edit = Edit::write(&key(2), known, &of, now(), "Outra".into());
+    bia.ask(Ask::Edit { id, edit });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
     // O texto precisa dizer o mesmo que a enquete: um programa antigo só vê o texto.
     let poll = Poll::draft("Vai?", &["sim".into(), "não".into()], false).unwrap();
     let post = write(&bia, 2, 1, "Outra coisa", Vec::new()).asking(&key(2), known, poll);

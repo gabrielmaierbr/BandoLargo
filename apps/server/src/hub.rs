@@ -1710,7 +1710,9 @@ impl Hub {
     /// Só quem escreveu muda o que escreveu, e nem quem hospeda consegue mudar por outro.
     fn edit(&self, key: PublicKey, said: &Said, edit: Edit) -> Answer {
         let is_empty = edit.text.is_empty() && said.post.files.is_empty();
+        // O texto de uma enquete é a própria enquete: os votos já dados valiam para ela.
         let is_right = said.author == key
+            && said.post.poll.is_none()
             && clean_text(&edit.text) == edit.text
             && !is_empty
             && edit.at.abs_diff(now()) < CLOCKS

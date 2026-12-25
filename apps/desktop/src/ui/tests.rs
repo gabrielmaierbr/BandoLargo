@@ -92,6 +92,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         mood: Mood::Online,
         phrase: "",
         mute: MuteState::default(),
+        group_volume: 60,
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
         servers: &[],
@@ -155,6 +156,52 @@ fn no_hubs() -> &'static Hubs {
     Box::leak(Box::default())
 }
 
+/// A mesma conversa, em um servidor novo e com tudo o que cabe nela.
+fn lively_hub() -> (Vec<SavedServer>, Hubs) {
+    use bandolargo_hub::{Named, Poll, Reply, Report, Sound, Tally};
+    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    let [me, leo, bia] = [1, 2, 3].map(|it| PublicKey([it; 32]));
+    let live = &mut hubs.lives[0];
+    live.state.running = env!("CARGO_PKG_VERSION").into();
+    let pages = live.state.pages.get_mut(&1).unwrap();
+    pages.all[0].pinned = true;
+    let first = pages.all[0].clone();
+    pages.all[1].post.reply = Some(Reply { to: 1, of: String::new(), signature: String::new() });
+    pages.all[1].quoted = Some(Box::new(first.clone()));
+    let mut gone = pages.all[2].clone();
+    gone.post.reply = Some(Reply { to: 99, of: String::new(), signature: String::new() });
+    pages.all[2] = gone;
+    let options = ["Dust 2", "Mirage", "Nuke"].map(str::to_owned);
+    let poll = Poll::draft("Que mapa no sábado?", &options, false).unwrap();
+    let mut asked = first.clone();
+    (asked.id, asked.pinned, asked.post.files) = (4, false, Vec::new());
+    asked.post.text = poll.text();
+    asked.post.poll = Some(poll);
+    let votes = vec![(me, vec![1]), (leo, vec![1]), (bia, vec![0])];
+    asked.tally = Some(Tally { votes, closed: false });
+    pages.all.push(asked);
+    live.state.pins.insert(1, vec![first]);
+    let sound = |id, name: &str| Sound { id, name: name.into(), sha256: String::new() };
+    let names = ["Buzina", "Aplausos", "Vitória", "Grilo", "Ó o cara aí"];
+    live.state.sounds = (1..).zip(names).map(|(id, name)| sound(id, name)).collect();
+    let named = |key, name: &str| Named { key, name: name.into() };
+    live.state.reports = vec![Report {
+        id: 1,
+        at: 1_790_000_000_000,
+        by: named(bia, "Bia Fernandes"),
+        about: named(leo, "Leo"),
+        place: "geral".into(),
+        message: 1,
+        text: "Uma mensagem que incomodou alguém.".into(),
+        files: 1,
+        reason: "Está me ofendendo desde ontem.".into(),
+    }];
+    live.state.version += 1;
+    live.arrange(Some(me));
+    live.reply_for_photo(1);
+    (servers, hubs)
+}
+
 /// Uma conversa em um servidor, com quem manda e quem espera.
 fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     use bandolargo_hub::{
@@ -184,9 +231,14 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
             text: text.into(),
             files,
             signature: String::new(),
+            reply: None,
+            poll: None,
         },
         preview: None,
         edit: None,
+        quoted: None,
+        pinned: false,
+        tally: None,
     };
     let file = |name: &str, size| Attached { sha256: name.into(), name: name.into(), size };
     let all = vec![
@@ -3015,6 +3067,44 @@ fn photos() {
     let sharing = Snapshot { transfers: offered, ..room(2) };
     let view = CallView { side: Some(Side::Chat), chat: &held, ..call(pt, &sharing, &[]) };
     photo("imagem-de-desconhecido", true, USUAL, view.view());
+    // Respostas, fixadas, enquete, denúncias e sons.
+    let (servers, mut lively) = lively_hub();
+    lively.page = Some(HubPage::Talk(0));
+    lively.reason = "Está me ofendendo desde ontem.".into();
+    let options = ["Dust 2", "Mirage", "Nuke", ""].map(str::to_owned).to_vec();
+    lively.poll = crate::app::extra::Draft { question: "Que mapa?".into(), options, many: false };
+    let shown = |t, dark, hubs| {
+        let view = hub_view(t, &servers, hubs);
+        HubView { home: Home { dark, ..view.home }, ..view }
+    };
+    photo("conversa", true, USUAL, shown(pt, true, &lively).view(HubPage::Talk(0)));
+    photo("conversa-min-es", false, SMALLEST, shown(es, false, &lively).view(HubPage::Talk(0)));
+    let mut hovered = simulate(shown(pt, true, &lively).view(HubPage::Talk(0)), USUAL);
+    hovered.point_at(iced::Point::new(500.0, 520.0));
+    let shot = hovered.snapshot(&theme::new(Tone::Dark)).unwrap();
+    assert!(shot.matches_image(folder.join("conversa-mouse")).unwrap());
+    drop(hovered);
+    let (title, items) = shown(pt, true, &lively).said_options(2).unwrap();
+    let at = Some(iced::Point::new(620.0, 300.0));
+    let menu = super::menu::view(title, items, at, USUAL);
+    let below = shown(pt, true, &lively).view(HubPage::Talk(0));
+    photo("conversa-menu", true, USUAL, iced::widget::stack![below, menu].into());
+    for (name, dialog) in [
+        ("conversa-fixadas", HubDialog::Pins),
+        ("conversa-enquete-nova", HubDialog::Poll),
+        ("conversa-denunciar", HubDialog::Report(1)),
+    ] {
+        for (name, t, dark, size) in
+            [(name.to_owned(), pt, true, USUAL), (format!("{name}-min-es"), es, false, SMALLEST)]
+        {
+            let view = shown(t, dark, &lively);
+            let layers =
+                iced::widget::stack![view.view(HubPage::Talk(0)), view.dialog(dialog, None)];
+            photo(&name, dark, size, layers.into());
+        }
+    }
+    let tall = Size::new(1264.0, 1500.0);
+    photo("conversa-gerenciar", true, tall, shown(pt, true, &lively).view(HubPage::Manage(0)));
     let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));

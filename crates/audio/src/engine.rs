@@ -19,7 +19,7 @@ use crate::platform::{self, Flow};
 use crate::player::{Counters, Mixer, Player, Volume};
 use crate::speaker::Speaker;
 
-const BITRATE: i32 = 64_000;
+pub(crate) const BITRATE: i32 = 64_000;
 /// 10 ms em 48 kHz.
 pub(crate) const FRAME: usize = 480;
 /// Folga contra a variação da rede, em quadros de 10 ms.

@@ -91,6 +91,7 @@ mod alerts;
 mod carry;
 mod circle;
 mod computers;
+pub mod extra;
 mod faces;
 mod games;
 mod gate;
@@ -660,6 +661,7 @@ impl App {
         let is_hidden = std::env::args().skip(1).any(|word| word == bandolargo_window::HIDDEN);
         let (settings, store, gate) = gate::arrive(is_hidden);
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
+        cues.set_jingles(settings.sounds.group);
         let language = settings.interface.language.as_deref().and_then(Language::from_locale);
         let tray = tray::open(language.unwrap_or_else(Language::detect).texts());
         let visible = !(is_hidden && tray.is_some());
@@ -3031,6 +3033,7 @@ impl App {
             mood: self.mood(),
             phrase: self.phrase(),
             mute: self.my_mute(),
+            group_volume: self.settings.sounds.group,
             only_friends: self.settings.interface.only_friends,
             mini: self.mini(),
             known: &self.settings.people,
@@ -3516,6 +3519,7 @@ impl App {
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         let rings = self.follow_calls();
         self.follow_hubs();
+        self.follow_sounds();
         let friends = Task::batch([
             friends,
             rings,

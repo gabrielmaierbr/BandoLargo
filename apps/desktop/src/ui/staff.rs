@@ -79,6 +79,10 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::Strict { on } => (if *on { d.strict_on } else { d.strict_off }).to_owned(),
         Deed::Guarded { on } => (if *on { d.guarded_on } else { d.guarded_off }).to_owned(),
         Deed::Unguarded { who } => (d.unguarded)(&name(who)),
+        Deed::Pinned { place, on } => (if *on { d.pinned } else { d.unpinned })(place),
+        Deed::SoundNew { name } => (d.sound_new)(name),
+        Deed::SoundGone { name } => (d.sound_gone)(name),
+        Deed::ReportClosed { who } => (d.report_closed)(&name(who)),
         Deed::NewDevice => d.new_device.to_owned(),
         Deed::Unknown => d.unknown.to_owned(),
     }

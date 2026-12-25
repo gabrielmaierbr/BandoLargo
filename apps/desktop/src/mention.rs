@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use bandolargo_hub::{Access, Member};
+use bandolargo_hub::{Access, Member, Said};
 use bandolargo_network::{PublicKey, code};
 
 /// Letras de um nome, e de sobra.
@@ -81,6 +81,12 @@ pub fn find(text: &str, members: &[Member]) -> Vec<Mark> {
 /// Esta pessoa foi marcada aqui.
 pub fn calls(text: &str, members: &[Member], who: PublicKey) -> bool {
     find(text, members).iter().any(|mark| mark.who.contains(&who))
+}
+
+/// É para esta pessoa: ela foi marcada, ou responde a algo dela.
+pub fn is_for(said: &Said, members: &[Member], who: PublicKey) -> bool {
+    let answers = said.quoted.as_ref().is_some_and(|quoted| quoted.author == who);
+    answers || calls(said.text(), members, who)
 }
 
 /// O que se escreveu depois do último @, se ainda se está escolhendo alguém.

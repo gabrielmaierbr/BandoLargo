@@ -77,7 +77,7 @@ pub struct HubView<'a> {
     pub home: Home<'a>,
 }
 
-const fn send(message: HubMessage) -> Message {
+pub const fn send(message: HubMessage) -> Message {
     Message::Hub(message)
 }
 
@@ -119,7 +119,7 @@ const EXPELS: [u32; 3] = [0, 16, 0];
 /// E desta, aparecer ausente, ocupado ou invisível.
 const MOODS: [u32; 3] = [0, 16, 1];
 /// E desta, mudar uma mensagem já escrita.
-const EDITS: [u32; 3] = [0, 15, 3];
+pub const EDITS: [u32; 3] = [0, 15, 3];
 /// E desta, as imagens largas, e a administração também muda a do servidor.
 const SIGNS: [u32; 3] = [0, 15, 4];
 /// Largura da lista de canais, para a altura da imagem do alto.
@@ -174,7 +174,7 @@ fn grip<'a>(is_free: bool) -> Option<Element<'a, Message>> {
     is_free.then(|| super::icons::icon(Icon::Grip, 14.0, |c| c.muted).into())
 }
 
-fn version(text: &str) -> [u32; 3] {
+pub fn version(text: &str) -> [u32; 3] {
     let mut parts = text.split('.').map(|part| part.parse().unwrap_or(0));
     [(); 3].map(|()| parts.next().unwrap_or(0))
 }
@@ -345,8 +345,12 @@ impl<'a> HubView<'a> {
             HubDialog::CarryLive(index, key, channel) => self.ask_carry(index, key, channel),
             HubDialog::Guard => self.guard_dialog(),
             HubDialog::Log => self.log(),
+            HubDialog::Pins => self.pins(),
+            HubDialog::Poll => self.new_poll(),
+            HubDialog::Report(id) => self.report(id),
         };
-        let width = if dialog == HubDialog::Log { 620 } else { 480 };
+        let is_wide = matches!(dialog, HubDialog::Log | HubDialog::Pins | HubDialog::Report(_));
+        let width = if is_wide { 620 } else { 480 };
         dialog::over(frost, card(content).max_width(width), Some(send(HubMessage::Open(None))))
     }
 
@@ -354,7 +358,7 @@ impl<'a> HubView<'a> {
         tool(Icon::Back, Kind::Quiet).on_press(send(HubMessage::Go(to)))
     }
 
-    fn cancel(self) -> Button<'a, Message> {
+    pub fn cancel(self) -> Button<'a, Message> {
         action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
             .on_press(send(HubMessage::Open(None)))
     }
@@ -445,13 +449,18 @@ impl<'a> HubView<'a> {
     }
 
     /// Esta mensagem, no servidor em que ela está à vista.
-    fn found(self, id: i64) -> Option<(&'a HubLive, &'a Said)> {
+    pub fn found(self, id: i64) -> Option<(&'a HubLive, &'a Said)> {
+        let live = self.shown()?;
+        Some((live, live.said(id)?))
+    }
+
+    /// O servidor da página, ou o da chamada com a conversa ao lado.
+    pub fn shown(self) -> Option<&'a HubLive> {
         let index = match self.hubs.page {
             Some(HubPage::Talk(index) | HubPage::Manage(index)) => index,
             None => self.home.voice_talk()?.0,
         };
-        let live = self.hubs.lives.get(index)?;
-        Some((live, live.said(id)?))
+        self.hubs.lives.get(index)
     }
 
     fn confirm_delete(self, id: i64) -> Element<'a, Message> {
@@ -504,7 +513,8 @@ impl<'a> HubView<'a> {
         let close = close.kind(Kind::Quiet).padding(0).width(30).height(30);
         let close = close.on_press(Message::ToggleSide(super::call::Side::Chat));
         let icon = super::icons::icon(Icon::Chat, 16.0, |c| c.secondary);
-        let head = row![icon, name.width(Fill), close].spacing(10).align_y(Center);
+        let head = row![icon, name.width(Fill)].push(self.pins_button(live)).push(close);
+        let head = head.spacing(10).align_y(Center);
         let head = container(head).padding(Padding::from([8, 8]).left(16));
         column![head, line(), self.messages(saved, live), line(), self.compose(live)].into()
     }
@@ -577,8 +587,11 @@ impl<'a> HubView<'a> {
                 let pace = row![icon, words].spacing(5).align_y(Center);
                 hint::hint(pace, self.t.hub.slow, hint::Side::Below)
             });
-            let name = row![].push(sound).push(name).push(slow).spacing(8).align_y(Center);
-            column![container(name).padding([12, 16]), line()]
+            let pins = self.pins_button(live);
+            let name = row![].push(sound).push(name).push(slow).push(space::horizontal());
+            let name = name.push(pins).spacing(8).align_y(Center).height(42);
+            let name = container(name).padding(Padding::from([0, 10]).left(16));
+            column![name, line()]
         });
         let words = column![].push(name).push(self.messages(saved, live)).push(line());
         let words = block(words.push(self.compose(live)));
@@ -798,7 +811,7 @@ impl<'a> HubView<'a> {
     }
 
     /// Se cuido das pessoas deste servidor e estou acima desta. Ele também confere.
-    fn can_rule(self, live: &HubLive, member: &Member) -> bool {
+    pub fn can_rule(self, live: &HubLive, member: &Member) -> bool {
         let role = live.state.role;
         let has_power = |it: &Member| grades_of(live, it).any(|it| !it.powers.is_empty());
         let is_below = if role >= Role::Admin {
@@ -1143,23 +1156,6 @@ impl<'a> HubView<'a> {
         };
         let place = channel.map(|name| caption(format!("# {name}")));
         let is_mine = Some(said.author) == self.me;
-        let delete = (is_mine || live.state.can(self.me, Power::Messages)).then(|| {
-            let delete = button(iced::widget::center(mark(Icon::Close, 9.0)));
-            let delete = delete.kind(Kind::Quiet).padding(0).width(24).height(24);
-            hint::hint(
-                delete.on_press(send(HubMessage::Open(Some(HubDialog::Delete(said.id))))),
-                self.t.hub.delete,
-                hint::Side::Above,
-            )
-        });
-        // No que a busca achou, a conversa em que ela está não está à vista.
-        let edit = (is_mine && channel.is_none() && live.state.phase == Phase::Open).then(|| {
-            let is_old = version(&live.state.running) < EDITS;
-            let press = if is_old { HubMessage::TooOld } else { HubMessage::Rewrite(said.id) };
-            let edit = button(iced::widget::center(mark(Icon::Pencil, 12.0)));
-            let edit = edit.kind(Kind::Quiet).padding(0).width(24).height(24);
-            hint::hint(edit.on_press(send(press)), self.t.hub.edit, hint::Side::Above)
-        });
         let edited = said.edit.as_ref().map(|_| {
             let words = caption(format!("({})", self.t.hub.edited));
             let words = iced::widget::mouse_area(words)
@@ -1172,12 +1168,13 @@ impl<'a> HubView<'a> {
         let is_copied = line.is_some_and(|line| live.talk.chat.is_copied(line));
         let moment = if is_copied { self.t.room.copied.to_owned() } else { when(said.post.at) };
         let who = known_by(who, said.author);
-        let head = row![who, caption(moment)].push(edited).push(place);
-        let head =
-            head.push(space::horizontal()).push(edit).push(delete).spacing(8).align_y(Center);
+        let pinned = said.pinned.then(|| super::icons::icon(Icon::Pin, 11.0, |c| c.accent));
+        let head = row![who, caption(moment)].push(edited).push(pinned).push(place);
+        let head = head.spacing(8).align_y(Center);
+        let poll = said.post.poll.as_ref().map(|poll| self.poll(live, said, poll));
         let inside = line.zip(live.state.key).map(|(line, key)| {
             let view = self.chat(live);
-            let words = (!line.text.is_empty()).then(|| {
+            let words = (!line.text.is_empty() && poll.is_none()).then(|| {
                 let words = container(view.words(at, line)).width(Fill);
                 iced::widget::mouse_area(words)
                     .on_press(Message::Chat(ChatMessage::Copy(at)))
@@ -1192,16 +1189,19 @@ impl<'a> HubView<'a> {
             let content = column![].push(words).push(files).spacing(6);
             Element::from(content).map(move |message| to_other(Other::Hub(key), message))
         });
-        let content = column![head].push(inside).spacing(4).width(Fill);
+        let quoted = self.quoted(live, said);
+        let content = column![].push(quoted).push(head).push(inside).push(poll);
+        let content = content.spacing(4).width(Fill);
         let face = self.face(index.unwrap_or(0), said.author, name, FACE);
         let line = row![known_by(face, said.author), content].spacing(10);
         let members = &live.state.members;
-        let calls_me =
-            !is_mine && self.me.is_some_and(|me| mention::calls(said.text(), members, me));
-        if calls_me {
-            return container(line).padding(8).style(theme::alert(|c| c.accent)).into();
-        }
-        line.into()
+        let calls_me = !is_mine && self.me.is_some_and(|me| mention::is_for(said, members, me));
+        let line: Element<'a, Message> = if calls_me {
+            container(line).padding(8).style(theme::alert(|c| c.accent)).into()
+        } else {
+            line.into()
+        };
+        self.acted(line, live, said.id)
     }
 
     /// As peças do chat da chamada, com a conversa deste servidor.
@@ -1290,15 +1290,17 @@ impl<'a> HubView<'a> {
         let clip = wide(Icon::Clip, Kind::Secondary).on_press(send(ChatMessage::Attach));
         // Mudando uma mensagem, só o texto muda.
         let clip = is_new.then(|| hinted(clip, self.t.files.attach));
-        let line = row![].push(clip).push(field).push(go).spacing(8).align_y(Center);
+        let poll = is_new.then(|| self.poll_button(live)).flatten();
+        let line = row![].push(clip).push(poll).push(field).push(go).spacing(8).align_y(Center);
         let people = (!offered.is_empty()).then(|| self.people_to_mark(live, &offered));
         let content = column![].push(people).push(rewriting).push(files).push(going).push(line);
-        let content = content.spacing(8).padding(12);
         let key = live.state.key;
-        Element::from(content).map(move |message| match key {
+        let content = Element::from(content.spacing(8)).map(move |message| match key {
             Some(key) => to_other(Other::Hub(key), message),
             None => message,
-        })
+        });
+        let answering = self.answering(live).filter(|_| is_new);
+        column![].push(answering).push(content).spacing(8).padding(12).into()
     }
 
     /// Algum servidor em que estou é antigo, e mostra a todos que estou aqui.
@@ -1433,7 +1435,9 @@ impl<'a> HubView<'a> {
         let voices = (has_channels && has_faces(running)).then(|| self.manage_voices(live));
         let has_grades = is_open && live.state.role >= Role::Admin && has_grades(running);
         let grades = has_grades.then(|| self.manage_grades(live));
-        [channels, voices, grades, self.manage_safety(live)].into_iter().flatten().collect()
+        let (reports, sounds) = (self.manage_reports(live), self.manage_sounds(live));
+        let safety = self.manage_safety(live);
+        [reports, channels, voices, sounds, grades, safety].into_iter().flatten().collect()
     }
 
     /// Imagem, nome, endereço, espaço e versão.

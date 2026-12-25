@@ -238,11 +238,13 @@ pub struct Sounds {
     pub enabled: bool,
     /// De 0 a 100.
     pub volume: u8,
+    /// Os sons que o grupo toca nas chamadas. Em zero, nenhum.
+    pub group: u8,
 }
 
 impl Default for Sounds {
     fn default() -> Self {
-        Self { enabled: true, volume: 75 }
+        Self { enabled: true, volume: 75, group: 60 }
     }
 }
 

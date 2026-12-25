@@ -134,6 +134,8 @@ pub enum Side {
     People,
     Chat,
     Friends,
+    /// Os sons do grupo, em um canal de voz.
+    Sounds,
 }
 
 #[derive(Clone, Copy)]
@@ -396,6 +398,7 @@ impl<'a> CallView<'a> {
             | Target::Servers
             | Target::Channels(_)
             | Target::Channel(..)
+            | Target::Post(_)
             | Target::Member(..)
             | Target::Carry(..)
             | Target::Game
@@ -630,7 +633,12 @@ impl<'a> CallView<'a> {
         };
         let (is_friends, open) =
             (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));
+        let sounds = self.home.hub().has_sounds().then(|| {
+            let sounds = self.t.hub.sounds.to_owned();
+            side(Icon::Music, sounds, Side::Sounds)
+        });
         row![self.name(), space::horizontal()]
+            .push(sounds)
             .push(side(Icon::Chat, chat, Side::Chat))
             .push(side(Icon::People, t.people_button.to_owned(), Side::People))
             .push(friends::toggle(self.t, self.friends.circle, is_friends, is_roomy, open))
@@ -932,6 +940,7 @@ impl<'a> CallView<'a> {
         let content = match side {
             Side::People => self.list(),
             Side::Friends => return self.friends.view(),
+            Side::Sounds => return self.home.hub().sounds(),
             // Em um canal de voz, a conversa é a dele, que fica no servidor.
             Side::Chat if self.home.voice_talk().is_some() => {
                 let talk = self.home.hub().voice_chat();

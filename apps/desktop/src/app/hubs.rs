@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
     Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Key, Mood, Pages,
-    Phase, Post, Role, Said, Setup, Sign, State, Trouble, upload,
+    Phase, Poll, Post, Role, Said, Setup, Sign, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
@@ -18,6 +18,7 @@ use bandolargo_network::{
 use bandolargo_storage::SavedServer;
 use iced::Task;
 
+use super::extra::{self, Draft, ExtraMessage, Jingles, Replying};
 use super::hosting::{Broken, Hosted, Move, code_of, prepare, read_place};
 use super::shelf::Shelf;
 use super::{App, CallPlace, Message, dialog, in_background};
@@ -86,6 +87,8 @@ pub enum HubMessage {
     Delete(i64),
     /// Põe o texto desta mensagem no campo, para mudá-lo.
     Rewrite(i64),
+    /// Responder, fixar, votar, denunciar e os sons do grupo.
+    Extra(ExtraMessage),
     /// Marca esta pessoa no que está sendo escrito neste servidor.
     Mark(PublicKey, PublicKey),
     /// Silencia um canal de texto de um servidor da lista, ou o traz de volta.
@@ -220,6 +223,12 @@ pub enum HubDialog {
     Delete(i64),
     /// Os textos que esta mensagem já teve.
     Edits(i64),
+    /// As mensagens fixadas no canal à vista.
+    Pins,
+    /// Uma enquete nova.
+    Poll,
+    /// Denunciar esta mensagem.
+    Report(i64),
     /// Liga ou desliga a minha segunda verificação no servidor à vista.
     Guard,
     /// O que a administração do servidor à vista fez.
@@ -255,6 +264,8 @@ pub struct Live {
     pub shelf: Shelf,
     /// A mensagem que estou mudando.
     pub rewriting: Option<Rewrite>,
+    /// E a que estou respondendo.
+    pub replying: Option<Replying>,
     /// Quanto dos arquivos já foi, de 0 a 100.
     pub sending: Option<Arc<AtomicU32>>,
     /// Canais de que já pedi as mensagens. A ligação os mantém em dia.
@@ -301,6 +312,10 @@ pub struct Hubs {
     pub proof: String,
     /// O servidor com os canais destravados.
     pub arranging: Option<usize>,
+    /// A enquete sendo escrita, e o motivo de uma denúncia.
+    pub poll: Draft,
+    pub reason: String,
+    pub jingles: Jingles,
     pub new_grade: String,
     pub grade_name: String,
     /// Quem talvez receba a posse do servidor.
@@ -360,6 +375,7 @@ impl Live {
 
     fn rewrite(&mut self, id: i64) -> bool {
         self.stop_rewriting();
+        self.replying = None;
         let Some(said) = self.said(id) else { return false };
         let (channel, text) = (said.post.channel, said.text().to_owned());
         let kept = std::mem::replace(&mut self.talk.chat.draft, text);
@@ -420,7 +436,7 @@ impl Live {
         let new = pages.into_iter().flat_map(|it| it.all.iter().rev());
         let new = new.take_while(|said| said.id > seen);
         let new = new.filter(|said| Some(said.author) != me && !quiet.contains(&said.author));
-        new.filter(|said| me.is_some_and(|me| mention::calls(said.text(), &self.state.members, me)))
+        new.filter(|said| me.is_some_and(|me| mention::is_for(said, &self.state.members, me)))
             .count()
     }
 }
@@ -463,7 +479,7 @@ impl App {
     }
 
     /// O servidor à vista.
-    fn shown(&self) -> Option<usize> {
+    pub(super) fn shown(&self) -> Option<usize> {
         let Some(page) = self.hubs.page else { return self.voice_chat() };
         match page {
             HubPage::Talk(index) | HubPage::Manage(index) => {
@@ -644,10 +660,11 @@ impl App {
                     return;
                 }
                 let me = self.identity.as_ref().map(|it| it.key());
-                let calls_me =
-                    me.is_some_and(|me| mention::calls(said.text(), &live.state.members, me));
+                let calls_me = me.is_some_and(|me| mention::is_for(said, &live.state.members, me));
                 let place = live.channel_name(channel).filter(|_| calls_me);
-                let words = place.map(|place| (t.marked)(&shorten(&said.name, 20), &place));
+                let answers = said.quoted.as_ref().is_some_and(|it| Some(it.author) == me);
+                let words = if answers { t.replied_you } else { t.marked };
+                let words = place.map(|place| words(&shorten(&said.name, 20), &place));
                 self.is_calling |= !self.focused;
                 self.play(if calls_me { Cue::MessagePrivate } else { Cue::MessageGroup });
                 // Ocupado, nada aparece por cima: a marca fica contada ao lado do canal.
@@ -666,6 +683,12 @@ impl App {
                     self.close_call(false);
                     self.news = Some((words, Instant::now()));
                 }
+            }
+            Event::Played(id, by) => self.hear_sound(index, *id, *by),
+            Event::Reported(_) => {
+                let words = (t.reported)(&live.state.server);
+                self.news = Some((words, Instant::now()));
+                self.play(Cue::JoinRequest);
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
             Event::Trouble(trouble) => {
@@ -706,12 +729,27 @@ impl App {
         text: String,
         files: Vec<Attached>,
     ) -> Option<String> {
+        self.post_in_hub(key, channel, text, files, None)
+    }
+
+    pub(super) fn post_in_hub(
+        &mut self,
+        key: PublicKey,
+        channel: i64,
+        text: String,
+        files: Vec<Attached>,
+        poll: Option<Poll>,
+    ) -> Option<String> {
         let index = self.hub_index(key)?;
         let me = Key::from_seed(self.seed?)?;
         let live = &mut self.hubs.lives[index];
         live.tickets += 1;
         let ticket = live.tickets;
         let post = Post::write(&me, key, (channel, journal::now()), text, files);
+        let post = match poll {
+            Some(poll) => post.asking(&me, key, poll),
+            None => live.bind(&me, key, post),
+        };
         let of = post.signature.clone();
         live.spoke.insert(channel, Instant::now());
         live.ask(Ask::Say { ticket, post });
@@ -753,6 +791,7 @@ impl App {
                     self.hubs.code.clear();
                 }
                 (self.hubs.guarding, self.hubs.proof) = (None, String::new());
+                extra::open(self, dialog);
                 match dialog {
                     Some(HubDialog::Guard) => {
                         self.hubs.guarding = shown.and_then(|index| self.start_guard(index))
@@ -956,6 +995,7 @@ impl App {
                 }
                 self.follow_hubs();
             }
+            HubMessage::Extra(message) => return self.extra(message),
             HubMessage::Chat(key, message) => return self.write_to(Other::Hub(key), message),
             HubMessage::QuietChannel(index, channel, time) => {
                 self.quiet_channel(index, channel, time);
@@ -1341,6 +1381,14 @@ impl App {
     }
 
     /// Quanto falta para eu poder escrever de novo neste canal, no modo lento.
+    /// O modo lento ainda não deixa. Avisa quanto falta.
+    pub(super) fn is_too_soon(&mut self, index: usize, channel: i64) -> bool {
+        let Some(left) = self.slow_left(index, channel) else { return false };
+        let words = (self.t().hub.slow_wait)(&crate::ui::staff::span(left));
+        self.news = Some((words, Instant::now()));
+        true
+    }
+
     fn slow_left(&self, index: usize, channel: i64) -> Option<u64> {
         let live = &self.hubs.lives[index];
         let me = self.identity.as_ref().map(|it| it.key());
@@ -1371,11 +1419,8 @@ impl App {
         if live.sending.is_some() || (text.is_empty() && files.is_empty()) {
             return Task::none();
         }
-        if let Some(left) = self.slow_left(index, channel) {
-            // O que foi escrito continua no campo.
-            let t = self.t();
-            let words = (t.hub.slow_wait)(&crate::ui::staff::span(left));
-            self.news = Some((words, Instant::now()));
+        // O que foi escrito continua no campo.
+        if self.is_too_soon(index, channel) {
             return Task::none();
         }
         let me = self.my_key();
@@ -1922,6 +1967,137 @@ mod tests {
         press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
         until([&mut ana, &mut leo], "voltar ao de texto", |_, leo| {
             leo.hubs.lives[0].channel == Some(text)
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Leo responde a Ana, ela fixa, os dois votam, e ele denuncia. E um som toca para os dois.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn a_talk_has_answers_pins_polls_reports_and_sounds() {
+        let (mut ana, mut leo, server, folder) = toca("respostas");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let extra = |app: &mut App, it| press(app, HubMessage::Extra(it));
+        let write = |app: &mut App, text: &str| {
+            for it in [ChatMessage::Draft(text.into()), ChatMessage::Send] {
+                press(app, HubMessage::Chat(key, it));
+            }
+        };
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let live = &app.hubs.lives[0];
+                live.channel.and_then(|id| live.state.pages.get(&id)).is_some_and(|it| it.ready)
+            })
+        });
+        let last = |app: &App| app.hubs.lives[0].visible().last().cloned();
+        write(&mut ana, "sábado às nove?");
+        until([&mut ana, &mut leo], "chegar", |_, leo| last(leo).is_some());
+        let id = last(&leo).unwrap().id;
+        // Fora da conversa, Ana conta a resposta como conta uma marca.
+        press(&mut ana, HubMessage::Go(None));
+        ana.news = None;
+        extra(&mut leo, ExtraMessage::Reply(id));
+        assert_eq!(leo.hubs.lives[0].answering().unwrap().name, "Ana");
+        write(&mut leo, "fechado");
+        assert!(leo.hubs.lives[0].replying.is_none());
+        until([&mut ana, &mut leo], "a resposta", |ana, leo| {
+            ana.news.is_some() && last(leo).is_some_and(|it| it.text() == "fechado")
+        });
+        let answer = last(&leo).unwrap();
+        assert_eq!(answer.quoted.as_ref().unwrap().text(), "sábado às nove?");
+        assert!(ana.news.as_ref().unwrap().0.contains("respondeu a você"));
+        let channel = answer.post.channel;
+        let marks = ana.hubs.lives[0].marks(
+            &ana.settings.servers[0],
+            channel,
+            ana.identity.as_ref().map(|it| it.key()),
+            &HashSet::new(),
+        );
+        assert_eq!(marks, 1);
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+
+        // Só quem cuida das mensagens fixa.
+        let labels = |app: &App, id| {
+            let items = app.home().hub().said_options(id).unwrap().1;
+            items.len()
+        };
+        assert!(labels(&ana, id) > labels(&leo, id));
+        extra(&mut ana, ExtraMessage::Pin(id, true));
+        press(&mut leo, HubMessage::Open(Some(HubDialog::Pins)));
+        until([&mut ana, &mut leo], "fixar", |_, leo| {
+            let live = &leo.hubs.lives[0];
+            live.state.pins.get(&channel).is_some_and(|all| all.len() == 1)
+                && live.said(id).unwrap().pinned
+        });
+
+        press(&mut leo, HubMessage::Open(Some(HubDialog::Poll)));
+        extra(&mut leo, ExtraMessage::Question("Que mapa?".into()));
+        extra(&mut leo, ExtraMessage::Poll);
+        assert!(leo.hubs.dialog.is_some(), "sem opções não vai");
+        for (at, option) in ["dust2", "mirage", "nuke"].into_iter().enumerate() {
+            extra(&mut leo, ExtraMessage::Choice(at, option.into()));
+        }
+        assert_eq!(leo.hubs.poll.options.len(), 4, "há sempre um campo a mais");
+        extra(&mut leo, ExtraMessage::Poll);
+        assert!(leo.hubs.dialog.is_none());
+        until([&mut ana, &mut leo], "a enquete", |ana, leo| {
+            [ana, leo].iter().all(|app| last(app).is_some_and(|it| it.post.poll.is_some()))
+        });
+        let poll = last(&ana).unwrap().id;
+        let votes = |app: &App, option| {
+            let said = app.hubs.lives[0].said(poll).unwrap();
+            said.tally.as_ref().map_or(0, |tally| tally.who(option).count())
+        };
+        extra(&mut ana, ExtraMessage::Vote(poll, 1));
+        extra(&mut leo, ExtraMessage::Vote(poll, 1));
+        until([&mut ana, &mut leo], "os votos", |ana, leo| {
+            [ana, leo].iter().all(|app| votes(app, 1) == 2)
+        });
+        // Em outra opção, o voto muda. Na mesma, sai.
+        extra(&mut ana, ExtraMessage::Vote(poll, 0));
+        extra(&mut leo, ExtraMessage::Vote(poll, 1));
+        until([&mut ana, &mut leo], "mudar", |ana, leo| {
+            [ana, leo].iter().all(|app| (votes(app, 0), votes(app, 1)) == (1, 0))
+        });
+
+        ana.news = None;
+        press(&mut leo, HubMessage::Open(Some(HubDialog::Report(id))));
+        extra(&mut leo, ExtraMessage::Reason("teste".into()));
+        extra(&mut leo, ExtraMessage::Report(id));
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = ana.update(Message::Tick);
+        // A dona é a denunciada: ela não fica sabendo.
+        assert!(ana.hubs.lives[0].state.reports.is_empty() && ana.news.is_none());
+        extra(&mut ana, ExtraMessage::Report(answer.id));
+        until([&mut ana, &mut leo], "a denúncia", |ana, _| {
+            ana.hubs.lives[0].state.reports.len() == 1
+        });
+
+        // O som sai do computador de Ana já no nosso formato, e toca para os dois.
+        let file = folder.join("Buzina_do_time.wav");
+        std::fs::write(&file, include_bytes!("../../../../assets/sounds/ringing.wav")).unwrap();
+        let (_, address, me) = ana.hub_place(key).unwrap();
+        let sent = extra::send_sound((&address, &me, key), &file);
+        extra(&mut ana, ExtraMessage::SoundSent(key, extra::name_of(&file), sent));
+        until([&mut ana, &mut leo], "o som na lista", |_, leo| {
+            leo.hubs.lives[0].state.sounds.first().is_some_and(|it| it.name == "Buzina do time")
+        });
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::JoinVoice(0, voice));
+        }
+        until([&mut ana, &mut leo], "no canal de voz", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people.len() == 2
+        });
+        assert!(leo.home().hub().has_sounds());
+        let sound = leo.hubs.lives[0].state.sounds[0].id;
+        extra(&mut leo, ExtraMessage::PlaySound(sound));
+        until([&mut ana, &mut leo], "tocar nos dois", |ana, leo| {
+            [ana, leo].iter().all(|app| app.hubs.jingles.heard() == 1)
         });
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();

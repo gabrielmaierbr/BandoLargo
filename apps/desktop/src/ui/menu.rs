@@ -39,6 +39,8 @@ pub enum Target {
     File(FileId),
     /// Mensagem desta pessoa no chat.
     Said(PeerId),
+    /// Mensagem de um servidor, na conversa à vista.
+    Post(i64),
     /// Alguém da lista de amigos.
     Friend(PublicKey),
     /// O meu cartão: como apareço, e o meu perfil.

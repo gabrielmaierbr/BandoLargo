@@ -14,6 +14,7 @@ pub mod jingle;
 mod keeper;
 mod level;
 mod microphone;
+pub mod note;
 pub mod outside;
 mod platform;
 mod player;

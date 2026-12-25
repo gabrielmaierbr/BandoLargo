@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use bandolargo_hub::Said;
 use bandolargo_i18n::Texts;
 use bandolargo_network::{Content, Proof, PublicKey, STAMP_KEY, code, hash};
 
@@ -175,6 +176,47 @@ pub fn page(t: &Texts, log: &CallLog, about: &Who, now: u64) -> String {
         add(&format!("Ed25519: {STAMP_KEY}</pre>"));
     }
     add("</body></html>\n");
+    out
+}
+
+/// Uma mensagem de um servidor, com a assinatura que prova de quem é. `place` diz onde foi escrita.
+pub fn of_message(t: &Texts, (place, server): (&str, PublicKey), said: &Said, now: u64) -> String {
+    let s = &t.safety;
+    let mut out = String::new();
+    let mut add = |text: &str| out.push_str(text);
+    add("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">");
+    add("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
+         style-src 'unsafe-inline'\">");
+    add(&format!("<title>{}</title><style>{STYLE}</style></head><body>", safe(s.doc_title)));
+    add(&format!("<h1>{}</h1><table>", safe(s.doc_title)));
+    for (name, value) in [
+        (s.doc_reported, safe(&format!("{} ({})", said.name, code(said.author)))),
+        (s.doc_room, safe(&format!("{place} ({})", code(server)))),
+        (s.doc_when, when(said.post.at)),
+        (s.doc_made, when(now)),
+    ] {
+        add(&format!("<tr><th>{}</th><td>{value}</td></tr>", safe(name)));
+    }
+    add(&format!("</table><h2>{}</h2><table>", safe(s.doc_messages)));
+    // O que foi escrito primeiro, e como está agora.
+    let edited = said.edit.as_ref().map(|edit| (edit.at, &edit.text));
+    for (at, text) in [(said.post.at, &said.post.text)].into_iter().chain(edited) {
+        add(&format!("<tr><td>{}</td><td>{}</td></tr>", when(at), safe(text)));
+    }
+    for file in &said.post.files {
+        let words = safe(&(s.doc_file)(&file.name));
+        let (size, hash) = (file.size, safe(&file.sha256));
+        add(&format!("<tr><td></td><td>{words}<br>{size} bytes<br>SHA-256: {hash}</td></tr>"));
+    }
+    let proof = serde_json::json!({
+        "server": server, "author": said.author, "post": said.post, "edit": said.edit,
+    });
+    add(&format!(
+        "</table><h2>{}</h2><p>{}</p><pre>{}</pre></body></html>\n",
+        safe(s.doc_technical),
+        safe(s.doc_post_text),
+        safe(&proof.to_string()),
+    ));
     out
 }
 

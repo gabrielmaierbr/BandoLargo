@@ -1,0 +1,467 @@
+//! O que se faz com uma mensagem de um servidor além de ler: responder, fixar, votar e denunciar.
+//! E os sons do grupo.
+
+use bandolargo_hub::{Phase, Poll, Power, Report, Role, Said, Sound, Tally};
+use iced::widget::{column, container, row, space, text};
+use iced::{Center, Element, Fill, Padding};
+
+use super::button::{button, mark};
+use super::hint;
+use super::hubs::{HubView, send, tool, version, when};
+use super::icons::{self, Icon};
+use super::menu::{self, Item, Target};
+use super::shell::line;
+use super::theme::{self, Kind};
+use super::widgets::{action, caption, card, footer, input, quiet, scroll, shorten, small, title};
+use super::{call::Side, fonts};
+use crate::app::extra::ExtraMessage;
+use crate::app::{HubDialog, HubLive, HubMessage, Message};
+
+/// A partir desta, o servidor aceita respostas, fixadas, enquetes, sons e denúncias.
+const TALKS: [u32; 3] = [0, 17, 2];
+/// Largura do painel de sons, ao lado da chamada.
+const SOUNDS: f32 = 252.0;
+const ACT: f32 = 26.0;
+
+pub fn talks(running: &str) -> bool {
+    version(running) >= TALKS
+}
+
+fn extra(message: ExtraMessage) -> Message {
+    send(HubMessage::Extra(message))
+}
+
+fn open(dialog: HubDialog) -> Message {
+    send(HubMessage::Open(Some(dialog)))
+}
+
+fn check<'a>(
+    label: &'a str,
+    on: bool,
+    press: impl Fn(bool) -> Message + 'a,
+) -> Element<'a, Message> {
+    let check = iced::widget::checkbox(on)
+        .label(label)
+        .on_toggle(press)
+        .style(theme::check)
+        .text_size(14)
+        .spacing(10)
+        .size(18);
+    check.into()
+}
+
+/// Só do tamanho do que há dentro, e até `most`. `is_long`: guarda lugar para a barra de rolagem.
+fn up_to<'a>(
+    most: f32,
+    content: impl Into<Element<'a, Message>>,
+    is_long: bool,
+) -> Element<'a, Message> {
+    let room = if is_long { 14.0 } else { 0.0 };
+    let content = container(content).padding(Padding::ZERO.right(room));
+    let list = iced::widget::scrollable(content).style(theme::scroll).width(Fill);
+    container(super::motion::glide(list)).max_height(most).into()
+}
+
+/// O começo de uma mensagem, em uma linha só.
+fn first_line(said: &Said, most: usize) -> String {
+    let words = said.text().split_whitespace().collect::<Vec<_>>().join(" ");
+    match said.post.files.first().filter(|_| words.is_empty()) {
+        Some(file) => shorten(&file.name, most),
+        None => shorten(&words, most),
+    }
+}
+
+impl<'a> HubView<'a> {
+    /// O que dá para fazer com esta mensagem. Vazio não abre nada.
+    pub fn said_options(self, id: i64) -> Option<(String, Vec<Item<'a>>)> {
+        let (live, said) = self.found(id)?;
+        let t = &self.t.hub;
+        let is_open = live.state.phase == Phase::Open;
+        let is_new = talks(&live.state.running);
+        let is_mine = Some(said.author) == self.me;
+        let rules = live.state.can(self.me, Power::Messages);
+        // No que a busca achou, a conversa em que ela está não está à vista.
+        let is_here = live.state.found.is_none();
+        let is_poll = said.post.poll.is_some();
+        let mut items = Vec::new();
+        if is_open && is_new && is_here {
+            items.push(Item::Action(t.reply, extra(ExtraMessage::Reply(id))));
+        }
+        if is_open && is_mine && is_here && !is_poll {
+            let press = if version(&live.state.running) < super::hubs::EDITS {
+                HubMessage::TooOld
+            } else {
+                HubMessage::Rewrite(id)
+            };
+            items.push(Item::Action(t.edit, send(press)));
+        }
+        if is_open && is_new && rules {
+            let label = if said.pinned { t.unpin } else { t.pin };
+            items.push(Item::Action(label, extra(ExtraMessage::Pin(id, !said.pinned))));
+        }
+        let is_closed = said.tally.as_ref().is_some_and(|tally| tally.closed);
+        if is_open && is_poll && !is_closed && (is_mine || rules) {
+            items.push(Item::Action(t.poll_end, extra(ExtraMessage::ClosePoll(id))));
+        }
+        if !is_mine {
+            items.push(Item::Danger(self.t.safety.report, open(HubDialog::Report(id))));
+        }
+        if is_open && (is_mine || rules) {
+            items.push(Item::Danger(t.delete, open(HubDialog::Delete(id))));
+        }
+        let name = live.state.members.iter().find(|it| it.key == said.author);
+        let name = name.map_or(&said.name, |member| &member.name);
+        (!items.is_empty()).then(|| (shorten(name, 24), items))
+    }
+
+    /// Responder e o resto, só com o mouse em cima da mensagem. O botão direito abre o mesmo.
+    pub fn acted(
+        self,
+        content: Element<'a, Message>,
+        live: &HubLive,
+        id: i64,
+    ) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let target = Target::Post(id);
+        let act = |icon, size| {
+            button(iced::widget::center(mark(icon, size)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(ACT)
+                .height(ACT)
+        };
+        let can_reply = live.state.phase == Phase::Open
+            && live.state.found.is_none()
+            && talks(&live.state.running);
+        let reply = can_reply.then(|| {
+            let reply = act(Icon::Reply, 13.0).on_press(extra(ExtraMessage::Reply(id)));
+            hint::hint(reply, t.reply, hint::Side::Above)
+        });
+        let more =
+            act(Icon::More, 15.0).on_press(Message::Menu(Some(menu::Menu { target, at: None })));
+        let more = hint::hint(menu::opener(more, target), t.more, hint::Side::Above);
+        let acts = container(row![].push(reply).push(more)).padding(1).style(theme::panel);
+        let acts = container(acts).align_right(Fill);
+        menu::spot(iced::widget::hover(content, acts), target)
+    }
+
+    /// A mensagem a que esta responde, em cima dela.
+    pub fn quoted(self, live: &'a HubLive, said: &'a Said) -> Option<Element<'a, Message>> {
+        said.post.reply.as_ref()?;
+        let icon = icons::icon(Icon::Reply, 12.0, |c| c.muted);
+        let line = row![icon].spacing(6).align_y(Center);
+        let line = match &said.quoted {
+            Some(quoted) => {
+                let name = live.state.members.iter().find(|it| it.key == quoted.author);
+                let name = name.map_or(&quoted.name, |member| &member.name);
+                let name = text(shorten(name, 20)).size(12).font(fonts::SEMIBOLD);
+                let words = caption(first_line(quoted, 90)).wrapping(text::Wrapping::None);
+                line.push(name.style(theme::tinted(|c| c.secondary)))
+                    .push(container(words).width(Fill).clip(true))
+            }
+            None => line.push(caption(self.t.hub.replied_gone)),
+        };
+        Some(line.into())
+    }
+
+    /// Embaixo, no lugar de escrever: a quem estou respondendo.
+    pub fn answering(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        let reply = live.answering()?;
+        let stop = button(iced::widget::center(mark(Icon::Close, 9.0)));
+        let stop = stop.kind(Kind::Quiet).padding(0).width(24).height(24);
+        let stop = stop.on_press(extra(ExtraMessage::StopReply));
+        let icon = icons::icon(Icon::Reply, 13.0, |c| c.secondary);
+        let words = caption((self.t.hub.replying)(&shorten(&reply.name, 24)));
+        let line = row![icon, words.width(Fill), stop].spacing(8).align_y(Center);
+        Some(line.into())
+    }
+
+    /// Uma enquete no lugar do texto: cada opção é um botão com quanto ela tem.
+    pub fn poll(self, live: &'a HubLive, said: &'a Said, poll: &'a Poll) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let none = Tally::default();
+        let tally = said.tally.as_ref().unwrap_or(&none);
+        let mine = self.me.map_or(&[][..], |me| tally.of(me));
+        // Quem já escolheu ou não pode mais vê o resultado; antes disso, também: não é segredo.
+        let voters = tally.votes.iter().filter(|(_, all)| !all.is_empty()).count();
+        let can = live.state.phase == Phase::Open && !tally.closed;
+        let options = poll.options.iter().enumerate().map(|(at, option)| {
+            let who: Vec<_> = tally.who(at).collect();
+            let number = u8::try_from(at).unwrap_or(u8::MAX);
+            let is_mine = mine.contains(&number);
+            #[allow(clippy::cast_precision_loss)]
+            let part = if voters == 0 { 0.0 } else { who.len() as f32 / voters as f32 };
+            let tick = is_mine.then(|| icons::icon(Icon::Check, 11.0, |c| c.accent));
+            let tick = container(column![].push(tick)).center(18).style(theme::tick(is_mine));
+            let name = text(option).size(13).wrapping(text::Wrapping::WordOrGlyph);
+            let line = row![tick, name.width(Fill), caption(who.len().to_string())];
+            let line = line.spacing(10).align_y(Center);
+            let bar = iced::widget::progress_bar(0.0..=1.0, part).girth(4).style(theme::meter);
+            let press = can.then(|| extra(ExtraMessage::Vote(said.id, number)));
+            let choice = button(column![line, bar].spacing(7))
+                .kind(Kind::Secondary)
+                .padding([8, 10])
+                .width(Fill)
+                .on_press_maybe(press);
+            let names = who.iter().filter_map(|key| {
+                let member = live.state.members.iter().find(|it| it.key == *key)?;
+                Some(shorten(&member.name, 20))
+            });
+            let names = names.take(12).collect::<Vec<_>>().join(", ");
+            if names.is_empty() {
+                choice.into()
+            } else {
+                hint::hint(choice, names, hint::Side::Above)
+            }
+        });
+        let question = text(&poll.question).size(14).font(fonts::SEMIBOLD);
+        let question = question.wrapping(text::Wrapping::WordOrGlyph);
+        let count = caption((t.votes)(&voters.to_string()));
+        let closed =
+            tally.closed.then(|| caption(t.poll_closed).style(theme::tinted(|c| c.warning)));
+        let below = row![count].push(closed).spacing(10);
+        let content = column![question].extend(options).push(below).spacing(8);
+        container(content).padding(12).max_width(420).width(Fill).style(theme::inset).into()
+    }
+
+    /// No alto da conversa. Mostra as mensagens fixadas nela.
+    pub fn pins_button(self, live: &HubLive) -> Option<Element<'a, Message>> {
+        let is_open = live.state.phase == Phase::Open && live.channel.is_some();
+        (is_open && talks(&live.state.running)).then(|| {
+            let pins = button(iced::widget::center(mark(Icon::Pin, 14.0)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(28)
+                .height(28)
+                .on_press(open(HubDialog::Pins));
+            hint::hint(pins, self.t.hub.pins, hint::Side::Below)
+        })
+    }
+
+    /// Ao lado de anexar.
+    pub fn poll_button(self, live: &HubLive) -> Option<Element<'a, Message>> {
+        (live.state.phase == Phase::Open && talks(&live.state.running)).then(|| {
+            let poll = tool(Icon::Poll, Kind::Secondary)
+                .width(theme::CONTROL)
+                .height(theme::CONTROL)
+                .on_press(open(HubDialog::Poll));
+            hint::hint(poll, self.t.hub.poll_new, hint::Side::Above)
+        })
+    }
+
+    pub fn pins(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let live = self.shown();
+        let all = live.and_then(|live| live.state.pins.get(&live.channel?));
+        let all = all.map_or(&[][..], |all| all);
+        let list: Element<'a, Message> = if all.is_empty() {
+            container(quiet(t.pins_empty)).center_x(Fill).padding([28, 0]).into()
+        } else {
+            let rules = live.is_some_and(|live| live.state.can(self.me, Power::Messages));
+            let rows = all.iter().map(|said| {
+                let name = text(shorten(&said.name, 24)).size(13).font(fonts::BOLD);
+                let drop = rules.then(|| {
+                    small(t.unpin, Kind::Secondary, theme::SMALL)
+                        .on_press(extra(ExtraMessage::Pin(said.id, false)))
+                });
+                let head = row![name, caption(when(said.post.at)), space::horizontal()].push(drop);
+                let words = (!said.text().is_empty())
+                    .then(|| text(said.text()).size(13).wrapping(text::Wrapping::WordOrGlyph));
+                let files = said.post.files.iter().map(|file| {
+                    let icon = icons::icon(Icon::File, 13.0, |c| c.secondary);
+                    let name = caption(shorten(&file.name, 48));
+                    row![icon, name].spacing(6).align_y(Center).into()
+                });
+                let content = column![head.spacing(8).align_y(Center)].push(words);
+                let content = content.extend(files).spacing(6);
+                container(content).padding(12).width(Fill).style(theme::inset).into()
+            });
+            up_to(420.0, column(rows).spacing(8), all.len() > 2)
+        };
+        column![title(t.pins), list, self.dismiss()].spacing(16).into()
+    }
+
+    fn dismiss(self) -> Element<'a, Message> {
+        let close = action(self.t.actions.dismiss, Kind::Secondary, theme::MEDIUM);
+        container(close.on_press(send(HubMessage::Open(None)))).align_right(Fill).into()
+    }
+
+    pub fn new_poll(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let draft = &self.hubs.poll;
+        let ready = draft.ready().map(|_| extra(ExtraMessage::Poll));
+        let question =
+            input(t.poll_question, &draft.question, |text| extra(ExtraMessage::Question(text)));
+        let options = draft.options.iter().enumerate().map(|(at, option)| {
+            let hint = (t.poll_option)(&(at + 1).to_string());
+            input(&hint, option, move |text| extra(ExtraMessage::Choice(at, text)))
+                .on_submit_maybe(ready.clone())
+                .into()
+        });
+        let options = up_to(300.0, column(options).spacing(8), draft.options.len() > 6);
+        let many = check(t.poll_many, draft.many, |on| extra(ExtraMessage::Many(on)));
+        let create = action(t.poll_new, Kind::Primary, theme::LARGE).on_press_maybe(ready.clone());
+        column![title(t.poll), question, options, many, footer(self.cancel(), create)]
+            .spacing(16)
+            .into()
+    }
+
+    /// Os dois caminhos de uma denúncia: quem cuida do servidor, e a polícia.
+    pub fn report(self, id: i64) -> Element<'a, Message> {
+        let (t, s) = (&self.t.hub, &self.t.safety);
+        let found = self.found(id);
+        let words = found.map(|(_, said)| (said, first_line(said, 160))).map(|(said, words)| {
+            let head = caption(format!("{} · {}", shorten(&said.name, 24), when(said.post.at)));
+            let words = text(words).size(13).wrapping(text::Wrapping::WordOrGlyph);
+            container(column![head, words].spacing(4))
+                .padding([8, 10])
+                .width(Fill)
+                .style(theme::inset)
+        });
+        let can_tell = found
+            .is_some_and(|(live, _)| live.state.phase == Phase::Open && talks(&live.state.running));
+        let reason = can_tell.then(|| {
+            let reason =
+                input(t.report_reason, &self.hubs.reason, |text| extra(ExtraMessage::Reason(text)));
+            column![reason, caption(t.report_seen)].spacing(8)
+        });
+        let tell = can_tell.then(|| {
+            let tell = action(t.report_staff, Kind::Primary, theme::LARGE);
+            tell.on_press(extra(ExtraMessage::Report(id)))
+        });
+        let save = small(s.report_save, Kind::Secondary, theme::MEDIUM);
+        let save = save.on_press(extra(ExtraMessage::Save(id)));
+        let law = text(t.report_law).size(14).font(fonts::SEMIBOLD);
+        let law = row![law.width(Fill), save].spacing(12).align_y(Center);
+        let law = column![
+            law,
+            caption(s.report_where_text),
+            caption(s.report_careful).style(theme::tinted(|c| c.warning))
+        ];
+        let law = container(law.spacing(8)).padding(12).width(Fill).style(theme::inset);
+        let below = row![self.cancel(), space::horizontal()].push(tell).align_y(Center);
+        column![title(s.report)].push(words).push(reason).push(law).push(below).spacing(16).into()
+    }
+
+    /// Em Gerenciar, as denúncias em aberto. Nada, se não há nenhuma.
+    pub fn manage_reports(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        if live.state.reports.is_empty() {
+            return None;
+        }
+        let t = &self.t.hub;
+        let rows = live.state.reports.iter().map(|report| self.reported(live, report));
+        let head = text(t.reports).size(14).font(fonts::SEMIBOLD);
+        Some(card(column![head].extend(rows).spacing(12)).width(Fill).into())
+    }
+
+    fn reported(self, live: &'a HubLive, report: &'a Report) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let who = text(shorten(&report.about.name, 24)).size(13).font(fonts::BOLD);
+        let head = row![who, caption(format!("{} · {}", report.place, when(report.at)))];
+        let words = (!report.text.is_empty()).then(|| {
+            let words = text(&report.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
+            container(words).padding([8, 10]).width(Fill).style(theme::inset)
+        });
+        let files =
+            (report.files > 0).then(|| caption((t.report_files)(&report.files.to_string())));
+        let by = caption((t.report_by)(&shorten(&report.by.name, 24)));
+        let reason = (!report.reason.is_empty())
+            .then(|| text(&report.reason).size(13).wrapping(text::Wrapping::WordOrGlyph));
+        let member = live.state.members.iter().find(|it| it.key == report.about.key);
+        let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live));
+        let ban = member.filter(|it| self.can_rule(live, it)).zip(index).map(|(member, index)| {
+            small(t.ban_here, Kind::Danger, theme::MEDIUM)
+                .on_press(open(HubDialog::Ban(index, member.key)))
+        });
+        let delete = small(t.delete, Kind::Secondary, theme::MEDIUM)
+            .on_press(send(HubMessage::Delete(report.message)));
+        let close = small(t.report_close, Kind::Secondary, theme::MEDIUM)
+            .on_press(extra(ExtraMessage::CloseReport(report.id)));
+        let buttons = row![delete].push(ban).push(space::horizontal()).push(close).spacing(8);
+        let content = column![head.spacing(8).align_y(Center)].push(words).push(files);
+        let content = content.push(by).push(reason).push(buttons).spacing(8);
+        container(content).padding(12).width(Fill).style(theme::panel).into()
+    }
+
+    /// Em Gerenciar, só para quem é dono.
+    pub fn manage_sounds(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        let is_owner = live.state.phase == Phase::Open && live.state.role == Role::Owner;
+        if !is_owner || !talks(&live.state.running) {
+            return None;
+        }
+        let t = &self.t.hub;
+        let rows = live.state.sounds.iter().map(|sound| {
+            let icon = icons::icon(Icon::Music, 14.0, |c| c.secondary);
+            let name = text(&sound.name).size(14).font(fonts::SEMIBOLD);
+            let hear = tool(Icon::Play, Kind::Quiet);
+            let hear = hear.on_press(extra(ExtraMessage::Hear(sound.id)));
+            let drop = tool(Icon::Close, Kind::Quiet);
+            let drop = drop.on_press(extra(ExtraMessage::DropSound(sound.id)));
+            row![icon, name.width(Fill)]
+                .push(hint::hint(hear, t.sound_hear, hint::Side::Above))
+                .push(hint::hint(drop, t.sound_drop, hint::Side::Above))
+                .spacing(8)
+                .align_y(Center)
+                .into()
+        });
+        let has_room = live.state.sounds.len() < Sound::MOST;
+        let add = small(t.sound_add, Kind::Secondary, 0.0).width(Fill);
+        let add = add.on_press_maybe(has_room.then(|| extra(ExtraMessage::AddSound)));
+        let head = text(t.sounds).size(14).font(fonts::SEMIBOLD);
+        let content = column![head].extend(rows).push(add).push(caption(t.sound_kinds));
+        Some(card(content.spacing(10)).width(Fill).into())
+    }
+
+    /// Se há o que tocar no canal de voz em que estou.
+    pub fn has_sounds(self) -> bool {
+        let live = self.home.voice_place().and_then(|(index, _)| self.hubs.lives.get(index));
+        live.is_some_and(|live| !live.state.sounds.is_empty())
+    }
+
+    /// Ao lado da chamada.
+    pub fn sounds(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let live = self.home.voice_place().and_then(|(index, _)| self.hubs.lives.get(index));
+        let Some(live) = live else { return space().into() };
+        let close = button(iced::widget::center(mark(Icon::Close, 10.0)));
+        let close = close.kind(Kind::Quiet).padding(0).width(30).height(30);
+        let close = close.on_press(Message::ToggleSide(Side::Sounds));
+        let name = text(t.sounds).size(14).font(fonts::BOLD);
+        let head = row![name.width(Fill), close].spacing(10).align_y(Center);
+        let head = container(head).padding(Padding::from([8, 8]).left(16));
+        let rows = live.state.sounds.iter().map(|sound| {
+            let icon = icons::icon(Icon::Music, 14.0, |c| c.secondary);
+            let name = text(&sound.name).size(13).font(fonts::SEMIBOLD);
+            let name = container(name.wrapping(text::Wrapping::None)).width(Fill).clip(true);
+            // Quem tocou o último, para se saber de onde veio.
+            let last = self.hubs.jingles.last.filter(|(id, _)| *id == sound.id);
+            let by = last.and_then(|(_, by)| live.state.members.iter().find(|it| it.key == by));
+            let by = by.map(|by| caption(shorten(&by.name, 12)));
+            button(row![icon, name].push(by).spacing(10).align_y(Center))
+                .kind(Kind::Secondary)
+                .padding([9, 12])
+                .width(Fill)
+                .on_press(extra(ExtraMessage::PlaySound(sound.id)))
+                .into()
+        });
+        let list: Element<'a, Message> = if live.state.sounds.is_empty() {
+            container(quiet(t.sounds_empty)).center(Fill).into()
+        } else {
+            scroll(container(column(rows).spacing(6)).padding(12))
+        };
+        let volume = super::widgets::volume(
+            t.sounds_volume,
+            u16::from(self.home.group_volume),
+            100,
+            |percent| extra(ExtraMessage::SoundsVolume(u8::try_from(percent).unwrap_or(100))),
+        );
+        let content = column![
+            head,
+            line(),
+            container(list).height(Fill),
+            line(),
+            container(volume).padding([10, 14])
+        ];
+        container(content).width(SOUNDS).height(Fill).clip(true).style(theme::block).into()
+    }
+}

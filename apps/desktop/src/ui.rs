@@ -8,6 +8,7 @@ pub mod chat;
 pub mod cover;
 pub mod crop;
 pub mod dialog;
+pub mod extra;
 pub mod files;
 pub mod float;
 pub mod fonts;

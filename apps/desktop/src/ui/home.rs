@@ -72,6 +72,8 @@ pub struct Home<'a> {
     /// A frase do meu perfil. Vazia, não há.
     pub phrase: &'a str,
     pub mute: MuteState,
+    /// O volume dos sons que o grupo toca, de 0 a 100.
+    pub group_volume: u8,
     /// O jogo aberto agora.
     pub game: Option<&'a bandolargo_video::Game>,
     /// Nos canais de voz, só quem é amigo aparece.
@@ -196,6 +198,11 @@ impl<'a> Home<'a> {
 
     fn unread(self, index: usize, saved: &SavedServer) -> usize {
         self.hubs.lives.get(index).map_or(0, |live| live.unread(saved))
+    }
+
+    /// O canal de voz em que estou.
+    pub fn voice_place(self) -> Option<(usize, i64)> {
+        self.mini?.place
     }
 
     /// A conversa escrita do canal de voz em que estou: o servidor, o canal, e se há algo por ler.
