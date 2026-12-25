@@ -44,6 +44,8 @@ pub struct Profile<'a> {
     pub photo: Option<&'a Handle>,
     pub banner: Option<&'a Handle>,
     pub is_me: bool,
+    /// Marcado assim no servidor por onde cheguei a ele: não se pede amizade a um bot.
+    pub is_bot: bool,
     /// Está transmitindo na chamada em que estou, e se já assisto.
     pub screen: Option<(PeerId, bool)>,
     /// Como aparece. `None` para quem está fora.
@@ -114,6 +116,8 @@ impl<'a> Profile<'a> {
     fn body(self) -> Element<'a, Message> {
         let f = &self.t.friends;
         let name = text(shorten(&self.name, 32)).size(20).font(fonts::BOLD);
+        let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
+        let name = name.spacing(8).align_y(Center);
         let status = mood_line(self.t, self.mood, f.offline);
         let playing = self.playing.map(playing_line);
         let copy = send(ProfileMessage::Copy);
@@ -173,7 +177,7 @@ impl<'a> Profile<'a> {
             Some(Bond::Friends) => None,
             Some(Bond::Asked) => Some(caption(f.waiting_answer).into()),
             Some(Bond::Wants) => Some(add(f.accept)),
-            Some(Bond::Refused) | None => Some(add(f.befriend)),
+            Some(Bond::Refused) | None => (!self.is_bot).then(|| add(f.befriend)),
         };
         // Uma ação principal só.
         let is_live = self.screen.is_some_and(|(_, on)| !on);

@@ -120,6 +120,9 @@ pub struct Member {
     /// Usa a segunda verificação. Só para quem cuida das pessoas.
     #[serde(default)]
     pub guarded: bool,
+    /// Quem cuida das pessoas disse que isto é um bot. Desde a 0.18.1.
+    #[serde(default)]
+    pub bot: bool,
 }
 
 impl Member {
@@ -665,6 +668,11 @@ pub enum Deed {
     CategoryGone {
         name: String,
     },
+    /// Pôs ou tirou a marca de bot.
+    Bot {
+        who: Named,
+        on: bool,
+    },
     /// Pôs ou tirou o PIN.
     Locked {
         place: String,
@@ -948,6 +956,11 @@ pub enum Ask {
     Circle {
         of: Sign,
         people: Vec<PublicKey>,
+    },
+    /// Diz que esta pessoa é um bot, ou que não é.
+    Bot {
+        key: PublicKey,
+        on: bool,
     },
     /// Se concordo com este pedido. Uma recusa basta para acabar com ele.
     Agree {

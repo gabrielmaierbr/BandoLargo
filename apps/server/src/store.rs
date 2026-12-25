@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS faces (
 CREATE TABLE IF NOT EXISTS banners (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
+CREATE TABLE IF NOT EXISTS bots (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE) STRICT;
 CREATE TABLE IF NOT EXISTS locks (
     kind INTEGER NOT NULL, channel INTEGER NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL,
     PRIMARY KEY (kind, channel)) STRICT;
@@ -348,7 +350,8 @@ impl Store {
             hushed.entry(key).or_default().push(voice);
         }
         let query = "SELECT key, name, role, faces.still, faces.motion, banners.still, \
-            banners.motion FROM members LEFT JOIN faces USING (key) LEFT JOIN banners USING (key) \
+            banners.motion, key IN (SELECT key FROM bots) \
+            FROM members LEFT JOIN faces USING (key) LEFT JOIN banners USING (key) \
             WHERE state = ? ORDER BY since, key";
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([state], |row| {
@@ -361,7 +364,7 @@ impl Store {
                 let (still, motion): (Option<String>, _) = (row.get(at)?, row.get(at + 1)?);
                 Ok(still.map(|still| Face { still, motion }))
             };
-            let (face, banner) = (picture(3)?, picture(5)?);
+            let (face, banner, bot) = (picture(3)?, picture(5)?, row.get(7)?);
             Ok(key.map(|key| Member {
                 key,
                 name,
@@ -374,6 +377,7 @@ impl Store {
                 grades,
                 hushed,
                 guarded: false,
+                bot,
             }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()
@@ -1047,6 +1051,15 @@ impl Store {
             self.0.execute(query, [key.to_string()])?;
         }
         Ok(())
+    }
+
+    pub fn mark_bot(&self, key: PublicKey, on: bool) -> Answer<()> {
+        let query = if on {
+            "INSERT INTO bots VALUES (?) ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM bots WHERE key = ?"
+        };
+        self.0.execute(query, [key.to_string()]).map(drop)
     }
 
     /// Quem usa a segunda verificação.

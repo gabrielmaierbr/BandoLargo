@@ -423,6 +423,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         grades: Vec::new(),
         hushed: Vec::new(),
         guarded: false,
+        bot: false,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -2051,28 +2052,34 @@ fn names_in_a_server_open_the_profile() {
 }
 
 /// Do perfil dá para escrever a qualquer pessoa, menos a quem bloqueei.
+/// Alguém que não conheço.
+fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
+    Profile {
+        t,
+        key: PublicKey([2; 32]),
+        name: "Bia".into(),
+        index: 2,
+        photo: None,
+        banner: None,
+        is_me: false,
+        is_bot,
+        screen: None,
+        mood: None,
+        phrase: None,
+        playing: None,
+        places: Vec::new(),
+        bond: None,
+        has_friends: true,
+        is_blocked: false,
+        copied: None,
+    }
+}
+
 #[test]
 fn anyone_can_be_written_to_from_the_profile() {
     for language in Language::ALL {
         let t = language.texts();
-        let profile = |bond, is_blocked| Profile {
-            t,
-            key: PublicKey([2; 32]),
-            name: "Bia".into(),
-            index: 2,
-            photo: None,
-            banner: None,
-            is_me: false,
-            screen: None,
-            mood: None,
-            phrase: None,
-            playing: None,
-            places: Vec::new(),
-            bond,
-            has_friends: true,
-            is_blocked,
-            copied: None,
-        };
+        let profile = |bond, is_blocked| Profile { bond, is_blocked, ..stranger(t, false) };
         for bond in [None, Some(Bond::Friends), Some(Bond::Asked), Some(Bond::Wants)] {
             let sent = click(profile(bond, false).view(), USUAL, t.friends.message);
             assert!(matches!(sent[..], [Message::Profile(ProfileMessage::Talk)]), "{sent:?}");
@@ -3730,6 +3737,7 @@ fn photos() {
     let rules = bandolargo_hub::Rules { relay: true, hidden: true, strict: false, guarded: false };
     (state.running, state.rules) = (env!("CARGO_PKG_VERSION").into(), Some(rules));
     state.members[1].guarded = true;
+    state.members[2].bot = true;
     for (channel, slow) in state.channels.iter_mut().zip([0, 30, 300]) {
         channel.slow = Some(slow);
     }
@@ -4096,6 +4104,7 @@ fn photos() {
         photo: portraits().of(None),
         banner,
         is_me: false,
+        is_bot: false,
         screen: None,
         mood: Some(Mood::Busy),
         phrase: None,
@@ -4113,6 +4122,7 @@ fn photos() {
     for (name, t, dark, size, profile) in [
         ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),
         ("perfil-novo", pt, true, USUAL, shown(pt, None, None)),
+        ("perfil-bot", pt, true, USUAL, Profile { is_bot: true, ..shown(pt, None, None) }),
         (
             "perfil-frase",
             pt,
@@ -4722,6 +4732,31 @@ fn photos() {
     wide.invite = None;
     wide.reach = Reach::Checking;
     photo("vazia-preparando", true, USUAL, call(pt, &wide, &[]).view());
+}
+
+/// Um bot tem a marca ao lado do nome, e ninguém lhe pede amizade por ali.
+#[test]
+fn nobody_befriends_a_bot() {
+    let (servers, mut hubs) = lively_hub();
+    let bia = PublicKey([3; 32]);
+    hubs.lives[0].state.keeps = true;
+    hubs.page = Some(HubPage::Talk(0));
+    for language in Language::ALL {
+        let t = language.texts();
+        for is_bot in [false, true] {
+            hubs.lives[0].state.members[2].bot = is_bot;
+            let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+            assert_eq!(simulate(page, USUAL).find(t.hub.bot).is_ok(), is_bot);
+            let items = hub_view(t, &servers, &hubs).member_options(0, bia);
+            let marks = items.iter().any(|item| {
+                matches!(item, Item::Check(label, on, Message::Hub(HubMessage::Bot(0, key, next)))
+                    if *label == t.hub.bot_mark && *on == is_bot && *next != is_bot && *key == bia)
+            });
+            assert!(marks);
+            let profile = stranger(t, is_bot);
+            assert_eq!(simulate(profile.view(), USUAL).find(t.friends.befriend).is_ok(), !is_bot);
+        }
+    }
 }
 
 /// Um canal trancado, um só de Leo e Bia, um pedido à espera e um que não vejo.

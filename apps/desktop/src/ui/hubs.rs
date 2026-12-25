@@ -240,6 +240,13 @@ pub fn mode_mark<'a>(mode: Option<Mode>, size: f32) -> Option<Element<'a, Messag
     Some(super::icons::icon(icon, size, |c| c.secondary).into())
 }
 
+/// Ao lado do nome de um bot.
+pub fn bot_tag<'a>(t: &'a Texts, is_bot: bool) -> Option<Element<'a, Message>> {
+    let words = text(t.hub.bot).size(10).font(fonts::BOLD);
+    let tag = container(words).padding([1, 5]).style(theme::badge(|c| c.info));
+    is_bot.then(|| tag.into())
+}
+
 /// Só alguns veem este canal.
 fn lock<'a>(
     access: Option<&Access>,
@@ -843,6 +850,10 @@ impl<'a> HubView<'a> {
         if is_in_voice && version(&live.state.running) >= EXPELS {
             items.push(Item::Danger(t.expel, send(HubMessage::Expel(index, key))));
         }
+        if live.state.keeps {
+            let mark = HubMessage::Bot(index, key, !member.bot);
+            items.push(Item::Check(t.bot_mark, member.bot, send(mark)));
+        }
         let ban = HubMessage::Open(Some(HubDialog::Ban(index, key)));
         items.push(Item::Danger(t.ban_here, send(ban)));
         items
@@ -1218,7 +1229,8 @@ impl<'a> HubView<'a> {
         let moment = if is_copied { self.t.room.copied.to_owned() } else { when(said.post.at) };
         let who = known_by(who, said.author);
         let pinned = said.pinned.then(|| super::icons::icon(Icon::Pin, 11.0, |c| c.accent));
-        let head = row![who, caption(moment)].push(edited).push(pinned).push(place);
+        let tag = bot_tag(self.t, known.is_some_and(|member| member.bot));
+        let head = row![who].push(tag).push(caption(moment)).push(edited).push(pinned).push(place);
         let head = head.spacing(8).align_y(Center);
         let poll = said.post.poll.as_ref().map(|poll| self.poll(live, said, poll));
         let inside = line.zip(live.state.key).map(|(line, key)| {
@@ -1422,6 +1434,7 @@ impl<'a> HubView<'a> {
         let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
         let phrase = if is_me { self.home.phrase } else { &member.phrase };
         let phrase = (!phrase.is_empty()).then(|| super::friends::phrase_line(phrase, 28));
+        let name = row![name].push(bot_tag(self.t, member.bot)).spacing(6).align_y(Center);
         let words = column![name].push(role.map(caption)).push(grades).push(phrase).spacing(1);
         let dot = container(space()).width(10).height(10).style(theme::dot(mood));
         let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
@@ -1822,7 +1835,7 @@ impl<'a> HubView<'a> {
                     (grade.name.as_str(), is_on, HubMessage::Grant(key, next))
                 }))
             });
-            let is_new = Some(key) != self.me && !self.home.friends.has(key);
+            let is_new = Some(key) != self.me && !self.home.friends.has(key) && !member.bot;
             let befriend = (is_new && self.home.friends.is_on).then(|| {
                 let add = tool(Icon::Plus, Kind::Quiet);
                 let add = add.on_press(Message::Friends(FriendsMessage::AddKey(key)));

@@ -166,6 +166,7 @@ mod tests {
             grades: Vec::new(),
             hushed: Vec::new(),
             guarded: false,
+            bot: false,
         }
     }
 

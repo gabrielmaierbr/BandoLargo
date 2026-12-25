@@ -2197,3 +2197,25 @@ fn a_channel_for_some_needs_every_admin_to_agree() {
     until(&leo, "apagar", |it| it.channels.len() == 1);
     until(&ana, "a lista", |it| it.circles.apart.is_empty());
 }
+
+/// Quem cuida das pessoas marca um bot. Ele não marca ninguém, nem tira a própria marca.
+#[test]
+fn a_bot_is_marked_by_who_runs_the_group() {
+    let place = Place::new("bot");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    let bot = enter(&server, 2, "Música", None);
+    for client in [&ana, &bot] {
+        until(client, "abrir", |it| it.phase == Phase::Open && it.members.len() == 2);
+    }
+    let is_bot = |it: &State| it.members.iter().any(|it| it.key == key(2).public() && it.bot);
+    ana.ask(Ask::Bot { key: key(2).public(), on: true });
+    until(&bot, "a marca", is_bot);
+    for (who, on) in [(2, false), (1, true)] {
+        bot.ask(Ask::Bot { key: key(who).public(), on });
+        assert_eq!(trouble(&bot), Trouble::NotAllowed);
+    }
+    ana.ask(Ask::Bot { key: key(2).public(), on: false });
+    until(&bot, "sem ela", |it| !is_bot(it));
+}

@@ -84,6 +84,7 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::SoundGone { name } => (d.sound_gone)(name),
         Deed::CategoryNew { name } => (d.category_new)(name),
         Deed::CategoryGone { name } => (d.category_gone)(name),
+        Deed::Bot { who, on } => (if *on { d.bot_on } else { d.bot_off })(&name(who)),
         Deed::Locked { place, on } => (if *on { d.locked_on } else { d.locked_off })(place),
         Deed::CircleAsked { place, people } => (d.circle_asked)(&people.join(", "), place),
         Deed::CircleAnswered { place, yes } => {

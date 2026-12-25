@@ -1393,6 +1393,16 @@ impl Hub {
                 self.has_channel(room.0, room.1)?;
                 self.circle(&rights, room, people)?;
             }
+            Ask::Bot { key: other, on } => {
+                can(Power::People)?;
+                let theirs = self.rights_of(other).ok_or(Trouble::Gone)?;
+                if !rights.is_above(&theirs) {
+                    return Err(Trouble::NotAllowed);
+                }
+                lock(&self.store).mark_bot(other, on).map_err(broken)?;
+                self.note(key, &Deed::Bot { who: self.named(other), on });
+                self.show_members();
+            }
             Ask::Agree { id, yes } => {
                 needs(Role::Admin)?;
                 self.agree(key, id, yes)?;

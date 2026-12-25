@@ -90,6 +90,8 @@ pub enum HubMessage {
     Rewrite(i64),
     /// Responder, fixar, votar, denunciar e os sons do grupo.
     Extra(ExtraMessage),
+    /// Neste servidor da lista, diz que esta pessoa é um bot, ou que não é.
+    Bot(usize, PublicKey, bool),
     /// O PIN de um canal, e os que só alguns veem.
     Door(DoorMessage),
     /// Copiar um servidor que fica aqui, e trazer de volta.
@@ -1082,6 +1084,11 @@ impl App {
             }
             HubMessage::Extra(message) => return self.extra(message),
             HubMessage::Door(message) => return self.door(message),
+            HubMessage::Bot(index, key, on) => {
+                if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::Bot { key, on });
+                }
+            }
             HubMessage::Backup(message) => return self.backup(message),
             HubMessage::Chat(key, message) => return self.write_to(Other::Hub(key), message),
             HubMessage::QuietChannel(index, channel, time) => {

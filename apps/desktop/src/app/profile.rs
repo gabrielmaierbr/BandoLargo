@@ -178,6 +178,11 @@ impl App {
                 Some((live, saved, members.find(|member| member.key == key)?))
             })
             .collect();
+        // O que vale é o servidor à vista. Fora dele, basta um em que não seja bot.
+        let page = self.shown().and_then(|index| self.hubs.lives.get(index));
+        let here = shared.iter().find(|(it, ..)| page.is_some_and(|page| std::ptr::eq(page, *it)));
+        let everywhere = !shared.is_empty() && shared.iter().all(|(.., member)| member.bot);
+        let is_bot = here.map_or(everywhere, |(.., member)| member.bot);
         let mine = is_me.then(|| self.settings.interface.nickname.clone());
         let name = mine.or_else(|| self.known_name(key)).unwrap_or(id);
         let peers = [live.and_then(|live| live.peer), person.map(|person| person.id)];
@@ -208,6 +213,7 @@ impl App {
             photo,
             banner: self.portraits.banner((!is_me).then_some(key)),
             is_me,
+            is_bot,
             screen: person
                 .filter(|person| person.stream.screen.is_some())
                 .map(|person| (person.id, person.watched.screen)),
