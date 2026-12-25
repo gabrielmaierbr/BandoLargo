@@ -466,6 +466,7 @@ pub(crate) static TEXTS: Texts = Texts {
         suggest_hint: "En una llamada, muestra un botón para compartir su ventana. El juego solo se reconoce en este ordenador.",
         not_games: "No son juegos",
         clip: "Guardar los últimos 30 segundos",
+        clip_short: "Guardar 30 segundos",
         clip_saving: "Guardando el clip…",
         clip_saved: "Clip guardado",
         clip_failed: "No se pudo guardar el clip",

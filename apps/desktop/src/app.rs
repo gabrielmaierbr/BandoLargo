@@ -94,6 +94,7 @@ mod alerts;
 pub mod backup;
 mod carry;
 mod circle;
+mod clips;
 mod computers;
 mod doors;
 pub mod extra;
@@ -374,6 +375,10 @@ pub enum Message {
     CloseToTray(bool),
     /// Nos canais de voz da tela inicial, só quem é amigo.
     OnlyFriends(bool),
+    /// Um clipe ficou pronto, com quem aparece nele, ou não deu.
+    Clipped(PeerId, Option<PathBuf>),
+    /// Mostra o último na pasta, ou fecha o aviso.
+    ShowClip(bool),
     /// Desfoca as conversas recentes da tela inicial.
     BlurTalks(bool),
     /// Entrar sem a tela que vem antes, daqui para a frente.
@@ -550,6 +555,8 @@ pub struct App {
     dropping: bool,
     /// Novidade da chamada, como a troca de anfitrião.
     news: Option<(String, Instant)>,
+    /// O último trecho salvo, enquanto o aviso está na tela.
+    clip: Option<PathBuf>,
     /// Pontos de encontro. Os testes usam outros.
     servers: Vec<String>,
     /// Quantos estão com o programa aberto, pelo servidor principal.
@@ -842,6 +849,7 @@ impl App {
             guests_open: false,
             dropping: false,
             news: None,
+            clip: None,
             servers: MEETING_POINTS.map(str::to_owned).to_vec(),
             online: None,
             servers_test: None,
@@ -1285,6 +1293,12 @@ impl App {
             Message::SkipLobby(on) => {
                 self.settings.interface.skip_lobby = on;
                 self.persist();
+            }
+            Message::Clipped(of, path) => self.clipped(of, path),
+            Message::ShowClip(shows) => {
+                if let Some(path) = self.clip.take().filter(|_| shows) {
+                    bandolargo_window::reveal(&path);
+                }
             }
             Message::OnlyFriends(on) => {
                 self.settings.interface.only_friends = on;
@@ -2020,6 +2034,7 @@ impl App {
                     self.hushed_screens.remove(&id);
                 }
             }
+            StageMessage::Keep(id) => return self.keep_moment(id),
             StageMessage::PlacePip(spot) => self.pip_spot = spot,
             StageMessage::NextPip => {
                 let now = self.pip().map(|(tile, _)| tile.owner);
@@ -3985,6 +4000,7 @@ impl App {
         match event {
             Event::Listed(key, roster) => self.heard_list(key, *roster),
             Event::Unlinked(roster) => self.heard_unlinked(&roster),
+            Event::Clipped { by, of } => self.heard_clip(by, of),
             Event::Typing(from) => {
                 let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
                 let people = line.map_or(&[][..], |(_, snapshot)| &snapshot.people);

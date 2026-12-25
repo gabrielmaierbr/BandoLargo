@@ -56,6 +56,8 @@ pub enum StageMessage {
     /// O quadro pequeno, com a chamada minimizada: mudou de lugar, ou mostra a próxima tela.
     PlacePip(super::pip::Spot),
     NextPip,
+    /// Salva os últimos segundos da tela desta pessoa.
+    Keep(PeerId),
     /// O mouse andou na tela cheia.
     Moved,
     /// Abre o perfil desta pessoa. Sem ela, o meu.
@@ -366,9 +368,23 @@ impl<'a> Stage<'a> {
             .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))
             .push(mark)
             .push(sound)
+            .push(is_focused.then(|| self.keep(tile)).flatten())
             .spacing(10)
             .align_y(Center)
             .into()
+    }
+
+    /// O botão que salva o que acabou de acontecer.
+    fn keep(self, tile: &Tile) -> Option<Element<'a, Message>> {
+        let (Owner::Peer(id), Some(_)) = (tile.owner, &tile.screen) else { return None };
+        let keep =
+            super::button::button(iced::widget::center(super::button::mark(Icon::Moment, 15.0)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(26)
+                .height(22)
+                .on_press(Message::Stage(StageMessage::Keep(id)));
+        Some(super::hint::hint(keep, self.t.share.clip, super::hint::Side::Above))
     }
 
     /// As fotos de quem assiste a esta tela.
@@ -534,7 +550,15 @@ impl<'a> Stage<'a> {
             let leave = small(self.t.share.leave_full, Kind::Secondary, 0.0)
                 .width(Fill)
                 .on_press(Message::Stage(StageMessage::FullScreen(false)));
-            let content = column![words].push(volume).push(leave).spacing(10);
+            let keep = match tile.owner {
+                Owner::Peer(id) => Some(
+                    small(self.t.share.clip_short, Kind::Secondary, 0.0)
+                        .width(Fill)
+                        .on_press(Message::Stage(StageMessage::Keep(id))),
+                ),
+                _ => None,
+            };
+            let content = column![words].push(volume).push(keep).push(leave).spacing(10);
             let menu = container(content).padding(12).width(FULL_MENU).style(theme::panel);
             container(menu).padding(16).align_right(Fill).align_bottom(Fill)
         });

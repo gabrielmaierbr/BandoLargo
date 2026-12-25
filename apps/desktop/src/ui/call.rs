@@ -575,6 +575,9 @@ impl<'a> CallView<'a> {
             Owner::Peer(id) => {
                 let on = tile.screen.is_none();
                 let label = if on { t.watch } else { t.unwatch };
+                if !on {
+                    items.push(Item::Action(t.clip, stage(StageMessage::Keep(id))));
+                }
                 let watch = StageMessage::Watch(Feed::Screen, id, on);
                 items.push(Item::Action(label, stage(watch)));
             }

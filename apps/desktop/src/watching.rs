@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use bandolargo_audio::Volume;
 use bandolargo_network::{Feed, MediaSender, PeerId, Picture};
 use bandolargo_video::{Packet, Screen, Viewer};
+use moment::{Cut, Recent};
 use tokio::sync::Notify;
 
 /// Sem a primeira imagem por este tempo, pede outra vez.
@@ -31,6 +32,8 @@ struct Watched {
     since: Option<Instant>,
     /// Algo chegou e não foi visto: a próxima imagem já não continua a última.
     skipped: bool,
+    /// Os últimos segundos, como chegaram.
+    recent: Recent,
 }
 
 /// Clonar compartilha as mesmas telas.
@@ -67,6 +70,7 @@ impl Screens {
             watched.viewer = None;
             watched.screen = Arc::default();
             watched.since = active.then(Instant::now);
+            watched.recent = Recent::default();
         }
     }
 
@@ -91,6 +95,16 @@ impl Screens {
         all.get(&(feed, person)).filter(|watched| watched.active).map(|it| it.screen.clone())
     }
 
+    /// Assisto à tela de alguém.
+    pub fn is_watching(&self) -> bool {
+        self.lock().iter().any(|((feed, _), it)| *feed == Feed::Screen && it.active)
+    }
+
+    /// Os últimos segundos da tela desta pessoa.
+    pub fn moment(&self, person: PeerId) -> Option<Cut> {
+        self.lock().get(&(Feed::Screen, person))?.recent.cut(bandolargo_clock::now())
+    }
+
     /// Volume do som da tela desta pessoa. Fica o mesmo se ela parar e voltar.
     pub fn volume(&self, person: PeerId) -> Volume {
         self.lock().entry((Feed::Screen, person)).or_default().volume.clone()
@@ -102,6 +116,15 @@ impl Screens {
         let Some(watched) = all.get_mut(&(feed, person)).filter(|watched| watched.active) else {
             return;
         };
+        if feed == Feed::Screen {
+            let data = (picture.data.clone(), picture.is_keyframe);
+            let (at, now) = (picture.captured_at, bandolargo_clock::now());
+            let wants = watched.recent.push(picture.codec, data, at, now);
+            // Quem está em outra janela também pode querer guardar o que perdeu.
+            if let Some(media) = self.media.get().filter(|_| wants) {
+                media.ask_keyframe(feed, person);
+            }
+        }
         if self.away.load(Ordering::Relaxed) {
             watched.skipped = true;
             return;

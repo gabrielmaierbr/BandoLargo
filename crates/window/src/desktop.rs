@@ -16,7 +16,7 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
+    FOLDERID_Downloads, FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNORMAL,
@@ -76,9 +76,18 @@ pub fn local_moment(seconds: u64) -> Option<Moment> {
 
 /// Pasta de downloads da pessoa, mesmo que ela a tenha mudado de lugar.
 pub fn downloads() -> Option<PathBuf> {
+    folder(&FOLDERID_Downloads)
+}
+
+/// E a de vídeos.
+pub fn videos() -> Option<PathBuf> {
+    folder(&FOLDERID_Videos)
+}
+
+fn folder(id: &windows::core::GUID) -> Option<PathBuf> {
     // SAFETY: o texto devolvido é lido uma vez e liberado em seguida.
     unsafe {
-        let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let copy = path.to_string().ok().map(PathBuf::from);
         CoTaskMemFree(Some(path.0.cast_const().cast()));
         copy

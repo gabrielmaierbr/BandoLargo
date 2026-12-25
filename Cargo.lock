@@ -414,6 +414,7 @@ name = "bandolargo"
 version = "0.19.0"
 dependencies = [
  "bandolargo-audio",
+ "bandolargo-clock",
  "bandolargo-hotkeys",
  "bandolargo-hub",
  "bandolargo-i18n",
@@ -431,6 +432,7 @@ dependencies = [
  "iced",
  "iced_test",
  "image",
+ "moment",
  "num-traits",
  "png 0.18.1",
  "resvg",

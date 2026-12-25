@@ -514,6 +514,7 @@ pub struct ShareTexts {
     pub suggest_hint: &'static str,
     pub not_games: &'static str,
     pub clip: &'static str,
+    pub clip_short: &'static str,
     pub clip_saving: &'static str,
     pub clip_saved: &'static str,
     pub clip_failed: &'static str,

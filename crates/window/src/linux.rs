@@ -43,11 +43,20 @@ pub fn local_moment(seconds: u64) -> Option<Moment> {
 
 /// Pasta de downloads da pessoa, no idioma dela.
 pub fn downloads() -> Option<PathBuf> {
+    folder("DOWNLOAD", "Downloads")
+}
+
+/// E a de vídeos.
+pub fn videos() -> Option<PathBuf> {
+    folder("VIDEOS", "Videos")
+}
+
+fn folder(kind: &str, usual: &str) -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let config =
         std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), Into::into);
     let list = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
-    Some(folders::downloads(&list, &home))
+    Some(folders::find(&list, &home, kind, usual))
 }
 
 /// Abre a pasta do arquivo. Não há um jeito comum a todos os ambientes de já selecioná-lo.

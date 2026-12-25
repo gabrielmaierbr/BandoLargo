@@ -81,6 +81,14 @@ impl App {
                     .close(Message::Fault(false)),
             );
         }
+        if self.clip.is_some() {
+            all.push(
+                Toast::new(|c| c.success, t.share.clip_saved)
+                    .icon(Icon::Moment)
+                    .action(t.files.show, Kind::Secondary, Message::ShowClip(true))
+                    .close(Message::ShowClip(false)),
+            );
+        }
         if let Some((at, reminder)) = self.due() {
             let more = |message| Message::Hub(HubMessage::More(message));
             let words = format!("{}: {}", shorten(&reminder.name, 24), shorten(&reminder.text, 90));

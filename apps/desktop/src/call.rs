@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use bandolargo_audio::block::{Block, MAX_SAMPLES};
+use bandolargo_audio::codec::VoiceEncoder;
 use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume, kept};
 use bandolargo_network::{
     About, Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
@@ -21,6 +23,28 @@ const TAIL: Duration = Duration::from_millis(200);
 /// Quanto cada pessoa fala, o volume escolhido para ela, e o que ela deixou do próprio áudio.
 type Voice = (Level, Volume, Volume);
 type Voices = Arc<Mutex<HashMap<PeerId, Voice>>>;
+
+/// Um trecho da tela de alguém, pronto para virar um arquivo.
+pub struct Moment {
+    cut: moment::Cut,
+    size: (u32, u32),
+    /// Em dois canais e 48 kHz.
+    sound: Vec<f32>,
+}
+
+impl Moment {
+    /// O arquivo MP4. Leva um instante: rodar fora da tela.
+    pub fn write(&self) -> Option<Vec<u8>> {
+        const BITRATE: i32 = 128_000;
+        let mut encoder = VoiceEncoder::stereo(BITRATE).ok()?;
+        let packets = self.sound.chunks(MAX_SAMPLES).map(|piece| {
+            let mut block = Block { len: MAX_SAMPLES, ..Block::empty() };
+            block.samples[..piece.len()].copy_from_slice(piece);
+            encoder.encode(&block).ok().map(<[u8]>::to_vec)
+        });
+        moment::write(&self.cut, self.size, &packets.collect::<Option<Vec<_>>>()?)
+    }
+}
 
 /// Chamada em andamento. Descartar sai da sala e fecha o microfone.
 /// A minha tela e a minha câmera no ar.
@@ -171,6 +195,7 @@ impl Call {
             self.told_speaking = am_speaking;
             self.room.set_speaking(am_speaking);
         }
+        self.engine.remember(self.screens.is_watching());
         for (feed, person) in self.screens.overdue() {
             self.room.watch_again(feed, person);
         }
@@ -203,6 +228,39 @@ impl Call {
             }
         }
         events
+    }
+
+    /// Os últimos segundos da tela desta pessoa, com o que se ouviu e se falou. Os outros ficam sabendo
+    /// quando o arquivo estiver pronto.
+    pub fn moment(&self, person: PeerId) -> Option<Moment> {
+        let cut = self.screens.moment(person)?;
+        let shown = self.screens.screen(Feed::Screen, person);
+        let shown = shown.and_then(|screen| screen.latest()).map(|frame| frame.size);
+        let told = self.snapshot.people.iter().find(|it| it.id == person);
+        let told = || told.and_then(|it| it.stream.screen).map(|stream| stream.size);
+        let sound = self.engine.remembered(cut.from, cut.length);
+        let size = shown.or_else(told).or_else(|| cfg!(test).then_some((640, 360)))?;
+        Some(Moment { size, cut, sound })
+    }
+
+    /// Faz de conta que esta tela chegou nos últimos segundos, sem abri-la.
+    #[cfg(test)]
+    pub fn pretend_watching(&mut self, person: PeerId, seconds: u64) {
+        self.screens.set_active(Feed::Screen, person, true);
+        self.screens.set_away(true);
+        let start = bandolargo_clock::now().saturating_sub(seconds * 1_000_000_000);
+        for step in 0..=seconds * 10 {
+            let mut data = vec![0, 0, 1, 0x67, 0x64, 0, 40, 0xac, 0, 0, 1, 0x68, 0xee, 0x3c];
+            data.extend([0, 0, 1, 0x65, 9, 9, 9]);
+            let picture = Picture {
+                codec: bandolargo_video::Codec::H264,
+                data: data.into(),
+                is_keyframe: true,
+                contiguous: true,
+                captured_at: start + step * 100_000_000,
+            };
+            self.screens.show(Feed::Screen, person, picture);
+        }
     }
 
     pub fn watch(&mut self, feed: Feed, person: PeerId, on: bool) {
