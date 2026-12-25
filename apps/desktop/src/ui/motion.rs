@@ -388,21 +388,77 @@ pub fn unfold<'a, Message: 'a>(
     from: f32,
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    Element::new(Unfold { from, content: content.into() })
+    Element::new(Unfold { way: Way::Fold(from), content: content.into() })
 }
 
-/// Abertura de um menu.
+/// Painel que entra pela direita, e sai por ela.
+pub fn slide<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(Unfold { way: Way::Side, content: content.into() })
+}
+
+/// Imagem que se abre a partir do meio, e se fecha nele.
+pub fn grow<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(Unfold { way: Way::Middle, content: content.into() })
+}
+
+/// O escuro atrás de algo por cima da tela, que chega e vai embora aos poucos.
+pub fn dim<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(Unfold { way: Way::Dim, content: content.into() })
+}
+
+/// O mesmo, um instante depois de fechado: o que há dentro termina o movimento de saída, e nada mais
+/// ali responde. Fica sempre no lugar em que ele estava, aberto ou não, para continuar o mesmo.
+pub fn passing<'a, Message: 'a>(
+    is_leaving: bool,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Element::new(Passing { is_leaving, content: content.into() })
+}
+
+/// Abertura de um menu, e o tempo que ele leva para sumir.
 const OPEN: Duration = Duration::from_millis(160);
+pub const LEAVE: Duration = Duration::from_millis(150);
+/// Quanto a tela escurece atrás de uma imagem ampliada.
+const DIM: f32 = 0.6;
 /// Parte da altura com que ele já começa.
 const START: f32 = 0.55;
 
-struct Unfold<'a, Message> {
+#[derive(Clone, Copy)]
+enum Way {
     /// De 0, em cima, a 1, embaixo.
-    from: f32,
+    Fold(f32),
+    Side,
+    Middle,
+    Dim,
+}
+
+struct Unfold<'a, Message> {
+    way: Way,
     content: Element<'a, Message>,
 }
 
-struct Unfolding(Instant);
+struct Unfolding {
+    since: Instant,
+    /// Quando começou a sair.
+    left: Option<Instant>,
+}
+
+impl Unfolding {
+    fn is_moving(&self) -> bool {
+        match self.left {
+            Some(left) => progress(left, LEAVE) < 1.0,
+            None => progress(self.since, OPEN) < 1.0,
+        }
+    }
+
+    /// Quanto aparece, de 0 a 1.
+    fn shown(&self) -> f32 {
+        match self.left {
+            Some(left) => 1.0 - progress(left, LEAVE),
+            None => progress(self.since, OPEN),
+        }
+    }
+}
 
 impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
     fn tag(&self) -> tree::Tag {
@@ -410,7 +466,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Unfolding(Instant::now()))
+        tree::State::new(Unfolding { since: Instant::now(), left: None })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -455,9 +511,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let since = tree.state.downcast_ref::<Unfolding>().0;
         if matches!(event, Event::Window(window::Event::RedrawRequested(_)))
-            && progress(since, OPEN) < 1.0
+            && tree.state.downcast_ref::<Unfolding>().is_moving()
         {
             shell.request_redraw();
         }
@@ -491,15 +546,50 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
     ) {
         use iced::advanced::Renderer as _;
 
-        let shown = progress(tree.state.downcast_ref::<Unfolding>().0, OPEN);
+        let state = tree.state.downcast_ref::<Unfolding>();
+        let (shown, is_leaving) = (state.shown(), state.left.is_some());
         let content = self.content.as_widget();
         let child = &tree.children[0];
-        if shown >= 1.0 {
-            content.draw(child, renderer, theme, style, layout, cursor, viewport);
+        let (bounds, c) = (layout.bounds(), theme::colors(theme));
+        if matches!(self.way, Way::Dim) {
+            renderer.with_layer(bounds, |renderer| {
+                let quad = renderer::Quad { bounds, ..renderer::Quad::default() };
+                renderer.fill_quad(quad, Color::BLACK.scale_alpha(DIM * shown));
+            });
+        }
+        if shown >= 1.0 || matches!(self.way, Way::Dim) {
+            renderer.with_layer(bounds, |renderer| {
+                content.draw(child, renderer, theme, style, layout, cursor, viewport);
+            });
             return;
         }
-        let (bounds, c) = (layout.bounds(), theme::colors(theme));
-        let open = opening(bounds, self.from, shown);
+        if shown <= 0.0 {
+            return;
+        }
+        // Saindo, ele se recolhe por inteiro. Entrando, já começa com um bom tamanho.
+        let part = if is_leaving { shown } else { START + (1.0 - START) * shown };
+        let from = match self.way {
+            Way::Side => {
+                let away = Vector::new(bounds.width * (1.0 - shown), 0.0);
+                renderer.with_layer(bounds, |renderer| {
+                    renderer.with_translation(away, |renderer| {
+                        content.draw(child, renderer, theme, style, layout, cursor, viewport);
+                    });
+                });
+                return;
+            }
+            Way::Middle => {
+                let size = Size::new(bounds.width * part, bounds.height * part);
+                let at = bounds.center() - Vector::new(size.width / 2.0, size.height / 2.0);
+                renderer.with_layer(Rectangle::new(at, size), |renderer| {
+                    content.draw(child, renderer, theme, style, layout, cursor, viewport);
+                });
+                return;
+            }
+            Way::Fold(from) => from,
+            Way::Dim => 0.0,
+        };
+        let open = opening(bounds, from, part);
         // O conteúdo acompanha a abertura, em vez de só ser descoberto.
         let slide = (open.center_y() - bounds.center_y()) * 0.35;
         renderer.with_layer(open, |renderer| {
@@ -528,9 +618,139 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
     }
 }
 
+struct Passing<'a, Message> {
+    is_leaving: bool,
+    content: Element<'a, Message>,
+}
+
+impl<Message> Passing<'_, Message> {
+    /// Avisa o que se move lá dentro, onde estiver.
+    fn tell(&self, tree: &mut Tree) {
+        if tree.tag == tree::Tag::of::<Unfolding>() {
+            let state = tree.state.downcast_mut::<Unfolding>();
+            match (self.is_leaving, state.left) {
+                (true, None) => state.left = Some(Instant::now()),
+                // Aberto de novo antes de sumir.
+                (false, Some(_)) => *state = Unfolding { since: Instant::now(), left: None },
+                _ => {}
+            }
+        }
+        tree.children.iter_mut().for_each(|child| self.tell(child));
+    }
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Passing<'_, Message> {
+    fn children(&self) -> Vec<Tree> {
+        let mut tree = Tree::new(&self.content);
+        self.tell(&mut tree);
+        vec![tree]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+        tree.children.iter_mut().for_each(|child| self.tell(child));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let child = &mut tree.children[0];
+        let node = self.content.as_widget_mut().layout(child, renderer, limits);
+        // Há conteúdo que só existe depois de se saber o tamanho da janela.
+        self.tell(child);
+        node
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        if !self.is_leaving {
+            let child = &mut tree.children[0];
+            self.content.as_widget_mut().operate(child, layout, renderer, operation);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let is_redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
+        if self.is_leaving && !is_redraw {
+            return;
+        }
+        let cursor = if self.is_leaving { mouse::Cursor::Unavailable } else { cursor };
+        let child = &mut tree.children[0];
+        self.content
+            .as_widget_mut()
+            .update(child, event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        if self.is_leaving {
+            return mouse::Interaction::None;
+        }
+        let child = &tree.children[0];
+        self.content.as_widget().mouse_interaction(child, layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let child = &tree.children[0];
+        self.content.as_widget().draw(child, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        if self.is_leaving {
+            return None;
+        }
+        let child = &mut tree.children[0];
+        self.content.as_widget_mut().overlay(child, layout, renderer, viewport, translation)
+    }
+}
+
 /// A parte do menu à vista neste momento.
-fn opening(bounds: Rectangle, from: f32, shown: f32) -> Rectangle {
-    let height = bounds.height * (START + (1.0 - START) * shown);
+fn opening(bounds: Rectangle, from: f32, part: f32) -> Rectangle {
+    let height = bounds.height * part;
     let y = bounds.y + (bounds.height - height) * from.clamp(0.0, 1.0);
     Rectangle { y, height, ..bounds }
 }

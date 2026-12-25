@@ -1,5 +1,7 @@
 //! Como apareço para os outros: online, ausente, ocupado ou invisível, e o jogo aberto.
 
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bandolargo_network::{MAX_PHRASE, Mood, Playing, Standing, clean_phrase};
@@ -10,6 +12,8 @@ use crate::ui::menu::{Item, Menu, Target};
 
 /// Sem ninguém mexer no computador por este tempo, apareço como ausente.
 const IDLE: Duration = Duration::from_secs(10 * 60);
+/// E sem ninguém mexer na janela do programa por este, mesmo usando outro.
+const FORGOTTEN: Duration = Duration::from_secs(15 * 60);
 /// De quanto em quanto tempo olhar isso.
 const LOOK: Duration = Duration::from_secs(10);
 /// Quem ainda está escrevendo a frase não a conta letra por letra.
@@ -28,6 +32,38 @@ pub struct Moods {
     /// A frase que os outros veem, e quando mexi nela pela última vez.
     phrase: String,
     written: Option<Instant>,
+}
+
+/// Segundos do programa aberto na última vez em que alguém mexeu na janela dele.
+static TOUCHED: AtomicU64 = AtomicU64::new(0);
+static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Se isto foi alguém mexendo na janela, anota. Chega a cada passo do mouse: não pede nada à tela.
+pub fn touch(event: &iced::Event) {
+    use iced::{Event, keyboard, mouse, window};
+    let is_touch = matches!(
+        event,
+        Event::Mouse(
+            mouse::Event::CursorMoved { .. }
+                | mouse::Event::ButtonPressed(_)
+                | mouse::Event::WheelScrolled { .. }
+        ) | Event::Keyboard(keyboard::Event::KeyPressed { .. })
+            | Event::Window(window::Event::Focused)
+    );
+    if is_touch {
+        TOUCHED.store(BEGAN.elapsed().as_secs(), Ordering::Relaxed);
+    }
+}
+
+/// Há quanto tempo ninguém mexe na janela.
+fn forgotten() -> Duration {
+    let now = BEGAN.elapsed().as_secs();
+    Duration::from_secs(now.saturating_sub(TOUCHED.load(Ordering::Relaxed)))
+}
+
+/// Ninguém no computador, ou ninguém no programa.
+fn is_away(system: Option<Duration>, window: Duration) -> bool {
+    system.is_some_and(|idle| idle >= IDLE) || window >= FORGOTTEN
 }
 
 impl App {
@@ -115,7 +151,7 @@ impl App {
     pub(super) fn heard_idle(&mut self, idle: Option<Duration>) {
         // Quem joga com um controle ou conversa não mexe no teclado, e está aqui.
         let is_here = matches!(self.stage, Stage::Call(_)) || self.suggested_game().is_some();
-        self.moods.is_idle = !is_here && idle.is_some_and(|idle| idle >= IDLE);
+        self.moods.is_idle = !is_here && is_away(idle, forgotten());
         self.follow_presence();
     }
 
@@ -206,6 +242,10 @@ mod tests {
     fn a_mood_lasts_as_long_as_asked() {
         let mut ana = app("Ana");
         assert_eq!(ana.mood(), Mood::Online);
+        // Quem usa o computador mas esqueceu o programa também está ausente. Quem está nele, não.
+        let (some, long) = (Some(Duration::from_secs(30)), FORGOTTEN);
+        assert!(is_away(some, long) && is_away(None, long) && is_away(Some(IDLE), Duration::ZERO));
+        assert!(!is_away(some, long - Duration::from_secs(1)) && !is_away(None, Duration::ZERO));
         // Parada, aparece ausente, e volta ao mexer.
         ana.heard_idle(Some(IDLE));
         assert_eq!((ana.mood(), ana.chosen_mood()), (Mood::Away, Mood::Online));

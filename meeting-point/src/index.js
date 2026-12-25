@@ -43,8 +43,6 @@ const LETTER = /^[0-9a-f]{64}$/;
 
 /** Quantos programas estão abertos agora. Cada um deixa uma ligação aqui, sem dizer de quem é. */
 const ONLINE = "/v1/online";
-/** Várias mudanças seguidas viram um aviso só. */
-const TELL_AFTER = 30 * 1000;
 /** De tempos em tempos, desconta quem sumiu sem se despedir. */
 const RECOUNT = 5 * 60 * 1000;
 /** O programa dá sinal a cada 25 segundos. */
@@ -93,36 +91,41 @@ async function stamp(env, hash) {
 }
 
 /**
- * Conta as ligações abertas e diz o total a cada uma. Não guarda de quem são: só o último total
- * avisado. Dorme entre um aviso e outro.
+ * Conta as ligações abertas. O total de agora é a resposta de cada sinal de vida: quem está ligado
+ * fica sabendo em até 25 segundos, sem ninguém precisar acordar. Não guarda de quem são as ligações.
  */
 export class Online extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    if (ctx.getWebSocketAutoResponse() === null) this.answer(0);
+  }
+
+  answer(total) {
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", String(total)));
   }
 
   async fetch() {
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(Date.now());
-    server.send(String(this.present().length));
-    await this.tellIn(TELL_AFTER);
+    const total = this.present().length;
+    this.answer(total);
+    server.send(String(total));
+    if ((await this.ctx.storage.getAlarm()) === null) await this.recountLater();
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  present() {
+  /** `leaving` está de saída, mesmo que ainda pareça aberto. */
+  present(leaving) {
     return this.ctx.getWebSockets().filter((socket) => {
-      if (socket.readyState !== WebSocket.OPEN) return false;
+      if (socket === leaving || socket.readyState !== WebSocket.OPEN) return false;
       const heard = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime();
       return Date.now() - (heard ?? socket.deserializeAttachment()) < SILENCE;
     });
   }
 
-  async tellIn(delay) {
-    const at = Date.now() + delay;
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || current > at) await this.ctx.storage.setAlarm(at);
+  recountLater() {
+    return this.ctx.storage.setAlarm(Date.now() + RECOUNT);
   }
 
   /** Aqui ninguém tem o que dizer. */
@@ -132,11 +135,11 @@ export class Online extends DurableObject {
 
   async webSocketClose(socket) {
     close(socket, 1000);
-    await this.tellIn(TELL_AFTER);
+    this.answer(this.present(socket).length);
   }
 
-  async webSocketError() {
-    await this.tellIn(TELL_AFTER);
+  async webSocketError(socket) {
+    this.answer(this.present(socket).length);
   }
 
   async alarm() {
@@ -144,19 +147,9 @@ export class Online extends DurableObject {
     for (const socket of this.ctx.getWebSockets()) {
       if (!present.includes(socket)) close(socket, EXPIRED);
     }
-    const total = present.length;
-    if (total === 0) return this.ctx.storage.deleteAll();
-    if ((await this.ctx.storage.get("told")) !== total) {
-      for (const socket of present) {
-        try {
-          socket.send(String(total));
-        } catch {
-          // Saiu agora: a próxima conta desconta.
-        }
-      }
-      await this.ctx.storage.put("told", total);
-    }
-    await this.tellIn(RECOUNT);
+    this.answer(present.length);
+    if (present.length === 0) return this.ctx.storage.deleteAll();
+    await this.recountLater();
   }
 }
 

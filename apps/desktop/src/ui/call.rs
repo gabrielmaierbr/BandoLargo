@@ -27,7 +27,7 @@ use super::hubs::tool;
 use super::icons::{self, Icon};
 use super::loader::loader;
 use super::menu::{self, Item, Menu, Target, spot, with_menu};
-use super::motion::{enter, unfold};
+use super::motion::{self, enter, slide, unfold};
 use super::reach::behind;
 use super::share::ShareMessage;
 use super::shell::{self, GAP as SPACE, Shell, block};
@@ -35,7 +35,7 @@ use super::stage::{self, Heard, Owner, Stage, StageMessage, Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, card, footer, scroll, small, title, with_icon};
 use super::{fonts, widgets};
-use crate::app::{CallPlace, Message, Question};
+use crate::app::{CallPlace, Leaving, Message, Question, passing};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::film::Showing;
@@ -185,7 +185,10 @@ pub struct CallView<'a> {
     pub dropping: bool,
     pub audio: &'a Audio,
     /// Opções abertas de uma tela ou pessoa.
-    pub menu: Option<Menu>,
+    /// O menu aberto. Verdadeiro se ele já está saindo.
+    pub menu: Option<(Menu, bool)>,
+    /// O que acabou de fechar.
+    pub leaving: Option<&'a Leaving>,
     /// Telas à vista. Com alguma, o palco muda sozinho.
     pub tiles: &'a [stage::Tile],
     pub focus: Option<Owner>,
@@ -212,7 +215,7 @@ impl<'a> CallView<'a> {
         if let Some(controls) = self.full_screen
             && let Some(view) = self.stage().full_screen(controls)
         {
-            return stack![behind(self.menu.is_some(), view)].push(self.options()).into();
+            return stack![behind(self.has_menu(), view)].push(self.options()).into();
         }
         let shell =
             Shell { home: self.home, server: self.server, roomy: WHOLE_SIDE, is_start: false };
@@ -242,7 +245,9 @@ impl<'a> CallView<'a> {
 
     /// O palco, o que está aberto ao lado e a barra de controles.
     fn page(self, size: Size) -> Element<'a, Message> {
-        let middle = stack![self.middle(size)].push(self.chat.preview().map(preview));
+        let told = self.chat.preview().map(preview);
+        let old = || self.leaving?.preview.as_ref().map(|(who, words)| preview((who, words)));
+        let middle = stack![self.middle(size)].push(passing(told, old));
         // Só com o mouse sobre a chamada, ou com o teclado nele.
         let small = tool(Icon::Minimize, Kind::Secondary);
         let small = small.on_press(Message::PlaceCall(CallPlace::Small));
@@ -253,15 +258,27 @@ impl<'a> CallView<'a> {
         // Sem espaço ao lado, o painel passa por cima do palco. O que abre e fecha entra sempre
         // depois do que já estava: se a árvore mudasse de forma, o palco inteiro piscaria.
         let is_narrow = size.width < NARROW;
-        let beside = self.side.filter(|_| !is_narrow).map(|side| self.panel(side));
+        let panel = |side| slide(enter(30 + side as u64, self.panel(side)));
+        let beside =
+            self.side.filter(|_| !is_narrow).map(|side| motion::passing(false, panel(side)));
         let above = self.side.filter(|_| is_narrow);
-        let above = above.map(|side| container(opaque(self.panel(side))).align_right(Fill));
+        let above = above.map(|side| container(opaque(panel(side))).align_right(Fill).into());
+        // Fechado, ele sai por cima do que já tomou o lugar.
+        let old = || Some(container(panel(self.leaving?.side?)).align_right(Fill).into());
+        let above = passing(above, || old().filter(|_| self.side.is_none()));
         let middle = row![block(middle)].push(beside).spacing(SPACE).height(Fill);
         let page = column![stack![middle].push(above), self.dock(size)].spacing(SPACE);
         stack![page]
-            .push(self.leave_menu.then(|| self.menu()))
-            .push(self.audio_menu.then(|| self.reductions(size)))
-            .push((self.share_menu && self.sharing.is_some()).then(|| self.share_options(size)))
+            .push(passing(self.leave_menu.then(|| self.menu()), || {
+                self.leaving?.end.map(|()| self.menu())
+            }))
+            .push(passing(self.audio_menu.then(|| self.reductions(size)), || {
+                self.leaving?.audio.map(|()| self.reductions(size))
+            }))
+            .push(passing(
+                (self.share_menu && self.sharing.is_some()).then(|| self.share_options(size)),
+                || self.leaving?.share.map(|()| self.share_options(size)),
+            ))
             .into()
     }
 
@@ -282,11 +299,15 @@ impl<'a> CallView<'a> {
     /// As perguntas e opções da chamada, por cima da tela inteira.
     pub fn layered(self, screen: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
         // A mesma árvore com e sem pergunta: ao fechar, o foco e a rolagem estão onde estavam.
-        let enlarged = self.files().enlarged();
+        let enlarged = self.chat.enlarged.and_then(|id| self.files().enlarged(id));
         let is_asking = self.question.is_some()
             || self.camera.is_some()
-            || self.menu.is_some()
+            || self.has_menu()
             || enlarged.is_some();
+        let enlarged = passing(enlarged, || match self.leaving?.enlarged {
+            Some((None, id)) => self.files().enlarged(id),
+            _ => None,
+        });
         let screen = stack![behind(is_asking, screen.into())];
         if self.dropping {
             let words = row![
@@ -349,14 +370,18 @@ impl<'a> CallView<'a> {
 
     /// As opções abertas, por cima de tudo.
     fn options(self) -> Option<Element<'a, Message>> {
-        let menu = self.menu?;
+        let (menu, is_leaving) = self.menu?;
         // Quem saiu da sala, ou uma tela que acabou, leva as opções junto.
         self.option_list(menu.target)?;
         let view = responsive(move |size| match self.option_list(menu.target) {
             Some((title, items)) => menu::view(title, items, menu.at, size),
             None => space().into(),
         });
-        Some(view.into())
+        Some(motion::passing(is_leaving, view))
+    }
+
+    fn has_menu(self) -> bool {
+        self.menu.is_some_and(|(_, is_leaving)| !is_leaving)
     }
 
     fn who(self, id: PeerId) -> Option<&'a Person> {
@@ -1156,7 +1181,8 @@ fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
     let note = mouse_area(note.style(theme::panel))
         .on_press(Message::ToggleSide(Side::Chat))
         .interaction(iced::mouse::Interaction::Pointer);
-    container(opaque(note)).padding(16).align_right(Fill).align_bottom(Fill).into()
+    let note = opaque(unfold(1.0, note));
+    container(note).padding(16).align_right(Fill).align_bottom(Fill).into()
 }
 
 /// Botão com explicação ao passar o mouse.

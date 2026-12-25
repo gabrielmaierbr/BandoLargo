@@ -23,7 +23,7 @@ use super::home::Home;
 use super::icons::Icon;
 use super::loader::loader;
 use super::menu::{self, Item, Target, Wish};
-use super::motion::{enter, glide};
+use super::motion::{enter, glide, slide};
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::stage::{Status, voice_of};
@@ -35,7 +35,7 @@ use super::widgets::{
 use super::{fonts, hint};
 use crate::app::{
     Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message,
-    ProfileMessage, read_place, to_other,
+    ProfileMessage, passing, read_place, to_other,
 };
 use crate::chat::ChatMessage;
 use crate::friends::Other;
@@ -687,7 +687,11 @@ impl<'a> HubView<'a> {
         let words = match locked.and_then(|it| self.pin_page(live, it.id)) {
             Some(page) => block(column![].push(name).push(page)),
             None => {
-                let words = column![].push(name).push(self.messages(saved, live)).push(line());
+                // Trocar de canal troca só a conversa: o campo de escrever não se mexe.
+                let number = live.channel.unwrap_or(0).unsigned_abs() * 2;
+                let number = number + u64::from(live.state.found.is_some());
+                let messages = enter(number, self.messages(saved, live));
+                let words = column![].push(name).push(messages).push(line());
                 block(words.push(self.compose(live)))
             }
         };
@@ -695,10 +699,16 @@ impl<'a> HubView<'a> {
         let friends = self.hubs.friends.then(|| self.home.friends.view());
         if !is_roomy {
             // Sem espaço ao lado, a lista passa por cima da conversa.
-            let above = friends.map(|it| container(iced::widget::opaque(it)).align_right(Fill));
+            let above = friends
+                .map(|it| container(iced::widget::opaque(slide(it))).align_right(Fill).into());
+            let above = passing(above, || {
+                let friends = self.home.friends_leave.then(|| slide(self.home.friends.view()))?;
+                Some(container(friends).align_right(Fill).into())
+            });
             return iced::widget::stack![words].push(above).into();
         }
         let people = friends.unwrap_or_else(|| self.people(live));
+        let people = enter(u64::from(self.hubs.friends), people);
         row![words, people].spacing(GAP).into()
     }
 

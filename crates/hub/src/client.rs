@@ -343,6 +343,14 @@ impl Client {
         self.ring();
     }
 
+    /// A pessoa saiu da busca: o que ela achou não volta com a próxima novidade.
+    pub fn forget_found(&self) {
+        let mut state = lock(&self.state);
+        if state.found.take().is_some() {
+            state.version += 1;
+        }
+    }
+
     /// A pessoa já guardou as senhas de reserva.
     pub fn forget_spare(&self) {
         let mut state = lock(&self.state);

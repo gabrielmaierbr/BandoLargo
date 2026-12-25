@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use super::{App, CallPlace, Goal, HubMessage, HubPage, Message, Stage, TERMS};
+use super::{App, CallPlace, GateMessage, Goal, HubMessage, HubPage, Message, Stage, Step, TERMS};
 use crate::shortcuts::active;
 use crate::ui::call::Side;
 use crate::ui::friends::FriendsMessage;
@@ -23,6 +23,8 @@ pub struct Place {
     side: Option<Side>,
     friend: Option<PublicKey>,
     hub: Option<HubPage>,
+    /// O canal aberto nele.
+    channel: Option<i64>,
     friends: bool,
     call: CallPlace,
 }
@@ -35,8 +37,17 @@ impl PartialEq for Place {
             _ => false,
         };
         same_lobby
+            // O canal que se abre sozinho ao chegar não é um passo da pessoa.
+            && (self.channel == other.channel || self.channel.is_none() || other.channel.is_none())
             && (self.tab, self.side, self.friend, self.hub, self.friends, self.call)
-                == (other.tab, other.side, other.friend, other.hub, other.friends, other.call)
+                == (
+                    other.tab,
+                    other.side,
+                    other.friend,
+                    other.hub,
+                    other.friends,
+                    other.call,
+                )
     }
 }
 
@@ -58,6 +69,12 @@ impl App {
             side: self.side,
             friend: self.circle.open,
             hub: self.hubs.page,
+            channel: match self.hubs.page {
+                Some(HubPage::Talk(index)) => {
+                    self.hubs.lives.get(index).and_then(|live| live.channel)
+                }
+                _ => None,
+            },
             friends: self.hubs.friends,
             call: self.call_place,
         }
@@ -95,6 +112,14 @@ impl App {
             || self.circle.considering.is_some()
             || self.cropping.is_some()
             || self.circle.naming.is_some()
+            || self.picker.is_some()
+            || self.forgetting.is_some()
+            || self.unlinking.is_some()
+            || self.renaming.is_some()
+            || self.pin_form.is_some()
+            || self.hubs.arranging.is_some()
+            || self.is_carrying()
+            || self.searched().is_some()
             || self.hubs.dialog.is_some()
             || self.profile.is_some()
             || self.full_screen.is_some()
@@ -111,8 +136,37 @@ impl App {
                 .any(|talk| talk.chat.enlarged.is_some())
     }
 
+    /// O servidor à vista mostra o que uma busca achou.
+    fn searched(&self) -> Option<usize> {
+        let Some(HubPage::Talk(index)) = self.hubs.page else { return None };
+        let has_found = |index: usize| {
+            self.hubs.lives.get(index).is_some_and(|live| live.state.found.is_some())
+        };
+        (self.is_hub_shown() && has_found(index)).then_some(index)
+    }
+
+    /// Fecha o que só abre dentro de uma página: a busca, e o que se preenchia nas Preferências.
+    pub(super) fn close_inside(&mut self) -> bool {
+        if self.tab.is_some() && (self.pin_form.take().is_some() || self.stop_carrying()) {
+            return true;
+        }
+        let Some(index) = self.searched() else { return false };
+        self.hubs.lives[index].stop_search();
+        self.hubs.search.clear();
+        true
+    }
+
     /// O botão lateral do mouse, de voltar ou de avançar.
     pub(super) fn go(&mut self, forward: bool) -> Task<Message> {
+        // Antes de alguém entrar, só há como voltar à escolha dos perfis.
+        if let Some(gate) = &self.gate {
+            let is_first = matches!(gate.step, Step::Choose) && !gate.managing;
+            return match (forward || is_first, &gate.step) {
+                (true, _) => Task::none(),
+                (false, Step::Choose) => self.gate(GateMessage::Manage),
+                (false, _) => self.gate(GateMessage::Back),
+            };
+        }
         let in_call = matches!(self.stage, Stage::Call(_));
         // Na chamada, o mesmo botão pode ser o de falar.
         let is_taken =
@@ -172,6 +226,9 @@ impl App {
         if self.hubs.page != place.hub {
             tasks.push(self.hub(HubMessage::Go(place.hub)));
         }
+        if let Some(id) = place.channel.filter(|id| self.place().channel != Some(*id)) {
+            tasks.push(self.hub(HubMessage::Channel(id)));
+        }
         self.call_place = place.call;
         self.side = place.side;
         self.hubs.friends = place.friends;
@@ -225,6 +282,47 @@ mod tests {
         app.question = Some(super::super::Question::EndRoom);
         let _ = app.handle(back());
         assert!(app.question.is_none() && app.tab.is_none());
+    }
+
+    /// O que abre por cima, ou dentro de uma página, fecha antes de a página mudar.
+    #[test]
+    fn going_back_closes_what_is_open_first() {
+        use super::super::{CarryMessage, GateMessage};
+        use crate::ui::menu::{Menu, Target, Wish};
+        for by_mouse in [true, false] {
+            let back = || if by_mouse { Message::Go(false) } else { Message::Escape };
+            let mut app = app("Ana");
+            app.focused = true;
+            let say = |app: &mut App, message| drop(app.handle(message));
+            let target = Target::Emoji(Wish::Room);
+            say(&mut app, Message::Menu(Some(Menu { target, at: None })));
+            assert!(app.picker.is_some());
+            say(&mut app, back());
+            assert!(app.picker.is_none(), "os emojis");
+            say(&mut app, Message::OpenSettings);
+            say(&mut app, Message::Tab(Tab::Profile));
+            say(&mut app, Message::Carry(CarryMessage::Link));
+            assert!(app.is_carrying());
+            say(&mut app, back());
+            assert!(!app.is_carrying() && app.tab == Some(Tab::Profile), "vincular");
+            app.pin_form = Some(super::super::PinForm::default());
+            say(&mut app, back());
+            assert!(app.pin_form.is_none() && app.tab == Some(Tab::Profile), "o PIN");
+            say(&mut app, back());
+            assert!(app.tab.is_none());
+            // Antes de entrar em um perfil, volta à escolha.
+            app.gate = Some(super::super::Gate {
+                step: Step::Import(std::sync::Arc::new(Vec::new())),
+                ..Default::default()
+            });
+            say(&mut app, back());
+            assert!(matches!(app.gate.as_ref().unwrap().step, Step::Choose));
+            say(&mut app, Message::Gate(GateMessage::Manage));
+            say(&mut app, back());
+            assert!(!app.gate.as_ref().unwrap().managing);
+            say(&mut app, back());
+            assert!(app.gate.is_some());
+        }
     }
 
     #[test]

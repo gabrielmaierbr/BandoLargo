@@ -11,6 +11,7 @@ use bandolargo_storage::{Bond, Folder, Friend};
 use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
+use super::leaving::passing;
 use super::{App, HubMessage, HubPage, Message, ProfileMessage, Stage, TERMS, in_background, line};
 use crate::chat::{Author, ChatMessage, Line, Recipient};
 use crate::friends::{Doubt, Live, Naming, Other, Talk, Trouble};
@@ -822,8 +823,8 @@ impl App {
     }
 
     /// As opções abertas são de um amigo, ou de um arquivo da conversa com ele.
-    pub(super) fn is_friend_menu(&self) -> bool {
-        self.menu.is_some_and(|menu| match menu.target {
+    pub(super) fn is_of_friends(&self, target: Target) -> bool {
+        match target {
             Target::Friend(_)
             | Target::Quiet(_)
             | Target::QuietChannel(..)
@@ -843,7 +844,7 @@ impl App {
             | Target::Sharing => true,
             Target::File(_) => self.visible_other().is_some(),
             _ => false,
-        })
+        }
     }
 
     fn files_of(&self, other: Other) -> Option<Files<'_>> {
@@ -1018,15 +1019,25 @@ impl App {
     /// A tela, com o que a conversa de um amigo põe por cima dela.
     pub(super) fn with_friend_overlay(&self) -> Element<'_, Message> {
         let enlarged = self.visible_others().find_map(|other| {
-            let view = self.files_of(other)?.enlarged()?;
+            let id = self.talk_of(other)?.chat.enlarged?;
+            let view = self.files_of(other)?.enlarged(id)?;
             Some(view.map(move |message| to_other(other, message)))
         });
-        let menu = self.menu.filter(|_| self.is_friend_menu());
-        let menu = menu.filter(|menu| self.friend_options(menu.target).is_some()).map(|menu| {
-            responsive(move |size| match self.friend_options(menu.target) {
+        let menu = self.menu_now().filter(|(menu, _)| self.is_of_friends(menu.target));
+        let menu = menu.filter(|(menu, _)| self.friend_options(menu.target).is_some());
+        let is_choosing = menu.is_some_and(|(_, is_leaving)| !is_leaving);
+        let is_enlarged = enlarged.is_some();
+        let enlarged = passing(enlarged, || {
+            let (Some(other), id) = self.leaving.enlarged? else { return None };
+            let view = self.files_of(other)?.enlarged(id)?;
+            Some(view.map(move |message| to_other(other, message)))
+        });
+        let menu = menu.map(|(menu, is_leaving)| {
+            let view = responsive(move |size| match self.friend_options(menu.target) {
                 Some((title, items)) => menu::view(title, items, menu.at, size),
                 None => space().into(),
-            })
+            });
+            crate::ui::motion::passing(is_leaving, view)
         });
         let frost = self.frost.as_ref();
         let dialog = self.hubs.dialog.map(|dialog| self.home().hub().dialog(dialog, frost));
@@ -1042,7 +1053,7 @@ impl App {
         let room = unlink.or_else(|| self.home().question(frost));
         let dialog = dialog.or(profile).or(room).filter(|_| self.is_dialog_ready());
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
-        let is_busy = enlarged.is_some() || menu.is_some() || dialog.is_some();
+        let is_busy = is_enlarged || is_choosing || dialog.is_some();
         stack![behind(is_busy, self.screen())]
             .push(self.pip_view())
             .push(enlarged)

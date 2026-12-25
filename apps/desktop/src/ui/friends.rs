@@ -193,11 +193,16 @@ impl<'a> FriendsView<'a> {
 
     pub fn view(self) -> Element<'a, Message> {
         let open = self.circle.open.and_then(|key| Some((key, self.circle.lives.get(&key)?)));
-        let content = match open {
-            _ if !self.is_on => self.off(),
-            Some((key, live)) => self.talk(key, live),
-            None => self.list(),
+        // Abrir e fechar uma conversa troca o que há no painel.
+        let (number, content) = match open {
+            _ if !self.is_on => (0, self.off()),
+            Some((key, live)) => (
+                key.0.iter().fold(2, |all, it| all * 31 % 1_000_003 + u64::from(*it)),
+                self.talk(key, live),
+            ),
+            None => (1, self.list()),
         };
+        let content = super::motion::enter(number, content);
         container(content).width(PANEL).height(Fill).clip(true).style(theme::block).into()
     }
 

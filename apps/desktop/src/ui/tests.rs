@@ -102,6 +102,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         hubs: no_hubs(),
         mini: None,
         known: &[],
+        friends_leave: false,
         online: Some(12),
     }
 }
@@ -856,6 +857,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         copied: false,
         question: None,
         frost: None,
+        leaving: None,
         leave_menu: false,
         audio_menu: false,
         share_menu: false,
@@ -1923,7 +1925,7 @@ fn a_click_on_someone_opens_the_profile() {
     let mut snapshot = room(2);
     snapshot.people[0].identity = Some(PublicKey([8; 32]));
     let menu = Some(Menu { target: Target::Person(PeerId(0)), at: Some((600.0, 300.0).into()) });
-    let view = || CallView { menu, ..call(t, &snapshot, &[]) }.view();
+    let view = || CallView { menu: menu.map(|it| (it, false)), ..call(t, &snapshot, &[]) }.view();
     let mut sent = keyboard::sent_by(view(), USUAL);
     let mut chosen = sent.drain(..).filter_map(|it| match it {
         Message::Chosen(message) => Some(*message),
@@ -2879,7 +2881,7 @@ fn films_answer_to_the_mouse() {
     // Copiar só aparece no que já está neste computador.
     let options = |line: usize, label| {
         let target = Target::File(films.lines[line].files[0].id);
-        let menu = Some(Menu { target, at: None });
+        let menu = Some((Menu { target, at: None }, false));
         let mut screen = simulate(CallView { menu, ..view() }.view(), USUAL);
         let _ = screen.click(label).ok()?;
         screen.into_messages().next()
@@ -3004,8 +3006,13 @@ fn sharing_and_watching_are_reachable_in_every_language_and_size() {
             let options = |target, focus, label| {
                 let menu = Some(Menu { target, at: Some(iced::Point::new(size.width, 9.0)) });
                 let sharing = Some(Some(false));
-                let view =
-                    CallView { tiles: &tiles, focus, menu, sharing, ..call(t, &snapshot, &[]) };
+                let view = CallView {
+                    tiles: &tiles,
+                    focus,
+                    menu: menu.map(|it| (it, false)),
+                    sharing,
+                    ..call(t, &snapshot, &[])
+                };
                 let mut sent = click(view.view(), size, label);
                 match (sent.pop(), sent.pop()) {
                     (Some(Message::Chosen(message)), None) => *message,
@@ -3379,10 +3386,10 @@ fn photos() {
     rooms[1].key = "aberta".into();
     let open_too = HashSet::from(["aberta".to_owned()]);
     let base = Home { invite: "", rooms: &rooms, open: &open_too, ..home(pt) };
-    let view = iced::widget::stack![base.view()].push(toast::view(toasts()));
+    let view = iced::widget::stack![base.view()].push(toast::view(toasts(), &[]));
     photo("toasts", true, USUAL, view.into());
     let small = Home { dark: false, ..home(es) }.view();
-    let view = iced::widget::stack![small].push(toast::view(toasts()));
+    let view = iced::widget::stack![small].push(toast::view(toasts(), &[]));
     photo("toasts-min", false, SMALLEST, view.into());
     // Um servidor novo, o que fica neste computador, e um endereço em que ninguém atende.
     let (mut mine, mut at_home) = hub(bandolargo_hub::Role::Owner);
@@ -3432,10 +3439,10 @@ fn photos() {
                 .action(t.room.enter_anyway, Kind::Primary, Message::DismissNotice),
         ]
     };
-    let view = iced::widget::stack![home(pt).view()].push(toast::view(doubts(pt)));
+    let view = iced::widget::stack![home(pt).view()].push(toast::view(doubts(pt), &[]));
     photo("desconhecidos", true, USUAL, view.into());
     let small = Home { dark: false, ..home(es) }.view();
-    let view = iced::widget::stack![small].push(toast::view(doubts(es)));
+    let view = iced::widget::stack![small].push(toast::view(doubts(es), &[]));
     photo("desconhecidos-min-es", false, SMALLEST, view.into());
     let mut some_people = room(3);
     some_people.people[2].unproven = true;
@@ -3753,7 +3760,8 @@ fn photos() {
         let place = Some((0, 1));
         let mini = Mini { place, am_speaking: true, others: &people.people, ..mini(true) };
         let home = Home { servers: &voiced.0, hubs: &voiced.1, mini: Some(mini), ..home(t) };
-        let menu = target.map(|target| Menu { target, at: Some((420.0, 180.0).into()) });
+        let at = Some((420.0, 180.0).into());
+        let menu = target.map(|target| (Menu { target, at }, false));
         let view = CallView {
             home,
             server: Some(0),
@@ -3900,7 +3908,8 @@ fn photos() {
     let small = super::pip::view(es, &shown[0], true, true, spot).unwrap();
     photo("miniatura-min-es", false, SMALLEST, layers.push(small).into());
     let target = super::menu::Target::Tile(Owner::Peer(PeerId(0)));
-    let menu = Some(super::menu::Menu { target, at: Some(iced::Point::new(520.0, 260.0)) });
+    let at = Some(iced::Point::new(520.0, 260.0));
+    let menu = Some((super::menu::Menu { target, at }, false));
     let options = CallView { tiles: &shown, menu, ..call(pt, &people, &[]) };
     photo("transmissao-opcoes", true, USUAL, options.view());
     let focus = Some(Owner::Peer(PeerId(0)));
@@ -4037,7 +4046,7 @@ fn photos() {
         .icon(super::icons::Icon::Friend)
         .press(Message::DismissNotice)
         .close(Message::DismissNotice);
-    let layers = iced::widget::stack![home(pt).view()].push(toast::view(vec![told]));
+    let layers = iced::widget::stack![home(pt).view()].push(toast::view(vec![told], &[]));
     photo("pedido-aviso", true, USUAL, layers.into());
     // Banners, amigos ao lado e quem eu silenciei.
     let wide = |shape: crate::portraits::Shape, from: [u8; 3], to: [u8; 3]| {
@@ -4345,7 +4354,7 @@ fn photos() {
     let light = CallView { dark: false, copied: true, ..call(es, &alone, &[]) };
     photo("vazia-min-es", false, SMALLEST, light.view());
     photo("chamada", true, USUAL, call(pt, &some, &speaking).view());
-    let menu = |target, x, y| Some(Menu { target, at: Some(iced::Point::new(x, y)) });
+    let menu = |target, x, y| Some((Menu { target, at: Some(iced::Point::new(x, y)) }, false));
     let louder = CallView {
         menu: menu(Target::Person(PeerId(0)), 700.0, 330.0),
         ..call(pt, &some, &speaking)
@@ -4933,4 +4942,51 @@ fn a_message_leads_to_its_author() {
             assert!(reacts, "{running}");
         }
     }
+}
+
+/// O que fecha some aos poucos, e enquanto some não segura nem o mouse nem a tela.
+#[test]
+#[ignore = "liga a animação no programa inteiro: rodar sozinho"]
+fn what_closes_leaves_softly_and_out_of_the_way() {
+    use super::motion::{enable, grow, passing, slide, unfold};
+    enable(true);
+    let folder = std::path::Path::new("../../target/telas");
+    let wait = |time| std::thread::sleep(std::time::Duration::from_millis(time));
+    let t = Language::PortugueseBrazil.texts();
+    let size = Size::new(400.0, 300.0);
+    let below = || {
+        let go = super::widgets::action("Embaixo", Kind::Secondary, 400.0).height(300);
+        Element::from(go.on_press(Message::Never))
+    };
+    let card = || {
+        let go = super::widgets::action(t.actions.cancel, Kind::Primary, 200.0).height(150);
+        iced::widget::container(go.on_press(Message::Back)).center(iced::Fill)
+    };
+    type Way = fn(Element<'static, Message>) -> Element<'static, Message>;
+    let ways: [(&str, Way); 3] =
+        [("dobra", |it| unfold(0.0, it)), ("lado", |it| slide(it)), ("meio", |it| grow(it))];
+    for (name, way) in ways {
+        let over =
+            |leaving| iced::widget::stack![below(), passing(leaving, way(card().into()))].into();
+        let mut screen = simulate(over(true), size);
+        // Já não responde: o clique é de quem está embaixo.
+        screen.point_at(iced::Point::new(200.0, 150.0));
+        let button = iced::mouse::Button::Left;
+        let _ = screen.simulate([
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(button)),
+        ]);
+        for (moment, time) in [("meio", 20), ("fim", 200)] {
+            wait(time);
+            let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+            let _ = shot.matches_image(folder.join(format!("saindo-{name}-{moment}"))).unwrap();
+        }
+        let sent: Vec<_> = screen.into_messages().collect();
+        assert!(matches!(sent[..], [Message::Never]), "{name}: {sent:?}");
+        let mut open = simulate(over(false), size);
+        wait(200);
+        let _ = open.click(t.actions.cancel).unwrap();
+        assert!(matches!(open.into_messages().collect::<Vec<_>>()[..], [Message::Back]));
+    }
+    enable(false);
 }

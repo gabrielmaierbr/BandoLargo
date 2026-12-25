@@ -156,6 +156,15 @@ fn away(server: SavedServer) -> SavedServer {
 }
 
 impl App {
+    /// Vincular, exportar ou importar, no meio do caminho.
+    pub(super) const fn is_carrying(&self) -> bool {
+        !matches!(self.carrying, Carry::Idle)
+    }
+
+    pub(super) fn stop_carrying(&mut self) -> bool {
+        !matches!(std::mem::take(&mut self.carrying), Carry::Idle)
+    }
+
     pub(super) fn carry(&mut self, message: CarryMessage) -> Task<Message> {
         match message {
             CarryMessage::Export => {

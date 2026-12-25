@@ -205,15 +205,15 @@ impl App {
     }
 
     pub(super) fn picker_view(&self) -> Option<Element<'_, Message>> {
-        let picker = self.picker.as_ref()?;
+        let leaving = || self.leaving.picker.as_ref();
+        let is_leaving = self.picker.is_none();
+        let picker = self.picker.as_ref().or_else(leaving)?;
         let recent = &self.settings.interface.emojis;
         let stickers = self.stickers.as_deref();
-        Some(
-            iced::widget::responsive(move |window| {
-                crate::ui::picker::view(self.t(), picker, recent, stickers, window)
-            })
-            .into(),
-        )
+        let view = iced::widget::responsive(move |window| {
+            crate::ui::picker::view(self.t(), picker, recent, stickers, window)
+        });
+        Some(crate::ui::motion::passing(is_leaving, view))
     }
 
     /// O sticker está na coleção, ou não deu.

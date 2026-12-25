@@ -70,6 +70,8 @@ pub struct Home<'a> {
     /// A sala em que estou, pela chave.
     pub here: Option<&'a str>,
     pub friends: FriendsView<'a>,
+    /// A lista de amigos por cima de uma conversa acabou de fechar.
+    pub friends_leave: bool,
     /// Como apareço, e se falo e ouço. Fora de uma chamada, vale para a próxima.
     pub mood: Mood,
     /// A frase do meu perfil. Vazia, não há.

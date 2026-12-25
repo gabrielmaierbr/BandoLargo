@@ -403,6 +403,14 @@ impl Live {
         }
     }
 
+    /// Volta da busca para a conversa.
+    pub fn stop_search(&mut self) {
+        self.state.found = None;
+        if let Some(client) = &self.client {
+            client.forget_found();
+        }
+    }
+
     /// Os computadores da minha conta mudaram.
     pub fn set_linked(&self, linked: Option<std::sync::Arc<bandolargo_network::Linked>>) {
         if let Some(client) = &self.client {
@@ -906,7 +914,7 @@ impl App {
                     let saved = &self.settings.servers[index];
                     self.hubs.address.clone_from(&saved.address);
                     self.hubs.name.clone_from(&saved.name);
-                    self.hubs.lives[index].state.found = None;
+                    self.hubs.lives[index].stop_search();
                 }
             }
             HubMessage::Name(name) => self.hubs.name = name,
@@ -1072,7 +1080,7 @@ impl App {
             HubMessage::Channel(id) => {
                 if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
                     live.channel = Some(id);
-                    live.state.found = None;
+                    live.stop_search();
                 }
                 self.hubs.pin.clear();
                 self.follow_hubs();
@@ -1173,7 +1181,7 @@ impl App {
                 if self.hubs.search.trim().is_empty()
                     && let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index))
                 {
-                    live.state.found = None;
+                    live.stop_search();
                 }
             }
             HubMessage::Find => {
@@ -2849,6 +2857,49 @@ mod tests {
         });
         assert!(at(&leo) == before && at(&laptop) == before);
         drop((ana, leo, laptop, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Voltar anda pelos canais, fecha a busca antes de sair, e só então deixa o servidor.
+    #[test]
+    fn going_back_walks_through_the_channels() {
+        let (mut ana, mut leo, server, folder) = toca("voltar");
+        press(&mut ana, HubMessage::NewChannel("jogos".into()));
+        press(&mut ana, HubMessage::AddChannel);
+        until([&mut ana, &mut leo], "o canal", |ana, leo| {
+            [ana, leo].iter().all(|app| app.hubs.lives[0].state.channels.len() == 2)
+        });
+        press(&mut leo, HubMessage::Go(None));
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        let _ = leo.handle(Message::Tick);
+        let ids: Vec<_> = leo.hubs.lives[0].state.channels.iter().map(|it| it.id).collect();
+        let at = |app: &App| app.hubs.page.and(app.hubs.lives[0].channel);
+        assert_eq!(at(&leo), Some(ids[0]));
+        press(&mut leo, HubMessage::Channel(ids[1]));
+        press(&mut leo, HubMessage::Search("nada".into()));
+        press(&mut leo, HubMessage::Find);
+        until([&mut ana, &mut leo], "a busca", |_, leo| leo.hubs.lives[0].state.found.is_some());
+        for (forward, channel) in [
+            (false, Some(ids[1])),
+            (false, Some(ids[0])),
+            (false, None),
+            (true, Some(ids[0])),
+            (true, Some(ids[1])),
+        ] {
+            let _ = leo.handle(Message::Go(forward));
+            assert_eq!(at(&leo), channel);
+            assert!(leo.hubs.lives[0].state.found.is_none());
+        }
+        // Uma mensagem nova não traz de volta o que a busca achou.
+        say(&mut ana, "cheguei");
+        until([&mut ana, &mut leo], "a mensagem", |_, leo| {
+            leo.hubs.lives[0].state.channels[0].last > 0
+        });
+        assert!(leo.hubs.lives[0].state.found.is_none());
+        // Quem eu vejo online conta, mesmo que o servidor de encontro não saiba.
+        leo.online = Some(bandolargo_network::Online::open("localhost:9".into()));
+        assert_eq!(leo.people_online(), Some(2));
+        drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

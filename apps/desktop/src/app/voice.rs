@@ -371,7 +371,8 @@ impl App {
         let talk = self.home().voice_talk().map(|(index, talk, _)| (index, talk.id));
         if let Some((index, id)) = talk {
             let live = &mut self.hubs.lives[index];
-            (live.channel, live.state.found) = (Some(id), None);
+            live.channel = Some(id);
+            live.stop_search();
             self.follow_hubs();
         }
     }

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bandolargo_audio::note::{self, Recorder};
 use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
 use bandolargo_hotkeys::Combo;
-use bandolargo_hub::Sign;
+use bandolargo_hub::{Phase as HubPhase, Sign};
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
@@ -102,6 +102,7 @@ mod gate;
 mod guide;
 mod hosting;
 mod hubs;
+mod leaving;
 mod looks;
 mod mood;
 mod overlay;
@@ -125,6 +126,7 @@ pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
+pub use leaving::{Leaving, passing};
 pub use mood::{mood_name, my_menu};
 pub use overlay::OverlayMessage;
 use picker::{Making, Picker, PickerMessage};
@@ -352,6 +354,8 @@ pub enum Message {
     Pin(PinMessage),
     /// Volta à escolha do perfil.
     SwitchProfile,
+    /// O que fechou terminou de sair da tela.
+    Left(u32),
     /// A janela parou de mudar. `None`: hora de conferir.
     WindowSettled(Option<Seen>),
     Escape,
@@ -663,6 +667,7 @@ pub struct App {
     games: games::Games,
     moods: mood::Moods,
     looks: looks::Looks,
+    leaving: Leaving,
     /// Esta vez em que alguém entrou no perfil: um nome sorteado, quando, e quantas vezes insisti em
     /// ser quem atende os amigos.
     session: String,
@@ -771,6 +776,7 @@ impl App {
             games: games::Games::default(),
             moods: mood::Moods::default(),
             looks: looks::Looks::default(),
+            leaving: Leaving::default(),
             session: bandolargo_hub::Key::random_seed()
                 .map(|seed| bandolargo_hub::sha256(&seed)[..32].to_owned())
                 .unwrap_or_default(),
@@ -941,8 +947,11 @@ impl App {
         let is_step = !matches!(message, Message::Go(_));
         let (place, was_in_call) = (self.place(), matches!(self.stage, Stage::Call(_)));
         let had = self.has_dialog();
+        // Os quadros de um vídeo chegam a toda hora, e não abrem nem fecham nada.
+        let above = (!matches!(message, Message::Picture)).then(|| self.shown_above());
         let task = self.update(message);
-        let mut task = Task::batch([task, self.follow_frost(had)]);
+        let leaving = above.map_or_else(Task::none, |above| self.follow_leaving(above));
+        let mut task = Task::batch([task, leaving, self.follow_frost(had)]);
         if is_step {
             self.track(place, was_in_call);
         }
@@ -1089,6 +1098,7 @@ impl App {
             Message::Game(message) => return self.game(message),
             Message::Pin(message) => return self.pin(message),
             Message::SwitchProfile => return self.leave_profile(),
+            Message::Left(number) => self.has_left(number),
             Message::WindowSettled(last) => return self.window_settled(last),
             Message::NatChecked(nat) => self.nat = Some(NatTest::Done(nat)),
             Message::Back => self.stage = Stage::Home,
@@ -2944,6 +2954,9 @@ impl App {
         if self.tray_window.is_some() {
             return self.close_tray_menu();
         }
+        if self.gate.is_some() {
+            return self.go(false);
+        }
         // Esc desiste da escolha das teclas, e quem percebe é ela.
         if self.recording.is_some() || !self.focused {
             return Task::none();
@@ -2963,6 +2976,9 @@ impl App {
             return Task::none();
         }
         if self.hubs.dialog.take().is_some() || self.hubs.arranging.take().is_some() {
+            return Task::none();
+        }
+        if self.profile.is_none() && self.close_inside() {
             return Task::none();
         }
         if self.profile.is_some() {
@@ -3173,7 +3189,8 @@ impl App {
             blurs: self.settings.interface.blur_talks,
             mini: self.mini(),
             known: &self.settings.people,
-            online: self.online.as_ref().and_then(Online::count),
+            online: self.people_online(),
+            friends_leave: self.leaving.friends.is_some(),
         }
     }
 
@@ -4059,38 +4076,49 @@ impl App {
         let mut all = vec![
             keys,
             window::close_requests().map(Message::CloseWindow),
-            iced::event::listen_with(|event, _, id| match event {
-                // Também com o cursor no campo de escrever, que só sabe colar texto.
-                iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key,
-                    modifiers,
-                    repeat: false,
-                    ..
-                }) if modifiers.command() && matches!(key.as_ref(), Key::Character("v" | "V")) => {
-                    Some(Message::Chat(ChatMessage::Paste))
-                }
-                iced::Event::Keyboard(keyboard::Event::ModifiersChanged(now)) => {
-                    Some(Message::Ctrl(now.command()))
-                }
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => match button {
-                    iced::mouse::Button::Back => Some(Message::Go(false)),
-                    iced::mouse::Button::Forward => Some(Message::Go(true)),
+            iced::event::listen_with(|event, _, id| {
+                mood::touch(&event);
+                match event {
+                    // Também com o cursor no campo de escrever, que só sabe colar texto.
+                    iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                        key,
+                        modifiers,
+                        repeat: false,
+                        ..
+                    }) if modifiers.command()
+                        && matches!(key.as_ref(), Key::Character("v" | "V")) =>
+                    {
+                        Some(Message::Chat(ChatMessage::Paste))
+                    }
+                    iced::Event::Keyboard(keyboard::Event::ModifiersChanged(now)) => {
+                        Some(Message::Ctrl(now.command()))
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => match button {
+                        iced::mouse::Button::Back => Some(Message::Go(false)),
+                        iced::mouse::Button::Forward => Some(Message::Go(true)),
+                        _ => None,
+                    },
+                    iced::Event::Window(window::Event::Focused) => Some(Message::Focused(id, true)),
+                    iced::Event::Window(window::Event::Unfocused) => {
+                        Some(Message::Focused(id, false))
+                    }
+                    iced::Event::Window(window::Event::Moved(point)) => {
+                        Some(Message::Moved(id, point))
+                    }
+                    iced::Event::Window(window::Event::Resized(size)) => {
+                        Some(Message::Resized(id, size))
+                    }
+                    iced::Event::Window(window::Event::FileHovered(_)) => {
+                        Some(Message::Dragging(true))
+                    }
+                    iced::Event::Window(window::Event::FilesHoveredLeft) => {
+                        Some(Message::Dragging(false))
+                    }
+                    iced::Event::Window(window::Event::FileDropped(path)) => {
+                        Some(Message::Dropped(path))
+                    }
                     _ => None,
-                },
-                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(id, true)),
-                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(id, false)),
-                iced::Event::Window(window::Event::Moved(point)) => Some(Message::Moved(id, point)),
-                iced::Event::Window(window::Event::Resized(size)) => {
-                    Some(Message::Resized(id, size))
                 }
-                iced::Event::Window(window::Event::FileHovered(_)) => Some(Message::Dragging(true)),
-                iced::Event::Window(window::Event::FilesHoveredLeft) => {
-                    Some(Message::Dragging(false))
-                }
-                iced::Event::Window(window::Event::FileDropped(path)) => {
-                    Some(Message::Dropped(path))
-                }
-                _ => None,
             }),
             window::resize_events().map(|_| Message::Frame(FrameMessage::Resized)),
             system::theme_changes().map(Message::SystemTheme),
@@ -4260,20 +4288,40 @@ impl App {
         };
         let above = above.filter(|_| needs_terms || self.is_dialog_ready());
         // Em tela cheia, nada tapa o que se assiste.
-        let toasts = self.full_screen.is_none().then(|| toast::view(self.toasts())).flatten();
-        let toasts = toasts.filter(|_| above.is_none());
-        let ring = self.ringing().filter(|_| self.rings.window.is_none() && !needs_terms);
+        let toasts = self.full_screen.is_none() && above.is_none();
+        let toasts = toasts.then(|| toast::view(self.toasts(), &self.leaving.toasts)).flatten();
+        let rings = self.rings.window.is_none() && !needs_terms;
+        let ring = self.ringing().filter(|_| rings).map(Ring::over);
+        let ring = passing(ring, || {
+            let called = self.leaving.called.as_ref().filter(|_| rings)?;
+            Some(self.ring_of(called).over())
+        });
+        let clearing = self.leaving.frost.as_ref().map(crate::ui::dialog::clearing);
         let screen = iced::widget::stack![behind(above.is_some(), self.with_friend_overlay())]
-            .push(self.picker_view())
-            .push(toasts)
-            .push(above)
-            .push(ring.map(Ring::over))
+            .push(slot(self.picker_view()))
+            .push(slot(toasts))
+            .push(slot(above))
+            .push(slot(clearing))
+            .push(ring)
             .into();
         if frame::IS_OURS && self.full_screen.is_none() {
             iced::widget::stack![screen, frame::around(self.maximized)].into()
         } else {
             screen
         }
+    }
+
+    /// Quantos estão com o programa aberto. O servidor de encontro só conhece quem está ligado a ele:
+    /// quem eu mesmo vejo online, em um servidor ou entre os amigos, também conta.
+    fn people_online(&self) -> Option<u32> {
+        let counted = self.online.as_ref()?.count().unwrap_or(0);
+        let me = self.identity.as_ref().map(|identity| identity.key());
+        let friends = self.circle.lives.iter().filter(|(_, live)| live.is_online());
+        let members = self.hubs.lives.iter().filter(|live| live.state.phase == HubPhase::Open);
+        let members = members.flat_map(|live| &live.state.members).filter(|it| it.online);
+        let seen: HashSet<_> =
+            friends.map(|(key, _)| *key).chain(members.map(|it| it.key)).chain(me).collect();
+        Some(counted.max(u32::try_from(seen.len()).unwrap_or(u32::MAX)))
     }
 
     /// A tela do quadro pequeno, e se há outra para trocar. Só com a chamada minimizada.
@@ -4297,16 +4345,19 @@ impl App {
 
     /// Quem me chama agora. Um de cada vez.
     fn ringing(&self) -> Option<Ring<'_>> {
-        let called = self.rings.called.first()?;
+        self.rings.called.first().map(|called| self.ring_of(called))
+    }
+
+    fn ring_of<'a>(&'a self, called: &'a rings::Called) -> Ring<'a> {
         let hex = called.key.to_string();
         let index = self.settings.friends.iter().position(|friend| friend.key == hex);
         let live = self.circle.lives.get(&called.key);
-        Some(Ring {
+        Ring {
             t: self.t(),
             called,
             index: index.map_or(0, |index| index + 1),
             photo: self.friends_view().photo(Some(called.key), live),
-        })
+        }
     }
 
     fn screen(&self) -> Element<'_, Message> {
@@ -4422,7 +4473,8 @@ impl App {
             portraits: &self.portraits,
             dropping: self.dropping,
             audio: &self.settings.audio,
-            menu: self.menu.filter(|_| !self.is_friend_menu()),
+            menu: self.menu_now().filter(|(menu, _)| !self.is_of_friends(menu.target)),
+            leaving: Some(&self.leaving),
             tiles: &self.tiles,
             focus: self.focus,
             camera_on: call.camera().is_some_and(|camera| camera.on_air),
@@ -4555,6 +4607,12 @@ const fn cue_of(change: Change) -> Cue {
         Change::DeafenOn => Cue::DeafenOn,
         Change::DeafenOff => Cue::DeafenOff,
     }
+}
+
+/// O lugar de algo que nem sempre está na tela. Vazio, ele continua lá: sem isto, o que vem depois
+/// mudaria de lugar na árvore, e recomeçaria.
+fn slot<'a>(content: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    content.unwrap_or_else(|| iced::widget::space().into())
 }
 
 #[cfg(test)]

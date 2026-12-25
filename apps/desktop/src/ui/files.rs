@@ -437,8 +437,8 @@ impl<'a> Files<'a> {
     }
 
     /// A imagem ou o vídeo por cima de tudo. Clicar fora volta.
-    pub fn enlarged(self) -> Option<Element<'a, Message>> {
-        let file = self.chat.file(self.chat.enlarged?)?;
+    pub fn enlarged(self, id: FileId) -> Option<Element<'a, Message>> {
+        let file = self.chat.file(id)?;
         if let Some((handle, _)) = file.picture.as_ref().and_then(Picture::now) {
             let image = image::Image::new(handle.clone()).content_fit(ContentFit::ScaleDown);
             return Some(over(file, image.into()));
@@ -482,7 +482,8 @@ fn shape(room: f32, (width, height): (u32, u32)) -> (f32, f32) {
 
 fn over<'a>(file: &FileCard, content: Element<'a, Message>) -> Element<'a, Message> {
     let close = send(ChatMessage::Enlarge(None));
-    let back = mouse_area(container(content).center(Fill).padding(24).style(theme::veil));
+    let content = container(super::motion::grow(content)).center(Fill).padding(24);
+    let back = mouse_area(super::motion::dim(content));
     let back = back.on_press(close.clone()).interaction(mouse::Interaction::Pointer);
     menu::spot(toggle(opaque(back), close), Target::File(file.id))
 }

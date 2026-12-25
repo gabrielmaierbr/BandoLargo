@@ -172,6 +172,8 @@ impl App {
                 | Message::Away(_)
                 | Message::Tray(_)
                 | Message::Walk { .. }
+                | Message::Go(_)
+                | Message::Escape
         )
     }
 

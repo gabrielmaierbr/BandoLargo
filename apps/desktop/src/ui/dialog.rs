@@ -2,6 +2,7 @@
 //! suavidade.
 
 use std::fmt::Debug;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use iced::advanced::image::Renderer as _;
@@ -39,6 +40,96 @@ pub fn over<'a, Message: Clone + Debug + 'a>(
     opaque(Element::new(Dialog { frost: frost.cloned(), card: card.into(), close }))
 }
 
+/// Quando o último quadro sumiu com calma. O programa só fica sabendo que ele fechou depois disso.
+static FADED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// O quadro que acaba de fechar já sumiu da tela.
+pub fn has_faded() -> bool {
+    let faded = *FADED.lock().unwrap_or_else(PoisonError::into_inner);
+    faded.is_some_and(|at| at.elapsed() < BACK)
+}
+
+/// Um quadro fechou de uma vez, por algo que a pessoa escolheu nele: o desfoque ainda vai embora aos
+/// poucos.
+pub fn clearing<'a, Message: 'a>(frost: &Handle) -> Element<'a, Message> {
+    Element::new(Clearing(frost.clone()))
+}
+
+struct Clearing(Handle);
+
+impl<Message> Widget<Message, Theme, Renderer> for Clearing {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Instant>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Instant::now())
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Fill, Fill)
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(limits.max())
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        _: Layout<'_>,
+        _: Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _: &Rectangle,
+    ) {
+        let since = *tree.state.downcast_ref::<Instant>();
+        if matches!(event, Event::Window(window::Event::RedrawRequested(_)))
+            && progress(since, CLEAR) < 1.0
+        {
+            shell.request_redraw();
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: Cursor,
+        _: &Rectangle,
+    ) {
+        let left = 1.0 - progress(*tree.state.downcast_ref::<Instant>(), CLEAR);
+        if left > 0.0 {
+            behind(Some(&self.0), renderer, layout.bounds(), layout.bounds(), left);
+        }
+    }
+}
+
+/// O fundo desta parte da tela.
+fn behind(
+    frost: Option<&Handle>,
+    renderer: &mut Renderer,
+    whole: Rectangle,
+    part: Rectangle,
+    amount: f32,
+) {
+    renderer.with_layer(part, |renderer| {
+        if let Some(frost) = frost {
+            let picture = image::Image::new(frost.clone()).opacity(amount);
+            renderer.draw_image(picture, whole, part);
+        }
+    });
+    renderer.with_layer(part, |renderer| {
+        let quad = renderer::Quad { bounds: whole, ..renderer::Quad::default() };
+        renderer.fill_quad(quad, Color::BLACK.scale_alpha(SHADE * amount));
+    });
+}
+
 struct Dialog<'a, Message> {
     frost: Option<Handle>,
     card: Element<'a, Message>,
@@ -59,18 +150,8 @@ impl Stay {
 }
 
 impl<Message> Dialog<'_, Message> {
-    /// O fundo desta parte da tela.
     fn behind(&self, renderer: &mut Renderer, whole: Rectangle, part: Rectangle, amount: f32) {
-        renderer.with_layer(part, |renderer| {
-            if let Some(frost) = &self.frost {
-                let picture = image::Image::new(frost.clone()).opacity(amount);
-                renderer.draw_image(picture, whole, part);
-            }
-        });
-        renderer.with_layer(part, |renderer| {
-            let quad = renderer::Quad { bounds: whole, ..renderer::Quad::default() };
-            renderer.fill_quad(quad, Color::BLACK.scale_alpha(SHADE * amount));
-        });
+        behind(self.frost.as_ref(), renderer, whole, part, amount);
     }
 }
 
@@ -161,6 +242,7 @@ impl<Message: Clone + Debug> Widget<Message, Theme, Renderer> for Dialog<'_, Mes
                 *stay = Stay::new();
             } else if passed >= FADE + CLEAR && !stay.told {
                 stay.told = true;
+                *FADED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
                 self.close.iter().for_each(|close| shell.publish(close.clone()));
             }
             shell.request_redraw();

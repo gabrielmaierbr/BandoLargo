@@ -7,6 +7,7 @@ use super::button::{button, mark};
 use super::fonts;
 use super::icons::{self, Icon};
 use super::loader::loader;
+use super::motion::{passing, unfold};
 use super::theme::{self, Kind, Pick};
 use super::widgets::small;
 use crate::app::Message;
@@ -29,6 +30,28 @@ pub struct Toast<'a> {
     pub press: Option<Message>,
     /// Fechar sem fazer nada. Sem isto, o aviso fica enquanto valer.
     pub close: Option<Message>,
+}
+
+/// O que se lembra de um aviso, para ele sumir com calma.
+#[derive(Debug, Clone)]
+pub struct Echo {
+    color: Pick,
+    icon: Icon,
+    is_busy: bool,
+    pub text: String,
+}
+
+impl Echo {
+    pub fn of(toast: &Toast<'_>) -> Self {
+        let Toast { color, icon, is_busy, text, .. } = toast;
+        Self { color: *color, icon: *icon, is_busy: *is_busy, text: text.clone() }
+    }
+
+    fn view<'a>(&self) -> Element<'a, Message> {
+        let toast = Toast::new(self.color, self.text.clone()).icon(self.icon);
+        let toast = Toast { is_busy: self.is_busy, ..toast };
+        passing(true, unfold(0.0, toast.view()))
+    }
 }
 
 impl<'a> Toast<'a> {
@@ -103,12 +126,15 @@ impl<'a> Toast<'a> {
     }
 }
 
-/// Os primeiros, no alto e no meio. O resto da tela continua valendo cliques.
-pub fn view(toasts: Vec<Toast<'_>>) -> Option<Element<'_, Message>> {
-    if toasts.is_empty() {
+/// Os primeiros, no alto e no meio. O resto da tela continua valendo cliques. `gone`: os que acabaram
+/// de sair.
+pub fn view<'a>(toasts: Vec<Toast<'a>>, gone: &[Echo]) -> Option<Element<'a, Message>> {
+    if toasts.is_empty() && gone.is_empty() {
         return None;
     }
-    let list = column(toasts.into_iter().take(MOST).map(Toast::view)).spacing(8);
+    let list = toasts.into_iter().take(MOST);
+    let list = list.map(|toast| passing(false, unfold(0.0, toast.view())));
+    let list = column(list.chain(gone.iter().take(MOST).map(Echo::view))).spacing(8);
     let place = container(list.align_x(Center)).center_x(Fill);
     Some(place.padding(Padding::from([0, 16]).top(TOP)).into())
 }
