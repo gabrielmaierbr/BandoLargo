@@ -1072,7 +1072,11 @@ fn channels_are_dragged_to_a_new_place() {
 
     // Quem só participa não mexe, mesmo que a lista fique destravada por engano.
     hubs.lives[0].state.role = bandolargo_hub::Role::Member;
-    assert!(play(&hubs, &[(first.0, first.1, right)]).is_empty());
+    let sent = play(&hubs, &[(first.0, first.1, right)]);
+    assert!(matches!(sent[..], [Message::Menu(Some(_))]), "{sent:?}");
+    let (_, items) = hub_view(t, &servers, &hubs).sign_options(0, Sign::Text(1)).unwrap();
+    assert!(matches!(items[..], [Item::More(_, Target::QuietChannel(0, 1))]));
+    drop(items);
     assert!(hub_view(t, &servers, &hubs).channel_options(0).is_none());
 }
 
@@ -1920,11 +1924,13 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
             let computers = computers(is_main);
             let page = preferences(t, Tab::Profile, &sounds, &devices);
             let page = Preferences { computers: &computers, ..page };
-            let sent = click(page.view(), tall, s.unlink);
-            let asks = matches!(sent[..], [Message::Carry(CarryMessage::AskUnlink(Some(_)))]);
-            assert_eq!(asks, is_main, "{sent:?}");
-            for label in [s.link, s.carry_out] {
-                assert_eq!(click(page.view(), tall, label).is_empty(), !is_main);
+            for label in [s.unlink, s.link, s.carry_out] {
+                assert_eq!(simulate(page.view(), tall).find(label).is_ok(), is_main, "{label}");
+            }
+            if is_main {
+                let sent = click(page.view(), tall, s.unlink);
+                let asks = matches!(sent[..], [Message::Carry(CarryMessage::AskUnlink(Some(_)))]);
+                assert!(asks, "{sent:?}");
             }
         }
     }

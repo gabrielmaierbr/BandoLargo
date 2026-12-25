@@ -1098,6 +1098,7 @@ mod tests {
                 silenced: true,
                 checked: true,
             }],
+            quiet: [("cd".repeat(32), 1_800_000_000)].into(),
             servers: vec![SavedServer {
                 address: "bando.exemplo.com".into(),
                 here: true,
@@ -1106,6 +1107,7 @@ mod tests {
                 key: "ab".into(),
                 setup: "key = \"segredo\"\n".into(),
                 seen: [("1".into(), 9)].into(),
+                quiet: [("7".to_owned(), Friend::FOREVER)].into(),
             }],
             friends: vec![Friend {
                 code: "AAAA-BBBB-CCCC".into(),

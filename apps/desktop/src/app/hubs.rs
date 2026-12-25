@@ -1425,6 +1425,7 @@ mod tests {
 
     use super::super::tests::{app, until};
     use super::*;
+    use crate::ui::menu;
 
     fn chat(app: &mut App, message: ChatMessage) {
         let key = app.hubs.lives[0].state.key.unwrap();
@@ -2258,9 +2259,13 @@ mod tests {
             })
         });
         // Leo não tem cargo: nem as opções aparecem.
-        assert!(leo.home().hub().sign_options(0, Sign::Voice(voice)).is_none());
+        // Quem não cuida dos canais só escolhe se eles avisam.
+        let (_, items) = leo.home().hub().sign_options(0, Sign::Voice(voice)).unwrap();
+        let only = &items[..];
+        assert!(matches!(only, [menu::Item::More(_, menu::Target::QuietChannel(0, _))]));
+        drop(items);
         let (_, items) = ana.home().hub().sign_options(0, Sign::Voice(voice)).unwrap();
-        assert_eq!(items.len(), 3, "escolher, tirar e destravar");
+        assert_eq!(items.len(), 4, "escolher, tirar, destravar e silenciar");
         drop(items);
         press(&mut ana, HubMessage::DropSign(0, Sign::Voice(voice)));
         until([&mut ana, &mut leo], "tirar um", |_, leo| {
