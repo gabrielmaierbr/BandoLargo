@@ -131,6 +131,8 @@ mod system {
     use std::path::PathBuf;
     use std::{env, fs, io};
 
+    use super::NAME;
+
     fn file(name: &str) -> Option<PathBuf> {
         let folder = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
         let folder = folder.filter(|folder| folder.is_absolute());
