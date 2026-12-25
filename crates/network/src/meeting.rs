@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{Refusal, Request, Response};
+use nekoyobu_protocol::{Refusal, Request, Response};
 use rustls::ClientConfig;
 use rustls_platform_verifier::BuilderVerifierExt;
 use tungstenite::client::IntoClientRequest;

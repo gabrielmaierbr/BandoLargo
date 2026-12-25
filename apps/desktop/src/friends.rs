@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{
+use nekoyobu_network::{
     FileId, Friends, Look, Mood, PeerId, Person, Playing, PublicKey, Room, Snapshot,
 };
 

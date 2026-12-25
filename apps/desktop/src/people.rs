@@ -1,7 +1,7 @@
 //! Reconhece as pessoas de uma chamada para outra, pela chave que cada uma prova ter.
 
-use bandolargo_network::{Person, PublicKey};
-use bandolargo_storage::{Audio, Bond, Friend, KnownPerson};
+use nekoyobu_network::{Person, PublicKey};
+use nekoyobu_storage::{Audio, Bond, Friend, KnownPerson};
 
 /// Quem acabou de provar quem é.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +153,7 @@ pub fn silence(people: &mut [KnownPerson], audio: &mut Audio, person: &Person, o
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_network::PeerId;
+    use nekoyobu_network::PeerId;
 
     use super::*;
 

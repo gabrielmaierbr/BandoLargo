@@ -1,11 +1,11 @@
 //! A prévia do perfil de alguém: a imagem larga, a foto, quem é e o que dá para fazer.
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::{Mood, PeerId, Playing, PublicKey, code};
-use bandolargo_storage::Bond;
 use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, scrollable, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{Mood, PeerId, Playing, PublicKey, code};
+use nekoyobu_storage::Bond;
 
 use super::fonts;
 use super::friends::{FriendsMessage, mood_line, playing_line};

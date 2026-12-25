@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use bandolargo_cage::{Cage, confine};
+use nekoyobu_cage::{Cage, confine};
 use opus::{Channels, Decoder};
 
 use crate::block::{Block, MAX_SAMPLES, SAMPLE_RATE};

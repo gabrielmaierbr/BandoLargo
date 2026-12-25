@@ -1,11 +1,11 @@
 //! Um amigo chamando: quem é, para onde, e atender ou recusar.
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::PublicKey;
-use bandolargo_storage::Friend;
 use iced::widget::image::Handle;
 use iced::widget::{column, container, opaque, row, text};
 use iced::{Center, Element, Fill, Padding, Size};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::PublicKey;
+use nekoyobu_storage::Friend;
 
 use super::fonts;
 use super::motion::unfold;

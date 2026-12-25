@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Instant;
 
-use bandolargo_protocol::{Block, Control, FileNote, PeerId, Signed};
-use bandolargo_transfer::{
+use nekoyobu_protocol::{Block, Control, FileNote, PeerId, Signed};
+use nekoyobu_transfer::{
     BLOCK, Digest, FileTrouble, Progress, Reader, Writer, clean_file_name, digest,
 };
 

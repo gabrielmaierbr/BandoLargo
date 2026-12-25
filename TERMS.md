@@ -2,7 +2,7 @@
 
 Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Se mudarem, o programa mostra os novos antes de você continuar.
 
-O BandoLargo é um programa gratuito e de código aberto, sem fins comerciais, para conversar por voz, tela e câmera com quem você conhece.
+O Nekoyobu é um programa gratuito e de código aberto, sem fins comerciais, para conversar por voz, tela e câmera com quem você conhece.
 
 ## O que você aceita ao usar
 
@@ -32,7 +32,7 @@ Em uma máquina alugada ou no seu computador, o que fica guardado nele está com
 
 O programa é oferecido como está, sem garantia, conforme a [licença GPL-3.0](LICENSE). Ele depende da sua internet e de servidores gratuitos, que podem parar.
 
-O código é aberto: quem usa uma versão modificada por outra pessoa não tem a garantia de que ela cumpre estes termos. Só a versão oficial pode usar o [nome e a marca](TRADEMARK.md) BandoLargo.
+O código é aberto: quem usa uma versão modificada por outra pessoa não tem a garantia de que ela cumpre estes termos. Só a versão oficial pode usar o [nome e a marca](TRADEMARK.md) Nekoyobu.
 
 ## Contato
 

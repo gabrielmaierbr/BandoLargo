@@ -3,15 +3,15 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::{
-    Action, Feed, Path, PeerId, Person, Phase, Reach, Role, Snapshot, clean_name, code,
-};
-use bandolargo_session::{CUTS, MuteState};
-use bandolargo_storage::{Audio, KnownPerson, Shortcuts, Video};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, opaque, responsive, row, space, stack, text};
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{
+    Action, Feed, Path, PeerId, Person, Phase, Reach, Role, Snapshot, clean_name, code,
+};
+use nekoyobu_session::{CUTS, MuteState};
+use nekoyobu_storage::{Audio, KnownPerson, Shortcuts, Video};
 
 use super::button::{Button, Joint, button, mark};
 use super::camera::{CameraMessage, CameraPage, CameraView};
@@ -204,7 +204,7 @@ pub struct CallView<'a> {
     /// Amigos online que já estiveram nesta sala e não estão nela.
     pub absent: usize,
     /// O que um bot toca aqui: a música, em que ponto está, e se posso pará-la.
-    pub music: Option<(&'a bandolargo_hub::Music, u64, bool)>,
+    pub music: Option<(&'a nekoyobu_hub::Music, u64, bool)>,
     /// Só a tela em destaque. Dentro, se os controles aparecem.
     pub full_screen: Option<bool>,
 }

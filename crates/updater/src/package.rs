@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn nothing_leaves_the_folder_or_touches_the_data() {
-        let home = std::env::temp_dir().join(format!("bando-pacote-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("turma-pacote-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
         let package = home.join("p.zip");
@@ -95,20 +95,20 @@ mod tests {
             }
             zip.finish().unwrap();
         };
-        make(&["BandoLargo/BandoLargo.exe", "BandoLargo/licenses/a.txt"]);
-        let files = unpack("BandoLargo", &package, &home.join("bom")).unwrap();
-        assert_eq!(files, [Path::new("BandoLargo.exe"), Path::new("licenses/a.txt")]);
+        make(&["Nekoyobu/Nekoyobu.exe", "Nekoyobu/licenses/a.txt"]);
+        let files = unpack("Nekoyobu", &package, &home.join("bom")).unwrap();
+        assert_eq!(files, [Path::new("Nekoyobu.exe"), Path::new("licenses/a.txt")]);
         for wrong in [
             "outro.exe",
             "../fora.txt",
-            "BandoLargo/../fora.txt",
-            "BandoLargo/Data/Settings/audio.toml",
-            "BandoLargo/data/x",
-            "BandoLargo/Dados/servidor.toml",
+            "Nekoyobu/../fora.txt",
+            "Nekoyobu/Data/Settings/audio.toml",
+            "Nekoyobu/data/x",
+            "Nekoyobu/Dados/servidor.toml",
             "C:/Windows/x.dll",
         ] {
-            make(&["BandoLargo/BandoLargo.exe", wrong]);
-            assert!(unpack("BandoLargo", &package, &home.join("ruim")).is_err(), "{wrong}");
+            make(&["Nekoyobu/Nekoyobu.exe", wrong]);
+            assert!(unpack("Nekoyobu", &package, &home.join("ruim")).is_err(), "{wrong}");
         }
         assert!(!home.join("fora.txt").exists());
         fs::remove_dir_all(home).unwrap();

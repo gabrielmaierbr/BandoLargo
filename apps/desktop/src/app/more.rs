@@ -4,11 +4,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_audio::{Music as Playing, Volume, note};
-use bandolargo_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, fetch};
-use bandolargo_network::{Mood, PublicKey, clean_name};
-use bandolargo_storage::Reminder;
 use iced::Task;
+use nekoyobu_audio::{Music as Playing, Volume, note};
+use nekoyobu_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, fetch};
+use nekoyobu_network::{Mood, PublicKey, clean_name};
+use nekoyobu_storage::Reminder;
 
 use super::hosting::local_port;
 use super::hubs::{HubDialog, HubMessage, HubPage};
@@ -173,7 +173,7 @@ impl App {
                 }
             }
             MoreMessage::BotHelp => {
-                bandolargo_window::open_link(crate::ui::preferences::BOTS);
+                nekoyobu_window::open_link(crate::ui::preferences::BOTS);
             }
             MoreMessage::DropBot(key) => ask(self, Ask::DropBot { key }),
             MoreMessage::Rest(rest) => ask(self, Ask::Rest(rest)),
@@ -206,7 +206,7 @@ impl App {
         let (Some(live), Some(saved)) = (live, saved) else { return };
         let (Some(server), Ok(seed)) = (live.state.key, Key::random_seed()) else { return };
         // De um servidor que fica no computador de alguém, o bot só se liga nesse mesmo computador.
-        let is_inside = saved.here || saved.address.parse::<bandolargo_hub::Address>().is_err();
+        let is_inside = saved.here || saved.address.parse::<nekoyobu_hub::Address>().is_err();
         let address = if is_inside {
             format!("127.0.0.1:{}", local_port(server))
         } else {
@@ -303,7 +303,7 @@ impl App {
         let state = &self.hubs.lives[index].state;
         let (music, at) = state.music(voice)?;
         let me = self.identity.as_ref().map(|identity| identity.key());
-        Some((music, at, state.can(me, bandolargo_hub::Power::People)))
+        Some((music, at, state.can(me, nekoyobu_hub::Power::People)))
     }
 
     /// Parado há tempo na voz, vou para o canal de quem está ausente, com o microfone fechado.
@@ -326,7 +326,7 @@ impl App {
         let me = self.identity.as_ref().map(|identity| identity.key());
         let place = state.voices.iter().find(|it| it.id == rest.voice);
         let place = place.filter(|it| it.locked != Some(true));
-        let may = |it: &bandolargo_hub::VoiceChannel| me.is_some_and(|me| it.allowed.contains(&me));
+        let may = |it: &nekoyobu_hub::VoiceChannel| me.is_some_and(|me| it.allowed.contains(&me));
         let Some(name) = place.filter(|it| may(it)).map(|it| it.name.clone()) else { return };
         self.move_to(index, rest.voice, false);
         if self.voice_place() != Some((index, rest.voice)) {
@@ -391,7 +391,7 @@ impl App {
         let due = self.due().map(|(_, it)| it.at);
         if due.is_some() && self.hubs.more.reminded != due {
             self.is_calling |= !self.focused;
-            self.play(bandolargo_audio::Cue::MessagePrivate);
+            self.play(nekoyobu_audio::Cue::MessagePrivate);
         }
         self.hubs.more.reminded = due;
     }
@@ -433,7 +433,7 @@ impl App {
         }
         self.news = Some(((self.t().friends.came_online)(&name), Instant::now()));
         self.is_calling |= !self.focused;
-        self.play(bandolargo_audio::Cue::FriendRequest);
+        self.play(nekoyobu_audio::Cue::FriendRequest);
     }
 }
 

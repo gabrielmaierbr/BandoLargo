@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
 
-use bandolargo_cage::{Cage, confine};
+use nekoyobu_cage::{Cage, confine};
 
 /// O que a cópia tenta, uma coisa por vez. No Linux a primeira já a encerra.
 const TRIES: [&str; 6] = ["ler", "escrever", "listar", "rede", "programa", "arquivo-do-usuario"];
@@ -54,7 +54,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--preso") {
         return locked();
     }
-    let place = std::env::temp_dir().join(format!("bando-gaiola-{}", std::process::id()));
+    let place = std::env::temp_dir().join(format!("turma-gaiola-{}", std::process::id()));
     std::fs::write(&place, b"segredo").unwrap();
     let door = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = door.local_addr().unwrap().port();

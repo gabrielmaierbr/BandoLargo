@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_audio::Volume;
-use bandolargo_network::{Feed, MediaSender, PeerId, Picture};
-use bandolargo_video::{Packet, Screen, Viewer};
 use moment::{Cut, Recent};
+use nekoyobu_audio::Volume;
+use nekoyobu_network::{Feed, MediaSender, PeerId, Picture};
+use nekoyobu_video::{Packet, Screen, Viewer};
 use tokio::sync::Notify;
 
 /// Sem a primeira imagem por este tempo, pede outra vez.
@@ -102,7 +102,7 @@ impl Screens {
 
     /// Os últimos segundos da tela desta pessoa.
     pub fn moment(&self, person: PeerId) -> Option<Cut> {
-        self.lock().get(&(Feed::Screen, person))?.recent.cut(bandolargo_clock::now())
+        self.lock().get(&(Feed::Screen, person))?.recent.cut(nekoyobu_clock::now())
     }
 
     /// Volume do som da tela desta pessoa. Fica o mesmo se ela parar e voltar.
@@ -118,7 +118,7 @@ impl Screens {
         };
         if feed == Feed::Screen {
             let data = (picture.data.clone(), picture.is_keyframe);
-            let (at, now) = (picture.captured_at, bandolargo_clock::now());
+            let (at, now) = (picture.captured_at, nekoyobu_clock::now());
             let wants = watched.recent.push(picture.codec, data, at, now);
             // Quem está em outra janela também pode querer guardar o que perdeu.
             if let Some(media) = self.media.get().filter(|_| wants) {

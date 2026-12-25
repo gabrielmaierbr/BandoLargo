@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// BandoLargo: o mínimo entre dois desenhos da mesma janela, 90 por segundo.
+/// Nekoyobu: o mínimo entre dois desenhos da mesma janela, 90 por segundo.
 const SHORTEST_FRAME: Duration = Duration::from_nanos(1_000_000_000 / 90);
 
 pub struct WindowManager<P, C>
@@ -176,7 +176,7 @@ where
     pub surface_version: u64,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,
-    /// BandoLargo: quando a janela foi desenhada pela última vez.
+    /// Nekoyobu: quando a janela foi desenhada pela última vez.
     pub drawn_at: Option<Instant>,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
@@ -203,7 +203,7 @@ where
         self.state.logical_size()
     }
 
-    /// BandoLargo: desenha já ou, se acabou de desenhar, assim que o limite de quadros deixar.
+    /// Nekoyobu: desenha já ou, se acabou de desenhar, assim que o limite de quadros deixar.
     pub fn redraw_soon(&mut self) {
         let next = self.drawn_at.map(|drawn| drawn + SHORTEST_FRAME);
 
@@ -219,7 +219,7 @@ where
         match redraw_request {
             RedrawRequest::NextFrame => self.redraw_soon(),
             RedrawRequest::At(at) => {
-                // BandoLargo: um pedido mais cedo, segurado pelo limite, não se perde.
+                // Nekoyobu: um pedido mais cedo, segurado pelo limite, não se perde.
                 self.redraw_at =
                     Some(self.redraw_at.map_or(at, |sooner| sooner.min(at)));
             }

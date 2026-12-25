@@ -1,6 +1,6 @@
 //! Um MP4 com o vídeo como chegou e o som em Opus.
 
-use bandolargo_protocol::Codec;
+use nekoyobu_protocol::Codec;
 
 use crate::Cut;
 

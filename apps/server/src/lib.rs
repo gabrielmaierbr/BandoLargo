@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use bandolargo_hub::{Result, Setup};
-use bandolargo_protocol::PublicKey;
+use nekoyobu_hub::{Result, Setup};
+use nekoyobu_protocol::PublicKey;
 
 use crate::hub::Hub;
 pub use crate::store::Standing;

@@ -4,7 +4,7 @@
 use std::io;
 use std::time::Duration;
 
-use bandolargo_protocol::{Refusal, Reply, Request, Response};
+use nekoyobu_protocol::{Refusal, Reply, Request, Response};
 
 use crate::meeting::Line;
 

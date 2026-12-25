@@ -9,12 +9,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_audio::Cue;
-use bandolargo_hub::{
-    Address, Ask, Attached, Key, LinkPreview, Said, download, fetch, upload_bytes,
-};
-use bandolargo_network::{FileId, PeerId, Preview, PublicKey, Snapshot, Transfer, TransferState};
 use iced::Task;
+use nekoyobu_audio::Cue;
+use nekoyobu_hub::{Address, Ask, Attached, Key, LinkPreview, Said, download, fetch, upload_bytes};
+use nekoyobu_network::{FileId, PeerId, Preview, PublicKey, Snapshot, Transfer, TransferState};
 
 use super::circle::to_other;
 use super::hubs::Live;

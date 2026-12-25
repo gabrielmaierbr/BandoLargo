@@ -94,7 +94,7 @@ mod tests {
         let v4 = half("201.18.33.44:5000".parse().unwrap());
         let v6 = half("[2804:14d:1:2:3:4:5:6]:7".parse().unwrap());
         assert_eq!((v4.as_str(), v6.as_str()), ("201.18.x.x:5000", "[2804:14d:…]:7"));
-        let path = std::env::temp_dir().join(format!("bando-trace-{}.log", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-trace-{}.log", std::process::id()));
         fs::write(&path, "começo\n".repeat(60_000)).unwrap();
         trace_to(&path, "versão");
         note_once("a".into(), "uma vez");

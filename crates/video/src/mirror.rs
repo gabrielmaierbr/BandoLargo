@@ -10,7 +10,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_clock as clock;
+use nekoyobu_clock as clock;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, ID3D11DeviceContext, ID3D11Texture2D,
 };
@@ -407,7 +407,7 @@ mod tests {
     }
 
     /// Com a placa inteira, sem o caminho curto, e sem nada da placa: a prévia anda nos três. Cada
-    /// um precisa de um processo, pelo `BANDO_FAULT`: vazio, `prévia` ou `converter`.
+    /// um precisa de um processo, pelo `NEKO_FAULT`: vazio, `prévia` ou `converter`.
     #[test]
     #[ignore = "captura a tela por alguns segundos"]
     fn my_preview_moves_whatever_the_way() {

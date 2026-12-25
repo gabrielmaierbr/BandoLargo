@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use bandolargo_storage::{Record, SavedRoom, Settings, Store, pin, profiles};
+use nekoyobu_storage::{Record, SavedRoom, Settings, Store, pin, profiles};
 
 fn everything(data: &Path) -> String {
     let mut all = String::new();
@@ -20,7 +20,7 @@ fn everything(data: &Path) -> String {
 
 #[test]
 fn each_profile_keeps_to_itself_and_the_pin_closes_it() {
-    let root = std::env::temp_dir().join(format!("bando-perfis-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("turma-perfis-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let fill = |data: &Path, name: &str| {
         let store = Store::at(data);

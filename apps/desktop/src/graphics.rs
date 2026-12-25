@@ -25,18 +25,18 @@ pub fn draw_by_processor() {
 /// Usa o X11 no Linux, mesmo dentro do Wayland, que o atende pelo XWayland.
 ///
 /// O Wayland não deixa um programa pôr a própria janela por cima das outras nem saber de um atalho
-/// com um jogo na frente. `BANDO_WAYLAND=1` desliga isto.
+/// com um jogo na frente. `NEKO_WAYLAND=1` desliga isto.
 ///
 /// Chamar no início de `main`.
 pub fn prefer_x11() {
     const NAME: &str = "WAYLAND_DISPLAY";
     let has = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    if cfg!(target_os = "linux") && has(NAME) && has("DISPLAY") && !has("BANDO_WAYLAND") {
+    if cfg!(target_os = "linux") && has(NAME) && has("DISPLAY") && !has("NEKO_WAYLAND") {
         // SAFETY: chamada no início de `main`, antes de existir outra thread.
         unsafe {
             // Os programas que este abrir continuam com o deles.
             if let Some(value) = std::env::var_os(NAME) {
-                std::env::set_var(bandolargo_window::KEPT_WAYLAND, value);
+                std::env::set_var(nekoyobu_window::KEPT_WAYLAND, value);
             }
             std::env::remove_var(NAME);
         }

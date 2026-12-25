@@ -131,13 +131,13 @@ mod tests {
 
     #[test]
     fn second_copy_calls_the_first() {
-        let path = std::env::temp_dir().join(format!("bando-{}.exe", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-{}.exe", std::process::id()));
         let (sender, calls) = channel();
         let id = std::process::id();
-        let only = ["um", "dois"].map(|name| format!("bando-teste-{name}-{id}"));
+        let only = ["um", "dois"].map(|name| format!("turma-teste-{name}-{id}"));
         // Outra versão, que só conhece o segundo nome.
         let half = [only[1].clone()];
-        let strange = [format!("bando-antiga-{id}")];
+        let strange = [format!("turma-antiga-{id}")];
         let first = Instance::claim(&only, &path, move || sender.send(()).unwrap()).unwrap();
         assert!(calls.try_recv().is_err());
         // De outra pasta também não abre, e a de uma versão antiga, que só conhece a pasta, também não.

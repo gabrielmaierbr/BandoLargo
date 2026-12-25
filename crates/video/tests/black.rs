@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use bandolargo_video::{
+use nekoyobu_video::{
     Broadcast, Codec, Device, Publisher, Quality, Screen, Source, SourceId, preferred_adapter,
 };
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, LUID, WPARAM};
@@ -177,7 +177,7 @@ fn black_window_comes_from_the_monitor_unless_covered() {
 /// A tela inteira, enquanto um jogo a toma só para si. Ocupa o monitor por alguns segundos.
 ///
 /// Antes: `cargo build --release -p ensaios --example jogo_exclusivo`. Com
-/// `BANDO_MODE=1920x1080`, ele também muda a resolução. Com `BANDO_WINDOW=1`, só a janela dele é
+/// `NEKO_MODE=1920x1080`, ele também muda a resolução. Com `NEKO_WINDOW=1`, só a janela dele é
 /// compartilhada.
 #[test]
 #[ignore = "toma a tela inteira por alguns segundos"]
@@ -187,16 +187,16 @@ fn whole_screen_shows_a_game_that_took_it() {
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/examples/jogo_exclusivo.exe");
     let mut game = std::process::Command::new(game);
     game.arg("7").env("__COMPAT_LAYER", "DISABLEDXMAXIMIZEDWINDOWEDMODE");
-    if let Ok(mode) = std::env::var("BANDO_MODE") {
+    if let Ok(mode) = std::env::var("NEKO_MODE") {
         game.args(mode.split('x'));
     }
-    let is_window = std::env::var_os("BANDO_WINDOW").is_some();
+    let is_window = std::env::var_os("NEKO_WINDOW").is_some();
     let mut running = None;
     if is_window {
         running = Some(game.spawn().unwrap());
         std::thread::sleep(Duration::from_millis(1500));
     }
-    let mut sources = bandolargo_video::list().into_iter();
+    let mut sources = nekoyobu_video::list().into_iter();
     let source = sources.find(|source| !is_window || source.name.contains("Jogo exclusivo"));
     let source = source.unwrap();
     println!("{source:?}");

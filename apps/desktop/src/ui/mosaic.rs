@@ -12,7 +12,7 @@ use iced::{
     window,
 };
 
-use bandolargo_network::{Feed, PeerId};
+use nekoyobu_network::{Feed, PeerId};
 
 use super::menu::{Menu, Target};
 use super::motion::{self, SCREEN, progress_at};

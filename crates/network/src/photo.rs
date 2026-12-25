@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use bandolargo_protocol::Control;
+use nekoyobu_protocol::Control;
 
 use crate::{Look, MOST_MOTION, MOST_PHOTO, Photo};
 

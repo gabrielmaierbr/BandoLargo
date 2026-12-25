@@ -3,10 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_network::PeerId;
-use bandolargo_video::SourceId;
-use bandolargo_window::Corner;
 use iced::{Element, Size, Task, window};
+use nekoyobu_network::PeerId;
+use nekoyobu_video::SourceId;
+use nekoyobu_window::Corner;
 
 use super::{App, Message, Stage};
 use crate::bootstrap::overlay_settings;
@@ -52,7 +52,7 @@ impl Overlay {
         if std::mem::take(&mut self.is_shown)
             && let Some(handle) = self.handle
         {
-            bandolargo_window::vanish(handle);
+            nekoyobu_window::vanish(handle);
         }
     }
 
@@ -87,7 +87,7 @@ impl App {
         };
         let speaking = self.talkers();
         self.overlay.hear(&speaking, Instant::now());
-        let front = bandolargo_window::in_front(game).filter(|_| !self.overlay.talked.is_empty());
+        let front = nekoyobu_window::in_front(game).filter(|_| !self.overlay.talked.is_empty());
         let (Some(front), Some(handle)) = (front, self.overlay.handle) else {
             self.overlay.hide();
             return Task::none();
@@ -100,7 +100,7 @@ impl App {
         }
         let interface = &self.settings.interface;
         let corner = Corner::from_code(&interface.overlay_corner);
-        bandolargo_window::hover(handle, front, corner, interface.overlay_opacity);
+        nekoyobu_window::hover(handle, front, corner, interface.overlay_opacity);
         self.overlay.is_shown = true;
         Task::none()
     }
@@ -136,7 +136,7 @@ impl App {
                 if self.overlay.window == Some(id) {
                     self.overlay.handle = Some(handle);
                     // Quem recebe o meu monitor inteiro não precisa dela.
-                    bandolargo_window::hide_from_capture(handle);
+                    nekoyobu_window::hide_from_capture(handle);
                 }
                 return;
             }

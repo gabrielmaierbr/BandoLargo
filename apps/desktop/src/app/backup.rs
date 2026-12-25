@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use bandolargo_hub::Setup;
-use bandolargo_network::{PublicKey, clean_file_name, code};
-use bandolargo_server::backup::{self, Backups, Plan, Status};
-use bandolargo_storage::{SavedBackup, SavedServer};
 use iced::{Task, clipboard};
+use nekoyobu_hub::Setup;
+use nekoyobu_network::{PublicKey, clean_file_name, code};
+use nekoyobu_server::backup::{self, Backups, Plan, Status};
+use nekoyobu_storage::{SavedBackup, SavedServer};
 
 use super::hosting::prepare;
 use super::hubs::{HubDialog, HubMessage, HubPage, Live};
@@ -204,7 +204,7 @@ impl App {
                 };
                 *is_busy = true;
                 let code = code.clone();
-                let data = self.store.as_ref().and_then(bandolargo_storage::Store::folder);
+                let data = self.store.as_ref().and_then(nekoyobu_storage::Store::folder);
                 let Some(base) = data.map(|data| data.join("Servers")) else {
                     return Task::none();
                 };
@@ -272,7 +272,7 @@ pub(super) fn bring(
     at: u64,
     secret: &str,
     base: &Path,
-) -> bandolargo_hub::Result<(Setup, PathBuf, usize)> {
+) -> nekoyobu_hub::Result<(Setup, PathBuf, usize)> {
     let fresh = |name: &str| {
         let others = (2..1000).map(|number| base.join(format!("{name} {number}")));
         std::iter::once(base.join(name)).chain(others).find(|it| !it.exists())

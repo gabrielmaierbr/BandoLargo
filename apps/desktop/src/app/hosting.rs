@@ -10,13 +10,13 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, thread};
 
-use bandolargo_hub::{Address, Phase, Setup};
-use bandolargo_network::{
+use nekoyobu_hub::{Address, Phase, Setup};
+use nekoyobu_network::{
     Admission, Gate, Identity, Look, Network, PublicKey, Tunnel, Way, clean_file_name, clean_name,
     code, read_code,
 };
-use bandolargo_server::{DATABASE, Server, Standing, copy_data};
-use bandolargo_storage::SavedServer;
+use nekoyobu_server::{DATABASE, Server, Standing, copy_data};
+use nekoyobu_storage::SavedServer;
 
 use super::App;
 
@@ -48,7 +48,7 @@ fn folder_in(base: &Path, name: &str, code: &str) -> PathBuf {
     }
     let name = clean_file_name(name);
     let is_taken = TAKEN.iter().any(|taken| taken.eq_ignore_ascii_case(&name))
-        || brand::ALL.iter().any(|it| bandolargo_updater::folder(it).eq_ignore_ascii_case(&name));
+        || brand::ALL.iter().any(|it| nekoyobu_updater::folder(it).eq_ignore_ascii_case(&name));
     let name = if is_taken { format!("{name} (servidor)") } else { name };
     let is_free = |folder: &PathBuf| {
         let is_empty = || fs::read_dir(folder).is_ok_and(|mut all| all.next().is_none());
@@ -60,12 +60,12 @@ fn folder_in(base: &Path, name: &str, code: &str) -> PathBuf {
 }
 
 /// Deixa a pasta pronta, com o que o servidor já tinha em `from`. Ele precisa estar parado.
-pub fn prepare(folder: &Path, code: &str, from: Option<&Path>) -> bandolargo_hub::Result<()> {
+pub fn prepare(folder: &Path, code: &str, from: Option<&Path>) -> nekoyobu_hub::Result<()> {
     fs::create_dir_all(folder)?;
     if let Some(from) = from.filter(|_| !has_data(folder)) {
         copy_data(from, folder)?;
     }
-    let words = "Aqui ficam as mensagens, os arquivos e os membros de um servidor do BandoLargo.\r\n\
+    let words = "Aqui ficam as mensagens, os arquivos e os membros de um servidor do Nekoyobu.\r\n\
                  Se apagar esta pasta, tudo isso se perde.";
     fs::write(folder.join(MARK), format!("{code}\r\n{words}\r\n"))?;
     Ok(())
@@ -163,7 +163,7 @@ fn seed_of(setup: &Setup) -> Option<Arc<Identity>> {
     Identity::from_seed(&seed.0).map(Arc::new)
 }
 
-fn start(folder: &Path, setup: &Setup, network: Network) -> bandolargo_hub::Result<Hosted> {
+fn start(folder: &Path, setup: &Setup, network: Network) -> nekoyobu_hub::Result<Hosted> {
     // Só daqui: nenhuma porta se abre para fora. Quem é de fora chega por um túnel, com a voz também.
     let usual = setup.key().map_or(0, |key| local_port(key.public()));
     let open = |port| {
@@ -317,7 +317,7 @@ mod tests {
     /// A pasta tem o nome do servidor, e nenhuma que já sirva a outra coisa é usada.
     #[test]
     fn the_folder_has_the_name_of_the_server() {
-        let base = std::env::temp_dir().join(format!("bando-pastas-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("turma-pastas-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("Cheia")).unwrap();
         fs::create_dir_all(base.join("Vazia")).unwrap();
@@ -325,7 +325,7 @@ mod tests {
         let choose = |name| folder_in(&base, name, "ABCD-EFGH-JKLM");
         assert_eq!(choose("Somente os de verdade"), base.join("Somente os de verdade"));
         assert_eq!((choose("Vazia"), choose("Cheia")), (base.join("Vazia"), base.join("Cheia 2")));
-        for name in ["Data", "data", "BandoLargo-atualizacao", "nekoyobu-atualizacao"] {
+        for name in ["Data", "data", "Nekoyobu-atualizacao", "nekoyobu-atualizacao"] {
             assert_eq!(choose(name), base.join(format!("{name} (servidor)")));
         }
         // Um nome que o sistema não aceita, ou que sairia dali.

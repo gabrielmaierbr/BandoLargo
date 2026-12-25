@@ -8,14 +8,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_domain::Role;
-use bandolargo_protocol::{
+use nekoyobu_domain::Role;
+use nekoyobu_protocol::{
     Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Roster, Stream, clean_name,
 };
 
 use crate::feed::{Each, Feed};
 use crate::{Look, Photo, Preview, Proof};
-use bandolargo_transfer::FileTrouble;
+use nekoyobu_transfer::FileTrouble;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Phase {

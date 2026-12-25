@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Face, Key, Likeness, Member, Phase, fetch, sha256};
-use bandolargo_network::{Look, Mood, PublicKey, clean_name, clean_phrase, open_own, seal_own};
-use bandolargo_storage::Stamp;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use nekoyobu_hub::{Face, Key, Likeness, Member, Phase, fetch, sha256};
+use nekoyobu_network::{Look, Mood, PublicKey, clean_name, clean_phrase, open_own, seal_own};
+use nekoyobu_storage::Stamp;
 
 use super::{App, now};
 use crate::portraits::Made;

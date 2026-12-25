@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Ask, Face, Key, Member, Phase, Sign, fetch, sha256, upload_bytes};
-use bandolargo_network::{Look, Photo, PublicKey};
 use iced::Task;
+use nekoyobu_hub::{Ask, Face, Key, Member, Phase, Sign, fetch, sha256, upload_bytes};
+use nekoyobu_network::{Look, Photo, PublicKey};
 
 use super::{App, HubMessage, Message, in_background};
 use crate::portraits::Made;

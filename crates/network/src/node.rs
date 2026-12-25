@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use bandolargo_domain::MAX_PEOPLE;
-use bandolargo_protocol::{
+use nekoyobu_domain::MAX_PEOPLE;
+use nekoyobu_protocol::{
     Codec, Control, Invite, Linked, Member, Mood, PeerId, Presence, PublicKey, Stream, clean_name,
     clean_phrase, judge, number_of,
 };
@@ -27,7 +27,7 @@ pub use files::{Files, Outgoing};
 pub use hosting::{Hosting, proven_key};
 pub use video::MyVideo;
 
-use bandolargo_transfer::{Digest, FileTrouble, Progress};
+use nekoyobu_transfer::{Digest, FileTrouble, Progress};
 
 use crate::entrance::Knock;
 use crate::feed::{Each, Feed};

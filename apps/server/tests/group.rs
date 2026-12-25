@@ -6,17 +6,17 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use bandolargo_hub::{
+use nekoyobu_hub::{
     Access, Address, Ask, Attached, BotKey, Channel, Client, Deed, Doing, Edit, Event, Face, Grade,
     Guard, Hello, Key, Likeness, LinkPreview, Mode, Mood, Music, Packet, Phase, Poll, Post, Power,
     Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect,
     download, fetch, upload, upload_bytes,
 };
-use bandolargo_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
-use bandolargo_server::Server;
+use nekoyobu_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
+use nekoyobu_server::Server;
 
 /// Só para este computador: para a rede toda, o Windows perguntaria do firewall.
-fn start(folder: &Path, setup: &Setup) -> bandolargo_hub::Result<Server> {
+fn start(folder: &Path, setup: &Setup) -> nekoyobu_hub::Result<Server> {
     Server::start(folder, setup, &[Ipv4Addr::LOCALHOST.into()])
 }
 
@@ -25,7 +25,7 @@ struct Place(PathBuf);
 impl Place {
     fn new(name: &str) -> Self {
         let folder =
-            std::env::temp_dir().join(format!("bando-servidor-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("turma-servidor-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         Self(folder)
@@ -451,7 +451,7 @@ fn every_voice_channel_has_a_talk_of_its_own() {
     until(&ana, "apagar", |it| it.voices.len() == 1 && it.channel(talk.id).is_none());
     drop((ana, leo, server));
     // Um servidor de antes, em que os canais de voz não tinham conversa, ganha uma ao ligar.
-    let database = rusqlite::Connection::open(place.0.join(bandolargo_server::DATABASE)).unwrap();
+    let database = rusqlite::Connection::open(place.0.join(nekoyobu_server::DATABASE)).unwrap();
     database.execute("DELETE FROM talks", []).unwrap();
     drop(database);
     let server = start(&place.0, &setup).unwrap();
@@ -663,7 +663,7 @@ fn an_invisible_member_looks_offline() {
     drop(bia);
     until(&ana, "sair", |it| !shown(it).0);
     // Chegando já invisível, nem por um instante.
-    let address = bandolargo_hub::Address {
+    let address = nekoyobu_hub::Address {
         host: server.address.ip().to_string(),
         port: server.address.port(),
     };
@@ -958,7 +958,7 @@ fn a_category_holds_many_rooms() {
 /// Com o servidor no ar, vai para outra pasta, e volta inteiro, com a mesma chave.
 #[test]
 fn a_backup_comes_back_whole() {
-    use bandolargo_server::backup::{self, Backups, Plan};
+    use nekoyobu_server::backup::{self, Backups, Plan};
     let (place, away, back) =
         (Place::new("backup"), Place::new("nuvem"), Place::new("backup-volta"));
     let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
@@ -1480,7 +1480,7 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
 /// antigos davam a ele não vira aviso.
 #[test]
 fn waiting_is_silent() {
-    use bandolargo_hub::accept;
+    use nekoyobu_hub::accept;
     let place = Place::new("espera");
     let server = start(&place.0, &setup()).unwrap();
     let mut line = connect(&address(&server), &key(2), None).unwrap();
@@ -1754,13 +1754,13 @@ fn faces_go_to_everyone_and_leave_with_their_owner() {
     until(&leo, "a imagem sair", |it| it.image.is_none());
 }
 
-/// Contra um servidor já ligado, como o do Docker: `BANDO_SERVIDOR=127.0.0.1:47800`, com a pessoa
-/// de teste como dona, por `BANDO_CODIGO`.
+/// Contra um servidor já ligado, como o do Docker: `NEKO_SERVIDOR=127.0.0.1:47800`, com a pessoa
+/// de teste como dona, por `NEKO_CODIGO`.
 #[test]
 #[ignore = "precisa de um servidor ligado"]
 fn a_running_server_answers() {
-    let address: Address = std::env::var("BANDO_SERVIDOR").unwrap().parse().unwrap();
-    let ana = Client::open(address, key(1), "Ana".into(), None, std::env::var("BANDO_CODIGO").ok());
+    let address: Address = std::env::var("NEKO_SERVIDOR").unwrap().parse().unwrap();
+    let ana = Client::open(address, key(1), "Ana".into(), None, std::env::var("NEKO_CODIGO").ok());
     until(&ana, "entrar", |it| it.phase == Phase::Open && it.role == Role::Owner);
     ana.ask(Ask::History { channel: 1, before: None });
     until(&ana, "abrir", |it| it.pages.get(&1).is_some_and(|it| it.ready));
@@ -1777,7 +1777,7 @@ fn a_running_server_answers() {
     until(&ana, "entrar na voz", |it| it.voices[0].people.len() == 1);
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-    socket.send_to(&ticket.hello(), std::env::var("BANDO_SERVIDOR").unwrap()).unwrap();
+    socket.send_to(&ticket.hello(), std::env::var("NEKO_SERVIDOR").unwrap()).unwrap();
     assert_eq!(socket.recv(&mut [0; 9]).unwrap(), 1, "a porta UDP responde");
     say(&ana, 1, 1, "olá do teste");
     until(&ana, "chegar", |it| texts(it, 1).len() == before + 1);
@@ -1894,7 +1894,7 @@ fn what_the_staff_does_is_written_down() {
     ana.ask(Ask::Log { before: None });
     until(&ana, "ler", |it| it.log.as_ref().is_some_and(|(all, _)| all.len() == 7));
     let (all, more) = ana.with(|it| it.log.clone().unwrap());
-    let who = bandolargo_hub::Named { key: key(2).public(), name: "Leo".into() };
+    let who = nekoyobu_hub::Named { key: key(2).public(), name: "Leo".into() };
     let place_name = || "# papo".to_owned();
     let told: Vec<_> = all.iter().rev().map(|it| it.deed.clone()).collect();
     let wanted = [
@@ -2337,7 +2337,7 @@ fn a_bot_is_any_program_that_reads_and_writes_lines() {
     until(&ana, "criar", |it| it.members.iter().any(|it| it.made));
     let ((orders, lines), (told, heard)) = (channel::<String>(), channel::<Value>());
     let bridge = thread::spawn(move || {
-        bandolargo_server::bot::serve(bot, &lines, &mut |words| Ok(told.send(words)?))
+        nekoyobu_server::bot::serve(bot, &lines, &mut |words| Ok(told.send(words)?))
             .map_err(|error| error.to_string())
     });
     let wait = |event: &str| loop {

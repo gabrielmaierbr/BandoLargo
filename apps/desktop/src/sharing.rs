@@ -8,13 +8,13 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_audio::ScreenSound;
-use bandolargo_network::{Codec, Feed, Person, Room, Snapshot, Stream};
-use bandolargo_storage::VideoFormat;
-use bandolargo_video::{
+use iced::widget::image::Handle;
+use nekoyobu_audio::ScreenSound;
+use nekoyobu_network::{Codec, Feed, Person, Room, Snapshot, Stream};
+use nekoyobu_storage::VideoFormat;
+use nekoyobu_video::{
     Broadcast, Device, Publisher, Quality, Region, Screen, Source, Stats, measure, region_size,
 };
-use iced::widget::image::Handle;
 
 use crate::camera::budgets;
 use crate::fit::Fit;

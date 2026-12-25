@@ -1,7 +1,7 @@
 """Apaga mensagens com palavras proibidas e quem repete demais. O bot precisa de um cargo que apague
 mensagens.
 
-    bandolargo-servidor bot @chave.txt -- python moderacao.py palavra1 palavra2
+    nekoyobu-servidor bot @chave.txt -- python moderacao.py palavra1 palavra2
 """
 
 import sys

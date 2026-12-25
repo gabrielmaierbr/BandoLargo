@@ -5,7 +5,7 @@
 
 use aws_lc_rs::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use aws_lc_rs::digest::{SHA256, digest};
-use bandolargo_protocol::group_letters;
+use nekoyobu_protocol::group_letters;
 
 use crate::Result;
 

@@ -1,6 +1,6 @@
 //! Mede quantas vezes por segundo a janela é desenhada quando tudo pede para desenhar.
 //!
-//! `cargo run --release -p bandolargo --example ritmo`. Mede a janela à vista, minimizada e
+//! `cargo run --release -p nekoyobu --example ritmo`. Mede a janela à vista, minimizada e
 //! escondida, cinco segundos cada, e fecha.
 
 use std::sync::atomic::{AtomicU32, Ordering};

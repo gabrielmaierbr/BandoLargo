@@ -6,10 +6,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_meeting_point::Server;
-use bandolargo_network::{
-    Event, FileId, Network, Phase, Room, Sink, Sinks, Transfer, TransferState,
-};
+use nekoyobu_meeting_point::Server;
+use nekoyobu_network::{Event, FileId, Network, Phase, Room, Sink, Sinks, Transfer, TransferState};
 
 /// Quando cada pacote de voz chegou.
 type Heard = Arc<Mutex<Vec<Instant>>>;
@@ -63,7 +61,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("bando-rede-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-rede-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         Self(path)
@@ -227,7 +225,7 @@ fn voice_keeps_flowing_under_a_large_file() {
     let (mut sent, mut next) = (0, started);
     let is_open = |state| matches!(state, TransferState::Offered | TransferState::Running);
     while transfer(&rooms[1], id).is_none_or(|it| is_open(it.state)) {
-        media.voice(bandolargo_clock::now(), &[7; 160]);
+        media.voice(nekoyobu_clock::now(), &[7; 160]);
         sent += 1;
         next += Duration::from_millis(10);
         thread::sleep(next.saturating_duration_since(Instant::now()));

@@ -287,7 +287,7 @@ fn a_click_hides_the_ring_and_holding_does_not_repeat() {
     assert!(sent.is_empty(), "{sent:?}");
 }
 
-/// `cargo test -p bandolargo keyboard_photos -- --ignored`
+/// `cargo test -p nekoyobu keyboard_photos -- --ignored`
 #[test]
 #[ignore = "grava imagens para conferir a olho"]
 fn keyboard_photos() {

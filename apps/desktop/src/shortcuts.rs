@@ -1,9 +1,9 @@
 //! Atalhos escolhidos pela pessoa, que valem com qualquer programa na frente.
 
-use bandolargo_hotkeys::{Combo, Listener};
-use bandolargo_i18n::Texts;
-use bandolargo_storage::Shortcuts;
 use iced::futures::{Stream, StreamExt, channel::mpsc};
+use nekoyobu_hotkeys::{Combo, Listener};
+use nekoyobu_i18n::Texts;
+use nekoyobu_storage::Shortcuts;
 
 use crate::app::Message;
 

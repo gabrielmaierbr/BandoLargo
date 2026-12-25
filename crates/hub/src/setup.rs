@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::{fs, io};
 
-use bandolargo_protocol::PublicKey;
+use nekoyobu_protocol::PublicKey;
 use serde::{Deserialize, Serialize};
 
 use crate::{Key, Limits, PORT, Result, clean_title};
@@ -40,7 +40,7 @@ pub struct Setup {
 impl Default for Setup {
     fn default() -> Self {
         Self {
-            name: "Servidor do bando".to_owned(),
+            name: "Servidor do grupo".to_owned(),
             port: PORT,
             key: String::new(),
             owner: None,
@@ -87,7 +87,7 @@ impl Setup {
     pub fn text(&self) -> String {
         let values = toml::to_string(self).unwrap_or_default();
         format!(
-            "# Servidor do BandoLargo. Guarde uma cópia: sem a chave, ele vira outro servidor.\n\
+            "# Servidor do Nekoyobu. Guarde uma cópia: sem a chave, ele vira outro servidor.\n\
              # Não mostre a ninguém: quem tiver a chave pode se passar por ele.\n{values}"
         )
     }

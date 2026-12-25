@@ -7,7 +7,7 @@ use zbus::{Connection, Variant};
 
 use crate::Awake;
 
-const NAME: &str = "BandoLargo";
+const NAME: &str = "Nekoyobu";
 const REASON: &str = "Chamada em andamento";
 
 /// Descartar solta tudo.

@@ -101,7 +101,7 @@ impl Drop for Tray {
 fn run(shared: Arc<Mutex<Shared>>, send: Box<dyn Fn(TrayEvent)>, ready: &Sender<isize>) {
     // SAFETY: a classe e a janela são desta thread, que cuida das mensagens até a janela fechar.
     unsafe {
-        let class = w!("BandoLargo.Bandeja");
+        let class = w!("Nekoyobu.Bandeja");
         let kind =
             WNDCLASSW { lpfnWndProc: Some(handle), lpszClassName: class, ..WNDCLASSW::default() };
         // Já registrada, em outra vez que o ícone abriu, também serve.
@@ -146,7 +146,7 @@ fn add(window: HWND) -> bool {
     icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     icon.uCallbackMessage = CLICK;
     icon.hIcon = current_icon();
-    put("BandoLargo", &mut icon.szTip);
+    put("Nekoyobu", &mut icon.szTip);
     // Um ícone que ficou de antes sai primeiro.
     tell(NIM_DELETE, &icon);
     let added = tell(NIM_ADD, &icon);

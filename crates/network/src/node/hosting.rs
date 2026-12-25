@@ -3,8 +3,8 @@
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use bandolargo_domain::{MAX_PEOPLE, has_majority};
-use bandolargo_protocol::{
+use nekoyobu_domain::{MAX_PEOPLE, has_majority};
+use nekoyobu_protocol::{
     Control, Invite, Member, PeerId, PublicKey, Refusal, Reply, Request, clean_name, random_secret,
     same_secret,
 };

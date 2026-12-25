@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_storage::WindowPlace;
 use iced::{Point, Size, Task, window};
+use nekoyobu_storage::WindowPlace;
 
 use super::{App, Message};
 
@@ -76,7 +76,7 @@ fn remember(last: Option<WindowPlace>, seen: Seen) -> WindowPlace {
         return WindowPlace { maximized: true, ..last };
     }
     let size = if seen.maximized {
-        let usual = bandolargo_window::IDEAL;
+        let usual = nekoyobu_window::IDEAL;
         Size::new(usual.width, usual.height)
     } else {
         seen.size

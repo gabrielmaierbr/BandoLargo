@@ -1,5 +1,5 @@
 [package]
-name = "bandolargo-i18n"
+name = "nekoyobu-i18n"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

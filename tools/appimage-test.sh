@@ -22,15 +22,15 @@ join() {
     xdotool windowfocus --sync "$(xdotool getmouselocation --shell | sed -n 's/^WINDOW=//p')" || true
     xdotool key shift+Tab; sleep 0.3; xdotool key Return; sleep 0.5
 }
-window() { xdotool search --sync --onlyvisible --name BandoLargo | head -1; }
+window() { xdotool search --sync --onlyvisible --name Nekoyobu | head -1; }
 
 echo "== abre e traz os dados que estavam ao lado"
-place="$home/Meu Bando"; mkdir -p "$place"; cp "$real" "$place/Bando.AppImage"
+place="$home/Meu Neko"; mkdir -p "$place"; cp "$real" "$place/Neko.AppImage"
 mkdir -p "$place/Data/Settings"
 # Sem ninguém para aceitar quem chega depois.
 printf 'version = 2\nterms = 3\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
     > "$place/Data/Settings/interface.toml"
-"$place/Bando.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
+"$place/Neko.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
 timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma janela"
 sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
@@ -38,14 +38,14 @@ id=$(window); xdotool windowfocus --sync "$id" || true
 # Dez controles até “Criar nova sala”. Prova também o teclado.
 for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
 join; sleep 8; photo sala
-own="$home/.local/share/BandoLargo"; ls -la "$own/Settings"
+own="$home/.local/share/Nekoyobu"; ls -la "$own/Settings"
 [ -s "$own/Settings/identity.toml" ] || fail "não guardou a identidade"
 grep -q Teste "$own/Settings/interface.toml" || fail "não trouxe a conta"
 [ ! -e "$place/Data" ] || fail "deixou os dados para trás"
-[ "$(stat -c %a "$home/.config/BandoLargo/key")" = 600 ] || fail "a chave não está protegida"
+[ "$(stat -c %a "$home/.config/Nekoyobu/key")" = 600 ] || fail "a chave não está protegida"
 
 echo "== abrir de novo não abre outro"
-timeout 15 "$place/Bando.AppImage" > /dev/null 2>&1 || fail "abriu uma segunda cópia"
+timeout 15 "$place/Neko.AppImage" > /dev/null 2>&1 || fail "abriu uma segunda cópia"
 kill -0 $pid || fail "a primeira fechou"
 
 echo "== nem de outra pasta: a conta é a mesma"
@@ -59,7 +59,7 @@ other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"; touc
 printf 'version = 2\nterms = 3\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
 # É outra pessoa, que na vida real estaria em outro computador.
-BANDO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
+NEKO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
 sleep 6; press 921 126; press 841 176; sleep 2; photo amiga-antes; join
 for _ in $(seq 30); do [ -s "$own/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
@@ -73,7 +73,7 @@ if [ "$(id -u)" != 0 ]; then
     closed="$home/fechada"; mkdir "$closed"; cp "$real" "$closed/"; chmod 555 "$closed"
     HOME="$home/outra" "$closed/$(basename "$real")" > /dev/null 2>&1 & pid=$!
     sleep 6; kill $pid; wait $pid 2>/dev/null || true; chmod 755 "$closed"
-    [ -d "$home/outra/.local/share/BandoLargo/Settings" ] || fail "não usou a pasta da pessoa"
+    [ -d "$home/outra/.local/share/Nekoyobu/Settings" ] || fail "não usou a pasta da pessoa"
     [ ! -e "$closed/Data" ] || fail "escreveu onde não devia"
 fi
 
@@ -84,8 +84,8 @@ cmp -s "$old" "$real" && fail "as duas versões são iguais"
 python3 "$root/tools/release-server.py" "$release" "$version" & server=$!
 trap 'kill $server' EXIT; sleep 1
 "$swap/Outro nome.AppImage" & pid=$!
-for _ in $(seq 60); do [ -e "$swap/BandoLargo-atualizacao/update.json" ] && break; sleep 0.5; done
-[ -e "$swap/BandoLargo-atualizacao/update.json" ] || fail "não baixou"
+for _ in $(seq 60); do [ -e "$swap/Nekoyobu-atualizacao/update.json" ] && break; sleep 0.5; done
+[ -e "$swap/Nekoyobu-atualizacao/update.json" ] || fail "não baixou"
 kill $pid; wait $pid 2>/dev/null || true; sleep 1
 "$swap/Outro nome.AppImage" & sleep 8; photo atualizado
 cmp "$swap/Outro nome.AppImage" "$real" || fail "não virou a versão nova"
@@ -96,19 +96,19 @@ ls -la "$swap"
 pkill -f "Outro nome.AppImage" || true; sleep 2
 
 echo "== troca no meio de uma chamada, e volta a ela"
-call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Bando.AppImage"; touch "$call/portatil.txt"
+call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Neko.AppImage"; touch "$call/portatil.txt"
 printf 'version = 2\nterms = 3\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"
-"$call/Bando.AppImage" &
+"$call/Neko.AppImage" &
 # Só há o que trocar depois que a versão nova chega.
-for _ in $(seq 60); do [ -e "$call/BandoLargo-atualizacao/update.json" ] && break; sleep 0.5; done
-[ -e "$call/BandoLargo-atualizacao/update.json" ] || fail "não baixou"
+for _ in $(seq 60); do [ -e "$call/Nekoyobu-atualizacao/update.json" ] && break; sleep 0.5; done
+[ -e "$call/Nekoyobu-atualizacao/update.json" ] || fail "não baixou"
 sleep 4; press 841 176; sleep 2; join; sleep 8; press 269 759; press 112 462; sleep 1; photo atualizar-na-chamada
 press 905 132
-for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
-cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
+for _ in $(seq 40); do cmp -s "$call/Neko.AppImage" "$real" && break; sleep 0.5; done
+cmp "$call/Neko.AppImage" "$real" || fail "não trocou no meio da chamada"
 sleep 14; photo de-volta-na-sala
 printf nada | xclip -selection clipboard; press 1210 26
 [[ "$(xclip -selection clipboard -o)" == NEKO-* ]] || fail "não voltou à sala"
 grep -q resume "$call/Data/Settings/interface.toml" && fail "voltaria à sala para sempre"
-pkill -f "$call/Bando.AppImage" || true
+pkill -f "$call/Neko.AppImage" || true
 echo "tudo certo"

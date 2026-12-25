@@ -1,8 +1,8 @@
-# Servidor do BandoLargo. Nesta pasta: docker compose up -d
+# Servidor do Nekoyobu. Nesta pasta: docker compose up -d
 services:
-  bandolargo:
-    image: ghcr.io/gabrielmaierbr/bandolargo-servidor:latest
-    container_name: bandolargo
+  nekoyobu:
+    image: ghcr.io/gabrielmaierbr/nekoyobu-servidor:latest
+    container_name: nekoyobu
     restart: unless-stopped
     init: true
     ports:

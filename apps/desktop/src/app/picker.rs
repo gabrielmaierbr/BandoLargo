@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use bandolargo_hub::Ask;
-use bandolargo_storage::Store;
 use iced::widget::image::Handle;
 use iced::{Element, Point, Task};
+use nekoyobu_hub::Ask;
+use nekoyobu_storage::Store;
 
 use super::{App, HubMessage, ImageFor, Message, PhotoMessage, in_background};
 use crate::chat::ChatMessage;
@@ -253,7 +253,7 @@ mod tests {
     /// Um sticker vai sozinho: o que está escrito continua no campo, e quem recebe o salva.
     #[test]
     fn a_sticker_goes_alone_and_is_kept() {
-        let place = std::env::temp_dir().join(format!("bando-figura-{}", std::process::id()));
+        let place = std::env::temp_dir().join(format!("turma-figura-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&place);
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
         for (app, name) in [(&mut ana, "ana"), (&mut leo, "leo")] {

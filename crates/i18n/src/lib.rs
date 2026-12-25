@@ -1,4 +1,4 @@
-//! Textos da interface nos três idiomas do BandoLargo.
+//! Textos da interface nos três idiomas do Nekoyobu.
 //!
 //! Cada idioma fica no próprio arquivo e preenche a mesma estrutura [`Texts`].
 //! Se faltar uma tradução, o programa não compila.

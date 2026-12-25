@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use bandolargo_links::{Reader, find, host};
-use bandolargo_network::{MOST_PREVIEW, Preview};
 use iced::widget::image::Handle;
+use nekoyobu_links::{Reader, find, host};
+use nekoyobu_network::{MOST_PREVIEW, Preview};
 
 use crate::pictures;
 

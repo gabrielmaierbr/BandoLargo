@@ -193,7 +193,7 @@ mod tests {
     use crate::{BLOCK, Reader, digest};
 
     fn folder(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("bando-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path

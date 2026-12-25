@@ -1,9 +1,9 @@
 //! O que acabou de fechar, por um instante a mais na tela: some com a mesma calma com que apareceu.
 //! Já não vale nada, e quem cuida do movimento é [`motion::passing`].
 
-use bandolargo_network::FileId;
 use iced::widget::image::Handle;
 use iced::{Element, Task};
+use nekoyobu_network::FileId;
 
 use super::picker::Picker;
 use super::rings::Called;
@@ -162,7 +162,7 @@ mod tests {
         motion::enable(true);
         let mut app = app("Ana");
         let me = app.identity.as_ref().unwrap().key();
-        app.settings.rooms.push(bandolargo_storage::SavedRoom {
+        app.settings.rooms.push(nekoyobu_storage::SavedRoom {
             name: "Toca".into(),
             owner: Some(me.to_string()),
             ..Default::default()

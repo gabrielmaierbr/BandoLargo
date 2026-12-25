@@ -12,7 +12,7 @@ Precisa de um servidor na 0.20.0 ou mais novo.
 4. Abra a ponte, com o seu programa depois de `--`:
 
 ```
-bandolargo-servidor bot @chave.txt -- python musica.py C:/Musicas
+nekoyobu-servidor bot @chave.txt -- python musica.py C:/Musicas
 ```
 
 O bot fica ligado enquanto essa janela estiver aberta, e volta sozinho se a internet cair. Para desligar de vez, apague-o em **Gerenciar**: a chave deixa de valer.

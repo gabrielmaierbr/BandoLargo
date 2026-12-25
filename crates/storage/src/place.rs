@@ -245,7 +245,7 @@ mod tests {
     use super::*;
 
     fn root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("bando-lugar-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("turma-lugar-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         root
     }
@@ -261,8 +261,8 @@ mod tests {
         let at = |name: &str| root.join(name);
         let own = |around: &Surroundings| around.places(|_| false).unwrap().own;
         let linux = Surroundings {
-            program: at("montado/usr/bin/BandoLargo"),
-            appimage: Some(at("jogos/BandoLargo.AppImage").into()),
+            program: at("montado/usr/bin/Nekoyobu"),
+            appimage: Some(at("jogos/Nekoyobu.AppImage").into()),
             home: Some(at("ana").into()),
             ..Surroundings::default()
         };
@@ -288,7 +288,7 @@ mod tests {
     fn the_account_beside_the_program_moves_in_whole() {
         let root = root("muda");
         let places =
-            Places { beside: root.join("programa/Data"), own: Some(root.join("bando/Data")) };
+            Places { beside: root.join("programa/Data"), own: Some(root.join("turma/Data")) };
         // Sem nada para trazer, nada é criado.
         places.settle(false).unwrap();
         assert!(!root.exists());
@@ -301,12 +301,12 @@ mod tests {
             write(places.beside.join(name), text);
         }
         // Sobras de uma tentativa que não terminou.
-        write(root.join("bando/Data novo/Settings/interface.toml"), "metade");
+        write(root.join("turma/Data novo/Settings/interface.toml"), "metade");
         places.settle(false).unwrap();
         let read = |name: &str| fs::read_to_string(places.data().join(name)).unwrap();
         assert_eq!(read("Settings/interface.toml"), "nickname = \"Ana\"");
         assert_eq!(read("Record/2026-12-23.log"), "registro");
-        assert!(!places.data().join("Update").exists() && !root.join("bando/Data novo").exists());
+        assert!(!places.data().join("Update").exists() && !root.join("turma/Data novo").exists());
         // Do lado do programa só sobra o que é do atualizador antigo.
         assert!(!has_settings(&places.beside) && places.beside.join("Update/previous").exists());
         assert!(places.other().is_none());
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn a_second_account_only_takes_over_when_asked() {
         let root = root("outra");
-        let own = root.join("bando/Data");
+        let own = root.join("turma/Data");
         let places = Places { beside: root.join("programa/Data"), own: Some(own.clone()) };
         write(own.join("Settings/identity.toml"), "ana");
         write(places.beside.join("Settings/identity.toml"), "leo");
@@ -329,12 +329,12 @@ mod tests {
         // Pedida, ela entra, e a que estava em uso continua guardada.
         places.settle(true).unwrap();
         assert_eq!(who(&own), "leo");
-        assert_eq!(who(&root.join("bando/Data anterior 1")), "ana");
+        assert_eq!(who(&root.join("turma/Data anterior 1")), "ana");
         assert!(!own.join(IGNORED).exists() && !has_settings(&places.beside));
         write(places.beside.join("Settings/identity.toml"), "bia");
         places.settle(true).unwrap();
         assert_eq!(
-            (who(&own), who(&root.join("bando/Data anterior 2"))),
+            (who(&own), who(&root.join("turma/Data anterior 2"))),
             ("bia".into(), "leo".into())
         );
         fs::remove_dir_all(root).unwrap();

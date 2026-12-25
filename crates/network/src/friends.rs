@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{Approach, PublicKey, Refusal, Request, Response};
+use nekoyobu_protocol::{Approach, PublicKey, Refusal, Request, Response};
 
 use crate::entrance::Knock;
 use crate::identity::{code, is_mailbox_of};

@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn lines_are_hidden_and_kept_for_six_months() {
-        let data = std::env::temp_dir().join(format!("bando-registro-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("turma-registro-{}", std::process::id()));
         let record = Record::at(&data);
         assert!(record.read().is_empty());
         let start = 1_790_000_000;
@@ -323,7 +323,7 @@ mod tests {
     /// O que a 0.14.0 escreveu continua aqui, menor, e o que não abre não some.
     #[test]
     fn old_files_shrink_without_losing_anything() {
-        let data = std::env::temp_dir().join(format!("bando-antigo-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("turma-antigo-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         let record = Record::at(&data);
         let start = 1_790_000_000;

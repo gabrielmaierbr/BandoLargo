@@ -14,7 +14,7 @@
 //! [`iced_runtime`]: https://github.com/iced-rs/iced/tree/0.14/runtime
 //! [`winit`]: https://github.com/rust-windowing/winit
 //! [`conversion`]: crate::conversion
-// BandoLargo: as bibliotecas mudaram de nome depois desta versão.
+// Nekoyobu: as bibliotecas mudaram de nome depois desta versão.
 #![allow(deprecated)]
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/iced-rs/iced/9ab6923e943f784985e9ef9ca28b10278297225d/docs/logo.svg"
@@ -781,7 +781,7 @@ async fn run_instance<P>(
                             continue;
                         };
 
-                        // BandoLargo: o limite de quadros conta a partir daqui.
+                        // Nekoyobu: o limite de quadros conta a partir daqui.
                         window.drawn_at = Some(Instant::now());
                         window.redraw_at = None;
 

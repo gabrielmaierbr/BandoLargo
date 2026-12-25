@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bandolargo_protocol::{Codec, Control, PeerId, Stream};
+use nekoyobu_protocol::{Codec, Control, PeerId, Stream};
 
 use super::Node;
 use crate::feed::{Each, Feed};

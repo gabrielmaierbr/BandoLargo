@@ -1,7 +1,7 @@
 //! O que cada pessoa pode ver e fazer, pelo papel dela e pelos cargos.
 
-use bandolargo_hub::{Access, Grade, Member, Power, Role};
-use bandolargo_protocol::PublicKey;
+use nekoyobu_hub::{Access, Grade, Member, Power, Role};
+use nekoyobu_protocol::PublicKey;
 
 use crate::store::Eyes;
 

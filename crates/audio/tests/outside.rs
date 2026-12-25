@@ -3,9 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_audio::block::Block;
-use bandolargo_audio::codec::{VoiceDecoder, VoiceEncoder};
-use bandolargo_audio::outside;
+use nekoyobu_audio::block::Block;
+use nekoyobu_audio::codec::{VoiceDecoder, VoiceEncoder};
+use nekoyobu_audio::outside;
 
 fn voice(frame: usize) -> Block {
     let mut block = Block { len: 480, ..Block::empty() };

@@ -137,7 +137,7 @@ fn write(packets: &[Vec<u8>], step: usize) -> Vec<u8> {
     page(2, 0, &[&head]);
     let mut tags = b"OpusTags".to_vec();
     tags.extend(10_u32.to_le_bytes());
-    tags.extend(b"BandoLargo");
+    tags.extend(b"Nekoyobu");
     tags.extend([0; 4]);
     page(0, 0, &[&tags]);
     let mut done = 0;

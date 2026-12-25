@@ -3,25 +3,25 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bandolargo_hub::{Address, Key, PORT, Result, Setup, connect};
-use bandolargo_server::backup::{self, Backups, Plan};
-use bandolargo_server::{DATABASE, Server, bot};
+use nekoyobu_hub::{Address, Key, PORT, Result, Setup, connect};
+use nekoyobu_server::backup::{self, Backups, Plan};
+use nekoyobu_server::{DATABASE, Server, bot};
 
 const HELP: &str = "\
-Servidor do BandoLargo
+Servidor do Nekoyobu
 
-  bandolargo-servidor [pasta]           liga, com os dados nesta pasta (padrão: dados)
-  bandolargo-servidor saude [porta]     confere se há um ligado neste computador
-  bandolargo-servidor atualizar         baixa a versão mais nova (no Docker, use atualizar.sh)
-  bandolargo-servidor atualizador       escreve o atualizar.sh desta versão
-  bandolargo-servidor copia [pasta]     faz agora o backup descrito em servidor.toml
-  bandolargo-servidor bot <chave> [-- programa do bot]
+  nekoyobu-servidor [pasta]           liga, com os dados nesta pasta (padrão: dados)
+  nekoyobu-servidor saude [porta]     confere se há um ligado neste computador
+  nekoyobu-servidor atualizar         baixa a versão mais nova (no Docker, use atualizar.sh)
+  nekoyobu-servidor atualizador       escreve o atualizar.sh desta versão
+  nekoyobu-servidor copia [pasta]     faz agora o backup descrito em servidor.toml
+  nekoyobu-servidor bot <chave> [-- programa do bot]
                                         liga um bot, que conversa em linhas de JSON. Ver BOTS.md
-  bandolargo-servidor codigo            sorteia um código para backup_code
-  bandolargo-servidor restaurar <backup> <pasta nova> [código] [número]
+  nekoyobu-servidor codigo            sorteia um código para backup_code
+  nekoyobu-servidor restaurar <backup> <pasta nova> [código] [número]
                                         traz um backup de volta: sem número, o mais novo
 
-Na primeira vez, cria a configuração em servidor.toml. No Docker, a pasta vem de BANDO_DADOS.";
+Na primeira vez, cria a configuração em servidor.toml. No Docker, a pasta vem de NEKO_DADOS.";
 
 fn main() {
     let words: Vec<_> = std::env::args().skip(1).collect();
@@ -55,9 +55,9 @@ fn check(port: Option<u16>) -> Result<()> {
 }
 
 /// Dentro do Docker, o programa não se troca: a pasta dele é só de leitura.
-fn updater() -> Option<bandolargo_updater::Updater> {
+fn updater() -> Option<nekoyobu_updater::Updater> {
     let is_docker = brand::data_variable().is_some();
-    if is_docker { None } else { bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION")) }
+    if is_docker { None } else { nekoyobu_updater::Updater::server(env!("CARGO_PKG_VERSION")) }
 }
 
 fn update() -> Result<()> {
@@ -82,7 +82,7 @@ fn update() -> Result<()> {
 /// Conta, ao ligar e uma vez por dia, que há uma versão nova. Quem hospeda decide quando trocar.
 fn look_for_updates() {
     let is_docker = brand::data_variable().is_some();
-    let updater = bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION"));
+    let updater = nekoyobu_updater::Updater::server(env!("CARGO_PKG_VERSION"));
     let Some(updater) = updater else { return };
     let script = if cfg!(windows) { "atualizar.bat" } else { "atualizar.sh" };
     if !is_docker {
@@ -136,9 +136,7 @@ fn list(folder: Option<PathBuf>) -> Result<()> {
     for (at, made) in all.iter().enumerate() {
         println!("{}. {}", at + 1, moment(*made));
     }
-    println!(
-        "Para trazer um: bandolargo-servidor restaurar <backup> <pasta nova> [código] [número]"
-    );
+    println!("Para trazer um: nekoyobu-servidor restaurar <backup> <pasta nova> [código] [número]");
     Ok(())
 }
 

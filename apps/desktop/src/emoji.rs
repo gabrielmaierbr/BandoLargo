@@ -379,7 +379,7 @@ mod tests {
         for it in all() {
             assert!(it.art.starts_with(b"<svg"), "{}", it.text);
             assert!(art(it.text).is_some() && it.words.len() > 3, "{}", it.text);
-            assert!(bandolargo_hub::Reaction::is_emoji(it.text), "{}", it.text);
+            assert!(nekoyobu_hub::Reaction::is_emoji(it.text), "{}", it.text);
         }
         assert!(USUAL.iter().all(|it| art(it).is_some()));
         let first = |text: &str| find(text).iter().any(|it| it.text == "🔥");

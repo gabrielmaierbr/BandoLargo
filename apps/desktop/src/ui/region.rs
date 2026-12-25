@@ -1,9 +1,9 @@
 //! Marca uma parte do monitor arrastando sobre a imagem dele.
 
-use bandolargo_video::Region;
 use iced::mouse::{self, Button, Cursor, Interaction};
 use iced::widget::canvas::{self, Action, Event, Frame, Path, Stroke};
 use iced::{Element, Fill, Point, Rectangle, Renderer, Size, Theme};
+use nekoyobu_video::Region;
 
 use super::theme;
 

@@ -1,6 +1,6 @@
 //! O que se diz pela ligação. Campos novos entram com valor padrão, e uma versão antiga os ignora.
 
-use bandolargo_protocol::{Badge, Mood, PublicKey, Roster};
+use nekoyobu_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
 use crate::more::{Invitation, Music, Rest};

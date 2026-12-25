@@ -1,6 +1,6 @@
 //! Convites, o canal de quem está ausente, os bots e a música deles. Desde a 0.20.0.
 
-use bandolargo_protocol::PublicKey;
+use nekoyobu_protocol::PublicKey;
 use serde::{Deserialize, Serialize};
 
 use crate::{Key, Named};
@@ -28,7 +28,7 @@ impl Invitation {
     /// Um ano, em horas.
     pub const LONGEST: u32 = 365 * 24;
 
-    /// Separa o endereço do convite que vem depois dele: `bando.exemplo.com#K7QW-2MRT-XH4P`.
+    /// Separa o endereço do convite que vem depois dele: `turma.exemplo.com#K7QW-2MRT-XH4P`.
     pub fn split(text: &str) -> (&str, Option<&str>) {
         match text.trim().split_once('#') {
             Some((address, code)) => {
@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn an_address_may_carry_an_invitation() {
         let split = Invitation::split;
-        assert_eq!(split(" bando.exemplo.com "), ("bando.exemplo.com", None));
+        assert_eq!(split(" turma.exemplo.com "), ("turma.exemplo.com", None));
         assert_eq!(split("a.com:1#K7-QW "), ("a.com:1", Some("K7-QW")));
         assert_eq!(split("a.com#"), ("a.com", None));
     }

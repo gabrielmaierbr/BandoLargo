@@ -1,12 +1,12 @@
 //! Preferências. Tudo vale na hora, sem botão de salvar.
 
-use bandolargo_audio::Cue;
-use bandolargo_i18n::{Language, Texts};
-use bandolargo_network::{Nat, PublicKey};
-use bandolargo_storage::{Computer, SavedServer, Shortcuts, Sounds, ThemeChoice, Video};
-use bandolargo_window::{Corner, Firewall};
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill};
+use nekoyobu_audio::Cue;
+use nekoyobu_i18n::{Language, Texts};
+use nekoyobu_network::{Nat, PublicKey};
+use nekoyobu_storage::{Computer, SavedServer, Shortcuts, Sounds, ThemeChoice, Video};
+use nekoyobu_window::{Corner, Firewall};
 
 use super::fonts;
 use super::frame::bar;
@@ -98,7 +98,7 @@ impl Tab {
 
     /// Sem saber que jogo está aberto, não há o que mostrar por cima dele.
     pub fn shown() -> impl Iterator<Item = Self> {
-        let has_games = !bandolargo_video::SYSTEM_PICKS;
+        let has_games = !nekoyobu_video::SYSTEM_PICKS;
         Self::ALL.into_iter().filter(move |tab| has_games || *tab != Self::Games)
     }
 }
@@ -118,7 +118,7 @@ impl std::fmt::Display for Place {
 
 /// O dia, no jeito de quem lê.
 fn day(at: u64) -> String {
-    bandolargo_window::local_moment(at)
+    nekoyobu_window::local_moment(at)
         .map_or_else(String::new, |it| format!("{:02}/{:02}/{}", it.day, it.month, it.year))
 }
 
@@ -835,7 +835,7 @@ impl<'a> Preferences<'a> {
     fn about(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.about;
         let name = column![
-            text("BandoLargo").size(22).font(super::fonts::BOLD),
+            text("Nekoyobu").size(22).font(super::fonts::BOLD),
             caption((self.t.update.version)(version())),
         ];
         let who = row![super::icons::symbol(self.dark, 64.0), name.spacing(2)];

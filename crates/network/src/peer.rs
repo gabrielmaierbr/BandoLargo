@@ -4,8 +4,8 @@ use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use bandolargo_clock as clock;
-use bandolargo_protocol::{
+use nekoyobu_clock as clock;
+use nekoyobu_protocol::{
     Badge, Block, Codec, Control, Member, Mood, PeerId, PublicKey, Stream, number_of,
 };
 use str0m::bwe::{Bitrate, BweKind};

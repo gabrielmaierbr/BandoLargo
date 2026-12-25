@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::Switch;
-use bandolargo_meeting_point as meeting_point;
-use bandolargo_network::{
+use nekoyobu_hub::Switch;
+use nekoyobu_meeting_point as meeting_point;
+use nekoyobu_network::{
     End, Event, Lent, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
 };
 
@@ -247,7 +247,7 @@ fn talk_until(
             }
             assert!(path.is_some(), "{paths:?}");
         }
-        guest.media().voice(bandolargo_clock::now(), &[1; 40]);
+        guest.media().voice(nekoyobu_clock::now(), &[1; 40]);
         thread::sleep(Duration::from_millis(20));
     };
     guest.leave();
@@ -340,7 +340,7 @@ fn hidden_people_never_touch_each_other() {
         // Tempo de sobra para tentarem ir direto.
         while heard.load(Ordering::Relaxed) < 250 {
             assert!(Instant::now() < limit, "{:?}", guest.snapshot());
-            guest.media().voice(bandolargo_clock::now(), &[1; 40]);
+            guest.media().voice(nekoyobu_clock::now(), &[1; 40]);
             thread::sleep(Duration::from_millis(15));
         }
         let paths = [&host, &guest].map(|it| it.snapshot().people[0].path);

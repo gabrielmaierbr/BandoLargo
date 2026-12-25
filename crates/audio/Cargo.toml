@@ -1,12 +1,12 @@
 [package]
-name = "bandolargo-audio"
+name = "nekoyobu-audio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-bandolargo-cage = { path = "../cage" }
+nekoyobu-cage = { path = "../cage" }
 ogg = { path = "../ogg" }
 nnnoiseless = { version = "0.5", default-features = false }
 opus = "0.4.0"
@@ -15,7 +15,7 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "o
 sonora = "0.3"
 
 [target.'cfg(not(windows))'.dependencies]
-bandolargo-clock = { path = "../clock" }
+nekoyobu-clock = { path = "../clock" }
 libpulse-binding = "2.30"
 
 [target.'cfg(windows)'.dependencies]

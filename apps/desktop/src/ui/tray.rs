@@ -1,8 +1,8 @@
 //! O menu do ícone ao lado do relógio, em uma janela pequena do próprio programa.
 
-use bandolargo_window::{TrayEvent, TrayMenu};
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Size};
+use nekoyobu_window::{TrayEvent, TrayMenu};
 
 use super::button::{button, mark};
 use super::fonts;
@@ -67,8 +67,8 @@ pub fn view<'a>(menu: TrayMenu) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_i18n::Language;
-    use bandolargo_session::MuteState;
+    use nekoyobu_i18n::Language;
+    use nekoyobu_session::MuteState;
 
     use super::*;
 

@@ -89,7 +89,7 @@ enum Engine {
 
 /// Sem uma opção para tirar a borda, o Windows sempre a desenha.
 fn has_yellow_edge() -> bool {
-    let is_forced = cfg!(debug_assertions) && std::env::var_os("BANDO_DUPLICATE").is_some();
+    let is_forced = cfg!(debug_assertions) && std::env::var_os("NEKO_DUPLICATE").is_some();
     is_forced || !matches!(GraphicsCaptureApi::is_border_settings_supported(), Ok(true))
 }
 

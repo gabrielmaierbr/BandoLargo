@@ -30,8 +30,8 @@ pub use message::{
     Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
 };
 
-pub use bandolargo_protocol::Mood;
 pub use more::{BotKey, Invitation, Music, Rest};
+pub use nekoyobu_protocol::Mood;
 pub use setup::Setup;
 pub use switch::Switch;
 

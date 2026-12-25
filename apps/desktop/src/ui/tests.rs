@@ -3,22 +3,22 @@
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
-use bandolargo_hub::{Grade, Sign};
-use bandolargo_i18n::{Language, Texts};
-use bandolargo_network::{
-    Each, Feed, FileId, Invite, Keeping, Look, Mood, Nat, Path, PeerId, Person, Phase, Playing,
-    PublicKey, Reach, Snapshot, Stream, Transfer, TransferState, code,
-};
-use bandolargo_session::MuteState;
-use bandolargo_storage::{
-    Audio, Bond, Folder, Friend, SavedRoom, SavedServer, SharedSound, Shortcuts, Sounds,
-    ThemeChoice, Video,
-};
-use bandolargo_video::{CameraInfo, Region, Source, SourceId};
-use bandolargo_window::Firewall;
 use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
 use iced_test::Simulator;
+use nekoyobu_hub::{Grade, Sign};
+use nekoyobu_i18n::{Language, Texts};
+use nekoyobu_network::{
+    Each, Feed, FileId, Invite, Keeping, Look, Mood, Nat, Path, PeerId, Person, Phase, Playing,
+    PublicKey, Reach, Snapshot, Stream, Transfer, TransferState, code,
+};
+use nekoyobu_session::MuteState;
+use nekoyobu_storage::{
+    Audio, Bond, Folder, Friend, SavedRoom, SavedServer, SharedSound, Shortcuts, Sounds,
+    ThemeChoice, Video,
+};
+use nekoyobu_video::{CameraInfo, Region, Source, SourceId};
+use nekoyobu_window::Firewall;
 
 use super::call::{CallView, Side};
 use super::camera::{CameraMessage, CameraPage};
@@ -164,8 +164,8 @@ fn no_hubs() -> &'static Hubs {
 
 /// A mesma conversa, em um servidor novo e com tudo o que cabe nela.
 fn lively_hub() -> (Vec<SavedServer>, Hubs) {
-    use bandolargo_hub::{Named, Poll, Reply, Report, Sound, Tally};
-    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    use nekoyobu_hub::{Named, Poll, Reply, Report, Sound, Tally};
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
     let [me, leo, bia] = [1, 2, 3].map(|it| PublicKey([it; 32]));
     let live = &mut hubs.lives[0];
     live.state.running = env!("CARGO_PKG_VERSION").into();
@@ -185,7 +185,7 @@ fn lively_hub() -> (Vec<SavedServer>, Hubs) {
     asked.post.poll = Some(poll);
     let votes = vec![(me, vec![1]), (leo, vec![1]), (bia, vec![0])];
     asked.tally = Some(Tally { votes, closed: false });
-    let reaction = |emoji: &str, who: &[PublicKey]| bandolargo_hub::Reaction {
+    let reaction = |emoji: &str, who: &[PublicKey]| nekoyobu_hub::Reaction {
         emoji: emoji.into(),
         who: who.to_vec(),
     };
@@ -215,11 +215,11 @@ fn lively_hub() -> (Vec<SavedServer>, Hubs) {
 
 /// Um canal de atendimento com a conversa de duas pessoas, e um de avisos.
 fn desk_hub() -> (Vec<SavedServer>, Hubs) {
-    use bandolargo_hub::{Mode, Reaction};
+    use nekoyobu_hub::{Mode, Reaction};
     let (servers, mut hubs) = lively_hub();
     let live = &mut hubs.lives[0];
     let [me, leo, bia] = [1, 2, 3].map(|key| PublicKey([key; 32]));
-    live.state.role = bandolargo_hub::Role::Owner;
+    live.state.role = nekoyobu_hub::Role::Owner;
     live.state.channels[0].name = "abrir-ticket".into();
     live.state.channels[0].mode = Some(Mode::Tickets);
     live.state.channels[1].name = "novidades".into();
@@ -259,7 +259,7 @@ fn stickers() -> Vec<crate::stickers::Sticker> {
 /// Quem cuida vem primeiro, depois cada cargo que pediu o seu lugar, e no fim quem está fora.
 #[test]
 fn members_are_grouped_by_grade() {
-    use bandolargo_hub::{Grade, Role};
+    use nekoyobu_hub::{Grade, Role};
     let (servers, mut hubs) = hub(Role::Owner);
     let state = &mut hubs.lives[0].state;
     let named = |key: u8, name: &str, grades: &[i64], online| {
@@ -287,7 +287,7 @@ fn members_are_grouped_by_grade() {
     let names = |hubs: &Hubs| {
         let state = &hubs.lives[0].state;
         let groups = super::hubs::grouped(t, &state.members, &state.grades);
-        let names = |all: Vec<(usize, &bandolargo_hub::Member)>| {
+        let names = |all: Vec<(usize, &nekoyobu_hub::Member)>| {
             all.into_iter().map(|(_, it)| it.name.clone()).collect::<Vec<_>>().join(" ")
         };
         groups.into_iter().map(|(name, all)| format!("{name}: {}", names(all))).collect::<Vec<_>>()
@@ -333,7 +333,7 @@ fn a_desk_shows_one_talk_at_a_time() {
         assert!(sent.iter().any(is_mine), "{sent:?}");
     }
     let t = Language::PortugueseBrazil.texts();
-    hubs.lives[0].state.role = bandolargo_hub::Role::Member;
+    hubs.lives[0].state.role = nekoyobu_hub::Role::Member;
     let member = |hubs: &Hubs, words: &str| {
         let view = HubView { me: Some(leo), ..hub_view(t, &servers, hubs) };
         simulate(view.view(HubPage::Talk(0)), USUAL).find(words).is_ok()
@@ -346,7 +346,7 @@ fn a_desk_shows_one_talk_at_a_time() {
 
 /// A lista com três categorias: uma aberta, uma fechada com alguém falando e uma vazia.
 fn sorted_hub() -> (Vec<SavedServer>, Hubs) {
-    use bandolargo_hub::{Category, Sign};
+    use nekoyobu_hub::{Category, Sign};
     let (mut servers, mut hubs) = lively_hub();
     let state = &mut hubs.lives[0].state;
     let mut extra = state.channels[2].clone();
@@ -374,7 +374,7 @@ fn sorted_hub() -> (Vec<SavedServer>, Hubs) {
 /// O título abre e fecha, uma fechada ainda mostra onde há gente, e cada canal muda pelo menu.
 #[test]
 fn categories_fold_and_channels_move_between_them() {
-    use bandolargo_hub::Sign;
+    use nekoyobu_hub::Sign;
     let (servers, mut hubs) = sorted_hub();
     hubs.editing = Some(crate::app::Editing::Category(1));
     hubs.page = Some(HubPage::Talk(0));
@@ -413,7 +413,7 @@ fn a_server_has_its_own_menu() {
     for language in Language::ALL {
         let t = language.texts();
         for (role, leaves) in
-            [(bandolargo_hub::Role::Member, true), (bandolargo_hub::Role::Owner, false)]
+            [(nekoyobu_hub::Role::Member, true), (nekoyobu_hub::Role::Owner, false)]
         {
             let (mut servers, mut hubs) = hub(role);
             hubs.lives[0].state.is_newest = true;
@@ -465,7 +465,7 @@ fn only_a_few_conversations_are_listed() {
 /// Recolhido, um canal de voz não diz quem está nele, nem que há alguém. Entrar continua no nome.
 #[test]
 fn a_voice_channel_hides_who_is_in_it() {
-    use bandolargo_hub::Sign;
+    use nekoyobu_hub::Sign;
     let (mut servers, mut hubs) = lively_hub();
     hubs.page = Some(HubPage::Talk(0));
     let voice = hubs.lives[0].state.voices[0].id;
@@ -504,8 +504,8 @@ fn a_voice_channel_hides_who_is_in_it() {
 }
 
 /// Uma conversa em um servidor, com quem manda e quem espera.
-fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
-    use bandolargo_hub::{
+fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
+    use nekoyobu_hub::{
         Attached, Channel, Doing, Limits, Member, Pages, Phase, Post, Role, Said, State,
         VoiceChannel,
     };
@@ -575,7 +575,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         last,
         access: None,
         slow: None,
-        mode: Some(bandolargo_hub::Mode::Open),
+        mode: Some(nekoyobu_hub::Mode::Open),
     };
     let voice = |id, name: &str, people: &[u8]| VoiceChannel {
         circle: None,
@@ -600,7 +600,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
     };
     let mut state = State {
         phase: Phase::Open,
-        server: "Toca do bando".into(),
+        server: "Toca dos gatos".into(),
         running: "0.11.0".into(),
         role,
         limits: Some(Limits { file: 100 << 20, total: 20 << 30, used: 34 << 27 }),
@@ -634,11 +634,11 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         seen: [("1".into(), 3)].into(),
         ..SavedServer::default()
     };
-    let servers = vec![saved("Toca do bando", "bando.exemplo.com"), saved("Só ideias", "")];
+    let servers = vec![saved("Toca dos gatos", "turma.exemplo.com"), saved("Só ideias", "")];
     let hubs = Hubs {
         lives: vec![live, HubLive::default()],
-        name: "Toca do bando".into(),
-        address: "bando.exemplo.com".into(),
+        name: "Toca dos gatos".into(),
+        address: "turma.exemplo.com".into(),
         ..Hubs::default()
     };
     (servers, hubs)
@@ -646,7 +646,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
 
 /// A mesma conversa, com imagens, um vídeo e um link.
 fn hub_with_pictures() -> (Vec<SavedServer>, Hubs) {
-    use bandolargo_hub::{Attached, Role};
+    use nekoyobu_hub::{Attached, Role};
     let (servers, mut hubs) = hub(Role::Owner);
     let live = &mut hubs.lives[0];
     let file = |name: &str, size| Attached { sha256: name.into(), name: name.into(), size };
@@ -706,7 +706,7 @@ fn saved_rooms() -> Vec<SavedRoom> {
         people: people.iter().map(|name| (*name).to_owned()).collect(),
         last: 1_800_000_000 - hours * 3600,
         // A mais antiga só abre com quem a criou.
-        key: if hours > 24 { "BANDO -".to_owned() } else { String::new() },
+        key: if hours > 24 { "NEKO -".to_owned() } else { String::new() },
         favorite: hours == 0,
         // Só a primeira é minha.
         owner: (hours == 0).then(|| PublicKey([1; 32]).to_string()),
@@ -816,7 +816,7 @@ fn shot(screen: &mut Simulator<'_, Message>) -> image::RgbaImage {
     let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let place = std::env::temp_dir().join(format!("bando-pontos-{}-{next}-", std::process::id()));
+    let place = std::env::temp_dir().join(format!("turma-pontos-{}-{next}-", std::process::id()));
     let _ = shot.matches_image(&place);
     let start = place.file_name().unwrap().to_string_lossy().into_owned();
     let files = std::fs::read_dir(place.parent().unwrap()).unwrap().flatten();
@@ -950,7 +950,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         pings: pings(),
         code: Some("K7QW-MRT4-XH2P"),
         is_owner: true,
-        room_name: "Toca do bando",
+        room_name: "Toca dos gatos",
         heard: Heard { speaking, silenced: &[] },
         am_speaking: true,
         has_microphone: true,
@@ -1007,7 +1007,7 @@ fn portraits() -> &'static Portraits {
 
 /// Uma foto deitada, com um círculo claro fora do meio.
 fn draft() -> crate::portraits::Draft {
-    let path = std::env::temp_dir().join(format!("bando-recorte-{}.png", std::process::id()));
+    let path = std::env::temp_dir().join(format!("turma-recorte-{}.png", std::process::id()));
     image::RgbImage::from_fn(900, 600, |x, y| {
         let away = (f64::from(x) - 560.0).hypot(f64::from(y) - 240.0);
         let shade = u8::try_from(y / 4).unwrap();
@@ -1187,7 +1187,7 @@ fn with_friends<'a>(t: &'static Texts, circle: &'a Circle) -> Element<'a, Messag
 fn managing_profiles_always_has_a_way_out() {
     use crate::app::{Gate, GateMessage, Shown};
     let shown = |id: &str, name: &str| Shown {
-        profile: bandolargo_storage::profiles::Profile {
+        profile: nekoyobu_storage::profiles::Profile {
             id: id.into(),
             name: name.into(),
             photo: None,
@@ -1323,7 +1323,7 @@ fn only_my_rooms_can_be_renamed() {
 /// Cada um só vê os botões do que pode fazer no servidor.
 #[test]
 fn a_server_shows_what_each_one_may_do() {
-    use bandolargo_hub::Role;
+    use nekoyobu_hub::Role;
     let tall = Size::new(1280.0, 1400.0);
     let duda = PublicKey([7; 32]);
     for language in Language::ALL {
@@ -1362,7 +1362,7 @@ fn a_server_shows_what_each_one_may_do() {
         let mut sent = press(HubPage::Manage(0), t.hub.export);
         assert!(matches!(sent.next(), Some(HubMessage::Export)));
         // Só com um endereço dá para entrar. Fora do quadro, um clique desiste.
-        let (servers, hubs) = (Vec::new(), Hubs { address: "bando.com".into(), ..Hubs::default() });
+        let (servers, hubs) = (Vec::new(), Hubs { address: "turma.com".into(), ..Hubs::default() });
         let view = |dialog| hub_view(t, &servers, &hubs).dialog(dialog, None);
         for size in [SMALLEST, USUAL] {
             let enters = |view| {
@@ -1418,7 +1418,7 @@ fn a_server_shows_what_each_one_may_do() {
 fn channels_are_dragged_to_a_new_place() {
     use iced::mouse::{Button, Event::*};
     let t = Language::PortugueseBrazil.texts();
-    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
     let place = |hubs: &Hubs, name: &str| {
         let mut screen = simulate(hub_view(t, &servers, hubs).view(HubPage::Talk(0)), USUAL);
         let bounds = screen.find(name).unwrap().visible_bounds().unwrap();
@@ -1471,7 +1471,7 @@ fn channels_are_dragged_to_a_new_place() {
     assert!(matches!(sent[..], [Message::Hub(HubMessage::Arrange(None))]), "{sent:?}");
 
     // Quem só participa não mexe, mesmo que a lista fique destravada por engano.
-    hubs.lives[0].state.role = bandolargo_hub::Role::Member;
+    hubs.lives[0].state.role = nekoyobu_hub::Role::Member;
     let sent = play(&hubs, &[(first.0, first.1, right)]);
     assert!(matches!(sent[..], [Message::Menu(Some(_))]), "{sent:?}");
     let (_, items) = hub_view(t, &servers, &hubs).sign_options(0, Sign::Text(1)).unwrap();
@@ -1695,7 +1695,7 @@ fn icons_sit_in_the_middle_of_their_buttons() {
 #[test]
 fn the_cat_on_top_never_moves() {
     let t = Language::PortugueseBrazil.texts();
-    let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
+    let (servers, hubs) = hub(nekoyobu_hub::Role::Owner);
     let start = pixels(Home { servers: &servers, hubs: &hubs, ..home(t) }.view(), USUAL);
     let inside = pixels(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), USUAL);
     let scale = start.width() / 1280;
@@ -1739,9 +1739,9 @@ fn people_are_dragged_between_voice_channels() {
     let right = Some(ButtonPressed(Button::Right));
     let leo = PublicKey([2; 32]);
     for (role, running, moves) in [
-        (bandolargo_hub::Role::Owner, "0.15.2", true),
-        (bandolargo_hub::Role::Owner, "0.14.2", false),
-        (bandolargo_hub::Role::Member, "0.15.2", false),
+        (nekoyobu_hub::Role::Owner, "0.15.2", true),
+        (nekoyobu_hub::Role::Owner, "0.14.2", false),
+        (nekoyobu_hub::Role::Member, "0.15.2", false),
     ] {
         let (servers, mut hubs) = hub(role);
         hubs.lives[0].state.running = running.into();
@@ -1784,7 +1784,7 @@ fn people_are_dragged_between_voice_channels() {
         assert_eq!(options.iter().any(|it| is_there(&it)), moves);
         let is_old =
             |it: &Item<'_>| matches!(it, Item::Action(_, Message::Hub(HubMessage::TooOld)));
-        let can = role == bandolargo_hub::Role::Owner;
+        let can = role == nekoyobu_hub::Role::Owner;
         assert_eq!(options.iter().any(is_old), can && !moves);
     }
 }
@@ -1793,7 +1793,7 @@ fn people_are_dragged_between_voice_channels() {
 /// manda tanto quanto ele.
 #[test]
 fn members_have_options_for_who_runs_the_server() {
-    use bandolargo_hub::Role;
+    use nekoyobu_hub::Role;
     let t = Language::PortugueseBrazil.texts();
     let [gabriel, leo, bia] = [1, 2, 3].map(|key| PublicKey([key; 32]));
     let labels = |role, who| -> Vec<String> {
@@ -1864,7 +1864,7 @@ fn minimizing_never_covers_anyone() {
 /// Só quem escreveu muda, e apagar pergunta antes.
 #[test]
 fn messages_can_be_changed_and_deleted_with_care() {
-    use bandolargo_hub::{Edit, Role};
+    use nekoyobu_hub::{Edit, Role};
     let t = Language::PortugueseBrazil.texts();
     let (servers, mut hubs) = hub(Role::Owner);
     hubs.page = Some(HubPage::Talk(0));
@@ -1942,7 +1942,7 @@ fn whom_i_silenced_looks_different() {
 #[test]
 fn friends_open_beside_a_server() {
     for t in Language::ALL.map(Language::texts) {
-        let (servers, mut hubs) = hub(bandolargo_hub::Role::Member);
+        let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
         for size in [SMALLEST, USUAL] {
             hubs.friends = false;
             let view = |hubs: &Hubs| {
@@ -2061,7 +2061,7 @@ fn joining_a_server_asks_for_one_thing() {
 fn photo_of_a_channel_in_hand() {
     use iced::mouse::{Button, Event::*};
     let t = Language::PortugueseBrazil.texts();
-    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
     hubs.lives[0].state.approval = Some(true);
     hubs.arranging = Some(0);
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
@@ -2083,9 +2083,7 @@ fn photo_of_a_channel_in_hand() {
 #[test]
 fn only_who_runs_the_server_opens_the_door() {
     let t = Language::PortugueseBrazil.texts();
-    for (role, shows) in
-        [(bandolargo_hub::Role::Owner, true), (bandolargo_hub::Role::Member, false)]
-    {
+    for (role, shows) in [(nekoyobu_hub::Role::Owner, true), (nekoyobu_hub::Role::Member, false)] {
         let (servers, mut hubs) = hub(role);
         hubs.lives[0].state.approval = Some(true);
         let view = || hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
@@ -2103,7 +2101,7 @@ fn only_who_runs_the_server_opens_the_door() {
 #[test]
 fn voices_show_only_who_the_person_wants() {
     let t = Language::PortugueseBrazil.texts();
-    let (servers, mut hubs) = hub(bandolargo_hub::Role::Owner);
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
     let has = |hubs: &Hubs, only_friends, me, name: &str| {
         let view = Home { servers: &servers, hubs, only_friends, me, ..home(t) }.list();
         simulate(view, USUAL).find(name).is_ok()
@@ -2150,7 +2148,7 @@ fn friends_open_a_profile_or_a_talk() {
 #[test]
 fn names_in_a_server_open_the_profile() {
     let t = Language::PortugueseBrazil.texts();
-    let (servers, hubs) = hub(bandolargo_hub::Role::Member);
+    let (servers, hubs) = hub(nekoyobu_hub::Role::Member);
     let mut screen = simulate(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), USUAL);
     screen.click("Bia Fernandes").unwrap();
     let sent: Vec<_> = screen.into_messages().collect();
@@ -2304,7 +2302,7 @@ fn recent_chats_are_only_the_private_ones() {
     let all = talked();
     for language in Language::ALL {
         let t = language.texts();
-        let (servers, hubs) = hub(bandolargo_hub::Role::Member);
+        let (servers, hubs) = hub(nekoyobu_hub::Role::Member);
         let now = 1_790_000_400;
         let view = |blurs| {
             let friends = friends(t, &all);
@@ -2313,7 +2311,7 @@ fn recent_chats_are_only_the_private_ones() {
         for words in [t.home.talks, "Leo: Bora jogar hoje?"] {
             assert!(simulate(view(false), USUAL).find(words).is_ok(), "{words}");
         }
-        assert!(simulate(view(false), USUAL).find("Toca do bando · # geral").is_err());
+        assert!(simulate(view(false), USUAL).find("Toca dos gatos · # geral").is_err());
         for blurs in [false, true] {
             let sent = click(view(blurs), USUAL, "Leo: Bora jogar hoje?");
             let opens = matches!(sent[..], [Message::Friends(FriendsMessage::Open(_))]);
@@ -2340,7 +2338,7 @@ fn my_own_room_is_not_news() {
 /// A chamada em que estou vem primeiro, com quem está nela, e um clique volta a ela.
 #[test]
 fn my_call_comes_first_among_what_is_happening() {
-    let (servers, hubs) = hub(bandolargo_hub::Role::Member);
+    let (servers, hubs) = hub(nekoyobu_hub::Role::Member);
     for language in Language::ALL {
         let t = language.texts();
         let view = |place| {
@@ -2473,7 +2471,7 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
 fn computers(is_main: bool) -> crate::app::Computers {
     let one = |key: u8, name: &str, is_here| {
         let (since, name) = (1_790_000_000, name.to_owned());
-        let computer = bandolargo_storage::Computer { key: String::new(), name, since };
+        let computer = nekoyobu_storage::Computer { key: String::new(), name, since };
         (PublicKey([key; 32]), computer, is_here)
     };
     let all = vec![one(1, "GABRIEL-PC", is_main), one(2, "Notebook da sala", !is_main)];
@@ -2716,7 +2714,7 @@ fn share_page(kinds: Kinds, selected: Option<SourceId>) -> Page {
         sources: vec![
             source(SourceId::Monitor(1), "", (2560, 1440), None),
             source(SourceId::Monitor(2), "", (1920, 1080), None),
-            window(3, "main.rs · BandoLargo · Editor de código com nome comprido", (1920, 1040)),
+            window(3, "main.rs · Nekoyobu · Editor de código com nome comprido", (1920, 1040)),
             window(4, "Jogo de plataforma", (2560, 1440)),
             window(5, "Bloco de notas", (600, 900)),
             window(6, "Navegador", (900, 1200)),
@@ -3421,7 +3419,7 @@ fn every_label_fits_its_fixed_button() {
     }
 }
 
-/// `cargo test -p bandolargo photos -- --ignored` grava as telas em `target/telas`.
+/// `cargo test -p nekoyobu photos -- --ignored` grava as telas em `target/telas`.
 #[test]
 #[ignore = "grava imagens para conferir a olho"]
 fn photos() {
@@ -3457,7 +3455,7 @@ fn photos() {
     };
     photo("inicio-sem-convite", true, USUAL, Home { invite: "", ..home(pt) }.view());
     let saved = saved_rooms();
-    let renaming = Some((0, "Toca do bando"));
+    let renaming = Some((0, "Toca dos gatos"));
     let view = Home { invite: "", rooms: &saved, renaming, ..home(pt) };
     photo("inicio-nome-da-sala", true, USUAL, asked(view));
     let returning = Home { invite: "", rooms: &saved, forgetting: Some(2), ..home(pt) };
@@ -3500,7 +3498,7 @@ fn photos() {
     let view = iced::widget::stack![small].push(toast::view(toasts(), &[]));
     photo("toasts-min", false, SMALLEST, view.into());
     // Um servidor novo, o que fica neste computador, e um endereço em que ninguém atende.
-    let (mut mine, mut at_home) = hub(bandolargo_hub::Role::Owner);
+    let (mut mine, mut at_home) = hub(nekoyobu_hub::Role::Owner);
     let view = |t, servers: &[SavedServer], hubs: &Hubs, page, name: &str, size| {
         photo(name, size != SMALLEST, size, hub_view(t, servers, hubs).view(page));
     };
@@ -3509,7 +3507,7 @@ fn photos() {
     view(es, &mine, &at_home, HubPage::Manage(1), "hospedar-novo-min-es", SMALLEST);
     (mine[0].here, mine[0].address) = (true, "K7QW-MRT4-XH2P".into());
     at_home.address = mine[0].address.clone();
-    let place = r"C:\Users\Leo\Documents\BandoLargo\Somente os de verdade";
+    let place = r"C:\Users\Leo\Documents\Nekoyobu\Somente os de verdade";
     at_home.lives[0].folder = Some(place.into());
     at_home.folder = Some(place.into());
     for (name, t, size) in [("hospedar-pasta", pt, USUAL), ("hospedar-pasta-min-es", es, SMALLEST)]
@@ -3554,7 +3552,7 @@ fn photos() {
     photo("desconhecidos-min-es", false, SMALLEST, view.into());
     let mut some_people = room(3);
     some_people.people[2].unproven = true;
-    let checked = [bandolargo_storage::KnownPerson {
+    let checked = [nekoyobu_storage::KnownPerson {
         key: PublicKey([0; 32]).to_string(),
         checked: true,
         ..Default::default()
@@ -3662,22 +3660,22 @@ fn photos() {
     grouped.arranging = Some(0);
     photo("categorias-ordem", true, USUAL, hub_view(pt, &sorted, &grouped).view(HubPage::Talk(0)));
     // Backup, já ligado, e trazer um de volta.
-    let (mut hosted, mut keeping) = hub(bandolargo_hub::Role::Owner);
+    let (mut hosted, mut keeping) = hub(nekoyobu_hub::Role::Owner);
     hosted[0].here = true;
     keeping.page = Some(HubPage::Manage(0));
-    keeping.backup = bandolargo_storage::SavedBackup {
-        folder: "C:/Users/Gabriel/OneDrive/Backup Toca do bando".into(),
+    keeping.backup = nekoyobu_storage::SavedBackup {
+        folder: "C:/Users/Gabriel/OneDrive/Backup Toca dos gatos".into(),
         code: "K7QWM-RT4XH-2PZN8-CWE3R-TY5UJ".into(),
         locked: true,
         ..Default::default()
     };
-    keeping.backup_status = Some(bandolargo_server::backup::Status {
+    keeping.backup_status = Some(nekoyobu_server::backup::Status {
         last: Some(1_790_000_000),
         is_busy: false,
         trouble: None,
     });
     keeping.restoring = crate::app::backup::Restoring {
-        folder: Some("D:/Backup Toca do bando".into()),
+        folder: Some("D:/Backup Toca dos gatos".into()),
         copies: vec![1_790_000_000, 1_789_900_000],
         picked: Some(1_790_000_000),
         ..Default::default()
@@ -3701,7 +3699,7 @@ fn photos() {
     // Mensagens de voz: a de outra pessoa, a minha e uma sendo gravada.
     let (mut spoken, mut kept) = files_chat();
     spoken.lines.truncate(3);
-    let names = ["audio-20261225-130512-12s.ogg", "musica do bando.ogg", "print.png"];
+    let names = ["audio-20261225-130512-12s.ogg", "musica da turma.ogg", "print.png"];
     for (line, name) in spoken.lines.iter_mut().zip(names) {
         line.files[0].name = name.into();
         line.files[0].size = 96_000;
@@ -3711,8 +3709,8 @@ fn photos() {
     for it in &mut kept {
         (it.state, it.id.owner) = (TransferState::Kept, Some(PeerId(9)));
     }
-    let tone = bandolargo_audio::note::pack(&vec![0.1; 48_000 * 12]).unwrap();
-    let tone = bandolargo_audio::note::Sound::read(&tone).unwrap();
+    let tone = nekoyobu_audio::note::pack(&vec![0.1; 48_000 * 12]).unwrap();
+    let tone = nekoyobu_audio::note::Sound::read(&tone).unwrap();
     let heard = crate::film::Showing::start_audio(spoken.lines[1].files[0].id, tone, None, 0);
     heard.go_to(0.4);
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -3733,13 +3731,13 @@ fn photos() {
     let view = call(pt, &talking, &[]);
     let view = CallView { side: Some(Side::Chat), chat: &glued, showing: None, ..view };
     photo("figura-no-chat", true, USUAL, view.view());
-    let recorder = bandolargo_audio::note::Recorder::start(None, |_| {}).unwrap();
+    let recorder = nekoyobu_audio::note::Recorder::start(None, |_| {}).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1200));
     spoken.recorder = Some(recorder);
     let view = CallView { side: Some(Side::Chat), chat: &spoken, ..call(es, &talking, &[]) };
     photo("voz-gravando-min-es", false, SMALLEST, view.view());
     drop(spoken);
-    lively.lives[0].talk.chat.recorder = bandolargo_audio::note::Recorder::start(None, |_| {}).ok();
+    lively.lives[0].talk.chat.recorder = nekoyobu_audio::note::Recorder::start(None, |_| {}).ok();
     std::thread::sleep(std::time::Duration::from_millis(1200));
     photo(
         "voz-gravando-servidor",
@@ -3748,11 +3746,11 @@ fn photos() {
         hub_view(pt, &servers, &lively).view(HubPage::Talk(0)),
     );
     lively.lives[0].talk.chat.recorder = None;
-    let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
+    let (servers, hubs) = hub(nekoyobu_hub::Role::Owner);
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
     // Alguém me marcou aqui e em outro canal, e um terceiro está silenciado.
-    let (mut listed, mut marked) = hub(bandolargo_hub::Role::Member);
+    let (mut listed, mut marked) = hub(nekoyobu_hub::Role::Member);
     {
         let live = &mut marked.lives[0];
         let pages = live.state.pages.get_mut(&1).unwrap();
@@ -3771,14 +3769,14 @@ fn photos() {
     let light = hub_view(es, &listed, &marked);
     let light = HubView { home: Home { dark: false, ..light.home }, ..light };
     photo("servidor-marcas-min-es", false, SMALLEST, light.view(HubPage::Talk(0)));
-    let (title, items) = light.sign_options(0, bandolargo_hub::Sign::Text(2)).unwrap();
+    let (title, items) = light.sign_options(0, nekoyobu_hub::Sign::Text(2)).unwrap();
     assert!(matches!(items[..], [Item::More(_, Target::QuietChannel(0, 2))]), "só o silenciar");
     let at = Some(iced::Point::new(420.0, 260.0));
     let menu = super::menu::view(title, items, at, SMALLEST);
     let below = light.view(HubPage::Talk(0));
-    let (_, mut moods) = hub(bandolargo_hub::Role::Member);
+    let (_, mut moods) = hub(nekoyobu_hub::Role::Member);
     let state = &mut moods.lives[0].state;
-    state.grades = vec![bandolargo_hub::Grade {
+    state.grades = vec![nekoyobu_hub::Grade {
         id: 1,
         name: "Moderador".into(),
         color: 3,
@@ -3790,14 +3788,14 @@ fn photos() {
         (member.mood, member.phrase, member.online) = (mood, phrase.into(), true);
         member.grades = vec![1];
     }
-    let robot = bandolargo_hub::Member {
+    let robot = nekoyobu_hub::Member {
         key: PublicKey([8; 32]),
         name: "Robô da toca".into(),
         bot: true,
         grades: Vec::new(),
         ..state.members[0].clone()
     };
-    state.members.push(bandolargo_hub::Member { role: bandolargo_hub::Role::Member, ..robot });
+    state.members.push(nekoyobu_hub::Member { role: nekoyobu_hub::Role::Member, ..robot });
     for (name, t, dark, size) in
         [("membros-status", pt, true, USUAL), ("membros-status-min-es", es, false, SMALLEST)]
     {
@@ -3828,8 +3826,8 @@ fn photos() {
                 photo(&format!("{name}{end}"), dark, size, layers.into());
             }
         }
-        newest.more.made = Some(bandolargo_hub::BotKey {
-            address: "bando.exemplo.com".into(),
+        newest.more.made = Some(nekoyobu_hub::BotKey {
+            address: "turma.exemplo.com".into(),
             server: PublicKey([9; 32]),
             seed: [7; 32],
         });
@@ -3844,7 +3842,7 @@ fn photos() {
         let texts = [
             "**Sábado às nove**, e *sem atraso*! O mapa é `de_nuke`.",
             "O final do filme: ||o mordomo **era** o vilão|| quem diria",
-            "Rode assim:\n```\nbandolargo-servidor bot chave -- python dj.py\nsegunda linha\n```\ne pronto, @Leozinho",
+            "Rode assim:\n```\nnekoyobu-servidor bot chave -- python dj.py\nsegunda linha\n```\ne pronto, @Leozinho",
         ];
         let live = &mut newest.lives[0];
         let all = &mut live.state.pages.get_mut(&1).unwrap().all;
@@ -3862,9 +3860,9 @@ fn photos() {
     }
     photo("servidor-canal-menu", false, SMALLEST, iced::widget::stack![below, menu].into());
     photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
-    let mut graded = hub(bandolargo_hub::Role::Owner).1;
+    let mut graded = hub(nekoyobu_hub::Role::Owner).1;
     {
-        use bandolargo_hub::{Access, Grade, Power};
+        use nekoyobu_hub::{Access, Grade, Power};
         let state = &mut graded.lives[0].state;
         state.running = env!("CARGO_PKG_VERSION").into();
         let grade = |id, name: &str, color, powers| {
@@ -3922,11 +3920,11 @@ fn photos() {
     );
     photo("inicio-chamada-min-es", false, SMALLEST, there(es).view());
     // Três por linha, com quem não cabe contado no fim.
-    let mut crowd = hub(bandolargo_hub::Role::Member);
+    let mut crowd = hub(nekoyobu_hub::Role::Member);
     let state = &mut crowd.1.lives[0].state;
     let one = state.members[1].clone();
     for number in 10..18 {
-        let member = bandolargo_hub::Member { key: PublicKey([number; 32]), ..one.clone() };
+        let member = nekoyobu_hub::Member { key: PublicKey([number; 32]), ..one.clone() };
         state.members.push(member);
     }
     state.voices[1].people = state.members.iter().map(|it| it.key).collect();
@@ -3937,12 +3935,12 @@ fn photos() {
     let many = Home { servers: &crowd.0, hubs: &crowd.1, ..there(pt) };
     photo("inicio-grade", true, USUAL, many.view());
     // A conversa de um canal de voz ao lado da chamada, com o menu de alguém.
-    let mut voiced = hub(bandolargo_hub::Role::Owner);
+    let mut voiced = hub(nekoyobu_hub::Role::Owner);
     let live = &mut voiced.1.lives[0];
     live.state.running = "0.15.2".into();
     live.state.approval = Some(true);
     live.state.members[1].hushed = vec![1];
-    let talk = bandolargo_hub::Channel {
+    let talk = nekoyobu_hub::Channel {
         circle: None,
         locked: None,
         id: 50,
@@ -3955,7 +3953,7 @@ fn photos() {
     };
     live.state.voices[0].talk = Some(talk.clone());
     live.state.voices[1].talk =
-        Some(bandolargo_hub::Channel { id: 51, name: "jogos".into(), last: 4, ..talk });
+        Some(nekoyobu_hub::Channel { id: 51, name: "jogos".into(), last: 4, ..talk });
     let pages = live.state.pages.remove(&1).unwrap();
     live.state.pages.insert(50, pages);
     live.channel = Some(50);
@@ -4006,22 +4004,20 @@ fn photos() {
     let page = members.view(HubPage::Talk(0));
     photo("servidor-mover-transmitindo", true, USUAL, iced::widget::stack![page, live].into());
     // Segurança: o que se liga, o código, as senhas de reserva e o registro.
-    let mut staff = hub(bandolargo_hub::Role::Owner);
+    let mut staff = hub(nekoyobu_hub::Role::Owner);
     staff.1.page = Some(HubPage::Manage(0));
     let state = &mut staff.1.lives[0].state;
-    let rules = bandolargo_hub::Rules { relay: true, hidden: true, strict: false, guarded: false };
+    let rules = nekoyobu_hub::Rules { relay: true, hidden: true, strict: false, guarded: false };
     (state.running, state.rules) = (env!("CARGO_PKG_VERSION").into(), Some(rules));
     state.members[1].guarded = true;
     state.members[2].bot = true;
     for (channel, slow) in state.channels.iter_mut().zip([0, 30, 300]) {
         channel.slow = Some(slow);
     }
-    let named = |key: u8, name: &str| bandolargo_hub::Named {
-        key: PublicKey([key; 32]),
-        name: name.into(),
-    };
+    let named =
+        |key: u8, name: &str| nekoyobu_hub::Named { key: PublicKey([key; 32]), name: name.into() };
     let deeds = {
-        use bandolargo_hub::Deed;
+        use nekoyobu_hub::Deed;
         let (leo, duda) = (named(2, "Leo"), named(4, "Duda"));
         [
             Deed::Approval { on: true },
@@ -4031,11 +4027,11 @@ fn photos() {
             Deed::Granted { who: leo.clone(), grades: vec!["Moderação".into(), "Jogos".into()] },
             Deed::ChannelRenamed { from: "# bagunça".into(), to: "# memes".into() },
             Deed::Admitted { who: duda },
-            Deed::Role { who: leo, role: bandolargo_hub::Role::Admin },
+            Deed::Role { who: leo, role: nekoyobu_hub::Role::Admin },
             Deed::NewDevice,
         ]
     };
-    let log = deeds.into_iter().enumerate().map(|(at, deed)| bandolargo_hub::Record {
+    let log = deeds.into_iter().enumerate().map(|(at, deed)| nekoyobu_hub::Record {
         id: 100 - at as i64,
         at: 1_790_000_000_000 - at as u64 * 3_700_000,
         by: if at % 3 == 2 { named(2, "Leo") } else { named(1, "Gabriel") },
@@ -4056,25 +4052,25 @@ fn photos() {
     };
     above("seguranca-registro", true, USUAL, pt, &staff.1, HubDialog::Log);
     above("seguranca-registro-min-es", false, SMALLEST, es, &staff.1, HubDialog::Log);
-    let guard: bandolargo_hub::Guard = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".parse().unwrap();
-    let drawn = iced::widget::qr_code::Data::new(guard.link("Toca do bando")).unwrap();
+    let guard: nekoyobu_hub::Guard = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".parse().unwrap();
+    let drawn = iced::widget::qr_code::Data::new(guard.link("Toca dos gatos")).unwrap();
     staff.1.guarding = Some(crate::app::Guarding { guard, picture: drawn });
     above("seguranca-ligar", true, USUAL, pt, &staff.1, HubDialog::Guard);
     above("seguranca-ligar-min-es", false, SMALLEST, es, &staff.1, HubDialog::Guard);
     staff.1.lives[0].state.spare = (1..=8).map(|at| format!("K{at}QW-MR{at}T")).collect();
     above("seguranca-reserva", true, USUAL, pt, &staff.1, HubDialog::Guard);
-    staff.1.lives[0].state.phase = bandolargo_hub::Phase::Guarded;
+    staff.1.lives[0].state.phase = nekoyobu_hub::Phase::Guarded;
     staff.1.lives[0].state.channels.clear();
     photo("seguranca-codigo", true, USUAL, hub_view(pt, &staff.0, &staff.1).view(HubPage::Talk(0)));
     let delete = members.dialog(HubDialog::Delete(2), None);
     let page = members.view(HubPage::Talk(0));
     photo("servidor-apagar", true, USUAL, iced::widget::stack![page, delete].into());
-    let edit = |text: &str| bandolargo_hub::Edit {
+    let edit = |text: &str| nekoyobu_hub::Edit {
         at: 1_790_000_900_000,
         text: text.into(),
         signature: String::new(),
     };
-    let mut changed = hub(bandolargo_hub::Role::Admin);
+    let mut changed = hub(nekoyobu_hub::Role::Admin);
     changed.1.page = Some(HubPage::Talk(0));
     let live = &mut changed.1.lives[0];
     live.state.running = "0.15.3".into();
@@ -4092,7 +4088,7 @@ fn photos() {
     let small = hub_view(es, &changed.0, &changed.1);
     photo("servidor-editando-min-es", false, SMALLEST, small.view(HubPage::Talk(0)));
     // O jogo aberto, em cima da chamada e do meu perfil. No cartão da sala, quem chamar de novo.
-    let game: &'static bandolargo_video::Game = Box::leak(Box::new(bandolargo_video::Game {
+    let game: &'static nekoyobu_video::Game = Box::leak(Box::new(nekoyobu_video::Game {
         source: Source {
             id: SourceId::Window(7),
             name: "Counter-Strike 2".into(),
@@ -4147,7 +4143,7 @@ fn photos() {
     photo("chamando-janela", true, super::ring::SIZE, ring(pt).alone());
     // Quem está usando, e o PIN.
     let shown = |id: &str, name: &str, has_pin| crate::app::Shown {
-        profile: bandolargo_storage::profiles::Profile {
+        profile: nekoyobu_storage::profiles::Profile {
             id: id.into(),
             name: name.into(),
             photo: None,
@@ -4182,16 +4178,16 @@ fn photos() {
     photo("perfis-outro-computador", true, USUAL, super::gate::view(pt, true, &gate));
     photo("perfis-outro-computador-min-es", false, SMALLEST, super::gate::view(es, false, &gate));
     gate.typed = "4321".into();
-    gate.trouble = Some(bandolargo_storage::pin::Trouble::Wrong);
+    gate.trouble = Some(nekoyobu_storage::pin::Trouble::Wrong);
     gate.step = crate::app::Step::Pin { id: String::new(), removes: false };
     photo("perfis-pin", true, USUAL, super::gate::view(pt, true, &gate));
     let form = crate::app::PinForm { new: "4321".into(), ..Default::default() };
-    let quiet = bandolargo_storage::Sounds::default();
+    let quiet = nekoyobu_storage::Sounds::default();
     let usual = || preferences(pt, Tab::Profile, &quiet, &[]);
     let (listed, guards) = lively_hub();
     let mut guards = guards;
     guards.lives[0].state.rules =
-        Some(bandolargo_hub::Rules { relay: true, hidden: true, strict: false, guarded: true });
+        Some(nekoyobu_hub::Rules { relay: true, hidden: true, strict: false, guarded: true });
     let safe = |t| {
         let base = preferences(t, Tab::Security, &quiet, &[]);
         Preferences { servers: &listed, hubs: &guards, ..base }
@@ -4291,9 +4287,9 @@ fn photos() {
         });
         let mut file = std::io::Cursor::new(Vec::new());
         picture.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
-        bandolargo_network::Look { still: Some(file.into_inner().into()), motion: None }
+        nekoyobu_network::Look { still: Some(file.into_inner().into()), motion: None }
     };
-    let mut signed = hub(bandolargo_hub::Role::Admin);
+    let mut signed = hub(nekoyobu_hub::Role::Admin);
     signed.1.page = Some(HubPage::Talk(0));
     signed.1.lives[0].state.running = "0.15.4".into();
     let key = signed.1.lives[0].state.key.unwrap();
@@ -4307,10 +4303,10 @@ fn photos() {
     ];
     for (of, (from, to)) in places {
         faces.set_sign((key, of), wide(crate::portraits::shape_of(of), from, to));
-        let face = bandolargo_hub::Face { still: String::new(), motion: None };
+        let face = nekoyobu_hub::Face { still: String::new(), motion: None };
         signed.1.lives[0].state.signs.push((of, face));
     }
-    let silenced = [bandolargo_storage::KnownPerson {
+    let silenced = [nekoyobu_storage::KnownPerson {
         key: PublicKey([1; 32]).to_string(),
         silenced: true,
         ..Default::default()
@@ -4361,13 +4357,13 @@ fn photos() {
     photo("servidor-imagens", true, iced::Size::new(1264.0, 1100.0), pictures(pt));
     photo("servidor-imagens-min-en", false, SMALLEST, pictures(en));
     photo("servidor-gerenciar", true, USUAL, view(pt, HubPage::Manage(0)));
-    let mut giving = hub(bandolargo_hub::Role::Owner).1;
+    let mut giving = hub(nekoyobu_hub::Role::Owner).1;
     (giving.lives[0].state.running, giving.giving) = ("0.12.1".into(), Some(PublicKey([2; 32])));
     photo("servidor-posse", true, USUAL, hub_view(pt, &servers, &giving).view(HubPage::Manage(0)));
-    let (_, mut guest) = hub(bandolargo_hub::Role::Member);
-    guest.address = "bando.exemplo.com".into();
+    let (_, mut guest) = hub(nekoyobu_hub::Role::Member);
+    guest.address = "turma.exemplo.com".into();
     let state = &mut guest.lives[0].state;
-    state.members[0].role = bandolargo_hub::Role::Member;
+    state.members[0].role = nekoyobu_hub::Role::Member;
     (state.waiting, state.banned) = Default::default();
     let mut joined = servers.clone();
     joined[0].setup.clear();
@@ -4379,8 +4375,8 @@ fn photos() {
         Element::from(iced::widget::stack![screen, dialog])
     };
     let frost = Box::leak(Box::new(blurred(home(pt).view())));
-    let (list, mut waiting) = hub(bandolargo_hub::Role::Member);
-    waiting.lives[0].state = bandolargo_hub::State::default();
+    let (list, mut waiting) = hub(nekoyobu_hub::Role::Member);
+    waiting.lives[0].state = nekoyobu_hub::State::default();
     let waiting = hub_view(pt, &list, &waiting).view(HubPage::Talk(0));
     photo("servidor-ligando", true, USUAL, waiting);
     for (name, dialog) in [("entrar", HubDialog::Enter), ("criar", HubDialog::Create)] {
@@ -4402,7 +4398,7 @@ fn photos() {
         phrase: None,
         playing: Some(playing()),
         places: vec![Place {
-            server: "Toca do bando",
+            server: "Toca dos gatos",
             role: Some(t.hub.admin),
             grades: vec![("guarda", 2), ("mesa", 4)],
         }],
@@ -4491,7 +4487,7 @@ fn photos() {
     let of = |t, computers| Preferences { computers, ..page(t, &Carry::Idle) };
     photo("computadores", true, TALL, of(pt, &main).view());
     photo("computadores-outro-es", false, TALL, of(es, &guest).view());
-    let over = Some((bandolargo_window::Corner::TopRight, 70));
+    let over = Some((nekoyobu_window::Corner::TopRight, 70));
     for (name, t, size) in [
         ("pref-overlay", pt, USUAL),
         ("pref-overlay-larga-en", en, WIDE),
@@ -5025,7 +5021,7 @@ fn photos() {
     photo("vazia-bloqueada-min", true, SMALLEST, call(pt, &wide, &[]).view());
     wide.reach = Reach::Meeting;
     let met = wide.invite.as_mut().unwrap();
-    met.server = Some("bando.exemplo.workers.dev".into());
+    met.server = Some("turma.exemplo.workers.dev".into());
     photo("vazia-encontro", true, USUAL, call(pt, &wide, &[]).view());
     wide.invite = None;
     wide.reach = Reach::Checking;
@@ -5150,7 +5146,7 @@ fn what_is_new_in_a_server_works_with_a_click() {
         assert!(!view(&hubs));
         hubs.more.bot = "DJ".into();
         assert!(view(&hubs));
-        let bot = bandolargo_hub::BotKey {
+        let bot = nekoyobu_hub::BotKey {
             address: "a.com".into(),
             server: PublicKey([9; 32]),
             seed: [1; 32],
@@ -5170,7 +5166,7 @@ fn what_is_new_in_a_server_works_with_a_click() {
 
 /// Um servidor de nível 5, com tudo o que a 0.20.0 trouxe.
 fn newest_hub() -> (Vec<SavedServer>, Hubs) {
-    use bandolargo_hub::{Invitation, Named, Rest};
+    use nekoyobu_hub::{Invitation, Named, Rest};
     let (servers, mut hubs) = lively_hub();
     let state = &mut hubs.lives[0].state;
     (state.is_newest, state.keeps) = (true, true);
@@ -5192,10 +5188,10 @@ fn newest_hub() -> (Vec<SavedServer>, Hubs) {
     state.rest = Some(Rest { voice: 1, minutes: 15 });
     let leo = &mut state.members[1];
     (leo.real, leo.name, leo.color) = (Some("Leo".into()), "Leozinho".into(), Some(3));
-    let robot = bandolargo_hub::Member {
+    let robot = nekoyobu_hub::Member {
         key: PublicKey([8; 32]),
         name: "DJ da toca".into(),
-        role: bandolargo_hub::Role::Member,
+        role: nekoyobu_hub::Role::Member,
         bot: true,
         made: true,
         real: None,
@@ -5213,7 +5209,7 @@ fn newest_hub() -> (Vec<SavedServer>, Hubs) {
 
 /// Um canal trancado, um só de Leo e Bia, um pedido à espera e um que não vejo.
 fn door_hub() -> (Vec<SavedServer>, Hubs) {
-    use bandolargo_hub::{Apart, Named, Proposal};
+    use nekoyobu_hub::{Apart, Named, Proposal};
     let (servers, mut hubs) = lively_hub();
     let named = |number: u8, name: &str| Named { key: PublicKey([number; 32]), name: name.into() };
     let some = vec![named(2, "Leo"), named(3, "Bia Fernandes")];

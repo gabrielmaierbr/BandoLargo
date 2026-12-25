@@ -1,10 +1,10 @@
 @echo off
 rem Os dados continuam.
 cd /d "%~dp0"
-if exist bandolargo-servidor.exe (
-  bandolargo-servidor.exe atualizar
-) else if exist nekoyobu-servidor.exe (
+if exist nekoyobu-servidor.exe (
   nekoyobu-servidor.exe atualizar
+) else if exist bandolargo-servidor.exe (
+  bandolargo-servidor.exe atualizar
 ) else (
   call :docker & rem .................................................
 )

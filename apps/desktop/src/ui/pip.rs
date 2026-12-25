@@ -9,7 +9,7 @@ use iced::mouse::{self, Cursor, Interaction};
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Event, Fill, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
-use bandolargo_i18n::Texts;
+use nekoyobu_i18n::Texts;
 
 use super::button::{Button, button, mark};
 use super::fonts;
@@ -174,7 +174,7 @@ pub fn view<'a>(
     let name = text(name).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None);
     let name = container(name).padding([4, 8]).style(theme::badge(|c| c.text));
     let large = control(Icon::Expand, Kind::Secondary, Message::PlaceCall(CallPlace::Large));
-    let stop = StageMessage::Watch(bandolargo_network::Feed::Screen, id, false);
+    let stop = StageMessage::Watch(nekoyobu_network::Feed::Screen, id, false);
     let stop = control(Icon::Close, Kind::Secondary, send(stop));
     let top = row![
         container(name).width(Fill).clip(true),

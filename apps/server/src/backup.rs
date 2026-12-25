@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use aws_lc_rs::{hmac, rand};
-use bandolargo_hub::{Result, Setup};
+use nekoyobu_hub::{Result, Setup};
 use serde::{Deserialize, Serialize};
 
 use crate::{DATABASE, files, store};
@@ -30,8 +30,8 @@ const CODE: usize = 25;
 const FILES: &str = "arquivos";
 /// Está ao lado das cópias quando a pessoa escolhe não proteger a pasta.
 const CODE_FILE: &str = "codigo do backup.txt";
-const READ_ME: &str = "Backup de um servidor do BandoLargo. Para restaurar, no programa: Criar \
-    servidor, Restaurar backup. Na VPS: bandolargo-servidor restaurar <esta pasta>.\r\n";
+const READ_ME: &str = "Backup de um servidor do Nekoyobu. Para restaurar, no programa: Criar \
+    servidor, Restaurar backup. Na VPS: nekoyobu-servidor restaurar <esta pasta>.\r\n";
 /// De quanto em quanto tempo confere se já é hora.
 const LOOK: Duration = Duration::from_secs(60);
 /// Depois de falhar, por uma nuvem parada ou um disco fora do lugar.

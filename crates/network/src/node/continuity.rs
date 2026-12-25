@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_domain::has_majority;
-use bandolargo_protocol::{Control, Member, PeerId, Reply, Request, Response};
+use nekoyobu_domain::has_majority;
+use nekoyobu_protocol::{Control, Member, PeerId, Reply, Request, Response};
 
 use super::{Command, Hosting, Node};
 use crate::peer::Peer;

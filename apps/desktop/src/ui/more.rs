@@ -1,9 +1,9 @@
 //! Convites, apelidos, bots, a música deles e o canal de quem está ausente.
 
-use bandolargo_hub::{Grade, Invitation, Member, Phase, Power, Rest, Role, VoiceChannel};
-use bandolargo_network::PublicKey;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill};
+use nekoyobu_hub::{Grade, Invitation, Member, Phase, Power, Rest, Role, VoiceChannel};
+use nekoyobu_network::PublicKey;
 
 use super::button::button;
 use super::call::hinted;

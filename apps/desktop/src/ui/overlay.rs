@@ -1,10 +1,10 @@
 //! Por cima do jogo: quem está falando agora, e mais nada.
 
-use bandolargo_network::PeerId;
-use bandolargo_window::Corner;
 use iced::gradient::Linear;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Degrees, Element, Fill, Size, border};
+use nekoyobu_network::PeerId;
+use nekoyobu_window::Corner;
 
 use super::fonts;
 use super::theme::{self, Voice};

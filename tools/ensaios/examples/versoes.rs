@@ -7,8 +7,8 @@ use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{Identity, Key, MEETING_POINTS, Network, Room, STUN, Sink, Snapshot};
-use bandolargo_storage::Store;
+use nekoyobu_network::{Identity, Key, MEETING_POINTS, Network, Room, STUN, Sink, Snapshot};
+use nekoyobu_storage::Store;
 
 struct Deaf;
 

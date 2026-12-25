@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{Invite, Mood, PublicKey};
-use bandolargo_storage::{Bond, Friend, SavedServer};
 use iced::{Task, window};
+use nekoyobu_network::{Invite, Mood, PublicKey};
+use nekoyobu_storage::{Bond, Friend, SavedServer};
 
 use super::{App, CallPlace, Goal, Message, Stage, now};
 use crate::bootstrap::ring_settings;
@@ -209,7 +209,7 @@ impl App {
                 let (id, opening) = window::open(ring_settings(ring::SIZE));
                 self.rings.window = Some(id);
                 opening.then(window::raw_id::<Message>).then(|window| {
-                    bandolargo_window::show_quietly(window);
+                    nekoyobu_window::show_quietly(window);
                     Task::none()
                 })
             }

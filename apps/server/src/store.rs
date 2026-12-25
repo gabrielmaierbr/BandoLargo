@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use bandolargo_hub::{
+use nekoyobu_hub::{
     Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Likeness,
     LinkPreview, Member, Mode, Named, Poll, Post, Reaction, Record, Reply, Report, Rest, Result,
     Role, Said, Sign, Sound, Tally, VoiceChannel,
 };
-use bandolargo_protocol::{PublicKey, Roster};
+use nekoyobu_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::rights::Door;
@@ -21,7 +21,7 @@ const LENT_DAYS: u64 = 90;
 pub const PAGE: usize = 50;
 
 /// Uma cópia inteira do banco, mesmo com o servidor escrevendo nele.
-pub fn copy(from: &Path, to: &Path) -> bandolargo_hub::Result<()> {
+pub fn copy(from: &Path, to: &Path) -> nekoyobu_hub::Result<()> {
     if !from.exists() || to.exists() {
         return Err("não há o que copiar, ou já há um servidor ali".into());
     }

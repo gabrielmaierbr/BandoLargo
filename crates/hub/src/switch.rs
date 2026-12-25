@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{
+use nekoyobu_protocol::{
     LentPass, Number, PublicKey, READY_WORD, Relayed, Ticket, read_relayed, wrap_relayed,
 };
 

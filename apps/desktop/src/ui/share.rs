@@ -3,14 +3,14 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use bandolargo_i18n::Texts;
-use bandolargo_storage::{Encoder, SharedSound, Video, VideoFormat};
-use bandolargo_video::{
-    Device, Quality, Region, SYSTEM_PICKS, Source, SourceId, list, measure, preview,
-};
 use iced::widget::image::{self, Handle};
 use iced::widget::{checkbox, column, container, grid, radio, responsive, row, stack, text};
 use iced::{Center, ContentFit, Element, Fill};
+use nekoyobu_i18n::Texts;
+use nekoyobu_storage::{Encoder, SharedSound, Video, VideoFormat};
+use nekoyobu_video::{
+    Device, Quality, Region, SYSTEM_PICKS, Source, SourceId, list, measure, preview,
+};
 
 use super::button::button;
 use super::frame::bar;
@@ -123,9 +123,9 @@ pub fn find() -> Found {
     let mut seen = BTreeSet::new();
     let windows =
         sources.iter().filter_map(|it| Some((it.source.process?, it.source.name.clone())));
-    let sounding = bandolargo_audio::playing().into_iter().map(|it| (it.process, it.name));
+    let sounding = nekoyobu_audio::playing().into_iter().map(|it| (it.process, it.name));
     let programs = windows.chain(sounding).filter(|(id, _)| seen.insert(*id)).collect();
-    let sound = bandolargo_audio::ScreenSound::is_supported();
+    let sound = nekoyobu_audio::ScreenSound::is_supported();
     Found { sources, sound, programs, system_picks: SYSTEM_PICKS }
 }
 

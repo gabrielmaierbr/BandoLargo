@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use bandolargo_clock as clock;
+use nekoyobu_clock as clock;
 
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 

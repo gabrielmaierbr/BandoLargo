@@ -6,7 +6,7 @@ fn main() {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
-    use bandolargo_video::{
+    use nekoyobu_video::{
         Broadcast, Codec, Device, Publisher, Quality, Screen, list, preferred_adapter,
     };
     let all: Vec<_> = std::env::args().skip(1).collect();
@@ -44,7 +44,7 @@ fn main() {
         bytes.load(Ordering::Relaxed) * 8 / 1000 / seconds
     );
     drop(publisher);
-    bandolargo_video::settle(Duration::from_secs(3));
+    nekoyobu_video::settle(Duration::from_secs(3));
 }
 #[cfg(not(windows))]
 fn main() {}

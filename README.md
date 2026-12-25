@@ -1,4 +1,4 @@
-# BandoLargo
+# Nekoyobu
 
 Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e sem servidor no meio da conversa.
 
@@ -34,15 +34,15 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 
 ## Usar
 
-Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `BandoLargo` onde quiser. Não precisa instalar. Ele se atualiza sozinho. A conta e as preferências ficam na sua pasta de usuário, então qualquer cópia do programa abre a mesma conta. Para tê-las ao lado do programa, como em um pen drive, crie ali um arquivo vazio chamado `portatil.txt`. Quem está no Windows e quem está no Linux conversam na mesma sala.
+Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `Nekoyobu` onde quiser. Não precisa instalar. Ele se atualiza sozinho. A conta e as preferências ficam na sua pasta de usuário, então qualquer cópia do programa abre a mesma conta. Para tê-las ao lado do programa, como em um pen drive, crie ali um arquivo vazio chamado `portatil.txt`. Quem está no Windows e quem está no Linux conversam na mesma sala.
 
 ### Windows
 
-Abra o `BandoLargo.exe`. Precisa de Windows 10 ou 11 de 64 bits. O Windows pode avisar que não conhece o programa, porque ele ainda não tem certificado da Microsoft.
+Abra o `Nekoyobu.exe`. Precisa de Windows 10 ou 11 de 64 bits. O Windows pode avisar que não conhece o programa, porque ele ainda não tem certificado da Microsoft.
 
 ### Linux
 
-Abra o `BandoLargo.AppImage`. Se nada acontecer, ele perdeu a permissão ao ser extraído: nas propriedades do arquivo, marque que ele pode ser executado, ou use `chmod +x BandoLargo.AppImage`.
+Abra o `Nekoyobu.AppImage`. Se nada acontecer, ele perdeu a permissão ao ser extraído: nas propriedades do arquivo, marque que ele pode ser executado, ou use `chmod +x Nekoyobu.AppImage`.
 
 Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, Debian 12 ou equivalente), placa de vídeo com Vulkan e PipeWire. No Linux, por enquanto:
 
@@ -66,7 +66,7 @@ O que cada parte enxerga e salva está na [política de privacidade](PRIVACY.md)
 No Windows, com [Rust](https://rustup.rs) e as ferramentas de C++ do Visual Studio, com CMake. No Linux, os pacotes necessários estão em [linux.yml](.github/workflows/linux.yml), e `tools/appimage.sh` monta o AppImage.
 
 ```powershell
-cargo run --release -p bandolargo
+cargo run --release -p nekoyobu
 cargo test --workspace
 ```
 

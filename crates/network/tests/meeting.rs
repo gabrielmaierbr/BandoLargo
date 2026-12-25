@@ -3,15 +3,15 @@
 //!
 //! ```text
 //! cd meeting-point && npx wrangler dev --port 8787
-//! BANDO_MEETING=127.0.0.1:8787 cargo test -p bandolargo-network
+//! NEKO_MEETING=127.0.0.1:8787 cargo test -p nekoyobu-network
 //! ```
 
 use std::net::TcpStream;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use bandolargo_meeting_point::Server;
-use bandolargo_network::{Online, check_meeting};
+use nekoyobu_meeting_point::Server;
+use nekoyobu_network::{Online, check_meeting};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Error, Message, WebSocket, connect};
@@ -20,7 +20,7 @@ type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
 fn server() -> String {
     static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
-    std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone())
+    std::env::var("NEKO_MEETING").unwrap_or_else(|_| SERVER.address.clone())
 }
 
 /// Uma sala por teste, para um não atrapalhar o outro.

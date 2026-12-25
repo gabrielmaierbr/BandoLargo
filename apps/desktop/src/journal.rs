@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use bandolargo_network::{PeerId, Person, Proof, PublicKey, Stamp, hash, link, stamp};
-use bandolargo_storage::Record;
+use nekoyobu_network::{PeerId, Person, Proof, PublicKey, Stamp, hash, link, stamp};
+use nekoyobu_storage::Record;
 use serde::{Deserialize, Serialize};
 
 /// Uma linha do registro.
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn calls_come_back_whole_and_people_are_followed_by_key() {
-        let data = std::env::temp_dir().join(format!("bando-diario-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("turma-diario-{}", std::process::id()));
         let record = Record::at(&data);
         let mut journal = Journal { record: Some(record.clone()), ..Journal::default() };
         journal.begin();
@@ -347,13 +347,13 @@ mod tests {
         std::fs::remove_dir_all(data).unwrap();
     }
 
-    /// Com o servidor de `meeting-point` neste computador: `BANDO_CARIMBO=127.0.0.1:8788`.
+    /// Com o servidor de `meeting-point` neste computador: `NEKO_CARIMBO=127.0.0.1:8788`.
     #[test]
     #[ignore = "precisa de um servidor com a chave de verdade"]
     fn a_real_stamp_fits_and_notices_a_change() {
-        let data = std::env::temp_dir().join(format!("bando-carimbo-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("turma-carimbo-{}", std::process::id()));
         let record = Record::at(&data);
-        let servers = vec![std::env::var("BANDO_CARIMBO").expect("BANDO_CARIMBO")];
+        let servers = vec![std::env::var("NEKO_CARIMBO").expect("NEKO_CARIMBO")];
         let mut journal = Journal { record: Some(record.clone()), servers, ..Journal::default() };
         journal.begin();
         let leo = crate::ui::tests::person(PeerId(1), "Leo");
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!((stamps.len(), stamps[0].0), (1, 3));
         assert!(stamps[0].1.at.abs_diff(now()) < 60_000);
         let about = log.others().remove(0);
-        for language in bandolargo_i18n::Language::ALL {
+        for language in nekoyobu_i18n::Language::ALL {
             let page = crate::report::page(language.texts(), &log, &about, now());
             assert!(page.contains(language.texts().safety.doc_stamps));
         }
@@ -389,7 +389,7 @@ mod tests {
     }
 
     fn proof() -> Proof {
-        use bandolargo_network::{Content, Statement};
+        use nekoyobu_network::{Content, Statement};
         let content = Content::Text("oi".into());
         let statement = Statement { at: 1, room: "Vazia".into(), number: 1, to: None, content };
         Proof { statement, key: PublicKey([7; 32]), signature: String::new() }

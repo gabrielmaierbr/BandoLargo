@@ -1,9 +1,5 @@
 //! Painel do chat, ao lado do palco.
 
-use bandolargo_hub::Member;
-use bandolargo_i18n::Texts;
-use bandolargo_links::find;
-use bandolargo_network::Snapshot;
 use iced::widget::image::Handle;
 use iced::widget::text::Span;
 use iced::widget::{
@@ -11,6 +7,10 @@ use iced::widget::{
     stack, text,
 };
 use iced::{Center, ContentFit, Element, Fill, Padding, mouse};
+use nekoyobu_hub::Member;
+use nekoyobu_i18n::Texts;
+use nekoyobu_links::find;
+use nekoyobu_network::Snapshot;
 
 use super::button::{button, mark};
 use super::call::hinted;
@@ -28,7 +28,7 @@ use crate::film::{Showing, clock};
 use crate::marks::{self, Look, Piece};
 use crate::mention;
 use crate::preview::LinkCard;
-use bandolargo_audio::note::Recorder;
+use nekoyobu_audio::note::Recorder;
 
 /// Para o cursor já estar no campo quando o painel abre.
 pub const FIELD: &str = "mensagem";
@@ -58,12 +58,12 @@ pub struct ChatView<'a> {
 
 /// A hora, e o dia quando não foi hoje.
 fn when(line: &Line) -> String {
-    let Some(it) = line.since.and_then(bandolargo_window::local_moment) else {
+    let Some(it) = line.since.and_then(nekoyobu_window::local_moment) else {
         return line
             .time
             .map_or_else(String::new, |(hour, minute)| format!("{hour:02}:{minute:02}"));
     };
-    let today = bandolargo_window::local_moment(crate::journal::now() / 1000);
+    let today = nekoyobu_window::local_moment(crate::journal::now() / 1000);
     let time = format!("{:02}:{:02}", it.hour, it.minute);
     if today.is_some_and(|now| (now.year, now.month, now.day) == (it.year, it.month, it.day)) {
         return time;

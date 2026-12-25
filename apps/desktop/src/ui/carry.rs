@@ -1,6 +1,5 @@
 //! Os canais de voz com quem está em cada um. Segurar uma pessoa e soltar em outro canal a leva.
 
-use bandolargo_network::PublicKey;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell, overlay, renderer};
@@ -9,6 +8,7 @@ use iced::{
     Color, Element, Event, Fill, Length, Point, Rectangle, Renderer, Shrink, Size, Theme, Vector,
     border,
 };
+use nekoyobu_network::PublicKey;
 
 use super::theme;
 use crate::app::Message;

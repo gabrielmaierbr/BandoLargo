@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use bandolargo_network::{PeerId, clean_file_name};
 use iced::Task;
+use nekoyobu_network::{PeerId, clean_file_name};
 
 use super::{App, Message, Stage, in_background};
 use crate::call::Moment;
@@ -13,7 +13,7 @@ use crate::ui::widgets::shorten;
 
 /// Um nome que diz de quem é e de quando, em qualquer sistema.
 fn name(who: &str, seconds: u64) -> String {
-    let when = bandolargo_window::local_moment(seconds).map_or_else(String::new, |it| {
+    let when = nekoyobu_window::local_moment(seconds).map_or_else(String::new, |it| {
         format!(
             " {}-{:02}-{:02} {:02}h{:02}m{:02}",
             it.year, it.month, it.day, it.hour, it.minute, it.second
@@ -55,7 +55,7 @@ impl App {
         if cfg!(test) {
             return self.store.as_ref()?.folder().map(|data| data.join("Clipes"));
         }
-        Some(bandolargo_window::videos()?.join(brand::NOW.name))
+        Some(nekoyobu_window::videos()?.join(brand::NOW.name))
     }
 
     pub(super) fn clipped(&mut self, of: PeerId, path: Option<PathBuf>) {
@@ -86,7 +86,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_storage::Store;
+    use nekoyobu_storage::Store;
 
     use super::super::tests::{app, until};
     use super::*;
@@ -95,7 +95,7 @@ mod tests {
     /// Ana salva um trecho da tela de Leo. Ele fica sabendo, e o arquivo tem o tempo certo.
     #[test]
     fn a_moment_is_kept_and_everyone_knows() {
-        let place = std::env::temp_dir().join(format!("bando-clipe-{}", std::process::id()));
+        let place = std::env::temp_dir().join(format!("turma-clipe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&place);
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
         ana.store = Some(Store::at(&place));

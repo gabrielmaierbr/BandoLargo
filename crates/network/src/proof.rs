@@ -4,7 +4,7 @@
 //! a guardou consegue mostrar depois que foi aquela chave que escreveu aquilo, naquela hora.
 
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
-use bandolargo_protocol::{PublicKey, Signed};
+use nekoyobu_protocol::{PublicKey, Signed};
 use serde::{Deserialize, Serialize};
 
 use crate::Identity;

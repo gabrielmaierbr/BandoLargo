@@ -7,7 +7,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{is_local, number_of};
+use nekoyobu_protocol::{is_local, number_of};
 use str0m::Candidate;
 
 use crate::holes::{self, HOLES};

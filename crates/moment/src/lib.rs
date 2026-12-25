@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bandolargo_protocol::Codec;
+use nekoyobu_protocol::Codec;
 
 pub use film::write;
 

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_meeting_point::Server;
-use bandolargo_network::{
+use nekoyobu_meeting_point::Server;
+use nekoyobu_network::{
     Book, Contact, End, Event, FriendEvent, Friends, Identity, Invite, Linked, Network, Pair,
     PublicKey, Room, Roster, Rosters, code,
 };
@@ -40,7 +40,7 @@ impl Friend {
             unlinked: None,
             elsewhere: false,
             name,
-            servers: match std::env::var("BANDO_MEETING") {
+            servers: match std::env::var("NEKO_MEETING") {
                 // O de verdade, rodando neste computador.
                 Ok(real) => vec![real],
                 Err(_) => servers.iter().map(|server| server.address.clone()).collect(),

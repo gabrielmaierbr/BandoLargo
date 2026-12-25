@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use bandolargo_hub::sha256;
 use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
+use nekoyobu_hub::sha256;
 
 use crate::pictures::{self, Picture, is_picture};
 use crate::portraits::{Cut, Draft, cut_out};
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn a_sticker_is_cut_kept_once_and_carried() {
-        let place = std::env::temp_dir().join(format!("bando-sticker-{}", std::process::id()));
+        let place = std::env::temp_dir().join(format!("turma-sticker-{}", std::process::id()));
         let _ = fs::remove_dir_all(&place);
         fs::create_dir_all(&place).unwrap();
         // Um quadrado vermelho sobre nada.

@@ -124,10 +124,10 @@ pub fn name<'a>(dark: bool) -> Svg<'a, Theme> {
         include_bytes!("../../../../assets/brand/logo-fundo-claro.svg"),
     );
     let file: &[u8] = if dark { on_dark } else { on_light };
-    let width = 654.0 - NAME;
+    let width = 554.0 - NAME;
     let file = String::from_utf8_lossy(file)
-        .replacen("viewBox=\"0 0 654 112\"", &format!("viewBox=\"{NAME} 0 {width} 112\""), 1)
-        .replacen("width=\"654\"", &format!("width=\"{width}\""), 1);
+        .replacen("viewBox=\"0 0 554 112\"", &format!("viewBox=\"{NAME} 0 {width} 112\""), 1)
+        .replacen("width=\"554\"", &format!("width=\"{width}\""), 1);
     let scale = CAT / DRAWN;
     svg(svg::Handle::from_memory(file.into_bytes())).height(112.0 * scale).width(width * scale)
 }

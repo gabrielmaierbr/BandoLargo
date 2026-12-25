@@ -5,15 +5,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bandolargo_network::{Identity, PublicKey, Roster, clean_name, code, pack, unpack};
-use bandolargo_storage::pin::{self, Carried};
-use bandolargo_storage::{
-    Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Stamp, Store, place,
-    profiles,
-};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use iced::{Task, clipboard};
+use nekoyobu_network::{Identity, PublicKey, Roster, clean_name, code, pack, unpack};
+use nekoyobu_storage::pin::{self, Carried};
+use nekoyobu_storage::{
+    Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Stamp, Store, place,
+    profiles,
+};
 use serde::{Deserialize, Serialize};
 
 use super::looks::{self, Looks};
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn a_profile_moves_to_another_computer() {
         let place = |name: &str| {
-            let name = format!("bando-leva-{name}-{}", std::process::id());
+            let name = format!("turma-leva-{name}-{}", std::process::id());
             let folder = std::env::temp_dir().join(name);
             let _ = std::fs::remove_dir_all(&folder);
             folder
@@ -438,7 +438,7 @@ mod tests {
         let mut open = Vec::new();
         for (folder, name) in [(&old, "Ana"), (&new, "Outra")] {
             let mut app = app(name);
-            let store = bandolargo_storage::Store::at(folder);
+            let store = nekoyobu_storage::Store::at(folder);
             app.identity = super::super::identity(Some(&store)).map(|(it, _)| Arc::new(it));
             app.code = app.identity.as_ref().map(|it| code(it.key()));
             app.store = Some(store);
@@ -483,7 +483,7 @@ mod tests {
         assert!(other.settings.rooms.len() == 1 && other.blocked.len() == 1);
         // Ao abrir de novo, continua sendo a mesma pessoa.
         let (again, _) = super::super::identity(other.store.as_ref()).unwrap();
-        assert_eq!(Some(bandolargo_network::code(again.key())), ana.code);
+        assert_eq!(Some(nekoyobu_network::code(again.key())), ana.code);
         for folder in [old, new] {
             std::fs::remove_dir_all(folder).unwrap();
         }

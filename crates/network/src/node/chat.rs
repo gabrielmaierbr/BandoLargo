@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bandolargo_protocol::{Control, PeerId, Signed, clean_text};
+use nekoyobu_protocol::{Control, PeerId, Signed, clean_text};
 
 use super::Node;
 use crate::snapshot::Event;

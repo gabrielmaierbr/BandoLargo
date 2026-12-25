@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::{Mood, Playing, PublicKey};
-use bandolargo_storage::{Bond, Folder, Friend};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{Mood, Playing, PublicKey};
+use nekoyobu_storage::{Bond, Folder, Friend};
 
 use super::button::{button, mark};
 use super::call::hinted;
@@ -189,7 +189,7 @@ impl<'a> FriendsView<'a> {
 
     /// Já está na lista, aceito ou não.
     pub fn has(self, key: PublicKey) -> bool {
-        let code = bandolargo_network::code(key);
+        let code = nekoyobu_network::code(key);
         self.friends.iter().any(|friend| friend.code == code)
     }
 

@@ -12,10 +12,13 @@ use std::fs;
 use std::path::Path;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-use bandolargo_updater::{KEY, Manifest, Release, System, hex, pack};
+use nekoyobu_updater::{KEY, Manifest, Release, System, hex, pack};
 
 /// O que vai com o servidor, além do programa.
 const KIT: &str = "apps/server/docker";
+
+/// A primeira que sabe instalar um pacote com o nome de hoje.
+const FROM: &str = "0.20.0";
 
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -74,8 +77,10 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             let (windows, server) =
                 (build(System::Windows, windows)?, build(System::Server, server)?);
             let linux_server = build(System::LinuxServer, linux_server)?;
-            let manifest =
-                Manifest::new(version, windows, Some(linux), Some(server), Some(linux_server));
+            let manifest = Manifest {
+                from: Some(FROM.to_owned()),
+                ..Manifest::new(version, windows, Some(linux), Some(server), Some(linux_server))
+            };
             let text = serde_json::to_vec_pretty(&manifest)?;
             let name = brand::NOW.manifest;
             fs::write(folder.join(format!("{name}.sig")), pair.sign(&text))?;

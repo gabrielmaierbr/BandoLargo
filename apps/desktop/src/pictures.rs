@@ -8,8 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::film::audio_comes_alone;
-use bandolargo_network::{FileId, clean_file_name};
-use bandolargo_window::{Pasted, Pixels};
 use iced::widget::image::Handle;
 use image::codecs::{
     bmp::BmpDecoder, gif::GifDecoder, jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder,
@@ -19,6 +17,8 @@ use image::{
     AnimationDecoder, DynamicImage, Frames, ImageBuffer, ImageDecoder, ImageFormat, ImageReader,
     Limits, RgbImage, Rgba, RgbaImage,
 };
+use nekoyobu_network::{FileId, clean_file_name};
+use nekoyobu_window::{Pasted, Pixels};
 
 /// Maior que isto, é preciso aceitar, como qualquer arquivo.
 const LARGEST_FILE: u64 = 10 * 1024 * 1024;
@@ -125,7 +125,7 @@ pub struct Album {
 
 impl Album {
     fn root() -> PathBuf {
-        std::env::temp_dir().join("BandoLargo")
+        std::env::temp_dir().join("Nekoyobu")
     }
 
     /// Onde guardar esta, se ela puder chegar sozinha.
@@ -425,15 +425,15 @@ pub fn reduce(data: &[u8], side: u32, most: usize) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_network::PeerId;
     use image::codecs::gif::GifEncoder;
     use image::{Delay, Frame, Rgba};
+    use nekoyobu_network::PeerId;
 
     use super::*;
 
     #[test]
     fn animated_pictures_move_at_their_pace() {
-        let path = std::env::temp_dir().join(format!("bando-{}.gif", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-{}.gif", std::process::id()));
         // Vermelho por 200 ms e azul por 100 ms. O terceiro pede pressa, e vale 100 ms.
         let frames = [([255, 0, 0, 255], 200), ([0, 0, 255, 255], 100), ([0, 255, 0, 255], 0)];
         let frames = frames.map(|(color, pace)| {
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn pasted_pictures_become_files() {
-        let folder = std::env::temp_dir().join(format!("bando-colar-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("turma-colar-{}", std::process::id()));
         // Como o Windows entrega: de baixo para cima, em azul, verde e vermelho, sem transparência.
         let mut dib = Vec::new();
         for word in [40_u32, 2, 2, 1 | (32 << 16), 0, 16, 0, 0, 0, 0] {

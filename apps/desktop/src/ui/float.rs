@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use bandolargo_network::Snapshot;
-use bandolargo_session::MuteState;
-use bandolargo_video::Screen;
 use iced::widget::{column, container, mouse_area, row, space, stack, text};
 use iced::window::Direction;
 use iced::{Center, Element, Fill, Size};
+use nekoyobu_network::Snapshot;
+use nekoyobu_session::MuteState;
+use nekoyobu_video::Screen;
 
 use super::button::{button, mark};
 use super::frame;
@@ -171,7 +171,7 @@ impl<'a> Float<'a> {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_network::PeerId;
+    use nekoyobu_network::PeerId;
 
     use super::*;
 

@@ -73,7 +73,7 @@ impl Guard {
                 _ => format!("%{byte:02X}"),
             })
             .collect();
-        format!("otpauth://totp/BandoLargo:{name}?secret={self}&issuer=BandoLargo")
+        format!("otpauth://totp/Nekoyobu:{name}?secret={self}&issuer=Nekoyobu")
     }
 
     fn code_of(&self, step: u64) -> u32 {
@@ -115,7 +115,7 @@ mod tests {
             assert_eq!(guard.code(at), code);
         }
         assert!("curto".parse::<Guard>().is_err() && "1".repeat(32).parse::<Guard>().is_err());
-        assert!(guard.link("Toca do João").contains("BandoLargo:Toca%20do%20Jo%C3%A3o?secret=GEZ"));
+        assert!(guard.link("Toca do João").contains("Nekoyobu:Toca%20do%20Jo%C3%A3o?secret=GEZ"));
     }
 
     #[test]

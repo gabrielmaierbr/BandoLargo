@@ -1,6 +1,6 @@
 """Dá as boas-vindas a quem entra e manda um aviso por dia, em uma hora certa.
 
-    bandolargo-servidor bot @chave.txt -- python avisos.py geral 20:00 "Hoje tem jogo?"
+    nekoyobu-servidor bot @chave.txt -- python avisos.py geral 20:00 "Hoje tem jogo?"
 """
 
 import sys

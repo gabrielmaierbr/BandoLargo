@@ -1,9 +1,9 @@
 //! As categorias: grupos de canais na lista, cada um com quantas salas de texto e de voz se quiser.
 
-use bandolargo_hub::{Category, Channel, Phase, Power, Sign, VoiceChannel};
-use bandolargo_storage::SavedServer;
 use iced::widget::{column, container, row, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_hub::{Category, Channel, Phase, Power, Sign, VoiceChannel};
+use nekoyobu_storage::SavedServer;
 
 use super::button::button;
 use super::carry::{Carry, Row};

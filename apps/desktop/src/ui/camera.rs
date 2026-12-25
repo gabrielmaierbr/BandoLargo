@@ -3,12 +3,12 @@
 use std::fmt;
 use std::sync::Arc;
 
-use bandolargo_i18n::Texts;
-use bandolargo_storage::Video;
-use bandolargo_video::{CameraInfo, CameraTrouble, Quality, Screen};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Color, Element, Fill, FillPortion};
+use nekoyobu_i18n::Texts;
+use nekoyobu_storage::Video;
+use nekoyobu_video::{CameraInfo, CameraTrouble, Quality, Screen};
 
 use super::icons::{self, Icon};
 use super::theme::{self, Kind};

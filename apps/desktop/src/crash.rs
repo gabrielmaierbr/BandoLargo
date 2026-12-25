@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_i18n::{Language, Texts};
-use bandolargo_storage::place;
 use iced::widget::{column, container, mouse_area, row, space, text};
 use iced::{Center, Element, Fill, Size, Task, clipboard, window};
+use nekoyobu_i18n::{Language, Texts};
+use nekoyobu_storage::place;
 
 use crate::ui::button::{button, mark};
 use crate::ui::icons::{self, Icon};
@@ -136,9 +136,9 @@ fn clock(at: Duration) -> String {
 
 /// Tudo o que ajuda a achar o problema.
 fn describe(what: &str, thread: &str) -> String {
-    let mut all = format!("BandoLargo {} · {}\n", update::version(), system());
+    let mut all = format!("Nekoyobu {} · {}\n", update::version(), system());
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    if let Some(at) = now.ok().and_then(|at| bandolargo_window::local_moment(at.as_secs())) {
+    if let Some(at) = now.ok().and_then(|at| nekoyobu_window::local_moment(at.as_secs())) {
         let _ = write!(
             all,
             "{:02}/{:02}/{} {:02}:{:02}",
@@ -146,7 +146,7 @@ fn describe(what: &str, thread: &str) -> String {
         );
     }
     let _ = writeln!(all, " · aberto por {}\n", clock(SINCE.elapsed()));
-    let _ = writeln!(all, "{what}\nParte: {thread}\n\nCaminho:\n{}", bandolargo_window::frames());
+    let _ = writeln!(all, "{what}\nParte: {thread}\n\nCaminho:\n{}", nekoyobu_window::frames());
     if let Ok(steps) = STEPS.try_lock() {
         let _ = writeln!(all, "Antes:");
         for (at, name) in &*steps {
@@ -217,9 +217,9 @@ pub fn arm() {
         }
         NEWS.store(true, Ordering::Relaxed);
     }));
-    bandolargo_window::watch(|what| fell(what, "sistema"));
+    nekoyobu_window::watch(|what| fell(what, "sistema"));
     // Para provar que a janela aparece.
-    if let Ok(kind) = std::env::var("BANDO_FALHA") {
+    if let Ok(kind) = std::env::var("NEKO_FALHA") {
         if kind == "principal" {
             fail(&kind);
         }
@@ -231,7 +231,7 @@ pub fn arm() {
 fn fail(kind: &str) {
     std::thread::sleep(Duration::from_secs(3));
     if kind == "memoria" {
-        bandolargo_window::fail();
+        nekoyobu_window::fail();
     }
     panic!("falha de teste em C:\\Users com 200.1.2.3:4000");
 }
@@ -319,7 +319,7 @@ pub fn serve(words: &[String]) -> iced::Result {
     let t = language.texts();
     let viewer = move || Viewer { t, log: log.clone(), is_copied: false, is_minor };
     let mut application = iced::application(viewer, Viewer::update, Viewer::view)
-        .title("BandoLargo")
+        .title("Nekoyobu")
         .theme(|_: &Viewer| theme::new(Tone::Dark))
         .window(crate::bootstrap::crash_settings(Size::new(640.0, 460.0)))
         .default_font(fonts::REGULAR);

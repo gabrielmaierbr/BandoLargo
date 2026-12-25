@@ -32,17 +32,17 @@ mod traversal;
 mod tunnel;
 mod wire;
 
-pub use bandolargo_domain::{Action, Role};
-pub use bandolargo_protocol::{
-    Codec, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair, PeerId,
-    PublicKey, Refusal, Roster, Stream, Ticket, clean_name, clean_phrase, clean_text,
-};
-pub use bandolargo_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use feed::{Each, Feed};
 pub use friends::{Book, Contact, Door, FriendEvent, Friends, read_code};
 pub use identity::{Identity, code};
 pub use luggage::{open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, is_open};
+pub use nekoyobu_domain::{Action, Role};
+pub use nekoyobu_protocol::{
+    Codec, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair, PeerId,
+    PublicKey, Refusal, Roster, Stream, Ticket, clean_name, clean_phrase, clean_text,
+};
+pub use nekoyobu_transfer::{FileTrouble, clean_file_name, is_program, size_of};
 pub use stamp::{STAMP_KEY, Stamp, hash, link, stamp};
 
 pub use proof::{Content, Proof, Statement};

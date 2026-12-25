@@ -1,11 +1,11 @@
 //! Escolher a parte da foto ou da imagem larga do perfil: arrastar move, e a roda do mouse ou a barra aproxima.
 
-use bandolargo_i18n::Texts;
 use iced::mouse::{self, Button, Cursor, Interaction};
 use iced::widget::canvas::{self, Action, Event, Frame, Path, Stroke};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, opaque, responsive, row, stack, text};
 use iced::{Center, Element, Fill, Padding, Point, Rectangle, Renderer, Size, Theme, border};
+use nekoyobu_i18n::Texts;
 
 use super::dialog;
 use super::fonts;

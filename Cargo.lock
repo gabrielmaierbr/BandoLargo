@@ -410,254 +410,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bandolargo"
-version = "0.20.0"
-dependencies = [
- "bandolargo-audio",
- "bandolargo-clock",
- "bandolargo-hotkeys",
- "bandolargo-hub",
- "bandolargo-i18n",
- "bandolargo-links",
- "bandolargo-meeting-point",
- "bandolargo-network",
- "bandolargo-server",
- "bandolargo-session",
- "bandolargo-storage",
- "bandolargo-updater",
- "bandolargo-video",
- "bandolargo-window",
- "base64 0.22.1",
- "brand",
- "iced",
- "iced_test",
- "image",
- "moment",
- "num-traits",
- "png 0.18.1",
- "resvg",
- "rfd",
- "serde",
- "serde_json",
- "tokio",
- "ttf-parser",
- "winresource",
-]
-
-[[package]]
-name = "bandolargo-audio"
-version = "0.0.0"
-dependencies = [
- "bandolargo-cage",
- "bandolargo-clock",
- "brand",
- "libpulse-binding",
- "nnnoiseless",
- "ogg",
- "opus",
- "rtrb",
- "sonora",
- "symphonia",
- "windows 0.62.2",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "bandolargo-cage"
-version = "0.0.0"
-dependencies = [
- "libc",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bandolargo-clock"
-version = "0.0.0"
-dependencies = [
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bandolargo-domain"
-version = "0.0.0"
-
-[[package]]
-name = "bandolargo-hotkeys"
-version = "0.0.0"
-dependencies = [
- "windows 0.62.2",
- "x11rb",
-]
-
-[[package]]
-name = "bandolargo-hub"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "bandolargo-protocol",
- "brand",
- "rustls",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "bandolargo-i18n"
-version = "0.0.0"
-dependencies = [
- "sys-locale",
-]
-
-[[package]]
-name = "bandolargo-links"
-version = "0.0.0"
-dependencies = [
- "rustls",
- "serde",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "bandolargo-meeting-point"
-version = "0.0.0"
-dependencies = [
- "brand",
- "tungstenite",
-]
-
-[[package]]
-name = "bandolargo-network"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "bandolargo-clock",
- "bandolargo-domain",
- "bandolargo-hub",
- "bandolargo-meeting-point",
- "bandolargo-protocol",
- "bandolargo-transfer",
- "base64 0.22.1",
- "brand",
- "if-addrs",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "str0m",
- "tungstenite",
-]
-
-[[package]]
-name = "bandolargo-nvenc-sys"
-version = "0.0.0"
-
-[[package]]
-name = "bandolargo-protocol"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "brand",
- "getrandom 0.4.4",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bandolargo-server"
-version = "0.20.0"
-dependencies = [
- "aws-lc-rs",
- "bandolargo-hub",
- "bandolargo-protocol",
- "bandolargo-updater",
- "brand",
- "ogg",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bandolargo-session"
-version = "0.0.0"
-
-[[package]]
-name = "bandolargo-storage"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "base64 0.22.1",
- "brand",
- "flate2",
- "serde",
- "serde_json",
- "toml",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bandolargo-transfer"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "libc",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "bandolargo-updater"
-version = "0.0.0"
-dependencies = [
- "aws-lc-rs",
- "brand",
- "rustls",
- "serde",
- "serde_json",
- "ureq",
- "zip",
-]
-
-[[package]]
-name = "bandolargo-video"
-version = "0.0.0"
-dependencies = [
- "ashpd",
- "bandolargo-clock",
- "bandolargo-nvenc-sys",
- "bandolargo-protocol",
- "fast_image_resize",
- "libloading",
- "openh264",
- "openh264-sys2",
- "pipewire",
- "v4l",
- "wgpu",
- "windows 0.58.0",
- "windows 0.62.2",
- "windows-capture",
- "windows-core 0.62.2",
- "yuv",
- "zbus 6.8.0",
- "zune-jpeg 0.5.17",
-]
-
-[[package]]
-name = "bandolargo-window"
-version = "0.0.0"
-dependencies = [
- "arboard",
- "brand",
- "ksni",
- "libc",
- "png 0.18.1",
- "windows 0.62.2",
- "zbus 6.8.0",
-]
-
-[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1596,9 +1348,9 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 name = "ensaios"
 version = "0.0.0"
 dependencies = [
- "bandolargo-clock",
- "bandolargo-network",
- "bandolargo-storage",
+ "nekoyobu-clock",
+ "nekoyobu-network",
+ "nekoyobu-storage",
  "opus",
  "windows 0.62.2",
 ]
@@ -3029,7 +2781,7 @@ dependencies = [
 name = "moment"
 version = "0.0.0"
 dependencies = [
- "bandolargo-protocol",
+ "nekoyobu-protocol",
  "ogg",
 ]
 
@@ -3143,6 +2895,254 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "nekoyobu"
+version = "0.21.0"
+dependencies = [
+ "base64 0.22.1",
+ "brand",
+ "iced",
+ "iced_test",
+ "image",
+ "moment",
+ "nekoyobu-audio",
+ "nekoyobu-clock",
+ "nekoyobu-hotkeys",
+ "nekoyobu-hub",
+ "nekoyobu-i18n",
+ "nekoyobu-links",
+ "nekoyobu-meeting-point",
+ "nekoyobu-network",
+ "nekoyobu-server",
+ "nekoyobu-session",
+ "nekoyobu-storage",
+ "nekoyobu-updater",
+ "nekoyobu-video",
+ "nekoyobu-window",
+ "num-traits",
+ "png 0.18.1",
+ "resvg",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ttf-parser",
+ "winresource",
+]
+
+[[package]]
+name = "nekoyobu-audio"
+version = "0.0.0"
+dependencies = [
+ "brand",
+ "libpulse-binding",
+ "nekoyobu-cage",
+ "nekoyobu-clock",
+ "nnnoiseless",
+ "ogg",
+ "opus",
+ "rtrb",
+ "sonora",
+ "symphonia",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "nekoyobu-cage"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nekoyobu-clock"
+version = "0.0.0"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nekoyobu-domain"
+version = "0.0.0"
+
+[[package]]
+name = "nekoyobu-hotkeys"
+version = "0.0.0"
+dependencies = [
+ "windows 0.62.2",
+ "x11rb",
+]
+
+[[package]]
+name = "nekoyobu-hub"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "brand",
+ "nekoyobu-protocol",
+ "rustls",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "nekoyobu-i18n"
+version = "0.0.0"
+dependencies = [
+ "sys-locale",
+]
+
+[[package]]
+name = "nekoyobu-links"
+version = "0.0.0"
+dependencies = [
+ "rustls",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "nekoyobu-meeting-point"
+version = "0.0.0"
+dependencies = [
+ "brand",
+ "tungstenite",
+]
+
+[[package]]
+name = "nekoyobu-network"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "brand",
+ "if-addrs",
+ "nekoyobu-clock",
+ "nekoyobu-domain",
+ "nekoyobu-hub",
+ "nekoyobu-meeting-point",
+ "nekoyobu-protocol",
+ "nekoyobu-transfer",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "str0m",
+ "tungstenite",
+]
+
+[[package]]
+name = "nekoyobu-nvenc-sys"
+version = "0.0.0"
+
+[[package]]
+name = "nekoyobu-protocol"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "brand",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nekoyobu-server"
+version = "0.21.0"
+dependencies = [
+ "aws-lc-rs",
+ "brand",
+ "nekoyobu-hub",
+ "nekoyobu-protocol",
+ "nekoyobu-updater",
+ "ogg",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nekoyobu-session"
+version = "0.0.0"
+
+[[package]]
+name = "nekoyobu-storage"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "brand",
+ "flate2",
+ "serde",
+ "serde_json",
+ "toml",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nekoyobu-transfer"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "libc",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nekoyobu-updater"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "brand",
+ "rustls",
+ "serde",
+ "serde_json",
+ "ureq",
+ "zip",
+]
+
+[[package]]
+name = "nekoyobu-video"
+version = "0.0.0"
+dependencies = [
+ "ashpd",
+ "fast_image_resize",
+ "libloading",
+ "nekoyobu-clock",
+ "nekoyobu-nvenc-sys",
+ "nekoyobu-protocol",
+ "openh264",
+ "openh264-sys2",
+ "pipewire",
+ "v4l",
+ "wgpu",
+ "windows 0.58.0",
+ "windows 0.62.2",
+ "windows-capture",
+ "windows-core 0.62.2",
+ "yuv",
+ "zbus 6.8.0",
+ "zune-jpeg 0.5.17",
+]
+
+[[package]]
+name = "nekoyobu-window"
+version = "0.0.0"
+dependencies = [
+ "arboard",
+ "brand",
+ "ksni",
+ "libc",
+ "png 0.18.1",
+ "windows 0.62.2",
+ "zbus 6.8.0",
 ]
 
 [[package]]

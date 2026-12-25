@@ -4,14 +4,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bandolargo_audio::Cues;
-use bandolargo_hub::Phase;
-use bandolargo_storage::pin::{self, Trouble};
-use bandolargo_storage::profiles::{self, Profile};
-use bandolargo_storage::{Interface, Settings, Store, place};
 use iced::widget::image::Handle;
 use iced::widget::{Id, operation};
 use iced::{Task, window};
+use nekoyobu_audio::Cues;
+use nekoyobu_hub::Phase;
+use nekoyobu_storage::pin::{self, Trouble};
+use nekoyobu_storage::profiles::{self, Profile};
+use nekoyobu_storage::{Interface, Settings, Store, place};
 
 use super::alerts::Told;
 use super::carry::{self, Luggage};
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     #[ignore = "muda a pasta do programa inteiro: rodar sozinho"]
     fn people_share_a_computer_without_sharing_anything() {
-        let root = std::env::temp_dir().join(format!("bando-porta-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("turma-porta-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         place::pretend(root.clone());
         let begin = |hidden| {

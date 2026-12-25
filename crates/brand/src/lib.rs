@@ -1,8 +1,8 @@
-//! Os nomes do programa: o de hoje e o que ele pode vir a ter.
+//! Os nomes do programa: o de hoje, desde a 0.21.0, e o que ele tinha antes.
 //!
 //! O programa entende os dois em tudo o que encontra pelo caminho: convites, pasta de dados,
-//! atualizações, abrir com o computador. Escreve sempre com [`NOW`]. Trocar de nome é trocar essa
-//! escolha, e quem tem uma versão desde a 0.19.0 acompanha sem perder nada.
+//! atualizações, abrir com o computador. Escreve sempre com [`NOW`], e quem já usava o programa com o
+//! outro nome não perde nada.
 //!
 //! O que entra em contas de assinatura e de cifra não está aqui, e nunca muda: ver os testes que
 //! se chamam `words_inside_the_math_never_change`.
@@ -58,13 +58,10 @@ pub const NEW: Brand = Brand {
     header: "X-Neko",
 };
 
-/// Só ao compilar para uma prova: o programa como ele seria com o outro nome.
-const IS_TRIAL: bool = option_env!("TRIAL_BRAND").is_some();
-
 /// O nome de hoje.
-pub const NOW: Brand = if IS_TRIAL { NEW } else { OLD };
-/// O outro, que também vale para ler.
-pub const OTHER: Brand = if IS_TRIAL { OLD } else { NEW };
+pub const NOW: Brand = NEW;
+/// O de antes, que também vale para ler.
+pub const OTHER: Brand = OLD;
 pub const ALL: [Brand; 2] = [NOW, OTHER];
 
 /// Como um código de sala começa quando é mostrado a alguém.

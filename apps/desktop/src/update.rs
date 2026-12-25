@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use bandolargo_updater::{Updater, launch};
+use nekoyobu_updater::{Updater, launch};
 
-use bandolargo_window::HIDDEN;
+use nekoyobu_window::HIDDEN;
 
 use crate::tray;
 
@@ -17,7 +17,7 @@ pub const RETRY: Duration = Duration::from_secs(10 * 60);
 
 /// Versão deste programa.
 pub fn version() -> &'static str {
-    option_env!("BANDO_TEST_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    option_env!("NEKO_TEST_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 pub fn updater() -> Option<Updater> {

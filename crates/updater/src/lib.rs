@@ -119,7 +119,7 @@ const UNPACKED: &str = "new";
 const PARTIAL: &str = "partial-";
 /// Chave pública, em hexadecimal. Os testes da troca com o programa de verdade usam outra, dada ao
 /// compilar.
-pub const KEY: &str = match option_env!("BANDO_TEST_KEY") {
+pub const KEY: &str = match option_env!("NEKO_TEST_KEY") {
     Some(key) => key,
     None => include_str!("../release.pub"),
 };
@@ -313,7 +313,7 @@ pub struct Updater {
 impl Updater {
     /// `None` em sistemas e compilações que não se atualizam sozinhos.
     pub fn new(current: &str) -> Option<Self> {
-        if cfg!(debug_assertions) && option_env!("BANDO_TEST_RELEASES").is_none() {
+        if cfg!(debug_assertions) && option_env!("NEKO_TEST_RELEASES").is_none() {
             return None;
         }
         let program = match System::HERE {
@@ -334,7 +334,7 @@ impl Updater {
 
     fn here(current: &str, system: System, program: PathBuf) -> Option<Self> {
         // Só para testar a troca com o programa de verdade. A assinatura continua valendo.
-        let homes = match option_env!("BANDO_TEST_RELEASES") {
+        let homes = match option_env!("NEKO_TEST_RELEASES") {
             // O outro endereço só tem versão se a prova puser uma lá.
             Some(releases) => ["", "/outro"]
                 .iter()
@@ -768,7 +768,7 @@ mod tests {
         most: usize,
     ) -> Scene {
         let folder =
-            std::env::temp_dir().join(format!("bandolargo-atualiza-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("nekoyobu-atualiza-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let program = folder.join(system.program(&brand::NOW));
@@ -839,13 +839,13 @@ mod tests {
     fn appimage_is_replaced_where_it_is() {
         let Scene { updater, .. } =
             &dropping("appimage", "0.5.0", (true, System::Linux), GOOD, usize::MAX);
-        let mine = updater.program.with_file_name("Meu Bando.AppImage");
+        let mine = updater.program.with_file_name("Meu Turma.AppImage");
         fs::rename(&updater.program, &mine).unwrap();
         let updater = Updater { program: mine, ..updater.clone() };
         assert_eq!(updater.fetch(&|_, _| ()).unwrap().as_deref(), Some("0.5.0"));
         updater.swap().unwrap();
         assert_eq!(fs::read(&updater.program).unwrap(), b"appimage novo");
-        assert!(!updater.program.with_file_name("BandoLargo.AppImage").exists());
+        assert!(!updater.program.with_file_name("Nekoyobu.AppImage").exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -971,7 +971,7 @@ mod tests {
             ("0.20.0", Some("0.21.0")),
             ("0.21.0", None),
         ] {
-            let mine = (System::Windows, std::env::temp_dir().join("BandoLargo.exe"));
+            let mine = (System::Windows, std::env::temp_dir().join("Nekoyobu.exe"));
             let updater = Updater::at(homes.to_vec(), key.clone(), current, mine).unwrap();
             assert_eq!(updater.check().unwrap().as_deref(), found, "{current}");
         }
@@ -1093,7 +1093,7 @@ mod tests {
     #[test]
     #[ignore = "baixa o último lançamento do GitHub"]
     fn published_release_is_accepted_by_older_programs() {
-        let folder = std::env::temp_dir().join(format!("bandolargo-real-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("nekoyobu-real-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         for system in [System::Windows, System::Linux] {
             let program = folder.join(system.program(&brand::NOW));

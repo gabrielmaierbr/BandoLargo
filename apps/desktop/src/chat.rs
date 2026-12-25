@@ -13,9 +13,9 @@ use crate::past::OLD;
 use crate::pictures::{Picture, comes_alone};
 use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
-use bandolargo_audio::note::Recorder;
-use bandolargo_hub::TYPING;
-use bandolargo_network::{
+use nekoyobu_audio::note::Recorder;
+use nekoyobu_hub::TYPING;
+use nekoyobu_network::{
     FileId, MAX_TEXT_LETTERS, PeerId, Preview, Snapshot, Transfer, TransferState, clean_text,
 };
 
@@ -506,8 +506,8 @@ mod tests {
         }
         assert_eq!((chat.lines.len(), chat.lines[0].text.as_str()), (MOST, "1"));
         assert_eq!(chat.copy(0).as_deref(), Some("1"));
-        chat.announce("Leo".into(), "oi\nbando");
-        assert_eq!((chat.unread, chat.preview()), (1, Some(("Leo", "oi bando"))));
+        chat.announce("Leo".into(), "oi\nturma");
+        assert_eq!((chat.unread, chat.preview()), (1, Some(("Leo", "oi turma"))));
         chat.read();
         assert_eq!((chat.unread, chat.preview()), (0, None));
         assert!(chat.is_copied(&chat.lines[0].clone()) && chat.copy(MOST).is_none());

@@ -197,7 +197,7 @@ mod tests {
     }
 
     fn packed(name: &str, content: &[u8]) -> Result<Vec<u8>, Trouble> {
-        let path = std::env::temp_dir().join(format!("bando-som-{}-{name}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-som-{}-{name}", std::process::id()));
         std::fs::write(&path, content).unwrap();
         let packed = pack(&path);
         std::fs::remove_file(path).unwrap();

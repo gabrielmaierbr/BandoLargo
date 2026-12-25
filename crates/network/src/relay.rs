@@ -4,7 +4,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{
+use nekoyobu_protocol::{
     Lent, LentPass, Relayed, Ticket, address_of, number_of, read_relayed, wrap_relayed,
 };
 

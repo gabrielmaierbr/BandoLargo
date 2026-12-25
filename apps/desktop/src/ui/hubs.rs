@@ -1,15 +1,15 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
-use bandolargo_hub::{
-    Access, Channel, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role, Said,
-    Sign, VoiceChannel,
-};
-use bandolargo_i18n::Texts;
-use bandolargo_network::{FileId, PublicKey, Way, code};
-use bandolargo_storage::SavedServer;
 use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_hub::{
+    Access, Channel, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role, Said,
+    Sign, VoiceChannel,
+};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{FileId, PublicKey, Way, code};
+use nekoyobu_storage::SavedServer;
 
 use super::button::{Button, button, mark};
 use super::call::hinted;
@@ -99,7 +99,7 @@ impl std::fmt::Display for Keep {
 
 /// Data e hora, no fuso daqui.
 pub fn when(at: u64) -> String {
-    bandolargo_window::local_moment(at / 1000).map_or_else(String::new, |it| {
+    nekoyobu_window::local_moment(at / 1000).map_or_else(String::new, |it| {
         format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
     })
 }

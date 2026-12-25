@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bandolargo_hub::Sign;
-use bandolargo_network::{Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
 use iced::Rectangle;
 use iced::widget::image::Handle;
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
+use nekoyobu_hub::Sign;
+use nekoyobu_network::{Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
 
 use crate::pictures::{self, Film};
 
@@ -522,7 +522,7 @@ mod tests {
         use image::codecs::gif::GifEncoder;
         use image::{Delay, Frame};
 
-        let path = std::env::temp_dir().join(format!("bando-perfil-{}.gif", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-perfil-{}.gif", std::process::id()));
         // Cem quadros de chiado, o pior caso, de 40 ms.
         let mut seed = 7_u32;
         let frames = (0..100).map(|_| {
@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn photos_are_cut_square_and_always_fit() {
-        let path = std::env::temp_dir().join(format!("bando-foto-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("turma-foto-{}.png", std::process::id()));
         // Chiado, o pior caso para comprimir, com as pontas de outra cor.
         let mut seed = 7_u32;
         RgbaImage::from_fn(900, 300, |x, _| {

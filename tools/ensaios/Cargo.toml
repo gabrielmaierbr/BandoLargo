@@ -10,9 +10,9 @@ name = "carga"
 path = "src/main.rs"
 
 [dependencies]
-bandolargo-clock = { path = "../../crates/clock" }
-bandolargo-network = { path = "../../crates/network" }
-bandolargo-storage = { path = "../../crates/storage" }
+nekoyobu-clock = { path = "../../crates/clock" }
+nekoyobu-network = { path = "../../crates/network" }
+nekoyobu-storage = { path = "../../crates/storage" }
 opus = "0.4.0"
 
 [target.'cfg(windows)'.dev-dependencies]

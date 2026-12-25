@@ -9,8 +9,8 @@ use iced::{
     Center, Element, Event, Fill, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
 };
 
-use bandolargo_hub::Sign;
-use bandolargo_network::{FileId, Mood, PeerId, PublicKey};
+use nekoyobu_hub::Sign;
+use nekoyobu_network::{FileId, Mood, PeerId, PublicKey};
 
 use super::button::button;
 use super::fonts;

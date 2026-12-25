@@ -2,10 +2,10 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use bandolargo_i18n::Texts;
-use bandolargo_session::MuteState;
-use bandolargo_storage::place;
-use bandolargo_window::{Instance, Tray, TrayEvent, TrayMenu, only};
+use nekoyobu_i18n::Texts;
+use nekoyobu_session::MuteState;
+use nekoyobu_storage::place;
+use nekoyobu_window::{Instance, Tray, TrayEvent, TrayMenu, only};
 use tokio::sync::Notify;
 
 static EVENTS: Mutex<Vec<TrayEvent>> = Mutex::new(Vec::new());
@@ -56,10 +56,10 @@ pub fn menu(t: &Texts, mute: Option<MuteState>) -> TrayMenu {
 }
 
 /// Falso quando o programa já está aberto neste computador, venha de que pasta vier. A janela de lá
-/// aparece, e este deve fechar. `BANDO_OUTRO` separa as cópias de teste da que está em uso.
+/// aparece, e este deve fechar. `NEKO_OUTRO` separa as cópias de teste da que está em uso.
 pub fn claim() -> bool {
     let Some(data) = place::data() else { return true };
-    let only = only().map(|name| match std::env::var("BANDO_OUTRO") {
+    let only = only().map(|name| match std::env::var("NEKO_OUTRO") {
         Ok(other) => format!("{name}-{other}"),
         Err(_) => name,
     });

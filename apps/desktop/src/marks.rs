@@ -180,7 +180,7 @@ pub fn read(text: &str, kept: &[Range<usize>]) -> Vec<Piece> {
 
 /// O texto para um aviso ou uma citação: sem os sinais, e com os spoilers tapados.
 pub fn plain(text: &str) -> String {
-    let links = bandolargo_links::find(text);
+    let links = nekoyobu_links::find(text);
     let mut hidden = None;
     read(text, &links).into_iter().fold(String::new(), |mut all, piece| {
         if piece.look.spoiler.is_none() {
@@ -210,7 +210,7 @@ mod tests {
 
     /// Cada pedaço, com uma letra para cada coisa que ele é.
     fn shown(text: &str) -> Vec<String> {
-        let links = bandolargo_links::find(text);
+        let links = nekoyobu_links::find(text);
         let all = read(text, &links).into_iter().map(|piece| {
             let look = piece.look;
             let kinds = [

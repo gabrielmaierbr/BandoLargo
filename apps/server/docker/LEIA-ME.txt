@@ -1,4 +1,4 @@
-SERVIDOR DO BANDOLARGO
+SERVIDOR DO NEKOYOBU
 
 O que há aqui
   compose.yml            como o Docker liga o servidor
@@ -16,30 +16,32 @@ LIGAR COM DOCKER (Linux, ou Windows com o Docker Desktop)
   2. Abra um terminal nela e rode:   docker compose up -d
   3. Libere a porta 47800, em TCP e em UDP, no firewall do computador e, em uma VPS, no painel do
      provedor. Sem a UDP o servidor funciona, mas não ajuda quem tem uma rede difícil na voz.
-  4. No BandoLargo, entre com o IP ou o domínio dele. Por exemplo: bando.exemplo.com
+  4. No Nekoyobu, entre com o IP ou o domínio dele. Por exemplo: turma.exemplo.com
 
 LIGAR SEM DOCKER NO WINDOWS
-  Ponha nesta pasta o que vem em BandoLargo-Servidor-…-windows-x64.zip e abra o
-  bandolargo-servidor.exe. A janela precisa ficar aberta.
+  Ponha nesta pasta o que vem em Nekoyobu-Servidor-…-windows-x64.zip e abra o
+  nekoyobu-servidor.exe. A janela precisa ficar aberta.
 
 LIGAR SEM DOCKER NO LINUX (64 bits comum, com systemd)
-  1. Ponha nesta pasta o que vem em BandoLargo-Servidor-…-linux-x64.zip.
+  1. Ponha nesta pasta o que vem em Nekoyobu-Servidor-…-linux-x64.zip.
   2. Abra um terminal nela e rode:   sudo sh instalar.sh
   3. Libere a porta 47800, em TCP e em UDP, como acima.
-  Ver as mensagens: journalctl -u bandolargo      Desligar: sudo systemctl stop bandolargo
+  Ver as mensagens: journalctl -u nekoyobu      Desligar: sudo systemctl stop nekoyobu
 
 TRAZER UM SERVIDOR QUE JÁ FUNCIONA EM OUTRO LUGAR
-  No BandoLargo, em Gerenciar, use "Levar para outro lugar". A pasta já vem com tudo em "dados":
+  No Nekoyobu, em Gerenciar, use "Levar para outro lugar". A pasta já vem com tudo em "dados":
   canais, mensagens, arquivos, cargos e membros. Ligue aqui e troque o endereço em Gerenciar. Cada
   amigo entra uma vez pelo endereço novo. Não deixe os dois ligados: cada um seguiria um caminho.
 
 NO DIA A DIA (com Docker)
+  Se a sua pasta é de antes da 0.21.0, o serviço ainda se chama bandolargo no compose.yml: troque
+  nekoyobu por bandolargo nos comandos abaixo.
   Ver se está ligado     docker compose ps
   Ver as mensagens       docker compose logs
   Atualizar              sh atualizar.sh   (com ou sem Docker) ou, no Windows, dois cliques em atualizar.bat
   Desligar               docker compose down
   O atualizar.sh também muda. Para ter o desta versão, com Docker no Linux:
-      docker run --rm ghcr.io/gabrielmaierbr/bandolargo-servidor atualizador > novo.sh && mv novo.sh atualizar.sh
+      docker run --rm ghcr.io/gabrielmaierbr/nekoyobu-servidor atualizador > novo.sh && mv novo.sh atualizar.sh
 
 BACKUP
   Sozinho: em dados/servidor.toml, escreva onde ele fica e ligue de novo.
@@ -48,16 +50,16 @@ BACKUP
       backup_hours = 24                de quantas em quantas horas
       backup_keep = 7                  quantas cópias manter
       backup_code = ""                 com um código, só quem o tem abre as cópias. Para sortear um:
-                                       docker compose exec bandolargo /servidor codigo
-                                       (sem Docker: bandolargo-servidor codigo). Anote em outro lugar
+                                       docker compose exec nekoyobu /servidor codigo
+                                       (sem Docker: nekoyobu-servidor codigo). Anote em outro lugar
   Os arquivos do chat vão uma vez só, e o resto, inteiro a cada vez. A chave do servidor vai junto.
   Sem código, quem pegar a pasta do backup lê tudo e pode se passar pelo servidor.
   Uma cópia no mesmo disco não ajuda se ele quebrar: leve a pasta para outro lugar.
-  Fazer agora:   docker compose exec bandolargo /servidor copia
+  Fazer agora:   docker compose exec nekoyobu /servidor copia
   Trazer de volta, com o servidor desligado e a pasta "dados" em outro lugar (não apague a antiga
   antes de conferir):
-      docker compose run --rm bandolargo restaurar /backup/servidor /dados [código]
-      sem Docker:  bandolargo-servidor restaurar <pasta do backup> dados [código]
+      docker compose run --rm nekoyobu restaurar /backup/servidor /dados [código]
+      sem Docker:  nekoyobu-servidor restaurar <pasta do backup> dados [código]
   À mão também serve: desligue, copie a pasta "dados" e ligue de novo.
 
 DOMÍNIO

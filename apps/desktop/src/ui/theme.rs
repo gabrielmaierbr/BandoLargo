@@ -3,10 +3,10 @@
 //! Passar o mouse só muda cor e borda. Nenhum estado muda o tamanho de um controle.
 
 use super::motion::mix;
-use bandolargo_network::Mood;
 use iced::widget::{checkbox, container, pick_list, progress_bar, radio, scrollable, slider, svg};
 use iced::widget::{overlay::menu, text, text_input};
 use iced::{Border, Color, Shadow, Theme, border, theme};
+use nekoyobu_network::Mood;
 
 /// Cantos de quase tudo.
 pub const RADIUS: f32 = 10.0;

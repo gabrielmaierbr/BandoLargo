@@ -25,7 +25,7 @@ impl Keeper {
     pub fn new(level: Awake) -> Option<Self> {
         // Aparece em `powercfg /requests`. O Windows só lê o texto, durante a criação.
         let reason = REASON_CONTEXT_0 {
-            SimpleReasonString: PWSTR(w!("BandoLargo: chamada em andamento").as_ptr().cast_mut()),
+            SimpleReasonString: PWSTR(w!("Nekoyobu: chamada em andamento").as_ptr().cast_mut()),
         };
         let context = REASON_CONTEXT {
             Version: 0,

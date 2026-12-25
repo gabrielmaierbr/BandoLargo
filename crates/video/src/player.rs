@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_clock as clock;
+use nekoyobu_clock as clock;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, D3D11_TEXTURE2D_DESC, ID3D11DeviceContext, ID3D11Texture2D,
 };

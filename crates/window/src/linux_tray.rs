@@ -20,11 +20,11 @@ struct Item {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        "BandoLargo".to_owned()
+        "Nekoyobu".to_owned()
     }
 
     fn title(&self) -> String {
-        "BandoLargo".to_owned()
+        "Nekoyobu".to_owned()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
@@ -32,7 +32,7 @@ impl ksni::Tray for Item {
     }
 
     fn tool_tip(&self) -> ToolTip {
-        ToolTip { title: "BandoLargo".to_owned(), ..ToolTip::default() }
+        ToolTip { title: "Nekoyobu".to_owned(), ..ToolTip::default() }
     }
 
     fn activate(&mut self, _: i32, _: i32) {

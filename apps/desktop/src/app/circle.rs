@@ -2,14 +2,14 @@
 
 use std::time::Instant;
 
-use bandolargo_audio::Cue;
-use bandolargo_network::{
+use iced::widget::{operation, responsive, space, stack};
+use iced::{Element, Task, clipboard};
+use nekoyobu_audio::Cue;
+use nekoyobu_network::{
     Book, Contact, End, Event, FriendEvent, Friends, Mood, Network, Online, Person, PublicKey,
     Room, clean_name, code, read_code,
 };
-use bandolargo_storage::{Bond, Folder, Friend};
-use iced::widget::{operation, responsive, space, stack};
-use iced::{Element, Task, clipboard};
+use nekoyobu_storage::{Bond, Folder, Friend};
 
 use super::leaving::{passing, slot};
 use super::{
@@ -275,9 +275,8 @@ impl App {
     /// pode ter marcado por engano.
     pub(super) fn am_bot(&self) -> bool {
         let Some(me) = self.identity.as_ref().map(|identity| identity.key()) else { return false };
-        let open = || {
-            self.hubs.lives.iter().filter(|live| live.state.phase == bandolargo_hub::Phase::Open)
-        };
+        let open =
+            || self.hubs.lives.iter().filter(|live| live.state.phase == nekoyobu_hub::Phase::Open);
         open().next().is_some() && open().all(|live| live.state.is_bot(me))
     }
 
@@ -488,7 +487,7 @@ impl App {
             return Task::none();
         };
         friend.waiting.push(text.clone());
-        let line = waiting_line(text, friend.name.clone(), bandolargo_window::local_time());
+        let line = waiting_line(text, friend.name.clone(), nekoyobu_window::local_time());
         self.talk.chat.add(line);
         self.talk.chat.draft.clear();
         self.persist();
@@ -1138,12 +1137,12 @@ impl App {
 mod tests {
     use super::super::TERMS;
     use super::*;
-    use bandolargo_storage::{Settings, Store};
+    use nekoyobu_storage::{Settings, Store};
 
     /// O pedido fica na lista até a resposta, mesmo fechando o programa, e nunca aparece dobrado.
     #[test]
     fn a_request_stays_until_answered_and_never_doubles() {
-        let folder = std::env::temp_dir().join(format!("bando-pedido-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("turma-pedido-{}", std::process::id()));
         let open = || {
             let mut settings = Store::at(&folder).load();
             settings.interface.nickname = "Leo".into();

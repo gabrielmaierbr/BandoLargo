@@ -2,10 +2,10 @@
 
 use std::time::Instant;
 
-use bandolargo_hub::{Ask, Sign};
-use bandolargo_network::PublicKey;
 use iced::Task;
 use iced::widget::{Id, operation};
+use nekoyobu_hub::{Ask, Sign};
+use nekoyobu_network::PublicKey;
 
 use super::{App, HubDialog, HubMessage, Message};
 use crate::ui::doors::PIN;

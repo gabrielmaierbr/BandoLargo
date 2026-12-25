@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::Role;
-use bandolargo_network::{Feed, Look, Mood, PeerId, PublicKey, code};
 use iced::widget::image::Handle;
 use iced::{Task, clipboard, window};
+use nekoyobu_hub::Role;
+use nekoyobu_network::{Feed, Look, Mood, PeerId, PublicKey, code};
 
 use super::{App, HubMessage, Message, Stage, in_background};
 use crate::pictures::frosted;
@@ -133,7 +133,7 @@ impl App {
     }
 
     /// Quem está na chamada com esta chave.
-    fn in_call(&self, key: PublicKey) -> Option<&bandolargo_network::Person> {
+    fn in_call(&self, key: PublicKey) -> Option<&nekoyobu_network::Person> {
         let Stage::Call(call) = &self.stage else { return None };
         call.snapshot.people.iter().find(|person| person.identity == Some(key))
     }
@@ -292,6 +292,6 @@ mod tests {
         let bond = |app: &App| app.profile_view().unwrap().bond;
         assert_eq!((bond(&app), app.profile_view().unwrap().name), (None, code(bia)));
         let _ = app.handle(Message::Friends(FriendsMessage::AddKey(bia)));
-        assert_eq!(bond(&app), Some(bandolargo_storage::Bond::Asked));
+        assert_eq!(bond(&app), Some(nekoyobu_storage::Bond::Asked));
     }
 }

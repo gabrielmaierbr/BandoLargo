@@ -7,7 +7,7 @@
 use aws_lc_rs::agreement::{self, X25519};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
-use bandolargo_protocol::{Approach, PublicKey, group_letters};
+use nekoyobu_protocol::{Approach, PublicKey, group_letters};
 
 use crate::friends::{hex, unhex};
 use crate::seal::Seal;

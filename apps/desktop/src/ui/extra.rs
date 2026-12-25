@@ -1,10 +1,10 @@
 //! O que se faz com uma mensagem de um servidor além de ler: responder, fixar, votar e denunciar.
 //! E os sons do grupo.
 
-use bandolargo_hub::{Channel, Mode, Phase, Poll, Power, Report, Role, Said, Sound, Tally};
-use bandolargo_network::PublicKey;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_hub::{Channel, Mode, Phase, Poll, Power, Report, Role, Said, Sound, Tally};
+use nekoyobu_network::PublicKey;
 
 use super::button::{button, mark};
 use super::hint;

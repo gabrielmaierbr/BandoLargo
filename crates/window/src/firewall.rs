@@ -157,9 +157,9 @@ mod system {
         }
 
         #[test]
-        #[ignore = "confere um programa indicado em BANDO_PROGRAM"]
+        #[ignore = "confere um programa indicado em NEKO_PROGRAM"]
         fn the_named_program() {
-            println!("resposta: {:?}", look(&std::env::var("BANDO_PROGRAM").unwrap()).unwrap());
+            println!("resposta: {:?}", look(&std::env::var("NEKO_PROGRAM").unwrap()).unwrap());
         }
     }
 }

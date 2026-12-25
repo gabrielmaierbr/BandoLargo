@@ -1,5 +1,5 @@
 [package]
-name = "bandolargo-meeting-point"
+name = "nekoyobu-meeting-point"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

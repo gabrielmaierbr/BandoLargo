@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bandolargo_network::{Codec, Each, Feed, Room, Snapshot, Stream};
-use bandolargo_storage::VideoFormat;
-use bandolargo_video::{Camera, CameraTrouble, Device, Publisher, Quality, Screen};
+use nekoyobu_network::{Codec, Each, Feed, Room, Snapshot, Stream};
+use nekoyobu_storage::VideoFormat;
+use nekoyobu_video::{Camera, CameraTrouble, Device, Publisher, Quality, Screen};
 
 use crate::sharing::{Keyframes, common, is_noticeable, share};
 
@@ -129,7 +129,7 @@ impl MyCamera {
                 self.publisher = None;
                 self.bitrate = bitrate;
                 let media = room.media();
-                let send = move |encoded: bandolargo_video::Encoded| {
+                let send = move |encoded: nekoyobu_video::Encoded| {
                     media.picture(Feed::Camera, encoded.captured_at, encoded.codec, encoded.data);
                 };
                 self.publisher =

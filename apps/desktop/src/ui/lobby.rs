@@ -1,10 +1,10 @@
 //! Antes de entrar: conferir o som e, se a pessoa quiser, já chegar com a câmera ligada.
 
-use bandolargo_i18n::Texts;
-use bandolargo_storage::{Audio, Video};
-use bandolargo_window::Firewall;
 use iced::widget::{column, container, progress_bar, responsive, row};
 use iced::{Center, Element, Fill, Padding, Shrink, Theme};
+use nekoyobu_i18n::Texts;
+use nekoyobu_storage::{Audio, Video};
+use nekoyobu_window::Firewall;
 
 use super::button::Button;
 use super::camera::{self, CameraMessage, CameraPage};

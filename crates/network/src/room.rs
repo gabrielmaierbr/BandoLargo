@@ -9,12 +9,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use bandolargo_protocol::{
+use nekoyobu_protocol::{
     Codec, Invite, Keeping, Member, PeerId, PublicKey, Refusal, Reply, Request, Response, Stream,
     clean_name, random_secret,
 };
 
-use bandolargo_transfer::clean_file_name;
+use nekoyobu_transfer::clean_file_name;
 
 use crate::feed::Feed;
 use crate::meeting;

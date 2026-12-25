@@ -2,9 +2,9 @@
 
 use std::fmt::Write as _;
 
-use bandolargo_hub::Said;
-use bandolargo_i18n::Texts;
-use bandolargo_network::{Content, Proof, PublicKey, STAMP_KEY, code, hash};
+use nekoyobu_hub::Said;
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{Content, Proof, PublicKey, STAMP_KEY, code, hash};
 
 use crate::journal::{CallLog, Entry, What, Who};
 
@@ -27,13 +27,13 @@ fn safe(text: &str) -> String {
 /// Data, hora e fuso, por extenso o bastante para não deixar dúvida.
 fn when(at: u64) -> String {
     let seconds = at / 1000;
-    let Some(moment) = bandolargo_window::local_moment(seconds) else {
+    let Some(moment) = nekoyobu_window::local_moment(seconds) else {
         return format!("{seconds} s UTC");
     };
     let offset = moment.offset(seconds);
     let sign = if offset < 0 { '-' } else { '+' };
     let (hours, minutes) = (offset.abs() / 60, offset.abs() % 60);
-    let bandolargo_window::Moment { year, month, day, hour, minute, second } = moment;
+    let nekoyobu_window::Moment { year, month, day, hour, minute, second } = moment;
     format!(
         "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} \
          (UTC{sign}{hours:02}:{minutes:02})"
@@ -232,8 +232,8 @@ fn proof_of<'a>(entries: &'a [Entry], who: &Who, number: u32) -> Option<&'a Proo
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_i18n::Language;
-    use bandolargo_network::PublicKey;
+    use nekoyobu_i18n::Language;
+    use nekoyobu_network::PublicKey;
 
     use super::*;
 

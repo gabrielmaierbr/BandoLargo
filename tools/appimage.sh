@@ -15,21 +15,21 @@ curl -sSfL --retry 3 -o "$work/runtime" "$runtime"
 echo "$sum  $work/runtime" | sha256sum -c --quiet
 
 app="$work/app"
-install -Dm755 "$program" "$app/usr/bin/BandoLargo"
-strip "$app/usr/bin/BandoLargo"
-ln -s usr/bin/BandoLargo "$app/AppRun"
-rsvg-convert -w 256 -h 256 "$root/assets/brand/simbolo-fundo-escuro.svg" -o "$app/bandolargo.png"
-ln -s bandolargo.png "$app/.DirIcon"
-cat > "$app/bandolargo.desktop" <<'FIM'
+install -Dm755 "$program" "$app/usr/bin/Nekoyobu"
+strip "$app/usr/bin/Nekoyobu"
+ln -s usr/bin/Nekoyobu "$app/AppRun"
+rsvg-convert -w 256 -h 256 "$root/assets/brand/simbolo-fundo-escuro.svg" -o "$app/nekoyobu.png"
+ln -s nekoyobu.png "$app/.DirIcon"
+cat > "$app/nekoyobu.desktop" <<'FIM'
 [Desktop Entry]
 Type=Application
-Name=BandoLargo
+Name=Nekoyobu
 Comment=Voz, tela e webcam entre amigos
 Comment[en]=Voice, screen and webcam among friends
 Comment[es]=Voz, pantalla y cámara entre amigos
-Exec=BandoLargo
-Icon=bandolargo
-StartupWMClass=BandoLargo
+Exec=Nekoyobu
+Icon=nekoyobu
+StartupWMClass=Nekoyobu
 Categories=Network;Chat;AudioVideo;
 Terminal=false
 FIM

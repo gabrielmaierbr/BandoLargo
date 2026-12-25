@@ -178,10 +178,10 @@ impl Drop for Sid {
 
 /// O contêiner, que o Windows quer conhecer antes. Fica registrado, vazio, para as próximas vezes.
 fn container() -> io::Result<Sid> {
-    let name = w!("BandoLargo.Gaiola");
+    let name = w!("Nekoyobu.Gaiola");
     // SAFETY: os textos são estáticos, e o que volta é liberado por `Sid`.
     unsafe {
-        let made = CreateAppContainerProfile(name, w!("BandoLargo"), w!("BandoLargo"), None);
+        let made = CreateAppContainerProfile(name, w!("Nekoyobu"), w!("Nekoyobu"), None);
         // Já existir é o comum.
         Ok(Sid(made.or_else(|_| DeriveAppContainerSidFromAppContainerName(name))?))
     }
@@ -195,7 +195,7 @@ impl Cage {
     pub fn start(word: &str) -> io::Result<Self> {
         let program = std::env::current_exe()?;
         let program: Vec<u16> = program.as_os_str().encode_wide().chain([0]).collect();
-        let mut line: Vec<u16> = format!("BandoLargo {word}").encode_utf16().chain([0]).collect();
+        let mut line: Vec<u16> = format!("Nekoyobu {word}").encode_utf16().chain([0]).collect();
         // Nenhuma variável de ambiente passa. O Windows exige que estas existam, em ordem, e troca as
         // três primeiras pelas do contêiner. Os valores daqui não dizem nada da pessoa.
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());

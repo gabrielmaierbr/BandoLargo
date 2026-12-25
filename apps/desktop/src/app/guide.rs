@@ -1,10 +1,10 @@
 //! Os primeiros passos: um nome, e por onde começar. Sem nome não se entra em lugar nenhum.
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::clean_name;
 use iced::widget::image::Handle;
 use iced::widget::{Id, column, container, operation, row, text};
 use iced::{Center, Element, Fill, Task};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::clean_name;
 
 use super::{App, HubDialog, HubMessage, Message};
 use crate::ui::button::{button, mark};

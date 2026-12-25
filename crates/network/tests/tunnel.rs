@@ -7,8 +7,8 @@ use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_meeting_point::Server;
-use bandolargo_network::{Admission, Gate, Identity, Network, Tunnel, Way, code};
+use nekoyobu_meeting_point::Server;
+use nekoyobu_network::{Admission, Gate, Identity, Network, Tunnel, Way, code};
 
 fn person() -> Arc<Identity> {
     Arc::new(Identity::from_seed(&Identity::new_seed().unwrap()).unwrap())
@@ -16,7 +16,7 @@ fn person() -> Arc<Identity> {
 
 fn network(who: &Arc<Identity>) -> Network {
     static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
-    let server = std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
+    let server = std::env::var("NEKO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
     Network { identity: Some(who.clone()), meeting: vec![server], ..Network::default() }
 }
 

@@ -1,19 +1,19 @@
 # Nome e marca
 
-O código do BandoLargo é livre, sob a [licença GPL-3.0](LICENSE): qualquer pessoa pode usar, estudar, modificar e distribuir. O **nome BandoLargo, o logotipo e o gato ninja** identificam só a versão oficial, publicada pelo autor. A licença do código não dá direito de uso sobre eles.
+O código do Nekoyobu é livre, sob a [licença GPL-3.0](LICENSE): qualquer pessoa pode usar, estudar, modificar e distribuir. O **nome Nekoyobu, o logotipo e o gato ninja** identificam só a versão oficial, publicada pelo autor. A licença do código não dá direito de uso sobre eles.
 
 A regra existe para ninguém confundir uma versão modificada, que pode ter tirado proteções, com a oficial.
 
 ## Pode, sem pedir
 
-- Dizer que o seu programa é baseado no BandoLargo, ou funciona com ele.
-- Escrever sobre o BandoLargo, ensinar a usar e mostrar telas.
+- Dizer que o seu programa é baseado no Nekoyobu, ou funciona com ele.
+- Escrever sobre o Nekoyobu, ensinar a usar e mostrar telas.
 - Distribuir a versão oficial, sem nenhuma mudança.
 - Usar o nome e o logotipo ao desenvolver uma contribuição para o projeto.
 
 ## Não pode, sem autorização
 
-- Chamar uma versão modificada de BandoLargo, ou de um nome que se confunda com ele.
+- Chamar uma versão modificada de Nekoyobu, ou de um nome que se confunda com ele.
 - Usar o logotipo ou o gato ninja em uma versão modificada.
 - Dar a entender que o autor fez, aprovou ou apoia a sua versão.
 - Vender algo com o nome ou o logotipo.

@@ -6,7 +6,7 @@ use std::str::FromStr;
 /// Usada quando o endereço não diz outra.
 pub const PORT: u16 = 47_800;
 
-/// `bando.exemplo.com`, `203.0.113.5:25000` ou `[2001:db8::1]:25000`.
+/// `turma.exemplo.com`, `203.0.113.5:25000` ou `[2001:db8::1]:25000`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Address {
     pub host: String,
@@ -69,11 +69,11 @@ mod tests {
     #[test]
     fn reads_what_people_type() {
         for (typed, host, port, shown) in [
-            (" Bando.Exemplo.com ", "bando.exemplo.com", PORT, "bando.exemplo.com"),
+            (" Turma.Exemplo.com ", "turma.exemplo.com", PORT, "turma.exemplo.com"),
             ("203.0.113.5", "203.0.113.5", PORT, "203.0.113.5"),
             ("203.0.113.5:25000", "203.0.113.5", 25_000, "203.0.113.5:25000"),
             ("localhost:5", "localhost", 5, "localhost:5"),
-            ("https://bando.exemplo.com/", "bando.exemplo.com", PORT, "bando.exemplo.com"),
+            ("https://turma.exemplo.com/", "turma.exemplo.com", PORT, "turma.exemplo.com"),
             ("2001:DB8::1", "2001:db8::1", PORT, "[2001:db8::1]"),
             ("[2001:db8::1]:7", "2001:db8::1", 7, "[2001:db8::1]:7"),
         ] {
@@ -84,7 +84,7 @@ mod tests {
         }
         for wrong in [
             "",
-            "bando",
+            "turma",
             "BANDO-K7QW",
             "NEKO-K7QW",
             "a..b",

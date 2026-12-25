@@ -23,7 +23,7 @@ use crate::settings::{
     MinimumUpdateIntervalSettings, SecondaryWindowSettings,
 };
 
-/// BandoLargo: era 1. Com um jogo ocupando a placa inteira, o Windows perdia metade das imagens por
+/// Nekoyobu: era 1. Com um jogo ocupando a placa inteira, o Windows perdia metade das imagens por
 /// não ter onde colocar a seguinte.
 const BUFFERS: i32 = 2;
 

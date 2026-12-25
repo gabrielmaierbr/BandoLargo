@@ -6,11 +6,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use bandolargo_audio::jingle;
-use bandolargo_hub::{Ask, Key, Mode, Poll, Post, Report, Sound, fetch, upload_bytes};
-use bandolargo_network::{PublicKey, clean_name};
 use iced::Task;
 use iced::widget::operation::focus;
+use nekoyobu_audio::jingle;
+use nekoyobu_hub::{Ask, Key, Mode, Poll, Post, Report, Sound, fetch, upload_bytes};
+use nekoyobu_network::{PublicKey, clean_name};
 
 use super::hubs::{HubDialog, HubMessage, Live};
 use super::{App, Message, SafetyMessage, Stage, dialog, in_background};
@@ -291,7 +291,7 @@ impl App {
         let place = format!("{} · {place}", live.state.server);
         let page = report::of_message(self.t(), (&place, server), said, journal::now());
         let chosen = dialog(self.main, |dialog| {
-            let dialog = dialog.set_file_name("denuncia-bandolargo.html");
+            let dialog = dialog.set_file_name("denuncia-nekoyobu.html");
             dialog.add_filter("HTML", &["html"]).save_file()
         });
         chosen.then(move |file| {
@@ -300,7 +300,7 @@ impl App {
             in_background(move || {
                 let done = std::fs::write(&path, page).is_ok();
                 if done {
-                    bandolargo_window::reveal(&path);
+                    nekoyobu_window::reveal(&path);
                 }
                 done
             })
@@ -421,7 +421,7 @@ pub(super) fn name_of(path: &Path) -> String {
 }
 
 pub(super) fn send_sound(
-    place: (&bandolargo_hub::Address, &Key, PublicKey),
+    place: (&nekoyobu_hub::Address, &Key, PublicKey),
     path: &Path,
 ) -> Result<String, Failed> {
     let data = jingle::pack(path).map_err(|trouble| match trouble {

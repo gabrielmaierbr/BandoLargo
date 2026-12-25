@@ -1,37 +1,37 @@
 [package]
-name = "bandolargo"
+name = "nekoyobu"
 description = "Voz, tela e webcam entre amigos, direto entre os computadores"
-version = "0.20.0"
+version = "0.21.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 build = "build.rs"
 
 [[bin]]
-name = "BandoLargo"
+name = "Nekoyobu"
 path = "src/main.rs"
 
 [dependencies]
 brand = { path = "../../crates/brand" }
 base64 = "0.22"
-bandolargo-audio = { path = "../../crates/audio" }
-bandolargo-hotkeys = { path = "../../crates/hotkeys" }
-bandolargo-hub = { path = "../../crates/hub" }
-bandolargo-i18n = { path = "../../crates/i18n" }
-bandolargo-links = { path = "../../crates/links" }
-bandolargo-network = { path = "../../crates/network" }
-bandolargo-server = { path = "../server" }
-bandolargo-session = { path = "../../crates/session" }
-bandolargo-storage = { path = "../../crates/storage" }
-bandolargo-updater = { path = "../../crates/updater" }
-bandolargo-video = { path = "../../crates/video" }
-bandolargo-window = { path = "../../crates/window" }
+nekoyobu-audio = { path = "../../crates/audio" }
+nekoyobu-hotkeys = { path = "../../crates/hotkeys" }
+nekoyobu-hub = { path = "../../crates/hub" }
+nekoyobu-i18n = { path = "../../crates/i18n" }
+nekoyobu-links = { path = "../../crates/links" }
+nekoyobu-network = { path = "../../crates/network" }
+nekoyobu-server = { path = "../server" }
+nekoyobu-session = { path = "../../crates/session" }
+nekoyobu-storage = { path = "../../crates/storage" }
+nekoyobu-updater = { path = "../../crates/updater" }
+nekoyobu-video = { path = "../../crates/video" }
+nekoyobu-window = { path = "../../crates/window" }
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "qr_code", "svg", "tokio", "wgpu"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 png = "0.18"
 num-traits = "0.2"
 moment = { path = "../../crates/moment" }
-bandolargo-clock = { path = "../../crates/clock" }
+nekoyobu-clock = { path = "../../crates/clock" }
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -42,7 +42,7 @@ tokio = { version = "1", default-features = false, features = ["sync", "time"] }
 winresource = "0.1.31"
 
 [dev-dependencies]
-bandolargo-meeting-point = { path = "../../crates/meeting-point" }
+nekoyobu-meeting-point = { path = "../../crates/meeting-point" }
 iced_test = "0.14"
 ttf-parser = "0.25.1"
 

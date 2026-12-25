@@ -6,8 +6,8 @@
 
 use std::ops::Range;
 
-use bandolargo_hub::{Access, Member, Said};
-use bandolargo_network::{PublicKey, code};
+use nekoyobu_hub::{Access, Member, Said};
+use nekoyobu_network::{PublicKey, code};
 
 /// Letras de um nome, e de sobra.
 const LONGEST: usize = 40;
@@ -47,7 +47,7 @@ pub fn find(text: &str, members: &[Member]) -> Vec<Mark> {
     if members.is_empty() || !text.contains('@') {
         return Vec::new();
     }
-    let links = bandolargo_links::find(text);
+    let links = nekoyobu_links::find(text);
     let mut all: Vec<Mark> = Vec::new();
     for (at, _) in text.match_indices('@') {
         let is_free = !is_word(text[..at].chars().next_back())
@@ -149,7 +149,7 @@ pub fn complete(draft: &str, member: &Member, members: &[Member]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_hub::Role;
+    use nekoyobu_hub::Role;
 
     use super::*;
 

@@ -25,10 +25,10 @@ use crate::{Codec, Result};
 /// Quanto esperar pela primeira imagem codificada.
 const PATIENCE: Duration = Duration::from_secs(3);
 
-/// Nos testes, finge que a placa falha nesta etapa, como as antigas. `BANDO_FAULT` diz quais.
+/// Nos testes, finge que a placa falha nesta etapa, como as antigas. `NEKO_FAULT` diz quais.
 pub fn fault(step: &str) -> windows::core::Result<()> {
     let is_on = cfg!(debug_assertions)
-        && std::env::var("BANDO_FAULT").is_ok_and(|steps| steps.split(',').any(|it| it == step));
+        && std::env::var("NEKO_FAULT").is_ok_and(|steps| steps.split(',').any(|it| it == step));
     if is_on { Err(E_FAIL.into()) } else { Ok(()) }
 }
 

@@ -8,8 +8,8 @@
 use std::ffi::{CStr, c_void};
 use std::ptr;
 
-use bandolargo_nvenc_sys::*;
 use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
+use nekoyobu_nvenc_sys::*;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::core::Interface;
 

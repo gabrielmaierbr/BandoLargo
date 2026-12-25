@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bandolargo_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
-use bandolargo_storage::{Computer, KnownRoster, Links, Store};
 use iced::Task;
+use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
+use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
 
 use super::{App, Message, now};
 
@@ -252,7 +252,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_storage::{Bond, Friend};
+    use nekoyobu_storage::{Bond, Friend};
 
     use super::super::carry::{Carry, CarryMessage, Luggage};
     use super::super::gate::Step;
@@ -261,7 +261,7 @@ mod tests {
     use crate::ui::friends::FriendsMessage as Said;
 
     fn place(name: &str) -> std::path::PathBuf {
-        let folder = std::env::temp_dir().join(format!("bando-{name}-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("turma-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         folder
     }
@@ -271,7 +271,7 @@ mod tests {
         let mut app = app(name);
         let store = Store::at(folder);
         let (identity, seed) = super::super::identity(Some(&store)).unwrap();
-        app.code = Some(bandolargo_network::code(identity.key()));
+        app.code = Some(nekoyobu_network::code(identity.key()));
         (app.identity, app.seed) = (Some(Arc::new(identity)), Some(seed));
         app.store = Some(store);
         app.settings.interface.friends = true;

@@ -38,7 +38,7 @@ jobs:
         with:
           cache-on-failure: true
       - name: Exame do código
-        run: cargo clippy --locked --all-targets -p 'bandolargo*' -- -D warnings
+        run: cargo clippy --locked --all-targets -p 'nekoyobu*' -p brand -p moment -p ogg -- -D warnings
       - name: Som de mentira
         if: success() || failure()
         run: |
@@ -48,16 +48,16 @@ jobs:
           pactl set-default-source caixa.monitor
       - name: Testes
         if: success() || failure()
-        run: xvfb-run -a cargo test --locked -p 'bandolargo*'
+        run: xvfb-run -a cargo test --locked -p 'nekoyobu*' -p brand -p moment -p ogg
       - name: Testes de teclas
         if: success() || failure()
-        run: xvfb-run -a cargo test --locked -p bandolargo-hotkeys -- --ignored --nocapture
+        run: xvfb-run -a cargo test --locked -p nekoyobu-hotkeys -- --ignored --nocapture
       - name: Tela acesa
         if: success() || failure()
-        run: dbus-run-session -- cargo test --locked -p bandolargo-window desktop_is_asked -- --ignored --nocapture
+        run: dbus-run-session -- cargo test --locked -p nekoyobu-window desktop_is_asked -- --ignored --nocapture
       - name: Testes de som
         if: success() || failure()
-        run: cargo test --locked -p bandolargo-audio -- --ignored --nocapture --test-threads 1
+        run: cargo test --locked -p nekoyobu-audio -- --ignored --nocapture --test-threads 1
 
   video:
     runs-on: ubuntu-22.04
@@ -75,15 +75,15 @@ jobs:
         with:
           cache-on-failure: true
       - name: Compila
-        run: cargo test --locked --release -p bandolargo-video --no-run
+        run: cargo test --locked --release -p nekoyobu-video --no-run
       - name: Velocidade
-        run: cargo test --locked --release -p bandolargo-video speed -- --ignored --nocapture
+        run: cargo test --locked --release -p nekoyobu-video speed -- --ignored --nocapture
       - name: Captura pelo PipeWire
         run: |
           export XDG_RUNTIME_DIR=/run/user/$(id -u); sudo mkdir -p $XDG_RUNTIME_DIR; sudo chown $(id -u) $XDG_RUNTIME_DIR
           cat > /tmp/prova.sh <<'FIM'
           pipewire & sleep 1; pipewire-media-session & sleep 1
-          run() { timeout 100 cargo test --locked --release -p bandolargo-video what_another -- --ignored --nocapture; }
+          run() { timeout 100 cargo test --locked --release -p nekoyobu-video what_another -- --ignored --nocapture; }
           if ! run; then
             export PIPEWIRE_DEBUG=4
             run 2>&1 | grep -E 'pw.stream|pw.link|pw.node|fonte|panicked' | grep -v enum_params | tail -200
@@ -112,33 +112,33 @@ jobs:
           cache-on-failure: true
       - name: Compila
         run: |
-          cargo build --release --locked -p bandolargo
-          mkdir -p saida; tools/appimage.sh target/release/BandoLargo saida/BandoLargo.AppImage
-          echo "Do que precisa no sistema:"; ldd target/release/BandoLargo
-          objdump -T target/release/BandoLargo | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          cargo build --release --locked -p nekoyobu
+          mkdir -p saida; tools/appimage.sh target/release/Nekoyobu saida/Nekoyobu.AppImage
+          echo "Do que precisa no sistema:"; ldd target/release/Nekoyobu
+          objdump -T target/release/Nekoyobu | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-${{ github.sha }}
-          path: saida/BandoLargo.AppImage
+          path: saida/Nekoyobu.AppImage
           retention-days: 7
       - name: Lançamento de mentira
         run: |
-          mkdir -p prova/lancamento; echo nada | tee prova/BandoLargo.exe prova/bandolargo-servidor > prova/bandolargo-servidor.exe; key=$RUNNER_TEMP/teste.key
-          cargo run -q --release --locked -p bandolargo-updater --example release -- key "$key" > prova/publica
-          export BANDO_TEST_KEY=$(cat prova/publica)
-          export BANDO_TEST_RELEASES=http://127.0.0.1:8799 BANDO_TEST_VERSION=0.0.1
-          cargo build --release --locked -p bandolargo
-          tools/appimage.sh target/release/BandoLargo prova/antigo.AppImage
-          cargo run -q --release --locked -p bandolargo-updater --example release -- \
-            sign "$key" 9.9.9 prova/lancamento prova/BandoLargo.exe saida/BandoLargo.AppImage prova/bandolargo-servidor.exe \
-            prova/bandolargo-servidor LICENSE THIRD-PARTY-LICENSES.txt
-          ls -la prova/lancamento; unzip -Z prova/lancamento/BandoLargo-9*linux*.zip; unzip -Z prova/lancamento/*Servidor*linux*.zip
+          mkdir -p prova/lancamento; echo nada | tee prova/Nekoyobu.exe prova/nekoyobu-servidor > prova/nekoyobu-servidor.exe; key=$RUNNER_TEMP/teste.key
+          cargo run -q --release --locked -p nekoyobu-updater --example release -- key "$key" > prova/publica
+          export NEKO_TEST_KEY=$(cat prova/publica)
+          export NEKO_TEST_RELEASES=http://127.0.0.1:8799 NEKO_TEST_VERSION=0.20.0
+          cargo build --release --locked -p nekoyobu
+          tools/appimage.sh target/release/Nekoyobu prova/antigo.AppImage
+          cargo run -q --release --locked -p nekoyobu-updater --example release -- \
+            sign "$key" 9.9.9 prova/lancamento prova/Nekoyobu.exe saida/Nekoyobu.AppImage prova/nekoyobu-servidor.exe \
+            prova/nekoyobu-servidor LICENSE THIRD-PARTY-LICENSES.txt
+          ls -la prova/lancamento; unzip -Z prova/lancamento/Nekoyobu-9*linux*.zip; unzip -Z prova/lancamento/*Servidor*linux*.zip
       - name: Prova do AppImage
         run: |
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=caixa
           xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- \
-            tools/appimage-test.sh saida/BandoLargo.AppImage prova/antigo.AppImage prova/lancamento 9.9.9 fotos
+            tools/appimage-test.sh saida/Nekoyobu.AppImage prova/antigo.AppImage prova/lancamento 9.9.9 fotos
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: success() || failure()
         with:

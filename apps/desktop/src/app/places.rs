@@ -9,7 +9,7 @@ use crate::shortcuts::active;
 use crate::ui::call::Side;
 use crate::ui::friends::FriendsMessage;
 use crate::ui::preferences::Tab;
-use bandolargo_network::PublicKey;
+use nekoyobu_network::PublicKey;
 
 /// Passos lembrados.
 const MOST: usize = 50;
@@ -350,7 +350,7 @@ mod tests {
     #[ignore = "usa o microfone deste computador"]
     fn the_camera_comes_along_only_when_asked() {
         use crate::ui::camera::CameraMessage;
-        use bandolargo_video::CameraInfo;
+        use nekoyobu_video::CameraInfo;
         let mut app = app("Ana");
         let camera = |app: &mut App, message| drop(app.handle(Message::Camera(message)));
         let state = |app: &App| match &app.stage {
@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_side_button_used_to_talk_does_not_navigate() {
-        let combo = |text: &str| text.parse::<bandolargo_hotkeys::Combo>().unwrap();
+        let combo = |text: &str| text.parse::<nekoyobu_hotkeys::Combo>().unwrap();
         assert!(combo("05").is_side(false) && !combo("05").is_side(true));
         assert!(combo("06").is_side(true) && !combo("ctrl+4D").is_side(true));
     }

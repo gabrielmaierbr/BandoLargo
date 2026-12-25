@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::{Feed, PeerId, Person, Snapshot, Stream};
-use bandolargo_session::MuteState;
-use bandolargo_video::{Screen, Stats};
 use iced::widget::image::{self, Handle};
 use iced::widget::{column, container, mouse_area, responsive, row, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{Feed, PeerId, Person, Snapshot, Stream};
+use nekoyobu_session::MuteState;
+use nekoyobu_video::{Screen, Stats};
 
 use super::icons::{self, Icon};
 use super::menu::{Menu, Target, spot, with_menu};

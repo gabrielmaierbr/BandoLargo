@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::PublicKey;
+use nekoyobu_protocol::PublicKey;
 use rustls::pki_types::ServerName;
 use rustls::server::ServerConfig;
 use rustls::{ClientConnection, Connection, ServerConnection};
@@ -239,7 +239,7 @@ impl Line {
 /// O lado do servidor. `config` vem de [`crate::Key::server`], uma vez para todos.
 ///
 /// # Errors
-/// Quando quem chegou não é um BandoLargo, ou demorou demais.
+/// Quando quem chegou não é um Nekoyobu, ou demorou demais.
 pub fn accept(mut socket: TcpStream, config: &Arc<ServerConfig>) -> Result<Line> {
     prepare(&socket)?;
     let mut connection = ServerConnection::new(config.clone())?;

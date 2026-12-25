@@ -1,24 +1,24 @@
 [package]
-name = "bandolargo-server"
-description = "Servidor de um grupo do BandoLargo: chat e arquivos que ficam"
-version = "0.20.0"
+name = "nekoyobu-server"
+description = "Servidor de um grupo do Nekoyobu: chat e arquivos que ficam"
+version = "0.21.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [lib]
-name = "bandolargo_server"
+name = "nekoyobu_server"
 
 [[bin]]
-name = "bandolargo-servidor"
+name = "nekoyobu-servidor"
 path = "src/main.rs"
 
 [dependencies]
 brand = { path = "../../crates/brand" }
 aws-lc-rs = { version = "1", default-features = false }
-bandolargo-hub = { path = "../../crates/hub" }
-bandolargo-protocol = { path = "../../crates/protocol" }
-bandolargo-updater = { path = "../../crates/updater" }
+nekoyobu-hub = { path = "../../crates/hub" }
+nekoyobu-protocol = { path = "../../crates/protocol" }
+nekoyobu-updater = { path = "../../crates/updater" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 ogg = { path = "../../crates/ogg" }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }

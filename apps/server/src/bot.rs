@@ -10,11 +10,11 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use bandolargo_hub::{
+use nekoyobu_hub::{
     Address, Ask, Attached, BotKey, Client, Event, Key, Member, Music, Phase, Post, Result, Said,
     State, upload,
 };
-use bandolargo_protocol::PublicKey;
+use nekoyobu_protocol::PublicKey;
 use ogg::Opus;
 use serde::Deserialize;
 use serde_json::{Value, json};

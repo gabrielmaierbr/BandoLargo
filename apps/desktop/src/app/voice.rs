@@ -3,12 +3,12 @@
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{Address, Ask, Doing, Phase, Role, State, VoiceChannel};
-use bandolargo_network::{
+use iced::Task;
+use nekoyobu_hub::{Address, Ask, Doing, Phase, Role, State, VoiceChannel};
+use nekoyobu_network::{
     About, Invite, Keeping, Key as RoomKey, Lent, Network, PublicKey, RelayPass, Ticket,
 };
-use bandolargo_session::MuteState;
-use iced::Task;
+use nekoyobu_session::MuteState;
 
 use super::{App, CallPlace, Goal, HubPage, Message, Stage, in_background};
 use crate::call::Images;
@@ -82,7 +82,7 @@ impl App {
         if self.voice_place() == Some((index, channel)) {
             return self.place_call(CallPlace::Large);
         }
-        if bandolargo_network::clean_name(&self.settings.interface.nickname).is_empty() {
+        if nekoyobu_network::clean_name(&self.settings.interface.nickname).is_empty() {
             return;
         }
         let Some(live) = self.hubs.lives.get(index) else { return };
@@ -235,7 +235,7 @@ impl App {
         }
         // Sempre a mesma senha, para as provas não tomarem o lugar das salas.
         let Some(pass) =
-            self.seed.map(|seed| bandolargo_hub::sha256(&[&seed[..], b"prova"].concat()))
+            self.seed.map(|seed| nekoyobu_hub::sha256(&[&seed[..], b"prova"].concat()))
         else {
             return Task::none();
         };
@@ -243,7 +243,7 @@ impl App {
         lent.pass.copy_from_slice(&pass.as_bytes()[..12]);
         self.lend(&lent);
         self.lends = Some((server.clone(), false));
-        in_background(move || bandolargo_network::relay_answers(&lent))
+        in_background(move || nekoyobu_network::relay_answers(&lent))
             .map(move |works| Message::Lends(server.clone(), works == Some(true)))
     }
 
@@ -251,7 +251,7 @@ impl App {
     pub(super) fn new_lent(&self) -> Option<Lent> {
         let (_, server) = self.lender()?;
         self.lends.as_ref().filter(|(known, works)| *known == server && *works)?;
-        let seed = bandolargo_hub::Key::random_seed().ok()?;
+        let seed = nekoyobu_hub::Key::random_seed().ok()?;
         let lent = Lent { server, pass: *seed.first_chunk()? };
         self.lend(&lent);
         Some(lent)

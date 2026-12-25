@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_clock as clock;
-use bandolargo_network::{
+use nekoyobu_clock as clock;
+use nekoyobu_network::{
     Codec, Event, Feed, Invite, Network, PeerId, Person, Picture, Room, Sink, Sinks,
 };
-use bandolargo_storage::{SavedRoom, Settings, Store};
+use nekoyobu_storage::{SavedRoom, Settings, Store};
 
 const SERVER: &str = "bandolargo-servidor.gmaier.com.br";
 const VOICE: Duration = Duration::from_millis(20);

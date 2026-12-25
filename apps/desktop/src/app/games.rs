@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_video::Game;
 use iced::Task;
+use nekoyobu_video::Game;
 
 use super::{App, Message, Stage, in_background};
 use crate::ui::share::{self, ShareMessage};
@@ -59,7 +59,7 @@ impl App {
         let (ignored, last) = (video.not_games.clone(), self.games.open.clone());
         in_background(move || {
             // Minimizado, ele some da lista de janelas, e continua aberto.
-            bandolargo_video::game(&ignored).or(last.filter(bandolargo_video::is_open))
+            nekoyobu_video::game(&ignored).or(last.filter(nekoyobu_video::is_open))
         })
         .map(|found| Message::Game(GameMessage::Found(found.flatten())))
     }
@@ -124,8 +124,8 @@ impl App {
     pub(super) fn moods_play_for_test(&mut self, name: &str, seconds: u64) {
         self.games.is_looking = true;
         self.games.open = Some(Game {
-            source: bandolargo_video::Source {
-                id: bandolargo_video::SourceId::Window(7),
+            source: nekoyobu_video::Source {
+                id: nekoyobu_video::SourceId::Window(7),
                 name: name.into(),
                 size: (1920, 1080),
                 hertz: 0,
@@ -138,14 +138,14 @@ impl App {
     }
 
     /// Ao abrir a tela de compartilhar, a janela do jogo já vem escolhida.
-    pub(super) fn game_window(&self) -> Option<bandolargo_video::SourceId> {
+    pub(super) fn game_window(&self) -> Option<nekoyobu_video::SourceId> {
         self.games.open.as_ref().map(|game| game.source.id)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_video::{Source, SourceId};
+    use nekoyobu_video::{Source, SourceId};
 
     use super::*;
     use crate::app::tests::{app, until};

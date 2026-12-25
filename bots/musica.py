@@ -4,7 +4,7 @@
     !tocar samba      a primeira que tiver isso no nome
     !pular   !parar
 
-    bandolargo-servidor bot @chave.txt -- python musica.py C:/Musicas
+    nekoyobu-servidor bot @chave.txt -- python musica.py C:/Musicas
 
 Precisa do ffmpeg instalado. Toque só o que você pode tocar.
 """

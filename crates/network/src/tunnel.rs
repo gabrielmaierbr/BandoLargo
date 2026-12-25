@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use bandolargo_protocol::{
+use nekoyobu_protocol::{
     Block, Control, Keeping, Member, PeerId, PublicKey, Refusal, Reply, Request, Response,
     number_of,
 };

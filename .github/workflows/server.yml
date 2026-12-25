@@ -26,12 +26,12 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { key: "${{ matrix.arch }}" }
-      - run: cargo test --locked -p bandolargo-server -p bandolargo-hub
-      - run: cargo build --release --locked --target ${{ matrix.target }} -p bandolargo-server
+      - run: cargo test --locked -p nekoyobu-server -p nekoyobu-hub
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p nekoyobu-server
       - run: |
           mkdir -p pronto/${{ matrix.arch }}
-          cp target/${{ matrix.target }}/release/bandolargo-servidor pronto/${{ matrix.arch }}/
-          strip pronto/${{ matrix.arch }}/bandolargo-servidor; ls -la pronto/*
+          cp target/${{ matrix.target }}/release/nekoyobu-servidor pronto/${{ matrix.arch }}/
+          strip pronto/${{ matrix.arch }}/nekoyobu-servidor; ls -la pronto/*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "servidor-${{ matrix.arch }}", path: pronto }
   imagem:
@@ -44,39 +44,39 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: 'servidor-*', path: apps/server/docker, merge-multiple: true }
-      - run: chmod +x apps/server/docker/*/bandolargo-servidor && cp LICENSE THIRD-PARTY-LICENSES.txt apps/server/docker/
+      - run: chmod +x apps/server/docker/*/nekoyobu-servidor && cp LICENSE THIRD-PARTY-LICENSES.txt apps/server/docker/
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { key: prova }
       - name: Prova com o compose de verdade
         run: |
-          image=ghcr.io/gabrielmaierbr/bandolargo-servidor:latest
+          image=ghcr.io/gabrielmaierbr/nekoyobu-servidor:latest
           docker build -t "$image" apps/server/docker
           mkdir prova && cp apps/server/docker/compose.yml prova/ && cd prova
           docker compose up -d --pull never; sleep 4; docker compose logs
           code=$(docker compose logs | grep -oE '[A-Z2-9]{4}(-[A-Z2-9]{4}){3}')
-          export BANDO_SERVIDOR=127.0.0.1:47800
-          test() { (cd .. && cargo test --locked -q -p bandolargo-server a_running -- --ignored --nocapture); }
-          BANDO_CODIGO="$code" test
+          export NEKO_SERVIDOR=127.0.0.1:47800
+          test() { (cd .. && cargo test --locked -q -p nekoyobu-server a_running -- --ignored --nocapture); }
+          NEKO_CODIGO="$code" test
           # Reinicia, e o que foi dito continua lá.
           docker compose down && docker compose up -d --pull never; sleep 4
           test | tee saida; grep -q 'mensagens de antes: 1' saida
-          docker exec bandolargo /servidor saude
+          docker exec nekoyobu /servidor saude
           docker run --rm "$image" atualizador | cmp - ../apps/server/docker/atualizar.sh
-          docker images "$image"; docker stats --no-stream bandolargo; sudo ls -la dados
+          docker images "$image"; docker stats --no-stream nekoyobu; sudo ls -la dados
       - name: Prova sem Docker
         run: |
           (cd prova && docker compose down)
           # Os dados do Docker continuam em uma máquina sem ele.
-          mkdir solto && cp apps/server/docker/amd64/bandolargo-servidor apps/server/docker/*.sh solto/
+          mkdir solto && cp apps/server/docker/amd64/nekoyobu-servidor apps/server/docker/*.sh solto/
           sudo cp -r prova/dados solto/
-          cd solto && sudo sh instalar.sh && systemctl status bandolargo --no-pager
-          (cd .. && BANDO_SERVIDOR=127.0.0.1:47800 cargo test --locked -q -p bandolargo-server a_running -- --ignored --nocapture) | tee saida
+          cd solto && sudo sh instalar.sh && systemctl status nekoyobu --no-pager
+          (cd .. && NEKO_SERVIDOR=127.0.0.1:47800 cargo test --locked -q -p nekoyobu-server a_running -- --ignored --nocapture) | tee saida
           grep -q 'mensagens de antes: 2' saida
           sh atualizar.sh
           for script in update actualizar; do sh $script.sh > saida; cat saida; grep -q 'Started again' saida; done
-          sleep 3; ./bandolargo-servidor saude
+          sleep 3; ./nekoyobu-servidor saude
           sudo sh instalar.sh remover; ls dados/servidor.db
-          ! ./bandolargo-servidor saude 2> /dev/null
+          ! ./nekoyobu-servidor saude 2> /dev/null
       - name: Publicar
         if: ${{ inputs.publish }}
         run: |
@@ -85,5 +85,5 @@ jobs:
           docker buildx create --use
           docker buildx build --push --platform linux/amd64,linux/arm64 \
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
-            -t "ghcr.io/${{ github.repository_owner }}/bandolargo-servidor:$version" \
-            -t "ghcr.io/${{ github.repository_owner }}/bandolargo-servidor:latest" apps/server/docker
+            -t "ghcr.io/${{ github.repository_owner }}/nekoyobu-servidor:$version" \
+            -t "ghcr.io/${{ github.repository_owner }}/nekoyobu-servidor:latest" apps/server/docker

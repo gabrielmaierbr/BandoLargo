@@ -1143,7 +1143,7 @@ mod tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("bandolargo-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("nekoyobu-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         path
     }
@@ -1248,7 +1248,7 @@ mod tests {
             }],
             quiet: [("cd".repeat(32), 1_800_000_000)].into(),
             servers: vec![SavedServer {
-                address: "bando.exemplo.com".into(),
+                address: "turma.exemplo.com".into(),
                 here: true,
                 folder: Some("D:\\Toca “X”".into()),
                 name: "Toca".into(),
@@ -1393,7 +1393,7 @@ mod tests {
 
     #[test]
     fn photo_stays_until_it_is_removed() {
-        let folder = std::env::temp_dir().join(format!("bando-foto-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("turma-foto-{}", std::process::id()));
         let store = Store::at(&folder);
         assert!(store.photo().is_none() && store.save_photo(None, None).is_ok());
         store.save_photo(Some(b"foto"), Some(b"quadros")).unwrap();

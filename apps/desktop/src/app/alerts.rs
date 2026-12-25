@@ -1,8 +1,8 @@
 //! O que o programa avisa: o que aconteceu, o que falta e quem está chamando.
 
-use bandolargo_network::{Phase, code};
-use bandolargo_storage::Settings;
-use bandolargo_window::Firewall;
+use nekoyobu_network::{Phase, code};
+use nekoyobu_storage::Settings;
+use nekoyobu_window::Firewall;
 
 use super::{App, HubMessage, Message, MoreMessage, Stage, Strange};
 use crate::people::is_namesake;

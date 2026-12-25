@@ -1,8 +1,8 @@
 //! A janela de emojis e stickers, onde o mouse clicou. Serve para escrever e para reagir.
 
-use bandolargo_i18n::Texts;
 use iced::widget::{Id, column, container, mouse_area, opaque, row, space, svg, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Point, Size};
+use nekoyobu_i18n::Texts;
 
 use super::button::{button, mark};
 use super::hint::{Side, hint};

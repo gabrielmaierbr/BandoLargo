@@ -4,7 +4,7 @@
 //!
 //! E o que o servidor guarda à parte: os votos, os sons do grupo e as denúncias.
 
-use bandolargo_protocol::{PublicKey, clean_text};
+use nekoyobu_protocol::{PublicKey, clean_text};
 use serde::{Deserialize, Serialize};
 
 use crate::{Key, Named, Sign};
@@ -157,7 +157,7 @@ impl Category {
 pub struct Sound {
     pub id: i64,
     pub name: String,
-    /// O arquivo, no formato que o programa usa. Ver `bandolargo_audio::Clip`.
+    /// O arquivo, no formato que o programa usa. Ver `nekoyobu_audio::Clip`.
     pub sha256: String,
 }
 

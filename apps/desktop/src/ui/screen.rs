@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bandolargo_video::{Frame, Screen, adapter, import, refresh};
 use iced::widget::shader;
 use iced::{Element, Fill, Rectangle, mouse, wgpu};
+use nekoyobu_video::{Frame, Screen, adapter, import, refresh};
 
 /// Texturas abertas ao mesmo tempo por tela. Cobre todas as que o decodificador e a minha prévia
 /// reutilizam: abrir de novo a cada imagem custaria caro.

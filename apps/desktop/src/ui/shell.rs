@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::Person;
-use bandolargo_session::MuteState;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding, Size};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::Person;
+use nekoyobu_session::MuteState;
 
 use super::button::{Button, button};
 use super::call::hinted;

@@ -3,14 +3,14 @@
 
 use std::collections::HashSet;
 
-use bandolargo_hub::{Channel, Member, Phase, VoiceChannel};
-use bandolargo_i18n::Texts;
-use bandolargo_network::{Mood, PublicKey};
-use bandolargo_session::MuteState;
-use bandolargo_storage::{Bond, KnownPerson, SavedRoom, SavedServer};
 use iced::widget::image::Handle;
 use iced::widget::{column, container, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_hub::{Channel, Member, Phase, VoiceChannel};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{Mood, PublicKey};
+use nekoyobu_session::MuteState;
+use nekoyobu_storage::{Bond, KnownPerson, SavedRoom, SavedServer};
 
 use super::button::{Button, button, mark};
 use super::call::hinted;
@@ -82,7 +82,7 @@ pub struct Home<'a> {
     /// E da música dos bots.
     pub music_volume: u8,
     /// O jogo aberto agora.
-    pub game: Option<&'a bandolargo_video::Game>,
+    pub game: Option<&'a nekoyobu_video::Game>,
     /// Nos canais de voz, só quem é amigo aparece.
     pub only_friends: bool,
     /// As conversas recentes ficam desfocadas até o mouse chegar.
@@ -721,9 +721,9 @@ impl<'a> Home<'a> {
     /// Hoje, a hora. Antes disso, há quantos dias.
     fn moment(self, at: u64) -> String {
         let t = &self.t.home;
-        let day = |at| bandolargo_window::local_moment(at).map(|it| (it.year, it.month, it.day));
+        let day = |at| nekoyobu_window::local_moment(at).map(|it| (it.year, it.month, it.day));
         if day(at) == day(self.now) || at > self.now {
-            return bandolargo_window::local_moment(at)
+            return nekoyobu_window::local_moment(at)
                 .map_or_else(String::new, |it| format!("{:02}:{:02}", it.hour, it.minute));
         }
         match (self.now - at) / 86_400 {

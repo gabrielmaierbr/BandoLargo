@@ -178,10 +178,10 @@ mod tests {
     #[test]
     fn the_line_comes_and_goes() {
         // Outro nome, para não mexer no que a pessoa escolheu.
-        let name = format!("BandoLargo-teste-{}", std::process::id());
+        let name = format!("Nekoyobu-teste-{}", std::process::id());
         assert_eq!(system::read(&name), None);
         system::remove(&name).unwrap();
-        let line = line(Path::new("/pasta com espaço/ção 100%/BandoLargo"));
+        let line = line(Path::new("/pasta com espaço/ção 100%/Nekoyobu"));
         system::write(&name, &line).unwrap();
         assert_eq!(system::read(&name).as_deref(), Some(line.as_str()));
         system::remove(&name).unwrap();

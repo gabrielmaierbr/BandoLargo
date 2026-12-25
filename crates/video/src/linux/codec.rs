@@ -127,7 +127,7 @@ mod tests {
         assert!(sums[1] < sums[0] * 2 / 3, "{sums:?}");
     }
 
-    /// `cargo test --release -p bandolargo-video speed -- --ignored --nocapture`
+    /// `cargo test --release -p nekoyobu-video speed -- --ignored --nocapture`
     #[test]
     #[ignore = "mede a velocidade deste computador"]
     fn speed_of_each_step() {

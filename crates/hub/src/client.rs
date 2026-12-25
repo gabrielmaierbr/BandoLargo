@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{Context, SHA256};
-use bandolargo_protocol::{Linked, Mood, PublicKey, Roster};
+use nekoyobu_protocol::{Linked, Mood, PublicKey, Roster};
 
 use crate::doors::{Circles, Proposal};
 use crate::extra::Category;

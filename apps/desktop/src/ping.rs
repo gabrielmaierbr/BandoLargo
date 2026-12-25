@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{PeerId, Person};
+use nekoyobu_network::{PeerId, Person};
 
 /// De quanto em quanto tempo o número muda.
 const EVERY: Duration = Duration::from_secs(5);

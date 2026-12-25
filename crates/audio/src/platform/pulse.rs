@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use bandolargo_clock as clock;
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::context::{Context, FlagSet as ContextFlags, State as ContextState};
 use libpulse_binding::def::BufferAttr;
@@ -23,6 +22,7 @@ use libpulse_binding::stream::{
     FlagSet, Latency, PeekResult, SeekMode, State as StreamState, Stream as Channel,
 };
 use libpulse_binding::time::MicroSeconds;
+use nekoyobu_clock as clock;
 
 use super::{Device, Flow, Heard, OnInput, OnOutput, Playing};
 use crate::Result;
@@ -93,7 +93,7 @@ struct Server {
 impl Server {
     fn connect() -> Result<Self> {
         let mainloop = Mainloop::new().ok_or("sem memória para o som")?;
-        let mut context = Context::new(&mainloop, "BandoLargo").ok_or("sem memória para o som")?;
+        let mut context = Context::new(&mainloop, "Nekoyobu").ok_or("sem memória para o som")?;
         context.connect(None, ContextFlags::NOFLAGS, None)?;
         let mut server = Self { context, mainloop };
         server.until("o servidor de som não respondeu", |server| {

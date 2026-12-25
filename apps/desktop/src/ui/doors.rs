@@ -1,9 +1,9 @@
 //! A porta de um canal: o PIN, e os que só algumas pessoas veem.
 
-use bandolargo_hub::{Named, Phase, Role, Sign, is_pin};
-use bandolargo_network::PublicKey;
 use iced::widget::{Id, column, container, row, text};
 use iced::{Center, Element, Fill};
+use nekoyobu_hub::{Named, Phase, Role, Sign, is_pin};
+use nekoyobu_network::PublicKey;
 
 use super::call::hinted;
 use super::extra::{check, up_to};

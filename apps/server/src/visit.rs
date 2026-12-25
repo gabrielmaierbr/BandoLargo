@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_hub::{
+use nekoyobu_hub::{
     Ask, Doing, Hello, Line, Packet, Purpose, Refusal, Result, Tell, Trouble, VERSION, accept,
     sha256,
 };
-use bandolargo_protocol::{Mood, clean_phrase};
+use nekoyobu_protocol::{Mood, clean_phrase};
 use rustls::ServerConfig;
 
 use crate::files::is_hash;

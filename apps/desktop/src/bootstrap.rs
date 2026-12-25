@@ -1,7 +1,7 @@
 //! Abre a janela e liga as peças.
 
-use bandolargo_storage::WindowPlace;
 use iced::{Point, Size, window};
+use nekoyobu_storage::WindowPlace;
 
 use crate::app::App;
 use crate::ui::{float, fonts, motion};
@@ -9,7 +9,7 @@ use crate::ui::{float, fonts, motion};
 const ICON: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
 
 pub fn run() -> iced::Result {
-    motion::enable(bandolargo_window::wants_animations());
+    motion::enable(nekoyobu_window::wants_animations());
     let mut application = iced::daemon(App::open, App::handle, App::window)
         .title(App::title)
         .theme(App::theme)
@@ -25,7 +25,7 @@ pub fn run() -> iced::Result {
 #[cfg(windows)]
 fn corner(size: Size) -> window::Position {
     const MARGIN: f32 = 20.0;
-    bandolargo_window::primary().map_or(window::Position::Default, |area| {
+    nekoyobu_window::primary().map_or(window::Position::Default, |area| {
         let x = area.x + area.size.width - size.width - MARGIN;
         let y = area.y + area.size.height - size.height - MARGIN;
         window::Position::Specific(Point::new(x, y))
@@ -59,7 +59,7 @@ pub fn float_settings(place: Option<(Point, Size)>) -> window::Settings {
     settings
 }
 
-/// Um amigo chamando, no canto da tela. No Windows, quem a mostra é [`bandolargo_window::show_quietly`]:
+/// Um amigo chamando, no canto da tela. No Windows, quem a mostra é [`nekoyobu_window::show_quietly`]:
 /// aberta do jeito comum, ela tiraria o jogo da frente.
 pub fn ring_settings(size: Size) -> window::Settings {
     let mut settings = float_settings(Some((Point::ORIGIN, size)));
@@ -73,7 +73,7 @@ pub fn ring_settings(size: Size) -> window::Settings {
     settings
 }
 
-/// Quem fala, por cima do jogo. Nasce escondida: quem a mostra é [`bandolargo_window::hover`], sem
+/// Quem fala, por cima do jogo. Nasce escondida: quem a mostra é [`nekoyobu_window::hover`], sem
 /// tirar o jogo da frente.
 pub fn overlay_settings(size: Size) -> window::Settings {
     let mut settings = ring_settings(size);
@@ -90,7 +90,7 @@ pub fn crash_settings(size: Size) -> window::Settings {
         min_size: Some(Size::new(460.0, 320.0)),
         position: window::Position::Centered,
         // Nas provas ela existe sem aparecer.
-        visible: std::env::var_os("BANDO_FALHA").is_none(),
+        visible: std::env::var_os("NEKO_FALHA").is_none(),
         ..window::Settings::default()
     };
     #[cfg(windows)]
@@ -108,7 +108,7 @@ pub fn crash_settings(size: Size) -> window::Settings {
 pub fn menu_settings(mouse: (i32, i32), size: Size) -> window::Settings {
     use iced::window::settings::platform::CornerPreference;
 
-    let place = bandolargo_window::beside_mouse(mouse, (size.width, size.height));
+    let place = nekoyobu_window::beside_mouse(mouse, (size.width, size.height));
     let place = place.unwrap_or_default();
     let mut settings = window::Settings {
         size,
@@ -151,9 +151,9 @@ fn placed(mut settings: window::Settings, last: Option<WindowPlace>) -> window::
     settings.decorations = false;
     settings.platform_specific.undecorated_shadow = true;
     settings.platform_specific.corner_preference = CornerPreference::Round;
-    if let Ok(area) = bandolargo_window::primary() {
+    if let Ok(area) = nekoyobu_window::primary() {
         let window = area.place();
-        let content = |size: bandolargo_window::Size| Size::new(size.width, size.height);
+        let content = |size: nekoyobu_window::Size| Size::new(size.width, size.height);
         settings.size = content(window.size);
         settings.min_size = Some(content(window.minimum));
         settings.position = window::Position::Specific(Point::new(window.x, window.y));
@@ -162,8 +162,8 @@ fn placed(mut settings: window::Settings, last: Option<WindowPlace>) -> window::
             settings.maximized = last.maximized;
             #[allow(clippy::cast_precision_loss)]
             let size =
-                bandolargo_window::Size { width: last.width as f32, height: last.height as f32 };
-            if let Some(((x, y), size)) = bandolargo_window::reopen((last.x, last.y), size) {
+                nekoyobu_window::Size { width: last.width as f32, height: last.height as f32 };
+            if let Some(((x, y), size)) = nekoyobu_window::reopen((last.x, last.y), size) {
                 settings.size = content(size);
                 settings.position = window::Position::Specific(Point::new(x, y));
             }
@@ -174,19 +174,19 @@ fn placed(mut settings: window::Settings, last: Option<WindowPlace>) -> window::
 
 #[cfg(not(windows))]
 fn placed(mut settings: window::Settings, last: Option<WindowPlace>) -> window::Settings {
-    let content = |size: bandolargo_window::Size| Size::new(size.width, size.height);
-    settings.size = content(bandolargo_window::IDEAL);
-    settings.min_size = Some(content(bandolargo_window::MINIMUM));
+    let content = |size: nekoyobu_window::Size| Size::new(size.width, size.height);
+    settings.size = content(nekoyobu_window::IDEAL);
+    settings.min_size = Some(content(nekoyobu_window::MINIMUM));
     // O lugar quem escolhe é o sistema: no Wayland um programa nem fica sabendo dele.
     if let Some(last) = last {
-        let least = bandolargo_window::MINIMUM;
+        let least = nekoyobu_window::MINIMUM;
         #[allow(clippy::cast_precision_loss)]
         let size = (last.width as f32, last.height as f32);
         settings.size = Size::new(size.0.max(least.width), size.1.max(least.height));
         settings.maximized = last.maximized;
     }
     // Liga a janela ao ícone e ao nome do programa.
-    "BandoLargo".clone_into(&mut settings.platform_specific.application_id);
+    "Nekoyobu".clone_into(&mut settings.platform_specific.application_id);
     settings
 }
 

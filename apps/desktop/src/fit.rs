@@ -5,8 +5,8 @@
 
 use std::time::{Duration, Instant};
 
-use bandolargo_network::Codec;
-use bandolargo_video::Quality;
+use nekoyobu_network::Codec;
+use nekoyobu_video::Quality;
 
 /// Tamanhos por que passa, em linhas.
 const HEIGHTS: [u32; 5] = [2160, 1440, 1080, 720, 480];

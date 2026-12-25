@@ -1,4 +1,4 @@
-//! BandoLargo: voz, tela e webcam entre amigos, direto entre os computadores.
+//! Nekoyobu: voz, tela e webcam entre amigos, direto entre os computadores.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
@@ -30,12 +30,12 @@ mod ui;
 mod update;
 mod watching;
 
-use bandolargo_storage::place;
+use nekoyobu_storage::place;
 
 fn main() -> iced::Result {
     // A cópia presa, que só abre o som dos outros. Antes de qualquer outra coisa.
-    if std::env::args().nth(1).as_deref() == Some(bandolargo_audio::outside::WORD) {
-        bandolargo_audio::outside::serve();
+    if std::env::args().nth(1).as_deref() == Some(nekoyobu_audio::outside::WORD) {
+        nekoyobu_audio::outside::serve();
         return Ok(());
     }
     if std::env::args().nth(1).as_deref() == Some(crash::WORD) {
@@ -44,7 +44,7 @@ fn main() -> iced::Result {
         return crash::serve(&words);
     }
     #[cfg(windows)]
-    bandolargo_window::harden();
+    nekoyobu_window::harden();
     graphics::prefer_x11();
     // Antes de trocar a versão: a cópia aberta pode estar no meio de uma chamada.
     if !tray::claim() || update::take_over() {
@@ -54,9 +54,9 @@ fn main() -> iced::Result {
     let _ = place::settle(std::env::args().skip(1).any(|word| word == update::ADOPT));
     crash::arm();
     graphics::prefer_direct3d12();
-    bandolargo_audio::outside::enable();
+    nekoyobu_audio::outside::enable();
     let result = bootstrap::run();
-    bandolargo_video::settle(std::time::Duration::from_secs(3));
+    nekoyobu_video::settle(std::time::Duration::from_secs(3));
     journal::settle(std::time::Duration::from_secs(3));
     update::follow_through();
     result

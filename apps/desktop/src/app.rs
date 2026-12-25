@@ -8,23 +8,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use bandolargo_audio::note::{self, Recorder};
-use bandolargo_audio::{Cue, Cues, Engine, Flow, devices};
-use bandolargo_hotkeys::Combo;
-use bandolargo_hub::{Phase as HubPhase, Sign};
-use bandolargo_i18n::{Language, Texts};
-use bandolargo_network::{
-    About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
-    MEETING_POINTS, Mood, Nat, Network, Online, PeerId, Person, Proof, PublicKey, Refusal, Room,
-    STUN, STUN_TOO, Snapshot, Stream, TransferState, Why, check_meeting, check_nat,
-    clean_file_name, clean_name, code, is_open, size_of, trace_to,
-};
-use bandolargo_session::{Change, MuteState};
-use bandolargo_storage::{
-    Bond, Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place,
-};
-use bandolargo_video::{Film, PLAYS_FILMS};
-use bandolargo_window::{Awake, Firewall, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
 use iced::advanced::widget::operation::focusable::unfocus;
 use iced::keyboard::{self, Key, key};
 use iced::widget::image::Handle;
@@ -33,6 +16,21 @@ use iced::{
     Element, Point, Size, Subscription, Task, Theme, clipboard, futures, system, theme::Mode,
     window,
 };
+use nekoyobu_audio::note::{self, Recorder};
+use nekoyobu_audio::{Cue, Cues, Engine, Flow, devices};
+use nekoyobu_hotkeys::Combo;
+use nekoyobu_hub::{Phase as HubPhase, Sign};
+use nekoyobu_i18n::{Language, Texts};
+use nekoyobu_network::{
+    About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
+    MEETING_POINTS, Mood, Nat, Network, Online, PeerId, Person, Proof, PublicKey, Refusal, Room,
+    STUN, STUN_TOO, Snapshot, Stream, TransferState, Why, check_meeting, check_nat,
+    clean_file_name, clean_name, code, is_open, size_of, trace_to,
+};
+use nekoyobu_session::{Change, MuteState};
+use nekoyobu_storage::{Bond, Resume, SavedRoom, Settings, SharedSound, Store, ThemeChoice, place};
+use nekoyobu_video::{Film, PLAYS_FILMS};
+use nekoyobu_window::{Awake, Firewall, Keeper, Pasted, Tray, TrayEvent, TrayMenu};
 
 use crate::bootstrap::{float_settings, menu_settings, window_settings};
 use crate::call::Call;
@@ -630,7 +628,7 @@ pub struct App {
     /// Computador que a pessoa talvez queira desvincular.
     unlinking: Option<PublicKey>,
     /// A lista que passa a valer quando o arquivo dela for salvo.
-    new_links: Option<bandolargo_storage::Links>,
+    new_links: Option<nekoyobu_storage::Links>,
     /// Sala com o nome sendo trocado, e o que já foi escrito.
     renaming: Option<(usize, String)>,
     /// A sala desta chamada em `settings.rooms`, pela chave.
@@ -705,9 +703,9 @@ fn watching(person: &Person, by_me: bool) -> Vec<Option<PeerId>> {
 
 impl App {
     pub fn open() -> (Self, Task<Message>) {
-        bandolargo_window::follow_folder();
+        nekoyobu_window::follow_folder();
         // Aberto pelo sistema, só o ícone aparece. Sem lugar para ele, a janela é a única porta.
-        let is_hidden = std::env::args().skip(1).any(|word| word == bandolargo_window::HIDDEN);
+        let is_hidden = std::env::args().skip(1).any(|word| word == nekoyobu_window::HIDDEN);
         let (settings, store, gate) = gate::arrive(is_hidden);
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
         cues.set_jingles(settings.sounds.group);
@@ -751,10 +749,10 @@ impl App {
         }
         self.talk.journal = Journal::open(self.servers.clone());
         if let Some(path) = self.connection_log() {
-            let when = bandolargo_window::local_moment(now()).map_or_else(String::new, |it| {
+            let when = nekoyobu_window::local_moment(now()).map_or_else(String::new, |it| {
                 format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
             });
-            trace_to(&path, &format!("BandoLargo {} aberto em {when}", update::version()));
+            trace_to(&path, &format!("Nekoyobu {} aberto em {when}", update::version()));
         }
         let back = self.resume();
         let past = self.recall();
@@ -769,8 +767,8 @@ impl App {
         let computers = computers::Computers::load(store.as_ref(), account);
         let device = store.as_ref().and_then(Store::device).or_else(|| {
             // Sem onde guardar, vale só até fechar.
-            let seed = bandolargo_hub::Key::random_seed().ok()?;
-            Some(bandolargo_hub::sha256(&seed))
+            let seed = nekoyobu_hub::Key::random_seed().ok()?;
+            Some(nekoyobu_hub::sha256(&seed))
         });
         let device = device.unwrap_or_default();
         let people_blocked = blocked(&settings.people);
@@ -790,8 +788,8 @@ impl App {
             moods: mood::Moods::default(),
             looks: looks::Looks::default(),
             leaving: Leaving::default(),
-            session: bandolargo_hub::Key::random_seed()
-                .map(|seed| bandolargo_hub::sha256(&seed)[..32].to_owned())
+            session: nekoyobu_hub::Key::random_seed()
+                .map(|seed| nekoyobu_hub::sha256(&seed)[..32].to_owned())
                 .unwrap_or_default(),
             entered: Instant::now(),
             claims: 0,
@@ -802,7 +800,7 @@ impl App {
             store,
             not_saved: false,
             system_dark: true,
-            system_contrast: bandolargo_window::wants_contrast(),
+            system_contrast: nekoyobu_window::wants_contrast(),
             stage: Stage::Home,
             tab: None,
             invite: String::new(),
@@ -928,9 +926,9 @@ impl App {
     pub fn title(&self, _: window::Id) -> String {
         match &self.stage {
             Stage::Call(call) if !call.snapshot.room.is_empty() => {
-                format!("{} · BandoLargo", call.snapshot.room)
+                format!("{} · Nekoyobu", call.snapshot.room)
             }
-            _ => "BandoLargo".to_owned(),
+            _ => "Nekoyobu".to_owned(),
         }
     }
 
@@ -1074,7 +1072,7 @@ impl App {
                     self.room_name = name;
                 }
             }
-            Message::ClaimRoom => self.with_room(bandolargo_network::Room::claim),
+            Message::ClaimRoom => self.with_room(nekoyobu_network::Room::claim),
             Message::DismissNotice => (self.notice, self.news) = (None, None),
             Message::Fault(see) => {
                 crash::seen();
@@ -1092,7 +1090,7 @@ impl App {
             Message::RoomsOpen(open) => self.open_rooms = open,
             Message::ConnectionLog => {
                 if let Some(path) = self.connection_log() {
-                    bandolargo_window::reveal(&path);
+                    nekoyobu_window::reveal(&path);
                 }
             }
             Message::CheckNat => {
@@ -1176,7 +1174,7 @@ impl App {
                 self.apply_audio();
                 self.persist();
             }
-            Message::OpenPage(page) => bandolargo_window::open_page(page),
+            Message::OpenPage(page) => nekoyobu_window::open_page(page),
             Message::CancelEcho(on) => {
                 self.settings.audio.cancel_echo = on;
                 self.apply_audio();
@@ -1300,7 +1298,7 @@ impl App {
             Message::Clipped(of, path) => self.clipped(of, path),
             Message::ShowClip(shows) => {
                 if let Some(path) = self.clip.take().filter(|_| shows) {
-                    bandolargo_window::reveal(&path);
+                    nekoyobu_window::reveal(&path);
                 }
             }
             Message::OnlyFriends(on) => {
@@ -1402,7 +1400,7 @@ impl App {
             Message::Firewall(state) => self.hear_firewall(state),
             Message::AllowFirewall => {
                 if self.firewall == Firewall::Blocked {
-                    bandolargo_window::open_firewall();
+                    nekoyobu_window::open_firewall();
                 } else {
                     self.firewall_ask = None;
                     self.ask_firewall();
@@ -1449,7 +1447,7 @@ impl App {
                 let cancelled = Arc::new(AtomicBool::new(false));
                 self.recording = Some((action, cancelled.clone()));
                 return in_background(move || {
-                    let combo = bandolargo_hotkeys::record(&cancelled);
+                    let combo = nekoyobu_hotkeys::record(&cancelled);
                     (!cancelled.load(Ordering::Relaxed)).then_some(combo)
                 })
                 .and_then(|answer| answer.map_or_else(Task::none, Task::done))
@@ -1504,7 +1502,7 @@ impl App {
                         tray.set_news(false);
                     }
                 }
-                self.system_contrast = bandolargo_window::wants_contrast();
+                self.system_contrast = nekoyobu_window::wants_contrast();
             }
             Message::Walk { back } => {
                 if self.recording.is_some() {
@@ -1612,8 +1610,8 @@ impl App {
                 self.persist();
             }
             Message::StartWithSystem(on) => {
-                self.not_saved |= bandolargo_window::start_with_system(on).is_err();
-                self.starts = bandolargo_window::starts_with_system();
+                self.not_saved |= nekoyobu_window::start_with_system(on).is_err();
+                self.starts = nekoyobu_window::starts_with_system();
             }
             Message::Tray(event) => return self.choose_in_tray(event),
             Message::Picture => {}
@@ -1776,7 +1774,7 @@ impl App {
                     let Stage::Call(call) = &self.stage else { return Task::none() };
                     let current = call.sharing().map(|sharing| &sharing.choice);
                     self.page = Some(Page::new(video.sound, current));
-                    self.cards = bandolargo_video::cards();
+                    self.cards = nekoyobu_video::cards();
                 }
                 // As miniaturas demoram um pouco: roda fora da tela.
                 return in_background(share::find)
@@ -1787,7 +1785,7 @@ impl App {
                     return Task::none();
                 };
                 // Espera a pessoa escolher, o quanto ela demorar.
-                return in_background(move || match bandolargo_video::pick(windows) {
+                return in_background(move || match nekoyobu_video::pick(windows) {
                     Ok(Some(_)) => Some(ShareMessage::Found(share::find())),
                     Ok(None) => None,
                     Err(error) => Some(ShareMessage::Refused(error.to_string())),
@@ -2148,7 +2146,7 @@ impl App {
                         private: id.is_some(),
                         name,
                         text,
-                        time: bandolargo_window::local_time(),
+                        time: nekoyobu_window::local_time(),
                         since: None,
                         at: Instant::now(),
                         files,
@@ -2174,14 +2172,14 @@ impl App {
                 self.talk.chat.revealed.extend(line.zip(which));
             }
             ChatMessage::Link(_, link) if self.ctrl => {
-                bandolargo_window::open_link(&link);
+                nekoyobu_window::open_link(&link);
             }
             ChatMessage::Link(index, link) => {
                 self.talk.chat.copied_link(index);
                 return clipboard::write(link);
             }
             ChatMessage::OpenLink(link) => {
-                bandolargo_window::open_link(&link);
+                nekoyobu_window::open_link(&link);
             }
             ChatMessage::Looked(number, to, Some(found)) => {
                 self.talk.chat.show_preview(None, number, &found);
@@ -2216,7 +2214,7 @@ impl App {
                     return Task::none();
                 }
                 let Some(folder) = self.talk.album.place_pasted() else { return Task::none() };
-                return in_background(move || match bandolargo_window::paste() {
+                return in_background(move || match nekoyobu_window::paste() {
                     Some(Pasted::Files(paths)) => {
                         paths.into_iter().filter_map(attachment).collect()
                     }
@@ -2287,7 +2285,7 @@ impl App {
                 let Some(card) = self.talk.chat.file(id) else { return Task::none() };
                 let last = self.settings.interface.download_folder.clone();
                 let folder = last.filter(|folder| folder.is_dir());
-                let folder = folder.or_else(bandolargo_window::downloads);
+                let folder = folder.or_else(nekoyobu_window::downloads);
                 let name = card.name.clone();
                 let chosen = dialog(self.main, move |dialog| {
                     let dialog = dialog.set_file_name(&name);
@@ -2335,7 +2333,7 @@ impl App {
                 Some(Other::Hub(key)) => self.hold_load(key, id, on),
                 _ => self.with_line(|room| room.hold_file(id, on)),
             },
-            ChatMessage::Reveal(path) => bandolargo_window::reveal(&path),
+            ChatMessage::Reveal(path) => nekoyobu_window::reveal(&path),
             ChatMessage::Drawn(id, picture) => {
                 self.talk.chat.draw(id, picture.as_ref());
                 if let Some(Other::Hub(key)) = self.talking {
@@ -2415,7 +2413,7 @@ impl App {
                 let has_picture = card.picture.is_some() && (cfg!(windows) || !is_moving);
                 return in_background(move || {
                     let picture = has_picture.then(|| pixels(&path)).flatten();
-                    bandolargo_window::copy(&path, picture.as_ref())
+                    nekoyobu_window::copy(&path, picture.as_ref())
                 })
                 .map(move |done| Message::Chat(ChatMessage::FileCopied(id, done == Some(true))));
             }
@@ -2428,7 +2426,7 @@ impl App {
                 let Some((_, snapshot)) = line else { return Task::none() };
                 let card = self.talk.chat.file(id).filter(|card| card.is_film());
                 if let Some(path) = card.and_then(|card| card.here(snapshot)) {
-                    bandolargo_window::open_file(path);
+                    nekoyobu_window::open_file(path);
                     self.stop_film();
                 }
             }
@@ -2568,7 +2566,7 @@ impl App {
                 let output = self.settings.audio.output.clone();
                 self.talk.showing = Some(Showing::start(id, film, output, self.talk.chat.volume.0));
             }
-            Some((_, path, Ok(Start::Film(_)))) => bandolargo_window::open_file(&path),
+            Some((_, path, Ok(Start::Film(_)))) => nekoyobu_window::open_file(&path),
             Some((_, _, Err(error))) => {
                 let text = (self.t().files.unreadable)(&error);
                 self.news = Some((text, Instant::now()));
@@ -2656,7 +2654,7 @@ impl App {
             SafetyMessage::Read(logs) => self.logs = Some(logs),
             SafetyMessage::OpenFolder => {
                 if let Some(folder) = self.store.as_ref().and_then(Store::folder) {
-                    bandolargo_window::reveal(&folder);
+                    nekoyobu_window::reveal(&folder);
                 }
             }
             SafetyMessage::Report(call, about) => {
@@ -2696,7 +2694,7 @@ impl App {
                 let Some(draft) = &self.report else { return Task::none() };
                 let page = report::page(self.t(), &draft.log, &draft.about, journal::now());
                 let chosen = dialog(self.main, |dialog| {
-                    let dialog = dialog.set_file_name("denuncia-bandolargo.html");
+                    let dialog = dialog.set_file_name("denuncia-nekoyobu.html");
                     dialog.add_filter("HTML", &["html"]).save_file()
                 });
                 return chosen.then(move |file| {
@@ -2707,7 +2705,7 @@ impl App {
                     in_background(move || {
                         let done = std::fs::write(&path, page).is_ok();
                         if done {
-                            bandolargo_window::reveal(&path);
+                            nekoyobu_window::reveal(&path);
                         }
                         done
                     })
@@ -2832,7 +2830,7 @@ impl App {
             name,
             private,
             text,
-            time: bandolargo_window::local_time(),
+            time: nekoyobu_window::local_time(),
             since: None,
             at: Instant::now(),
             files: file.into_iter().collect(),
@@ -2876,7 +2874,7 @@ impl App {
                 (self.float, self.float_hovered) = (Some(id), false);
                 // Quem recebe a minha tela não vê a flutuante, que pode mostrar os outros.
                 opening.then(window::raw_id::<Message>).then(|window| {
-                    bandolargo_window::hide_from_capture(window);
+                    nekoyobu_window::hide_from_capture(window);
                     Task::none()
                 })
             }
@@ -3079,7 +3077,7 @@ impl App {
         self.persist();
     }
 
-    fn with_room(&self, run: impl FnOnce(&bandolargo_network::Room)) {
+    fn with_room(&self, run: impl FnOnce(&nekoyobu_network::Room)) {
         if let Stage::Call(call) = &self.stage {
             run(call.room());
         }
@@ -3317,9 +3315,9 @@ impl App {
     }
 
     fn open_settings(&mut self, tab: Tab) {
-        self.cards = bandolargo_video::cards();
+        self.cards = nekoyobu_video::cards();
         self.list_devices();
-        self.starts = bandolargo_window::starts_with_system();
+        self.starts = nekoyobu_window::starts_with_system();
         self.tab = Some(tab);
     }
 
@@ -3610,7 +3608,7 @@ impl App {
     }
 
     fn ask_firewall(&mut self) {
-        self.firewall_ask = bandolargo_window::ask_firewall().map(|door| (door, Instant::now()));
+        self.firewall_ask = nekoyobu_window::ask_firewall().map(|door| (door, Instant::now()));
     }
 
     fn hear_firewall(&mut self, state: Firewall) {
@@ -3645,7 +3643,7 @@ impl App {
             return Task::none();
         }
         self.firewall_watch = Some(Instant::now());
-        in_background(bandolargo_window::firewall)
+        in_background(nekoyobu_window::firewall)
             .and_then(|state| Task::done(Message::Firewall(state)))
     }
 
@@ -4452,7 +4450,7 @@ impl App {
                 computers: &self.computers.shown,
                 overlay: self.settings.interface.overlay.then(|| {
                     let it = &self.settings.interface;
-                    (bandolargo_window::Corner::from_code(&it.overlay_corner), it.overlay_opacity)
+                    (nekoyobu_window::Corner::from_code(&it.overlay_corner), it.overlay_opacity)
                 }),
                 cards: &self.cards,
                 auto_update: self.settings.interface.auto_update,
@@ -4656,7 +4654,7 @@ fn save(from: PathBuf, to: PathBuf) -> Task<Message> {
 }
 
 fn find_cameras() -> Task<Message> {
-    in_background(bandolargo_video::cameras)
+    in_background(nekoyobu_video::cameras)
         .and_then(|found| Task::done(Message::Camera(CameraMessage::Found(found))))
 }
 
@@ -4681,7 +4679,7 @@ const fn cue_of(change: Change) -> Cue {
 pub mod tests {
     use std::sync::LazyLock;
 
-    use bandolargo_meeting_point::Server;
+    use nekoyobu_meeting_point::Server;
 
     use super::*;
     use crate::chat::Recipient;
@@ -4697,7 +4695,7 @@ pub mod tests {
         let mut app = App::new(settings, None, None);
         // Nada dos testes passa pelos servidores do projeto.
         static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
-        let server = std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
+        let server = std::env::var("NEKO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
         app.servers = vec![server];
         app
     }
@@ -4833,7 +4831,8 @@ pub mod tests {
             let _ = app.update(Message::AskRename(Some(index)));
             assert!(app.renaming.is_none(), "{index}");
         }
-        for (typed, kept) in [("  Toca\n do   bando ", "Toca do bando"), ("  ", "Toca do bando")] {
+        for (typed, kept) in [("  Toca\n dos   gatos ", "Toca dos gatos"), ("  ", "Toca dos gatos")]
+        {
             let _ = app.update(Message::AskRename(Some(0)));
             let _ = app.update(Message::SavedName(typed.into()));
             let _ = app.update(Message::RenameSaved);
@@ -4849,9 +4848,9 @@ pub mod tests {
     #[ignore = "usa o microfone deste computador"]
     fn what_was_said_can_be_reported_and_people_blocked() {
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
-        let home = std::env::temp_dir().join(format!("bando-denuncia-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("turma-denuncia-{}", std::process::id()));
         for (app, name) in [(&mut ana, "ana"), (&mut leo, "leo")] {
-            app.talk.journal.record = Some(bandolargo_storage::Record::at(&home.join(name)));
+            app.talk.journal.record = Some(nekoyobu_storage::Record::at(&home.join(name)));
         }
         let _ = ana.update(Message::PrepareRoom);
         let _ = ana.update(Message::Enter);
@@ -4941,9 +4940,9 @@ pub mod tests {
     fn friends_talk_without_a_room() {
         use crate::ui::friends::FriendsMessage as Said;
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
-        let home = std::env::temp_dir().join(format!("bando-amigos-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("turma-amigos-{}", std::process::id()));
         for (app, name) in [(&mut ana, "ana"), (&mut leo, "leo")] {
-            app.talk.journal.record = Some(bandolargo_storage::Record::at(&home.join(name)));
+            app.talk.journal.record = Some(nekoyobu_storage::Record::at(&home.join(name)));
             let _ = app.update(Message::Friends(Said::Enable(true)));
         }
         let key = |app: &App| app.identity.as_ref().unwrap().key();
@@ -5037,14 +5036,14 @@ pub mod tests {
     /// uma vez só. Fechar o programa no meio disso não a perde.
     #[test]
     fn a_message_waits_until_the_person_accepts() {
-        use bandolargo_storage::Bond;
+        use nekoyobu_storage::Bond;
 
         use crate::ui::friends::FriendsMessage as Said;
-        let home = std::env::temp_dir().join(format!("bando-espera-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("turma-espera-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
         ana.store = Some(Store::at(&home));
-        ana.talk.journal.record = Some(bandolargo_storage::Record::at(&home));
+        ana.talk.journal.record = Some(nekoyobu_storage::Record::at(&home));
         for app in [&mut ana, &mut leo] {
             let _ = app.update(Message::Friends(Said::Enable(true)));
         }
@@ -5349,7 +5348,7 @@ pub mod tests {
     #[ignore = "usa o microfone deste computador"]
     fn strangers_wait_and_their_pictures_too() {
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
-        let home = std::env::temp_dir().join(format!("bando-estranho-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("turma-estranho-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let _ = ana.update(Message::Approval(true));
         let _ = ana.update(Message::PrepareRoom);
@@ -5367,7 +5366,7 @@ pub mod tests {
         join(&mut leo);
         until([&mut ana, &mut leo], "espera", |ana, leo| {
             call(ana).snapshot.arrivals.len() == 1
-                && call(leo).snapshot.phase == bandolargo_network::Phase::Waiting
+                && call(leo).snapshot.phase == nekoyobu_network::Phase::Waiting
         });
         let key = leo.identity.as_ref().unwrap().key();
         assert_eq!(call(&ana).snapshot.arrivals[0].key, Some(key));
@@ -5825,10 +5824,10 @@ pub mod tests {
         let monitor = found
             .sources
             .iter()
-            .find(|it| matches!(it.source.id, bandolargo_video::SourceId::Monitor(_)));
+            .find(|it| matches!(it.source.id, nekoyobu_video::SourceId::Monitor(_)));
         let monitor = monitor.map(|it| it.source.id);
-        let card = ana.cards.first().map_or(bandolargo_storage::Encoder::Automatic, |name| {
-            bandolargo_storage::Encoder::Card(name.clone())
+        let card = ana.cards.first().map_or(nekoyobu_storage::Encoder::Automatic, |name| {
+            nekoyobu_storage::Encoder::Card(name.clone())
         });
         let send = |app: &mut App, message| drop(app.update(Message::Share(message)));
         let seen = |ana: &App| {
@@ -5842,11 +5841,11 @@ pub mod tests {
             ("taxa", vec![ShareMessage::Bitrate(5000)]),
             ("placa", vec![ShareMessage::Encoder(card.clone())]),
             ("nada, na placa", vec![]),
-            ("h264", vec![ShareMessage::Format(bandolargo_storage::VideoFormat::H264)]),
+            ("h264", vec![ShareMessage::Format(nekoyobu_storage::VideoFormat::H264)]),
             ("quadros", vec![ShareMessage::Rate(30)]),
             ("tamanho", vec![ShareMessage::Height(1080)]),
-            ("processador", vec![ShareMessage::Encoder(bandolargo_storage::Encoder::Processor)]),
-            ("automático", vec![ShareMessage::Encoder(bandolargo_storage::Encoder::Automatic)]),
+            ("processador", vec![ShareMessage::Encoder(nekoyobu_storage::Encoder::Processor)]),
+            ("automático", vec![ShareMessage::Encoder(nekoyobu_storage::Encoder::Automatic)]),
         ];
         let sources = [Some(game.id), monitor].into_iter().flatten();
         for source in sources {
@@ -5908,8 +5907,8 @@ pub mod tests {
     #[test]
     #[ignore = "usa a tela, a placa de vídeo e o microfone deste computador"]
     fn shared_window_is_seen_by_the_other_program() {
-        use bandolargo_video::SourceId;
         use iced_test::Simulator;
+        use nekoyobu_video::SourceId;
 
         crate::graphics::prefer_direct3d12();
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
@@ -6045,14 +6044,14 @@ pub mod tests {
 
     /// Compartilha para uma sala cheia. Antes, abrir o jogo simulado, em 1440p, e compilar as
     /// pessoas de mentira: `cargo build --release -p ensaios`. Quantas, em
-    /// `BANDO_PEOPLE`. O envio, em Mbps, em `BANDO_UPLOAD`.
+    /// `NEKO_PEOPLE`. O envio, em Mbps, em `NEKO_UPLOAD`.
     #[test]
     #[ignore = "usa a tela, a placa de vídeo, o microfone e a internet deste computador"]
     fn a_full_room_watches_my_screen() {
         let number = |name, usual| {
             std::env::var(name).ok().and_then(|text| text.parse::<u32>().ok()).unwrap_or(usual)
         };
-        let (people, upload) = (number("BANDO_PEOPLE", 9), number("BANDO_UPLOAD", 40));
+        let (people, upload) = (number("NEKO_PEOPLE", 9), number("NEKO_UPLOAD", 40));
         crate::graphics::prefer_direct3d12();
         let mut ana = app("Ana");
         ana.settings.video.upload = upload;
@@ -6111,8 +6110,8 @@ pub mod tests {
     #[test]
     #[ignore = "usa a placa de vídeo, o microfone e os vídeos de tools/camera-test.ps1"]
     fn camera_is_seen_by_the_other_program() {
-        use bandolargo_video::CameraInfo;
         use iced_test::Simulator;
+        use nekoyobu_video::CameraInfo;
 
         crate::graphics::prefer_direct3d12();
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
@@ -6150,7 +6149,7 @@ pub mod tests {
         send(&mut ana, CameraMessage::Found(vec![info]));
         // Desenhar uma vez diz em qual placa está a janela.
         photo(&ana, "camera-previa");
-        let seen = |screen: &bandolargo_video::Screen| screen.latest().is_some();
+        let seen = |screen: &nekoyobu_video::Screen| screen.latest().is_some();
         until([&mut ana, &mut leo], "prévia", |ana, _| seen(&call(ana).camera().unwrap().screen));
         let start = Instant::now();
         until([&mut ana, &mut leo], "tempo", |_, _| start.elapsed() > TICK * 10);
@@ -6266,14 +6265,14 @@ pub mod tests {
         assert!(ana.talk.chat.preview().unwrap().0.contains("Leo"));
         let _ = ana.update(Message::ToggleSide(Side::Chat));
         assert!(ana.talk.chat.unread == 0 && ana.talk.chat.preview().is_none());
-        write(&mut ana, "oi, bando");
+        write(&mut ana, "oi, turma");
         until([&mut ana, &mut leo], "resposta", |ana, leo| {
             leo.talk.chat.lines.len() == 2 && call(ana).snapshot.undelivered.is_empty()
         });
         assert!(!leo.talk.chat.lines[1].private && leo.talk.chat.lines[1].name == "Ana");
 
         // Um arquivo solto na janela vai como anexo, e Leo escolhe onde guardar.
-        let home = std::env::temp_dir().join(format!("bando-app-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("turma-app-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let source = home.join("notas.txt");
         std::fs::write(&source, "conteúdo ".repeat(100_000)).unwrap();
@@ -6290,7 +6289,7 @@ pub mod tests {
         let _ = leo.update(Message::Chat(ChatMessage::SaveTo(id, Some(copy.clone()))));
         let is_kept = |app: &App| {
             let all = &call(app).snapshot.transfers;
-            all.iter().all(|it| it.state == bandolargo_network::TransferState::Kept)
+            all.iter().all(|it| it.state == nekoyobu_network::TransferState::Kept)
         };
         until([&mut ana, &mut leo], "arquivo", |ana, leo| is_kept(ana) && is_kept(leo));
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&copy).unwrap());

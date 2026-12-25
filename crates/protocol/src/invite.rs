@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn meeting_point_replaces_the_address() {
-        let server = Some("bando.exemplo.workers.dev".to_owned());
+        let server = Some("turma.exemplo.workers.dev".to_owned());
         let invite = Invite { server, ..Invite::new(Vec::new()).unwrap() };
         assert!(!invite.is_local());
         assert_eq!(invite.to_string().parse(), Ok(invite.clone()));

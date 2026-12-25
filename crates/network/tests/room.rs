@@ -5,8 +5,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_meeting_point::Server;
-use bandolargo_network::{
+use nekoyobu_meeting_point::Server;
+use nekoyobu_network::{
     About, End, Event, Identity, Invite, Keeping, Key, Look, MOST_MOTION, MOST_PHOTO, Network,
     PeerId, Phase, Photo, Preview, PublicKey, Reach, Refusal, Room, Sink, Sinks, is_open,
 };
@@ -42,7 +42,7 @@ impl Sink for Counter {
 /// pessoa continua vendo. Ela só fica sabendo quem fala, e os outros seguem ouvindo.
 #[test]
 fn who_is_deafened_gets_no_sound_at_all() {
-    use bandolargo_network::{Feed, Stream};
+    use nekoyobu_network::{Feed, Stream};
     let counts: [Count; 3] = Default::default();
     let sinks = |index: usize| -> Sinks {
         let count = counts[index].clone();
@@ -79,8 +79,8 @@ fn who_is_deafened_gets_no_sound_at_all() {
     });
     let talk = |packets: usize| {
         for _ in 0..packets {
-            ana.media().voice(bandolargo_clock::now(), &[7; 40]);
-            ana.media().sound(bandolargo_clock::now(), &[9; 80]);
+            ana.media().voice(nekoyobu_clock::now(), &[7; 40]);
+            ana.media().sound(nekoyobu_clock::now(), &[9; 80]);
             thread::sleep(Duration::from_millis(10));
         }
     };
@@ -170,7 +170,7 @@ impl Friend {
         self.heard.lock().unwrap().clear();
         until("vozes", || {
             for other in others {
-                other.room.media().voice(bandolargo_clock::now(), &[7; 40]);
+                other.room.media().voice(nekoyobu_clock::now(), &[7; 40]);
             }
             (self.heard.lock().unwrap().len() == others.len()).then_some(())
         });
@@ -199,10 +199,10 @@ impl Friend {
     }
 }
 
-/// O ponto de encontro destes testes ou, com `BANDO_MEETING`, o de verdade rodando neste computador.
+/// O ponto de encontro destes testes ou, com `NEKO_MEETING`, o de verdade rodando neste computador.
 fn network() -> Network {
     static SERVER: LazyLock<Server> = LazyLock::new(Server::start);
-    let server = std::env::var("BANDO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
+    let server = std::env::var("NEKO_MEETING").unwrap_or_else(|_| SERVER.address.clone());
     through(&[&server])
 }
 
@@ -239,7 +239,7 @@ fn everyone_hears_everyone_and_sees_who_leaves() {
     let all: Vec<_> = std::iter::once(&host).chain(&friends).collect();
     until("vozes", || {
         for (index, friend) in all.iter().enumerate() {
-            friend.room.media().voice(bandolargo_clock::now(), &[index as u8; 40]);
+            friend.room.media().voice(nekoyobu_clock::now(), &[index as u8; 40]);
         }
         all.iter().all(|friend| friend.heard.lock().unwrap().len() == 3).then_some(())
     });
@@ -583,9 +583,9 @@ fn messages_reach_the_right_people_once_even_after_a_drop() {
         let text = text.to_owned();
         move |event: &Event| matches!(event, Event::Said { text: t, private: p, .. } if *t == text && *p == private)
     };
-    friends[0].room.say(None, " oi, bando \n".into());
+    friends[0].room.say(None, " oi, turma \n".into());
     for friend in [&mut host, &mut friends[1]] {
-        friend.event(said("oi, bando", false));
+        friend.event(said("oi, turma", false));
     }
     let leo = friends[0].id_of("Leo");
     friends[0].room.say(Some(leo), "só para você".into());
@@ -660,7 +660,7 @@ fn what_is_written_is_signed_by_its_author() {
         Event::Spoke { proof, .. } => proof,
         other => panic!("{other:?}"),
     };
-    bia.room.say(None, "oi, bando".into());
+    bia.room.say(None, "oi, turma".into());
     let own = proof_of(bia.event(|event| matches!(event, Event::Spoke { to: None, .. })));
     for friend in [&mut ana, &mut leo] {
         let proof = proof_of(friend.event(|event| matches!(event, Event::Said { .. })));
@@ -774,10 +774,10 @@ fn owner_is_recognized_and_takes_the_room_back() {
     assert_eq!(identity_of(&ana, "Bia"), None);
     assert_eq!(leo.room.snapshot().owner, Some(ana_key));
 
-    ana.room.rename("  Toca do  bando ");
+    ana.room.rename("  Toca  dos gatos ");
     ana.room.rename("   ");
     for friend in [&ana, &leo, &bia] {
-        until("nome", || (friend.room.snapshot().room == "Toca do bando").then_some(()));
+        until("nome", || (friend.room.snapshot().room == "Toca dos gatos").then_some(()));
     }
     // Um convidado não manda no nome.
     bia.room.rename("Outro");
@@ -791,7 +791,7 @@ fn owner_is_recognized_and_takes_the_room_back() {
     ana.room.claim();
     until("volta", || (ana.is_host() && !leo.is_host()).then_some(()));
     until("dono", || (bia.room.snapshot().owner == Some(ana_key)).then_some(()));
-    assert_eq!(bia.room.snapshot().room, "Toca do bando");
+    assert_eq!(bia.room.snapshot().room, "Toca dos gatos");
 }
 
 /// Quem cria decide se os outros também podem abrir a sala outro dia.

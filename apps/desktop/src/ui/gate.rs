@@ -1,10 +1,10 @@
 //! Quem está usando? Os perfis deste computador, e o PIN de cada um.
 
-use bandolargo_i18n::Texts;
-use bandolargo_storage::pin::Trouble;
-use bandolargo_storage::profiles;
 use iced::widget::{Id, column, container, row, stack, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_i18n::Texts;
+use nekoyobu_storage::pin::Trouble;
+use nekoyobu_storage::profiles;
 
 use super::button::{button, mark};
 use super::fonts;

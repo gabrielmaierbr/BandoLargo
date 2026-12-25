@@ -11,13 +11,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
-use bandolargo_hub::{
+use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard,
     Invitation, Likeness, Limits, LinkPreview, Member, Mode, Music, Named, Poll, Post, Power,
     Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said, Setup, Sign, Sound, Switch,
     Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
-use bandolargo_protocol::{
+use nekoyobu_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
     judge, random_secret,
 };
@@ -75,9 +75,9 @@ pub struct Seat {
     pub knows_voice: bool,
     /// Entende ser levado a outro canal de voz.
     pub moves: bool,
-    /// O que mais entende. Ver [`bandolargo_hub::Hello::level`].
+    /// O que mais entende. Ver [`nekoyobu_hub::Hello::level`].
     pub level: u32,
-    /// Ver [`bandolargo_hub::Hello::session`]. Vazia em um programa antigo.
+    /// Ver [`nekoyobu_hub::Hello::session`]. Vazia em um programa antigo.
     pub session: String,
     /// Como quer aparecer.
     pub mood: Mood,
@@ -188,7 +188,7 @@ impl Hub {
         if setup.owner.is_some() || store.has_owner()? {
             store.set_fact(CODE, "")?;
         } else if store.fact(CODE)?.is_none_or(|code| code.is_empty()) {
-            store.set_fact(CODE, &group_letters(&bandolargo_hub::Key::random_seed()?, 4))?;
+            store.set_fact(CODE, &group_letters(&nekoyobu_hub::Key::random_seed()?, 4))?;
         }
         let mut switch = setup.relay.then(Switch::default);
         if let Some(switch) = &mut switch {
@@ -416,7 +416,7 @@ impl Hub {
         }
         let guard: Guard = secret.parse().map_err(|()| Trouble::NotAllowed)?;
         let step = guard.check(code, now() / 1000, 0).ok_or(Trouble::WrongCode)?;
-        let word = |_| bandolargo_hub::Key::random_seed().map(|seed| group_letters(&seed, 2));
+        let word = |_| nekoyobu_hub::Key::random_seed().map(|seed| group_letters(&seed, 2));
         let words: Result<Vec<_>> = (0..SPARE).map(word).collect();
         let words = words.map_err(|_| Trouble::Broken)?;
         let spare: Vec<_> = words.iter().map(|word| sha256(plain(word).as_bytes())).collect();
@@ -1245,7 +1245,7 @@ impl Hub {
                 if yes {
                     self.receive(key)?;
                 } else {
-                    let no = Tell::Refused(bandolargo_hub::Refusal::No);
+                    let no = Tell::Refused(nekoyobu_hub::Refusal::No);
                     self.tell(&no, |other| other == key);
                     self.reseat(key);
                 }
@@ -1670,7 +1670,7 @@ impl Hub {
                     store.grant(other, &[]).map_err(broken)?;
                     store.place(other, "", Standing::Banned, now()).map_err(broken)?;
                     drop(store);
-                    let out = Tell::Refused(bandolargo_hub::Refusal::Banned);
+                    let out = Tell::Refused(nekoyobu_hub::Refusal::Banned);
                     self.tell(&out, |key| key == other);
                     self.reseat(other);
                     self.shut_out(other);
@@ -2008,7 +2008,7 @@ impl Hub {
             }
         }
         drop(store);
-        let seed = bandolargo_hub::Key::random_seed().map_err(|_| Trouble::Broken)?;
+        let seed = nekoyobu_hub::Key::random_seed().map_err(|_| Trouble::Broken)?;
         let hours = hours.map(|hours| u64::from(hours.clamp(1, Invitation::LONGEST)));
         let invite = Invitation {
             code: group_letters(&seed, 4),

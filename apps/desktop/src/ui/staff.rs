@@ -1,9 +1,9 @@
 //! O que cuida de um servidor: a segunda verificação, o IP escondido e o registro da administração.
 
-use bandolargo_hub::{Deed, Phase, Record, Role};
-use bandolargo_i18n::Texts;
 use iced::widget::{column, container, row, scrollable, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_hub::{Deed, Phase, Record, Role};
+use nekoyobu_i18n::Texts;
 
 use super::fonts;
 use super::hubs::{HubView, when};
@@ -33,7 +33,7 @@ pub fn span(seconds: u64) -> String {
 /// O que aconteceu, sem o nome de quem fez.
 fn deed(t: &Texts, deed: &Deed) -> String {
     let d = &t.deeds;
-    let name = |who: &bandolargo_hub::Named| shorten(&who.name, 24);
+    let name = |who: &nekoyobu_hub::Named| shorten(&who.name, 24);
     match deed {
         Deed::Joined => d.joined.to_owned(),
         Deed::Left => d.left.to_owned(),

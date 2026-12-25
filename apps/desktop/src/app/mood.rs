@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use bandolargo_network::{MAX_PHRASE, Mood, Playing, Standing, clean_phrase};
 use iced::Task;
+use nekoyobu_network::{MAX_PHRASE, Mood, Playing, Standing, clean_phrase};
 
 use super::{App, Message, Stage, in_background, now};
 use crate::ui::menu::{Item, Menu, Target};
@@ -150,7 +150,7 @@ impl App {
             return Task::none();
         }
         self.moods.looked = Some(Instant::now());
-        in_background(bandolargo_window::idle).map(|idle| Message::Idle(idle.flatten()))
+        in_background(nekoyobu_window::idle).map(|idle| Message::Idle(idle.flatten()))
     }
 
     pub(super) fn heard_idle(&mut self, idle: Option<Duration>) {
@@ -164,7 +164,7 @@ impl App {
     fn follow_presence(&mut self) {
         let game = self.suggested_game().map(|game| {
             let since = Instant::now().checked_sub(game.running).unwrap_or_else(Instant::now);
-            let name = bandolargo_network::clean_name(&game.source.name);
+            let name = nekoyobu_network::clean_name(&game.source.name);
             (game.source.process, Playing { name, since })
         });
         if game.as_ref().map(|(process, _)| process)
@@ -223,7 +223,7 @@ impl App {
     }
 }
 
-pub fn mood_name(t: &bandolargo_i18n::Texts, mood: Mood) -> &'static str {
+pub fn mood_name(t: &nekoyobu_i18n::Texts, mood: Mood) -> &'static str {
     match mood {
         Mood::Online => t.moods.online,
         Mood::Away => t.moods.away,
@@ -239,7 +239,7 @@ pub const fn my_menu() -> Message {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_audio::Cue;
+    use nekoyobu_audio::Cue;
 
     use super::super::tests::app;
     use super::*;

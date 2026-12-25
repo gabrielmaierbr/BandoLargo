@@ -5,9 +5,9 @@ use std::io;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use bandolargo_i18n::Language;
-use bandolargo_network::{FileId, PeerId, PublicKey};
-use bandolargo_storage::Record;
+use nekoyobu_i18n::Language;
+use nekoyobu_network::{FileId, PeerId, PublicKey};
+use nekoyobu_storage::Record;
 
 use crate::chat::{Author, FileCard, Line, MOST, MOST_FILES};
 use crate::journal::{Entry, What, Who};
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn talks_with_friends_come_back_and_can_be_erased() {
-        let data = std::env::temp_dir().join(format!("bando-antes-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("turma-antes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let record = Record::at(&data);
         let (me, leo, bia) = (who("Ana", 1), who("Leo", 2), who("Bia", 3));

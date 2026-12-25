@@ -1,10 +1,10 @@
 //! Registro das conversas, denúncia, bloqueio e termos de uso.
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::PublicKey;
 use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, opaque, responsive, row, scrollable, text};
 use iced::{Center, Element, Fill, Padding};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::PublicKey;
 
 use super::dialog;
 use super::friends::FriendsMessage;
@@ -71,7 +71,7 @@ impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0.name)?;
         match self.0.key {
-            Some(key) => write!(f, " ({})", bandolargo_network::code(key)),
+            Some(key) => write!(f, " ({})", nekoyobu_network::code(key)),
             None => Ok(()),
         }
     }
@@ -133,7 +133,7 @@ impl<'a> Safety<'a> {
             let rows = self.blocked.iter().map(|(key, name)| {
                 let who = column![
                     text(shorten(name, 32)).size(14).font(fonts::SEMIBOLD),
-                    caption((t.room.their_code)(&bandolargo_network::code(*key)))
+                    caption((t.room.their_code)(&nekoyobu_network::code(*key)))
                 ];
                 let unblock = small(s.unblock, Kind::Secondary, theme::MEDIUM)
                     .on_press(send(SafetyMessage::Unblock(*key)));
@@ -153,7 +153,7 @@ fn heading<'a>(name: &'a str, words: &'a str) -> Element<'a, Message> {
 fn line<'a>(t: &'a Texts, log: &'a CallLog) -> Element<'a, Message> {
     let s = &t.safety;
     let names: Vec<_> = log.others().iter().map(|who| shorten(&who.name, 16)).collect();
-    let when = bandolargo_window::local_moment(log.call / 1000).map_or_else(String::new, |it| {
+    let when = nekoyobu_window::local_moment(log.call / 1000).map_or_else(String::new, |it| {
         format!("{:04}-{:02}-{:02} {:02}:{:02}", it.year, it.month, it.day, it.hour, it.minute)
     });
     let count = (s.messages)(&log.messages().to_string());
@@ -302,8 +302,8 @@ pub fn terms(t: &Texts, dark: bool) -> Element<'_, Message> {
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_i18n::Language;
-    use bandolargo_storage::Record;
+    use nekoyobu_i18n::Language;
+    use nekoyobu_storage::Record;
 
     /// O prazo aparece nos termos, na política, no LEIA-ME e no programa. Todos precisam dizer o
     /// mesmo que o programa faz.

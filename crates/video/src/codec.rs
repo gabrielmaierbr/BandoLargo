@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::Screen;
 
-pub use bandolargo_protocol::Codec;
+pub use nekoyobu_protocol::Codec;
 
 /// Monitor ou janela, pelo identificador do sistema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

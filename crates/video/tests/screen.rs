@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use bandolargo_video::{
+use nekoyobu_video::{
     Broadcast, Camera, CameraTrouble, Codec, Device, Packet, Publisher, Quality, Region, Screen,
     Source, Viewer, cards, list, playable, preferred_adapter,
 };
@@ -101,11 +101,11 @@ fn processor_and_named_card_work_too() {
 }
 
 /// Finge as falhas das placas antigas. Um processo para cada, porque o programa se lembra do
-/// caminho que funcionou: `BANDO_FAULT=codificar`, `calar` ou `converter,codificar`.
+/// caminho que funcionou: `NEKO_FAULT=codificar`, `calar` ou `converter,codificar`.
 #[test]
-#[ignore = "precisa de placa de vídeo, área de trabalho e BANDO_FAULT"]
+#[ignore = "precisa de placa de vídeo, área de trabalho e NEKO_FAULT"]
 fn sharing_survives_a_card_that_fails() {
-    let fault = std::env::var("BANDO_FAULT").expect("defina BANDO_FAULT");
+    let fault = std::env::var("NEKO_FAULT").expect("defina NEKO_FAULT");
     Screen::set_window_adapter(preferred_adapter().unwrap());
     let source = list().into_iter().next().unwrap();
     let quality = Quality { height: Some(720), fps: 60 };

@@ -1,13 +1,13 @@
 //! Cartão de um arquivo no chat: imagem, vídeo ou o andamento.
 
-use bandolargo_i18n::Texts;
-use bandolargo_network::{FileId, FileTrouble, Snapshot, Transfer, TransferState, is_program};
-use bandolargo_video::{PLAYS_FILMS, Playback};
 use iced::widget::image::{self, Handle};
 use iced::widget::{
     column, container, mouse_area, opaque, progress_bar, responsive, row, space, text,
 };
 use iced::{Center, ContentFit, Element, Fill, mouse};
+use nekoyobu_i18n::Texts;
+use nekoyobu_network::{FileId, FileTrouble, Snapshot, Transfer, TransferState, is_program};
+use nekoyobu_video::{PLAYS_FILMS, Playback};
 
 use super::cover::{Bar, Cover, cover};
 use super::hint::{self, hint};
@@ -644,7 +644,7 @@ fn sent<'a>(
 
 #[cfg(test)]
 mod tests {
-    use bandolargo_i18n::Language;
+    use nekoyobu_i18n::Language;
 
     use super::size;
 

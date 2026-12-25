@@ -4,9 +4,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bandolargo_clock as clock;
-use bandolargo_meeting_point::Server;
-use bandolargo_network::{
+use nekoyobu_clock as clock;
+use nekoyobu_meeting_point::Server;
+use nekoyobu_network::{
     Codec, Each, Event, Feed, Network, PeerId, Person, Picture, Room, Sink, Sinks, Stream,
 };
 

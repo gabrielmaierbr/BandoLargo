@@ -4,14 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use bandolargo_audio::block::{Block, MAX_SAMPLES};
-use bandolargo_audio::codec::VoiceEncoder;
-use bandolargo_audio::{Engine, Level, Speaker, Speakers, Volume, kept};
-use bandolargo_network::{
+use nekoyobu_audio::block::{Block, MAX_SAMPLES};
+use nekoyobu_audio::codec::VoiceEncoder;
+use nekoyobu_audio::{Engine, Level, Speaker, Speakers, Volume, kept};
+use nekoyobu_network::{
     About, Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
 };
-use bandolargo_session::{Change, MuteState};
-use bandolargo_video::{CameraTrouble, Device, Quality, Screen, playable};
+use nekoyobu_session::{Change, MuteState};
+use nekoyobu_video::{CameraTrouble, Device, Quality, Screen, playable};
 
 use crate::camera::{MyCamera, budgets};
 use crate::sharing::{Choice, Sharing, Trouble};
@@ -250,15 +250,15 @@ impl Call {
         self.screens.set_away(true);
         // No Linux, o relógio conta desde que o programa abriu: antes disso não houve nada.
         let length = seconds * 1_000_000_000;
-        while bandolargo_clock::now() < length {
+        while nekoyobu_clock::now() < length {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let start = bandolargo_clock::now() - length;
+        let start = nekoyobu_clock::now() - length;
         for step in 0..=seconds * 10 {
             let mut data = vec![0, 0, 1, 0x67, 0x64, 0, 40, 0xac, 0, 0, 1, 0x68, 0xee, 0x3c];
             data.extend([0, 0, 1, 0x65, 9, 9, 9]);
             let picture = Picture {
-                codec: bandolargo_video::Codec::H264,
+                codec: nekoyobu_video::Codec::H264,
                 data: data.into(),
                 is_keyframe: true,
                 contiguous: true,

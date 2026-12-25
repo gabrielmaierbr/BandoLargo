@@ -72,7 +72,7 @@ fn run(
 
     let stream = pw::stream::StreamBox::new(
         &core,
-        "BandoLargo",
+        "Nekoyobu",
         pw::properties::properties! {
             *pw::keys::MEDIA_TYPE => "Video",
             *pw::keys::MEDIA_CATEGORY => "Capture",

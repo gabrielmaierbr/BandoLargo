@@ -3,10 +3,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bandolargo_audio::note::{self, Recorder};
-use bandolargo_audio::{Clip, ClipFeed};
-use bandolargo_network::FileId;
-use bandolargo_video::{Film, Playback, Player, Screen, Sound};
+use nekoyobu_audio::note::{self, Recorder};
+use nekoyobu_audio::{Clip, ClipFeed};
+use nekoyobu_network::FileId;
+use nekoyobu_video::{Film, Playback, Player, Screen, Sound};
 
 /// Só tipos que nenhum sistema executa: alguns abrem em outro programa.
 const KINDS: [&str; 8] = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "3gp"];
@@ -34,7 +34,7 @@ pub fn audio_comes_alone(name: &str, size: u64) -> bool {
 pub fn audio_name(length: Duration) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_secs());
-    let day = bandolargo_window::local_moment(now).map_or_else(
+    let day = nekoyobu_window::local_moment(now).map_or_else(
         || now.to_string(),
         |it| {
             let (date, time) = ((it.year, it.month, it.day), (it.hour, it.minute, it.second));
