@@ -60,7 +60,7 @@ printf 'version = 2\nterms = 3\nnickname = "Amiga"\nauto_update = false\nlanguag
     > "$other/Data/Settings/interface.toml"
 # É outra pessoa, que na vida real estaria em outro computador.
 BANDO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
-sleep 6; press 886 126; press 633 176; sleep 2; photo amiga-antes; join
+sleep 6; press 921 126; press 841 176; sleep 2; photo amiga-antes; join
 for _ in $(seq 30); do [ -s "$own/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
 grep -q Amiga "$own/Settings/people.toml" || fail "a primeira não viu a segunda"
@@ -102,7 +102,7 @@ printf 'version = 2\nterms = 3\nnickname = "Volta"\n' > "$call/Data/Settings/int
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/BandoLargo-atualizacao/update.json" ] && break; sleep 0.5; done
 [ -e "$call/BandoLargo-atualizacao/update.json" ] || fail "não baixou"
-sleep 4; press 841 176; sleep 2; join; sleep 8; press 269 759; press 112 420; sleep 1; photo atualizar-na-chamada
+sleep 4; press 841 176; sleep 2; join; sleep 8; press 269 759; press 112 462; sleep 1; photo atualizar-na-chamada
 press 905 132
 for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
