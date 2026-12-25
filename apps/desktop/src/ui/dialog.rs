@@ -130,6 +130,21 @@ fn behind(
     });
 }
 
+/// Em que lugar da tela, contando as peças, está o quadro aberto.
+#[cfg(test)]
+pub fn place_in(screen: &Element<'_, crate::app::Message>) -> Option<Vec<usize>> {
+    fn look(tree: &Tree) -> Option<Vec<usize>> {
+        if tree.tag == tree::Tag::of::<Stay>() {
+            return Some(Vec::new());
+        }
+        tree.children
+            .iter()
+            .enumerate()
+            .find_map(|(index, child)| Some([vec![index], look(child)?].concat()))
+    }
+    look(&Tree::new(screen))
+}
+
 struct Dialog<'a, Message> {
     frost: Option<Handle>,
     card: Element<'a, Message>,

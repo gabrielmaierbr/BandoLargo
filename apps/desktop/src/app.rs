@@ -126,7 +126,7 @@ pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
-pub use leaving::{Leaving, passing};
+pub use leaving::{Leaving, passing, slot};
 pub use mood::{mood_name, my_menu};
 pub use overlay::OverlayMessage;
 use picker::{Making, Picker, PickerMessage};
@@ -4610,12 +4610,6 @@ const fn cue_of(change: Change) -> Cue {
         Change::DeafenOn => Cue::DeafenOn,
         Change::DeafenOff => Cue::DeafenOff,
     }
-}
-
-/// O lugar de algo que nem sempre está na tela. Vazio, ele continua lá: sem isto, o que vem depois
-/// mudaria de lugar na árvore, e recomeçaria.
-fn slot<'a>(content: Option<Element<'a, Message>>) -> Element<'a, Message> {
-    content.unwrap_or_else(|| iced::widget::space().into())
 }
 
 #[cfg(test)]

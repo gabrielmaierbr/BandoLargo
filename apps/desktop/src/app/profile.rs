@@ -10,6 +10,7 @@ use iced::{Task, clipboard, window};
 use super::{App, HubMessage, Message, Stage, in_background};
 use crate::pictures::frosted;
 use crate::ui::call::Side;
+use crate::ui::motion::LEAVE;
 use crate::ui::profile::{Place, Profile};
 use crate::ui::stage::StageMessage;
 
@@ -66,14 +67,17 @@ impl App {
         self.is_frosting = true;
         self.frosts += 1;
         let number = self.frosts;
-        let shot = Task::future(pause(SETTLE))
+        // O menu que levou até aqui ainda está sumindo: na foto, ele ficaria atrás do quadro.
+        let settle = if self.is_clearing() { LEAVE + SETTLE } else { SETTLE };
+        let shot = Task::future(pause(settle))
             .then(move |()| window::screenshot(id))
             .then(|shot| {
                 let size = (shot.size.width, shot.size.height);
                 in_background(move || frosted(&shot.rgba, size))
             })
             .map(move |frost| Message::Frosted(number, frost.flatten()));
-        let late = Task::perform(pause(PATIENCE), move |()| Message::Frosted(number, None));
+        let late =
+            Task::perform(pause(settle + PATIENCE), move |()| Message::Frosted(number, None));
         Task::batch([shot, late])
     }
 

@@ -2,8 +2,8 @@
 //! Já não vale nada, e quem cuida do movimento é [`motion::passing`].
 
 use bandolargo_network::FileId;
-use iced::Task;
 use iced::widget::image::Handle;
+use iced::{Element, Task};
 
 use super::picker::Picker;
 use super::rings::Called;
@@ -119,21 +119,32 @@ impl App {
         }
     }
 
+    /// Há algo sumindo por cima da tela, e uma foto dela o mostraria.
+    pub(super) const fn is_clearing(&self) -> bool {
+        let it = &self.leaving;
+        let small = it.menu.is_some() || it.end.is_some() || it.audio.is_some();
+        small || it.picker.is_some() || it.share.is_some() || it.enlarged.is_some()
+    }
+
     /// O menu aberto, ou o que está saindo.
     pub(super) fn menu_now(&self) -> Option<(Menu, bool)> {
         self.menu.map(|menu| (menu, false)).or_else(|| Some((self.leaving.menu?, true)))
     }
 }
 
-/// `Some` com o que está aberto e, sem isso, com o que está de saída, já no lugar dele.
+/// O que está aberto e, sem isso, o que está de saída, já no lugar dele.
 pub fn passing<'a>(
-    open: Option<iced::Element<'a, Message>>,
-    leaving: impl FnOnce() -> Option<iced::Element<'a, Message>>,
-) -> Option<iced::Element<'a, Message>> {
-    match open {
-        Some(open) => Some(motion::passing(false, open)),
-        None => Some(motion::passing(true, leaving()?)),
-    }
+    open: Option<Element<'a, Message>>,
+    leaving: impl FnOnce() -> Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let open = open.map(|open| motion::passing(false, open));
+    slot(open.or_else(|| Some(motion::passing(true, leaving()?))))
+}
+
+/// O lugar de algo que nem sempre está na tela. Vazio, ele continua lá: sem isto, o que vem depois
+/// mudaria de lugar na árvore, e recomeçaria.
+pub fn slot<'a>(content: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    content.unwrap_or_else(|| iced::widget::space().into())
 }
 
 #[cfg(test)]
@@ -142,6 +153,38 @@ mod tests {
     use super::super::{HubDialog, HubMessage};
     use super::*;
     use crate::ui::menu::{Target, Wish};
+
+    /// Um quadro aberto por um menu continua no mesmo lugar quando o menu termina de sumir. Se
+    /// mudasse, ele abriria de novo, na frente da pessoa.
+    #[test]
+    #[ignore = "liga a animação no programa inteiro: rodar sozinho"]
+    fn a_dialog_opens_once_even_after_a_menu() {
+        motion::enable(true);
+        let mut app = app("Ana");
+        let me = app.identity.as_ref().unwrap().key();
+        app.settings.rooms.push(bandolargo_storage::SavedRoom {
+            name: "Toca".into(),
+            owner: Some(me.to_string()),
+            ..Default::default()
+        });
+        let menu = || Message::Menu(Some(Menu { target: Target::Me, at: None }));
+        let profile = || Message::Profile(crate::app::profile::ProfileMessage::Open(me));
+        let asks = [Message::AskForget(Some(0)), Message::AskRename(Some(0)), profile()];
+        for ask in asks {
+            let _ = app.handle(menu());
+            let _ = app.handle(Message::Menu(None));
+            let _ = app.handle(ask.clone());
+            assert!(app.leaving.menu.is_some() && app.is_clearing(), "{ask:?}");
+            let place = dialog::place_in(&app.view());
+            assert!(place.is_some(), "{ask:?}");
+            let _ = app.handle(Message::Left(app.leaving.number));
+            assert!(app.leaving.menu.is_none());
+            assert_eq!(dialog::place_in(&app.view()), place, "{ask:?}");
+            let _ = app.handle(Message::Go(false));
+            let _ = app.handle(Message::Left(app.leaving.number));
+        }
+        motion::enable(false);
+    }
 
     /// O que fecha fica só pelo tempo de sumir, e a tela se desenha com ele sem tropeçar.
     #[test]

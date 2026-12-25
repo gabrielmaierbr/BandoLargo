@@ -11,7 +11,7 @@ use bandolargo_storage::{Bond, Folder, Friend};
 use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
-use super::leaving::passing;
+use super::leaving::{passing, slot};
 use super::{App, HubMessage, HubPage, Message, ProfileMessage, Stage, TERMS, in_background, line};
 use crate::chat::{Author, ChatMessage, Line, Recipient};
 use crate::friends::{Doubt, Live, Naming, Other, Talk, Trouble};
@@ -1055,10 +1055,10 @@ impl App {
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
         let is_busy = is_enlarged || is_choosing || dialog.is_some();
         stack![behind(is_busy, self.screen())]
-            .push(self.pip_view())
+            .push(slot(self.pip_view()))
             .push(enlarged)
-            .push(menu)
-            .push(dialog)
+            .push(slot(menu))
+            .push(slot(dialog))
             .into()
     }
 }
