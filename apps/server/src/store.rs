@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Named, Poll,
-    Post, Record, Reply, Report, Result, Role, Said, Sign, Sound, Tally, VoiceChannel,
+    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Mode, Named,
+    Poll, Post, Reaction, Record, Reply, Report, Result, Role, Said, Sign, Sound, Tally,
+    VoiceChannel,
 };
 use bandolargo_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -86,6 +87,11 @@ CREATE TABLE IF NOT EXISTS signs (
     kind INTEGER NOT NULL, target INTEGER NOT NULL,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256),
     PRIMARY KEY (kind, target)) STRICT;
+CREATE TABLE IF NOT EXISTS modes (
+    channel INTEGER PRIMARY KEY REFERENCES channels (id) ON DELETE CASCADE, mode TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS reactions (
+    message INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (message, emoji, key)) STRICT;
 CREATE TABLE IF NOT EXISTS slow (
     channel INTEGER PRIMARY KEY REFERENCES channels (id) ON DELETE CASCADE,
     seconds INTEGER NOT NULL) STRICT;
@@ -134,6 +140,23 @@ const IMAGE: &str = "imagem";
 const ORDERS: [&str; 2] = ["ordem-texto", "ordem-voz"];
 const MOVING_IMAGE: &str = "imagem-animada";
 const CATEGORIES: &str = "categorias";
+const APART: &str = "cargos-separados";
+
+/// Quem lê: esta pessoa, com as mensagens que só ela vê, ou alguém que vê todas.
+#[derive(Debug, Clone, Copy)]
+pub struct Eyes {
+    pub key: PublicKey,
+    pub all: bool,
+}
+
+impl Eyes {
+    pub fn see(self, whose: Option<PublicKey>) -> bool {
+        self.all || whose.is_none_or(|whose| whose == self.key)
+    }
+}
+
+/// Uma mensagem que saiu: o número, o canal e quem mais a via, se não eram todos.
+pub type Gone = (i64, i64, Option<PublicKey>);
 
 fn place_in(order: &[i64], id: i64) -> usize {
     order.iter().position(|it| *it == id).unwrap_or(order.len())
@@ -183,6 +206,11 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let store = Self(Connection::open(path)?);
         store.0.execute_batch(TABLES)?;
+        // Um banco de antes da 0.18.0 ainda não sabe de mensagens que só alguns veem.
+        let query = "SELECT 1 FROM pragma_table_info('messages') WHERE name = 'whose'";
+        if !store.0.prepare(query)?.exists([])? {
+            store.0.execute_batch("ALTER TABLE messages ADD COLUMN whose TEXT")?;
+        }
         Ok(store)
     }
 
@@ -317,9 +345,19 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([], |row| {
             let powers = serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default();
-            Ok(Grade { id: row.get(0)?, name: row.get(1)?, color: row.get(2)?, powers })
+            let (id, name, color) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            Ok(Grade { id, name, color, powers, apart: None })
         })?;
-        rows.collect()
+        let mut all: Vec<Grade> = rows.collect::<Answer<_>>()?;
+        let apart = self.apart()?;
+        all.iter_mut().for_each(|it| it.apart = Some(apart.contains(&it.id)));
+        Ok(all)
+    }
+
+    /// Os cargos que aparecem à parte na lista de membros.
+    fn apart(&self) -> Answer<Vec<i64>> {
+        let all = self.fact(APART)?;
+        Ok(all.and_then(|all| serde_json::from_str(&all).ok()).unwrap_or_default())
     }
 
     pub fn add_grade(&self, name: &str, color: u8) -> Answer<()> {
@@ -328,6 +366,12 @@ impl Store {
     }
 
     pub fn change_grade(&self, grade: &Grade) -> Answer<bool> {
+        if let Some(on) = grade.apart {
+            let mut all = self.apart()?;
+            all.retain(|it| *it != grade.id);
+            all.extend(on.then_some(grade.id));
+            self.set_fact(APART, &serde_json::to_string(&all).unwrap_or_default())?;
+        }
         let powers = serde_json::to_string(&grade.powers).unwrap_or_default();
         let query = "UPDATE grades SET name = ?, color = ?, powers = ? WHERE id = ?";
         Ok(self.0.execute(query, params![grade.name, grade.color, powers, grade.id])? > 0)
@@ -376,12 +420,14 @@ impl Store {
     }
 
     /// Em que canais este arquivo aparece, em uma mensagem ou na prévia de um link.
-    pub fn cited_in(&self, sha256: &str) -> Answer<Vec<i64>> {
-        let query = "SELECT DISTINCT channel FROM messages WHERE id IN \
+    pub fn cited_in(&self, sha256: &str, eyes: Eyes) -> Answer<Vec<i64>> {
+        let query = "SELECT DISTINCT channel FROM messages \
+            WHERE (whose IS NULL OR ?2 OR whose = ?3) AND id IN \
             (SELECT message FROM attached WHERE sha256 = ?1 \
             UNION SELECT message FROM previews WHERE picture = ?1)";
         let mut query = self.0.prepare_cached(query)?;
-        let rows = query.query_map([sha256], |row| row.get(0))?;
+        let values = params![sha256, eyes.all, eyes.key.to_string()];
+        let rows = query.query_map(values, |row| row.get(0))?;
         rows.collect()
     }
 
@@ -554,7 +600,7 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let talk = query.query_row([voice], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(Channel { id, name, keep_days, last, access: None, slow: None })
+            Ok(Channel { id, name, keep_days, last, access: None, slow: None, mode: None })
         });
         talk.optional()
     }
@@ -605,11 +651,12 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(Channel { id, name, keep_days, last, access: None, slow: None })
+            Ok(Channel { id, name, keep_days, last, access: None, slow: None, mode: None })
         })?;
         let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
         for channel in &mut all {
             channel.slow = Some(self.slow(channel.id)?);
+            channel.mode = Some(self.mode(channel.id)?);
             channel.access = Some(self.access(Kind::Text, channel.id)?);
         }
         let order = self.order(Kind::Text)?;
@@ -633,6 +680,67 @@ impl Store {
         let mut query = self.0.prepare_cached("SELECT seconds FROM slow WHERE channel = ?")?;
         let seconds = query.query_row([channel], |row| row.get(0)).optional()?;
         Ok(seconds.unwrap_or(0))
+    }
+
+    pub fn mode(&self, channel: i64) -> Answer<Mode> {
+        let mut query = self.0.prepare_cached("SELECT mode FROM modes WHERE channel = ?")?;
+        let mode = query.query_row([channel], |row| row.get::<_, String>(0)).optional()?;
+        Ok(match mode.as_deref() {
+            None => Mode::Open,
+            // Um que não se conhece fecha o canal a quem não cuida dele, em vez de abrir.
+            Some(mode) => serde_json::from_str(mode).unwrap_or(Mode::Other),
+        })
+    }
+
+    pub fn set_mode(&self, channel: i64, mode: Mode) -> Answer<()> {
+        if mode == Mode::Open {
+            return self.0.execute("DELETE FROM modes WHERE channel = ?", [channel]).map(drop);
+        }
+        let mode = serde_json::to_string(&mode).unwrap_or_default();
+        let query =
+            "INSERT INTO modes VALUES (?, ?) ON CONFLICT DO UPDATE SET mode = excluded.mode";
+        self.0.execute(query, params![channel, mode]).map(drop)
+    }
+
+    /// A mensagem mais nova de um canal, para quem só vê as suas e as de todos.
+    pub fn last_for(&self, channel: i64, eyes: Eyes) -> Answer<i64> {
+        let query = "SELECT coalesce(max(id), 0) FROM messages \
+            WHERE channel = ?1 AND (whose IS NULL OR ?2 OR whose = ?3)";
+        let mut query = self.0.prepare_cached(query)?;
+        query.query_row(params![channel, eyes.all, eyes.key.to_string()], |row| row.get(0))
+    }
+
+    /// Falso se já estava assim. `None` se há emojis demais.
+    pub fn react(&self, id: i64, who: PublicKey, emoji: &str, on: bool) -> Answer<Option<bool>> {
+        let who = who.to_string();
+        if !on {
+            let query = "DELETE FROM reactions WHERE message = ? AND emoji = ? AND key = ?";
+            return Ok(Some(self.0.execute(query, params![id, emoji, who])? > 0));
+        }
+        let query = "SELECT count(DISTINCT emoji) FROM reactions WHERE message = ? AND emoji <> ?";
+        let others: usize = self.0.query_row(query, params![id, emoji], |row| row.get(0))?;
+        if others >= Reaction::MOST {
+            return Ok(None);
+        }
+        let query = "INSERT INTO reactions VALUES (?, ?, ?) ON CONFLICT DO NOTHING";
+        Ok(Some(self.0.execute(query, params![id, emoji, who])? > 0))
+    }
+
+    pub fn reactions(&self, id: i64) -> Answer<Vec<Reaction>> {
+        let query = "SELECT emoji, key FROM reactions WHERE message = ? ORDER BY rowid";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?.parse::<PublicKey>()))
+        })?;
+        let mut all: Vec<Reaction> = Vec::new();
+        for row in rows {
+            let (emoji, Ok(key)) = row? else { continue };
+            match all.iter_mut().find(|it| it.emoji == emoji) {
+                Some(known) => known.who.push(key),
+                None => all.push(Reaction { emoji, who: vec![key] }),
+            }
+        }
+        Ok(all)
     }
 
     pub fn set_slow(&self, channel: i64, seconds: u32) -> Answer<()> {
@@ -764,9 +872,9 @@ impl Store {
     /// Guarda a mensagem, e devolve a que já havia se ela chegar de novo.
     pub fn say(
         &mut self,
-        author: PublicKey,
-        name: &str,
+        (author, name): (PublicKey, &str),
         post: &Post,
+        whose: Option<PublicKey>,
         now: u64,
     ) -> Answer<(Said, bool)> {
         let key = author.to_string();
@@ -777,10 +885,12 @@ impl Store {
             Some(id) => id,
             None => {
                 let query = "INSERT INTO messages \
-                    (channel, author, name, at, arrived, text, signature) VALUES (?, ?, ?, ?, ?, ?, ?)";
+                    (channel, author, name, at, arrived, text, signature, whose) \
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
                 let (at, now) = (signed(post.at), signed(now));
                 let Post { channel, text, signature, .. } = post;
-                work.execute(query, params![channel, key, name, at, now, text, signature])?;
+                let whose = whose.map(|it| it.to_string());
+                work.execute(query, params![channel, key, name, at, now, text, signature, whose])?;
                 let id = work.last_insert_rowid();
                 for (position, file) in post.files.iter().enumerate() {
                     let query = "INSERT INTO attached VALUES (?, ?, ?, ?)";
@@ -807,7 +917,7 @@ impl Store {
     fn read(&self, row: &Row<'_>) -> Answer<Option<Said>> {
         let Some(mut said) = self.read_alone(row)? else { return Ok(None) };
         if let Some(reply) = &said.post.reply {
-            let query = "SELECT id, channel, author, name, at, text, signature FROM messages \
+            let query = "SELECT id, channel, author, name, at, text, signature, whose FROM messages \
                 WHERE id = ?";
             let mut query = self.0.prepare_cached(query)?;
             let quoted = query.query_row([reply.to], |row| self.read_alone(row)).optional()?;
@@ -875,12 +985,14 @@ impl Store {
     }
 
     /// As fixadas de um canal, a última fixada primeiro.
-    pub fn pins(&self, channel: i64) -> Answer<Vec<Said>> {
-        let query = "SELECT id, channel, author, name, messages.at, text, signature \
-            FROM messages JOIN pins ON message = id WHERE channel = ? \
+    pub fn pins(&self, channel: i64, eyes: Eyes) -> Answer<Vec<Said>> {
+        let query = "SELECT id, channel, author, name, messages.at, text, signature, whose \
+            FROM messages JOIN pins ON message = id WHERE channel = ?1 \
+            AND (whose IS NULL OR ?2 OR whose = ?3) \
             ORDER BY pins.at DESC, id DESC";
         let mut query = self.0.prepare_cached(query)?;
-        let rows = query.query_map([channel], |row| self.read(row))?;
+        let values = params![channel, eyes.all, eyes.key.to_string()];
+        let rows = query.query_map(values, |row| self.read(row))?;
         rows.filter_map(Transposed::transpose_answer).collect()
     }
 
@@ -946,7 +1058,12 @@ impl Store {
             signature: row.get(6)?,
             reply,
             poll,
+            to: None,
         };
+        let whose = row.get::<_, Option<String>>(7)?;
+        // Uma chave estragada não abre a mensagem a todos.
+        let whose = whose.map(|it| it.parse().unwrap_or(PublicKey([0; 32])));
+        let reactions = self.reactions(id)?;
         let name = row.get(3)?;
         let query = "SELECT link, title, picture, signature FROM previews WHERE message = ?";
         let mut query = self.0.prepare_cached(query)?;
@@ -967,6 +1084,8 @@ impl Store {
             quoted,
             pinned,
             tally,
+            whose,
+            reactions,
         }))
     }
 
@@ -997,18 +1116,20 @@ impl Store {
 
     /// A mensagem com este número.
     pub fn said(&self, id: i64) -> Answer<Option<Said>> {
-        let query = "SELECT id, channel, author, name, at, text, signature FROM messages \
+        let query = "SELECT id, channel, author, name, at, text, signature, whose FROM messages \
             WHERE id = ?";
         let mut query = self.0.prepare_cached(query)?;
         Ok(query.query_row([id], |row| self.read(row)).optional()?.flatten())
     }
 
     /// Uma página, da mais antiga à mais nova, e se há outras antes.
-    pub fn page(&self, channel: i64, before: Option<i64>) -> Answer<(Vec<Said>, bool)> {
-        let query = "SELECT id, channel, author, name, at, text, signature FROM messages \
-            WHERE channel = ? AND id < ? ORDER BY id DESC LIMIT ?";
+    pub fn page(&self, channel: i64, before: Option<i64>, eyes: Eyes) -> Answer<(Vec<Said>, bool)> {
+        let query = "SELECT id, channel, author, name, at, text, signature, whose FROM messages \
+            WHERE channel = ?1 AND id < ?2 AND (whose IS NULL OR ?4 OR whose = ?5) \
+            ORDER BY id DESC LIMIT ?3";
         let mut query = self.0.prepare_cached(query)?;
-        let values = params![channel, before.unwrap_or(i64::MAX), PAGE + 1];
+        let (before, key) = (before.unwrap_or(i64::MAX), eyes.key.to_string());
+        let values = params![channel, before, PAGE + 1, eyes.all, key];
         let rows = query.query_map(values, |row| self.read(row))?;
         let mut all: Vec<_> = rows.collect::<Answer<Vec<_>>>()?;
         let more = all.len() > PAGE;
@@ -1018,7 +1139,7 @@ impl Store {
     }
 
     /// As mais novas com todas estas palavras, ou com o começo delas.
-    pub fn search(&self, text: &str, channels: &[i64]) -> Answer<Vec<Said>> {
+    pub fn search(&self, text: &str, channels: &[i64], eyes: Eyes) -> Answer<Vec<Said>> {
         // Entre aspas, nada do que a pessoa digitar vira comando da busca.
         let words = text.split(|letter: char| !letter.is_alphanumeric());
         let words = words.filter(|word| !word.is_empty()).take(8);
@@ -1026,13 +1147,14 @@ impl Store {
         if words.is_empty() {
             return Ok(Vec::new());
         }
-        let query = "SELECT id, channel, author, name, at, text, signature FROM messages \
-            WHERE id IN (SELECT rowid FROM words WHERE words MATCH ?) \
-            AND channel IN (SELECT value FROM json_each(?)) ORDER BY id DESC LIMIT ?";
+        let query = "SELECT id, channel, author, name, at, text, signature, whose FROM messages \
+            WHERE id IN (SELECT rowid FROM words WHERE words MATCH ?1) \
+            AND channel IN (SELECT value FROM json_each(?2)) \
+            AND (whose IS NULL OR ?4 OR whose = ?5) ORDER BY id DESC LIMIT ?3";
         let mut query = self.0.prepare_cached(query)?;
         let channels = serde_json::to_string(channels).unwrap_or_default();
-        let rows =
-            query.query_map(params![words.join(" "), channels, PAGE], |row| self.read(row))?;
+        let values = params![words.join(" "), channels, PAGE, eyes.all, eyes.key.to_string()];
+        let rows = query.query_map(values, |row| self.read(row))?;
         rows.filter_map(Transposed::transpose_answer).collect()
     }
 
@@ -1053,13 +1175,18 @@ impl Store {
         Ok(self.0.execute(query, params![message, link, title, picture, signature])? > 0)
     }
 
-    /// De quem é, e em que canal.
-    pub fn whose(&self, id: i64) -> Answer<Option<(PublicKey, i64)>> {
-        let query = "SELECT author, channel FROM messages WHERE id = ?";
-        let found = self
-            .0
-            .query_row(query, [id], |row| Ok((row.get::<_, String>(0)?.parse().ok(), row.get(1)?)));
-        Ok(found.optional()?.and_then(|(author, channel)| Some((author?, channel))))
+    /// De quem é, em que canal, e quem mais a vê, se não são todos.
+    pub fn whose(&self, id: i64) -> Answer<Option<(PublicKey, i64, Option<PublicKey>)>> {
+        let query = "SELECT author, channel, whose FROM messages WHERE id = ?";
+        let found = self.0.query_row(query, [id], |row| {
+            let author: Option<PublicKey> = row.get::<_, String>(0)?.parse().ok();
+            Ok((author, row.get(1)?, row.get::<_, Option<String>>(2)?))
+        });
+        let found = found.optional()?.and_then(|(author, channel, whose)| {
+            let whose = whose.map(|it| it.parse().unwrap_or(PublicKey([0; 32])));
+            Some((author?, channel, whose))
+        });
+        Ok(found)
     }
 
     pub fn delete(&self, id: i64) -> Answer<()> {
@@ -1067,12 +1194,12 @@ impl Store {
     }
 
     /// Tudo o que esta pessoa escreveu: as mensagens e os canais delas.
-    pub fn erase(&self, author: PublicKey) -> Answer<Vec<(i64, i64)>> {
+    pub fn erase(&self, author: PublicKey) -> Answer<Vec<Gone>> {
         self.0.execute("DELETE FROM votes WHERE key = ?", [author.to_string()])?;
+        self.0.execute("DELETE FROM reactions WHERE key = ?", [author.to_string()])?;
         let mut query =
-            self.0.prepare("DELETE FROM messages WHERE author = ? RETURNING id, channel")?;
-        let rows = query.query_map([author.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        rows.collect()
+            self.0.prepare("DELETE FROM messages WHERE author = ? RETURNING id, channel, whose")?;
+        query.query_map([author.to_string()], gone)?.collect()
     }
 
     pub fn has_file(&self, sha256: &str) -> Answer<Option<u64>> {
@@ -1092,7 +1219,7 @@ impl Store {
     }
 
     /// O que passou do prazo do canal.
-    pub fn expire(&self, now: u64) -> Answer<Vec<(i64, i64)>> {
+    pub fn expire(&self, now: u64) -> Answer<Vec<Gone>> {
         let old = signed(now.saturating_sub(Record::DAYS * DAY));
         self.0.execute(
             "DELETE FROM log WHERE at < ? OR id <= (SELECT max(id) FROM log) - 50000",
@@ -1102,11 +1229,9 @@ impl Store {
         self.0.execute("DELETE FROM reports WHERE at < ?", [old])?;
         let query = "DELETE FROM messages WHERE id IN (SELECT messages.id FROM messages \
             JOIN channels ON channels.id = channel \
-            WHERE arrived < ?1 - keep_days * ?2) RETURNING id, channel";
+            WHERE arrived < ?1 - keep_days * ?2) RETURNING id, channel, whose";
         let mut query = self.0.prepare(query)?;
-        let rows =
-            query.query_map([signed(now), signed(DAY)], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        rows.collect()
+        query.query_map([signed(now), signed(DAY)], gone)?.collect()
     }
 
     /// Esquece os arquivos que nenhuma mensagem cita, e diz quais eram. Um que acabou de chegar
@@ -1127,6 +1252,12 @@ impl Store {
         let rows = query.query_map([signed(now.saturating_sub(patience))], |row| row.get(0))?;
         rows.collect()
     }
+}
+
+fn gone(row: &Row<'_>) -> Answer<Gone> {
+    let whose = row.get::<_, Option<String>>(2)?;
+    let whose = whose.map(|it| it.parse().unwrap_or(PublicKey([0; 32])));
+    Ok((row.get(0)?, row.get(1)?, whose))
 }
 
 /// Uma linha estragada não esconde as outras.

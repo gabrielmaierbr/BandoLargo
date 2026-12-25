@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Address, Ask, Attached, Channel, Client, Deed, Doing, Edit, Event, Face, Grade, Guard,
-    Key, LinkPreview, Mood, Phase, Poll, Post, Power, Refusal, Role, Said, Setup, Sign, Sound,
-    State, Trouble, download, fetch, upload, upload_bytes,
+    Key, LinkPreview, Mode, Mood, Phase, Poll, Post, Power, Refusal, Role, Said, Setup, Sign,
+    Sound, State, Trouble, download, fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -334,6 +334,7 @@ fn files_stay_whole_and_within_the_limits() {
         last: 0,
         access: None,
         slow: None,
+        mode: None,
     };
     ana.ask(Ask::ChangeChannel(keep));
     until(&ana, "mudar", |it| it.channels[1].keep_days == Some(7));
@@ -728,6 +729,176 @@ fn an_answer_carries_what_it_answers() {
     until(&ana, "sem a citada", |it| {
         it.pages[&1].all.len() == 1 && it.pages[&1].all[0].quoted.is_none()
     });
+}
+
+/// Em um canal de atendimento, cada um só vê o que é seu. Quem está de fora não percebe nada, por
+/// caminho nenhum: nem conversa, nem busca, nem arquivo, nem que há algo por ler.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_ticket_is_seen_only_by_its_owner_and_the_staff() {
+    let place = Place::new("atendimento");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let (server, [ana, bia, leo]) = three_in(&place, &setup);
+    let known = ana.with(|it| it.key.unwrap());
+    say(&ana, 1, 1, "conte o seu problema aqui");
+    let public = find(&leo, "conte o seu problema aqui");
+    let mut channel = ana.with(|it| it.channels[0].clone());
+    assert_eq!(channel.mode, Some(Mode::Open));
+    channel.mode = Some(Mode::Tickets);
+    ana.ask(Ask::ChangeChannel(channel.clone()));
+    until(&bia, "o tipo", |it| it.channels[0].mode == Some(Mode::Tickets));
+    // Um programa antigo muda o nome sem saber do tipo, e o canal continua fechado.
+    ana.ask(Ask::ChangeChannel(Channel { mode: None, name: "ajuda".into(), ..channel }));
+    until(&bia, "o nome", |it| it.channels[0].name == "ajuda");
+    assert_eq!(bia.with(|it| it.channels[0].mode), Some(Mode::Tickets));
+
+    let sha256 = upload_bytes((&address(&server), &key(2), known), &[9; 3000]).unwrap();
+    let file = Attached { sha256, name: "prova.png".into(), size: 3000 };
+    let post = write(&bia, 2, 1, "me ajuda com um segredo", vec![file.clone()]);
+    bia.ask(Ask::Say { ticket: 2, post });
+    let ticket = find(&ana, "me ajuda com um segredo");
+    assert_eq!(ticket.whose, Some(key(2).public()));
+    find(&bia, "me ajuda com um segredo");
+    // A dona responde: chega à Bia, e a mais ninguém.
+    let answer = |text: &str, to: &Said| {
+        let post = write(&ana, 1, 1, text, Vec::new());
+        post.replying(&key(1), known, to.id, to.post.signature.clone())
+    };
+    ana.ask(Ask::Say { ticket: 3, post: answer("claro, me conta", &ticket) });
+    let reply = find(&bia, "claro, me conta");
+    // Sem responder a nada, com o nome de quem.
+    let post = Post { to: Some(key(2).public()), ..write(&ana, 1, 1, "resolvido", Vec::new()) };
+    ana.ask(Ask::Say { ticket: 4, post });
+    let done = find(&bia, "resolvido");
+    // Mexer nela por dentro também não vaza.
+    ana.ask(Ask::Pin { id: ticket.id, on: true });
+    ana.ask(Ask::React { id: ticket.id, emoji: "👍".into(), on: true });
+    let edit = Edit::write(&key(2), (known, &ticket.post.signature), now(), "outro segredo".into());
+    bia.ask(Ask::Edit { id: ticket.id, edit });
+    until(&ana, "mudar", |it| {
+        let said = it.pages[&1].all.iter().find(|it| it.id == ticket.id).unwrap();
+        said.text() == "outro segredo" && said.pinned && said.reactions.len() == 1
+    });
+
+    // Leo escreve no mesmo canal, e nem ele nem a Bia sabem um do outro.
+    say(&leo, 3, 5, "o meu é outro");
+    find(&ana, "o meu é outro");
+    find(&leo, "o meu é outro");
+    let fresh = |who: u8, name: &str| {
+        let client = enter(&server, who, name, None);
+        until(&client, "entrar", |it| it.phase == Phase::Open);
+        client.ask(Ask::History { channel: 1, before: None });
+        until(&client, "a página", |it| it.pages.get(&1).is_some_and(|it| it.ready));
+        client
+    };
+    let again = fresh(3, "Leo");
+    for client in [&leo, &again] {
+        assert_eq!(client.with(|it| texts(it, 1)), ["conte o seu problema aqui", "o meu é outro"]);
+    }
+    let other = fresh(4, "Duda");
+    assert_eq!(other.with(|it| texts(it, 1)), ["conte o seu problema aqui"]);
+    // Nem que há algo por ler.
+    assert_eq!(other.with(|it| it.channels[0].last), public.id);
+    assert!(again.with(|it| it.channels[0].last) < ana.with(|it| it.channels[0].last) + 1);
+    for word in ["segredo", "claro", "resolvido", "outro"] {
+        other.ask(Ask::Search { text: word.into() });
+        until(&other, "buscar", |it| it.found.as_ref().is_some_and(|(text, _)| text == word));
+        assert!(other.with(|it| it.found.as_ref().unwrap().1.is_empty()), "{word}");
+    }
+    other.ask(Ask::Pins { channel: 1 });
+    until(&other, "as fixadas", |it| it.pins.get(&1).is_some_and(Vec::is_empty));
+    let get = |who| fetch((&address(&server), &key(who), known), &file.sha256, 100_000);
+    assert!(get(4).is_err() && get(3).is_err() && get(2).is_ok() && get(1).is_ok());
+    // Sabendo os números, é como se não existissem.
+    for id in [ticket.id, reply.id, done.id] {
+        for ask in [
+            Ask::Edits { id },
+            Ask::Delete { id },
+            Ask::React { id, emoji: "👍".into(), on: true },
+            Ask::Vote { id, options: Vec::new() },
+            Ask::Report { id, reason: "oi".into() },
+        ] {
+            other.ask(ask.clone());
+            assert!(matches!(trouble(&other), Trouble::Gone | Trouble::NotAllowed), "{ask:?}");
+        }
+        let post = write(&other, 4, 1, "intrusa", Vec::new());
+        let post = post.replying(&key(4), known, id, ticket.post.signature.clone());
+        other.ask(Ask::Say { ticket: 9, post });
+        assert!(matches!(trouble(&other), Trouble::Gone | Trouble::NotAllowed));
+    }
+    // De volta a um canal comum, o que era de poucos continua de poucos.
+    let mut channel = ana.with(|it| it.channels[0].clone());
+    channel.mode = Some(Mode::Open);
+    ana.ask(Ask::ChangeChannel(channel.clone()));
+    until(&other, "abrir", |it| it.channels[0].mode == Some(Mode::Open));
+    ana.ask(Ask::Say { ticket: 10, post: answer("ainda só entre nós", &ticket) });
+    find(&bia, "ainda só entre nós");
+    say(&ana, 1, 11, "agora é de todos");
+    find(&other, "agora é de todos");
+    assert_eq!(other.with(|it| texts(it, 1)).len(), 2);
+    drop(other);
+    assert_eq!(fresh(4, "Duda").with(|it| texts(it, 1)).len(), 2);
+    // Apagada, só quem a via fica sabendo.
+    bia.ask(Ask::Delete { id: ticket.id });
+    until(&ana, "apagar", |it| !it.pages[&1].all.iter().any(|it| it.id == ticket.id));
+
+    // Um canal de avisos: todos leem, e só quem cuida escreve.
+    channel.mode = Some(Mode::Notices);
+    ana.ask(Ask::ChangeChannel(channel));
+    until(&leo, "avisos", |it| it.channels[0].mode == Some(Mode::Notices));
+    say(&leo, 3, 12, "posso?");
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    say(&ana, 1, 13, "atenção");
+    find(&leo, "atenção");
+}
+
+/// Cada um reage uma vez com cada emoji, e só com emojis.
+#[test]
+fn reactions_are_counted_and_taken_back() {
+    let place = Place::new("reagir");
+    let (_server, [ana, bia, leo]) = three(&place);
+    say(&ana, 1, 1, "ganhamos");
+    let id = find(&leo, "ganhamos").id;
+    let react = |by: &Client, emoji: &str, on| {
+        by.ask(Ask::React { id, emoji: emoji.into(), on });
+    };
+    let seen = |it: &State| -> Vec<(String, usize)> {
+        let said = it.pages[&1].all.iter().find(|it| it.id == id).unwrap();
+        said.reactions.iter().map(|it| (it.emoji.clone(), it.who.len())).collect()
+    };
+    let want = |all: &[(&str, usize)]| -> Vec<(String, usize)> {
+        all.iter().map(|(emoji, count)| ((*emoji).to_owned(), *count)).collect()
+    };
+    react(&bia, "🔥", true);
+    until(&leo, "a primeira", |it| seen(it) == want(&[("🔥", 1)]));
+    react(&leo, "🔥", true);
+    react(&leo, "🔥", true);
+    react(&leo, "❤️", true);
+    until(&ana, "as outras", |it| seen(it) == want(&[("🔥", 2), ("❤️", 1)]));
+    react(&bia, "🔥", false);
+    until(&ana, "tirar", |it| seen(it) == want(&[("🔥", 1), ("❤️", 1)]));
+    for word in ["bobo", "", "a", "🔥 x", "<b>"] {
+        react(&bia, word, true);
+        assert_eq!(trouble(&bia), Trouble::NotAllowed, "{word}");
+    }
+    ana.ask(Ask::Delete { id });
+    until(&leo, "apagar", |it| it.pages[&1].all.is_empty());
+}
+
+/// O cargo que aparece à parte continua assim quando um programa antigo o muda.
+#[test]
+fn a_grade_may_stand_apart() {
+    let place = Place::new("aparte");
+    let (_server, [ana, _bia, leo]) = three(&place);
+    ana.ask(Ask::NewGrade { name: "bots".into() });
+    until(&ana, "o cargo", |it| it.grades.len() == 1);
+    let grade = ana.with(|it| it.grades[0].clone());
+    assert_eq!(grade.apart, Some(false));
+    ana.ask(Ask::ChangeGrade(Grade { apart: Some(true), ..grade.clone() }));
+    until(&leo, "à parte", |it| it.grades.first().is_some_and(|it| it.apart == Some(true)));
+    ana.ask(Ask::ChangeGrade(Grade { apart: None, name: "robôs".into(), ..grade }));
+    until(&leo, "o nome", |it| it.grades[0].name == "robôs");
+    assert_eq!(leo.with(|it| it.grades[0].apart), Some(true));
 }
 
 /// Uma categoria tem várias salas de texto e de voz, e só mostra a cada um as que ele vê.

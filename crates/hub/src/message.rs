@@ -4,7 +4,7 @@ use bandolargo_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
 use crate::extra::Category;
-use crate::{Key, Poll, Reply, Report, Sound, Tally};
+use crate::{Key, Poll, Reaction, Reply, Report, Sound, Tally};
 
 /// Muda só quando os dois lados deixam de se entender.
 pub const VERSION: u32 = 1;
@@ -138,6 +138,10 @@ pub struct Grade {
     pub color: u8,
     #[serde(default)]
     pub powers: Vec<Power>,
+    /// Quem o tem aparece à parte na lista de membros. `None` em um pedido deixa como está. Desde a
+    /// 0.18.0.
+    #[serde(default)]
+    pub apart: Option<bool>,
 }
 
 impl Grade {
@@ -257,6 +261,25 @@ pub struct Channel {
     /// um pedido deixa como está. Desde a 0.16.0.
     #[serde(default)]
     pub slow: Option<u32>,
+    /// Quem escreve e quem lê. `None` em um pedido deixa como está. Desde a 0.18.0.
+    #[serde(default)]
+    pub mode: Option<Mode>,
+}
+
+/// Que tipo de conversa há em um canal de texto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    /// Todos escrevem, e todos leem.
+    #[default]
+    Open,
+    /// O que alguém escreve só ele e quem cuida das mensagens leem.
+    Tickets,
+    /// Só quem cuida das mensagens escreve.
+    Notices,
+    /// De um servidor mais novo que este programa.
+    #[serde(other)]
+    Other,
 }
 
 impl Channel {
@@ -287,6 +310,10 @@ pub struct Post {
     pub reply: Option<Reply>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    /// Em um canal de atendimento, a quem quem cuida dele responde. Fora da assinatura: só o
+    /// servidor usa, para saber quem lê.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<PublicKey>,
 }
 
 impl Post {
@@ -306,7 +333,7 @@ impl Post {
         files: Vec<Attached>,
     ) -> Self {
         let signature = String::new();
-        let post = Self { channel, at, text, files, signature, reply: None, poll: None };
+        let post = Self { channel, at, text, files, signature, reply: None, poll: None, to: None };
         let signature = me.sign(&post.signed(server));
         Self { signature, ..post }
     }
@@ -428,6 +455,12 @@ pub struct Said {
     /// Os votos, se ela tiver uma enquete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tally: Option<Tally>,
+    /// Só esta pessoa e quem cuida das mensagens a veem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whose: Option<PublicKey>,
+    /// Quem reagiu, e com o quê, na ordem em que cada emoji apareceu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
 }
 
 impl Said {
@@ -716,6 +749,12 @@ pub enum Ask {
     ClosePoll {
         id: i64,
     },
+    /// Reage a uma mensagem, ou tira a reação.
+    React {
+        id: i64,
+        emoji: String,
+        on: bool,
+    },
     /// Os grupos de canais. Desde a 0.18.0, como o que vem depois.
     NewCategory {
         name: String,
@@ -890,6 +929,11 @@ pub enum Tell {
         tally: Tally,
     },
     Sounds(Vec<Sound>),
+    Reacted {
+        id: i64,
+        channel: i64,
+        all: Vec<Reaction>,
+    },
     /// Só os canais que a pessoa vê.
     Categories(Vec<Category>),
     /// Alguém tocou um som do grupo no canal de voz em que estou.

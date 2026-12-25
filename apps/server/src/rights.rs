@@ -3,6 +3,8 @@
 use bandolargo_hub::{Access, Grade, Member, Power, Role};
 use bandolargo_protocol::PublicKey;
 
+use crate::store::Eyes;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rights {
     pub key: PublicKey,
@@ -20,6 +22,11 @@ impl Rights {
 
     pub fn can(&self, power: Power) -> bool {
         self.role >= Role::Admin || self.powers.contains(&power)
+    }
+
+    /// As mensagens que só alguns veem: as minhas, ou todas, para quem cuida delas.
+    pub fn eyes(&self) -> Eyes {
+        Eyes { key: self.key, all: self.can(Power::Messages) }
     }
 
     pub fn sees(&self, access: Option<&Access>) -> bool {

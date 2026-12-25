@@ -15,14 +15,14 @@ mod switch;
 
 pub use address::{Address, PORT};
 pub use client::{Client, Event, Pages, Phase, State, download, fetch, upload, upload_bytes};
-pub use extra::{Category, Poll, Reply, Report, Sound, Tally};
+pub use extra::{Category, Poll, Reaction, Reply, Report, Sound, Tally};
 pub use guard::Guard;
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
     Access, Ask, Attached, Channel, Deed, Doing, Edit, Face, Grade, Hello, Limits, LinkPreview,
-    Member, Named, Post, Power, Purpose, Record, Refusal, Role, Rules, Said, Sign, Tell, Trouble,
-    VERSION, VoiceChannel, clean_title,
+    Member, Mode, Named, Post, Power, Purpose, Record, Refusal, Role, Rules, Said, Sign, Tell,
+    Trouble, VERSION, VoiceChannel, clean_title,
 };
 
 pub use bandolargo_protocol::Mood;

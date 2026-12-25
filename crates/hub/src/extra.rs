@@ -118,6 +118,26 @@ impl Tally {
     }
 }
 
+/// Quem reagiu a uma mensagem com um emoji.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub who: Vec<PublicKey>,
+}
+
+impl Reaction {
+    /// Emojis diferentes em uma mensagem.
+    pub const MOST: usize = 20;
+
+    /// Um emoji, e não uma palavra: nada que se leia, e curto.
+    pub fn is_emoji(text: &str) -> bool {
+        let is_symbol = |it: char| {
+            !it.is_ascii() && !it.is_alphanumeric() && !it.is_whitespace() && !it.is_control()
+        };
+        (1..=8).contains(&text.chars().count()) && text.chars().all(is_symbol)
+    }
+}
+
 /// Um grupo de canais na lista, com quantas salas de texto e de voz se quiser.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Category {

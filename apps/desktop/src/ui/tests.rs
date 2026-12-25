@@ -2049,7 +2049,8 @@ fn friends_are_kept_in_folders_and_pinned_on_top() {
         };
         // Um fixado vem antes das pastas, e uma pasta, antes de quem não está em nenhuma.
         let (pinned, folder) = (place("Bia Fernandes").unwrap(), place("Time do CS").unwrap());
-        let (inside, loose) = (place("Leo").unwrap(), place(&super::widgets::shorten("Um nome comprido demais", 22)));
+        let (inside, loose) =
+            (place("Leo").unwrap(), place(&super::widgets::shorten("Um nome comprido demais", 22)));
         assert!(pinned < folder && folder < inside);
         assert!(loose.is_ok_and(|loose| inside < loose));
         assert!(place("Garçom Anônimo").is_err(), "a pasta dele está fechada");

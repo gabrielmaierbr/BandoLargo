@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Ask, Bell, Category, Channel, Deed, Doing, Edit, Face, Grade, Guard, Limits,
-    LinkPreview, Member, Named, Poll, Post, Power, Refusal, Report, Result, Role, Rules, Said,
-    Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, sha256,
+    LinkPreview, Member, Mode, Named, Poll, Post, Power, Reaction, Refusal, Report, Result, Role,
+    Rules, Said, Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, sha256,
 };
 use bandolargo_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -21,7 +21,7 @@ use bandolargo_protocol::{
 use crate::Flag;
 use crate::files::{Files, is_hash};
 use crate::rights::Rights;
-use crate::store::{Kind, Standing, Store};
+use crate::store::{Gone, Kind, Standing, Store};
 
 /// Um arquivo mandado e ainda não citado espera por este tempo.
 const PATIENCE: u64 = 3600 * 1000;
@@ -471,6 +471,7 @@ impl Hub {
                     | Tell::Tallied { .. }
                     | Tell::Sounds(_)
                     | Tell::Categories(_)
+                    | Tell::Reacted { .. }
                     | Tell::Played { .. }
                     | Tell::Reports(_)
             );
@@ -508,12 +509,13 @@ impl Hub {
     }
 
     /// A quem vê este canal.
-    fn tell_channel(&self, tell: &Tell, channel: i64) {
+    /// `whose`: só esta pessoa e quem cuida das mensagens.
+    fn tell_channel(&self, tell: &Tell, channel: i64, whose: Option<PublicKey>) {
         // Na dúvida, ninguém recebe.
         let access = lock(&self.store).access(Kind::Text, channel);
         let Ok(access) = access else { return };
-        let all = self.rights().into_iter().filter(|it| it.sees(Some(&access)));
-        let all: Vec<_> = all.map(|it| it.key).collect();
+        let sees = |it: &Rights| it.sees(Some(&access)) && it.eyes().see(whose);
+        let all: Vec<_> = self.rights().iter().filter(|it| sees(it)).map(|it| it.key).collect();
         // Um programa que não conhece a conversa dos canais de voz só tocaria um aviso sem motivo.
         let is_talk = lock(&self.store).is_talk(channel).unwrap_or(false);
         self.tell_seats(tell, |seat| all.contains(&seat.key) && (seat.moves || !is_talk));
@@ -667,8 +669,13 @@ impl Hub {
 
     /// Os canais de texto que esta pessoa vê.
     fn channels_of(&self, rights: &Rights) -> std::result::Result<Vec<Channel>, Trouble> {
-        let mut channels = lock(&self.store).channels().map_err(broken)?;
+        let store = lock(&self.store);
+        let mut channels = store.channels().map_err(broken)?;
         channels.retain(|channel| rights.sees(channel.access.as_ref()));
+        // Que alguém escreveu a quem cuida do canal também não é da conta dos outros.
+        for channel in &mut channels {
+            channel.last = store.last_for(channel.id, rights.eyes()).map_err(broken)?;
+        }
         Ok(channels)
     }
 
@@ -767,9 +774,11 @@ impl Hub {
         let Some(rights) = self.rights_of(key) else { return false };
         let store = lock(&self.store);
         store.is_face(sha256).unwrap_or(false)
-            || store.cited_in(sha256).unwrap_or_default().into_iter().any(|channel| {
-                store.access(Kind::Text, channel).is_ok_and(|access| rights.sees(Some(&access)))
-            })
+            || store.cited_in(sha256, rights.eyes()).unwrap_or_default().into_iter().any(
+                |channel| {
+                    store.access(Kind::Text, channel).is_ok_and(|access| rights.sees(Some(&access)))
+                },
+            )
     }
 
     /// Alguém deixou de ser membro: o que ele sabia dos canais de voz não serve mais.
@@ -874,7 +883,8 @@ impl Hub {
         let is_first = store.set_preview(id, &preview).map_err(broken)?;
         drop(store);
         if is_first {
-            self.tell_channel(&Tell::Previewed { id, channel, preview }, channel);
+            let whose = lock(&self.store).whose(id).map_err(broken)?.and_then(|it| it.2);
+            self.tell_channel(&Tell::Previewed { id, channel, preview }, channel, whose);
         }
         Ok(())
     }
@@ -893,9 +903,9 @@ impl Hub {
         loose.iter().for_each(|sha256| self.files.delete(sha256));
     }
 
-    fn tell_deleted(&self, all: Vec<(i64, i64)>) {
-        for (id, channel) in all {
-            self.tell_channel(&Tell::Deleted { id, channel }, channel);
+    fn tell_deleted(&self, all: Vec<Gone>) {
+        for (id, channel, whose) in all {
+            self.tell_channel(&Tell::Deleted { id, channel }, channel, whose);
         }
         self.drop_loose();
     }
@@ -1011,6 +1021,12 @@ impl Hub {
             let access = lock(&self.store).access(kind, channel).map_err(broken)?;
             if rights.sees(Some(&access)) { Ok(()) } else { Err(Trouble::Gone) }
         };
+        // O autor e o canal de uma mensagem que esta pessoa vê. As outras não existem para ela.
+        let known = |id: i64| {
+            let found = lock(&self.store).whose(id).map_err(broken)?.ok_or(Trouble::Gone)?;
+            sees(Kind::Text, found.1)?;
+            if rights.eyes().see(found.2) { Ok(found) } else { Err(Trouble::Gone) }
+        };
         match ask {
             Ask::Say { ticket, post } => {
                 sees(Kind::Text, post.channel)?;
@@ -1018,7 +1034,7 @@ impl Hub {
             }
             Ask::History { channel, before } => {
                 sees(Kind::Text, channel)?;
-                let page = lock(&self.store).page(channel, before);
+                let page = lock(&self.store).page(channel, before, rights.eyes());
                 let (all, more) = page.map_err(broken)?;
                 reply(Tell::Page { channel, all, more });
             }
@@ -1028,31 +1044,29 @@ impl Hub {
                 let talks = talks.filter_map(|voice| Some(voice.talk?.id));
                 let channels = self.channels_of(&rights)?.into_iter().map(|it| it.id);
                 let channels: Vec<_> = channels.chain(talks).collect();
-                let all = lock(&self.store).search(&text, &channels).map_err(broken)?;
+                let all = lock(&self.store).search(&text, &channels, rights.eyes());
+                let all = all.map_err(broken)?;
                 reply(Tell::Found { text, all });
             }
             Ask::Delete { id } => {
-                let whose = lock(&self.store).whose(id).map_err(broken)?;
-                let (author, channel) = whose.ok_or(Trouble::Gone)?;
-                sees(Kind::Text, channel)?;
+                let (author, channel, whose) = known(id)?;
                 if author != key {
                     can(Power::Messages)?;
                 }
                 lock(&self.store).delete(id).map_err(broken)?;
-                self.tell_deleted(vec![(id, channel)]);
+                self.tell_deleted(vec![(id, channel, whose)]);
                 if author != key {
                     let (who, place) = (self.named(author), self.place(channel));
                     self.note(key, &Deed::Deleted { who, place });
                 }
             }
             Ask::Edit { id, edit } => {
+                known(id)?;
                 let said = lock(&self.store).said(id).map_err(broken)?.ok_or(Trouble::Gone)?;
-                sees(Kind::Text, said.post.channel)?;
                 self.edit(key, &said, edit)?;
             }
             Ask::Edits { id } => {
-                let whose = lock(&self.store).whose(id).map_err(broken)?;
-                sees(Kind::Text, whose.ok_or(Trouble::Gone)?.1)?;
+                known(id)?;
                 let all = lock(&self.store).edits(id, Edit::MOST).map_err(broken)?;
                 reply(Tell::Edits { id, all });
             }
@@ -1119,32 +1133,28 @@ impl Hub {
                 }
             }
             Ask::Pin { id, on } => {
-                let whose = lock(&self.store).whose(id).map_err(broken)?;
-                let channel = whose.ok_or(Trouble::Gone)?.1;
-                sees(Kind::Text, channel)?;
+                let (_, channel, whose) = known(id)?;
                 can(Power::Messages)?;
                 let turn = lock(&self.turn);
                 let store = lock(&self.store);
-                if on && store.pins(channel).map_err(broken)?.len() >= MOST_PINS {
+                if on && store.pins(channel, rights.eyes()).map_err(broken)?.len() >= MOST_PINS {
                     return Err(Trouble::Full);
                 }
                 let has_changed = store.pin(id, on, now()).map_err(broken)?;
                 drop(store);
                 if has_changed {
-                    self.tell_channel(&Tell::Pinned { id, channel, on }, channel);
+                    self.tell_channel(&Tell::Pinned { id, channel, on }, channel, whose);
                     drop(turn);
                     self.note(key, &Deed::Pinned { place: self.place(channel), on });
                 }
             }
             Ask::Pins { channel } => {
                 sees(Kind::Text, channel)?;
-                let all = lock(&self.store).pins(channel).map_err(broken)?;
+                let all = lock(&self.store).pins(channel, rights.eyes()).map_err(broken)?;
                 reply(Tell::Pins { channel, all });
             }
             Ask::Vote { id, options } => {
-                let (_, channel) =
-                    lock(&self.store).whose(id).map_err(broken)?.ok_or(Trouble::Gone)?;
-                sees(Kind::Text, channel)?;
+                let (_, channel, whose) = known(id)?;
                 let store = lock(&self.store);
                 let (poll, tally) = store.poll(id).map_err(broken)?.ok_or(Trouble::Gone)?;
                 let mut options = options;
@@ -1157,17 +1167,30 @@ impl Hub {
                 }
                 store.vote(id, key, &options).map_err(broken)?;
                 drop(store);
-                self.show_tally(id, channel)?;
+                self.show_tally(id, channel, whose)?;
             }
             Ask::ClosePoll { id } => {
-                let (author, channel) =
-                    lock(&self.store).whose(id).map_err(broken)?.ok_or(Trouble::Gone)?;
-                sees(Kind::Text, channel)?;
+                let (author, channel, whose) = known(id)?;
                 if author != key {
                     can(Power::Messages)?;
                 }
                 lock(&self.store).close_poll(id).map_err(broken)?;
-                self.show_tally(id, channel)?;
+                self.show_tally(id, channel, whose)?;
+            }
+            Ask::React { id, emoji, on } => {
+                let (_, channel, whose) = known(id)?;
+                if !Reaction::is_emoji(&emoji) {
+                    return Err(Trouble::NotAllowed);
+                }
+                let _turn = lock(&self.turn);
+                let store = lock(&self.store);
+                let changed = store.react(id, key, &emoji, on).map_err(broken)?;
+                let changed = changed.ok_or(Trouble::Full)?;
+                let all = store.reactions(id).map_err(broken)?;
+                drop(store);
+                if changed {
+                    self.tell_channel(&Tell::Reacted { id, channel, all }, channel, whose);
+                }
             }
             Ask::NewCategory { name } => {
                 can(Power::Channels)?;
@@ -1394,6 +1417,9 @@ impl Hub {
                 }
                 if let Some(access) = &channel.access {
                     store.set_access(Kind::Text, channel.id, access).map_err(broken)?;
+                }
+                if let Some(mode) = channel.mode.filter(|mode| *mode != Mode::Other) {
+                    store.set_mode(channel.id, mode).map_err(broken)?;
                 }
                 drop(store);
                 for deed in old.iter().flat_map(|old| changes(old, &channel)) {
@@ -1703,11 +1729,22 @@ impl Hub {
                 return Err(Trouble::Gone);
             }
         }
-        self.is_fine(&store, key, &post)?;
+        let answered = self.is_fine(&store, rights, &post)?;
         let members = store.members(false).map_err(broken)?;
+        // A resposta a uma mensagem que só alguns veem fica entre eles, onde quer que esteja.
+        let whose = match store.mode(post.channel).map_err(broken)? {
+            _ if answered.is_some() => answered,
+            Mode::Open => None,
+            Mode::Tickets if rights.eyes().all => {
+                post.to.filter(|to| members.iter().any(|it| it.key == *to))
+            }
+            Mode::Tickets => Some(key),
+            Mode::Notices | Mode::Other if rights.eyes().all => None,
+            Mode::Notices | Mode::Other => return Err(Trouble::NotAllowed),
+        };
         let name = members.into_iter().find(|it| it.key == key).map(|it| it.name);
-        let (said, is_new) =
-            store.say(key, &name.unwrap_or_default(), &post, now).map_err(broken)?;
+        let name = name.unwrap_or_default();
+        let (said, is_new) = store.say((key, &name), &post, whose, now).map_err(broken)?;
         drop(store);
         let said = Box::new(said);
         reply(Tell::Said { said: said.clone(), ticket: Some(ticket) });
@@ -1715,33 +1752,44 @@ impl Hub {
             lock(&self.spoke).insert((said.post.channel, key), Instant::now());
             // Quem escreveu recebe de novo, sem o bilhete: vale para os outros programas dele.
             let channel = said.post.channel;
-            self.tell_channel(&Tell::Said { said, ticket: None }, channel);
+            self.tell_channel(&Tell::Said { said, ticket: None }, channel, whose);
         }
         Ok(())
     }
 
     /// O que acompanha a mensagem é de quem a escreveu, e aponta para algo do mesmo canal.
-    fn is_fine(&self, store: &Store, author: PublicKey, post: &Post) -> Answer {
-        if !post.is_whole(author, self.key) {
+    /// Devolve quem vê a mensagem respondida, se não são todos.
+    fn is_fine(
+        &self,
+        store: &Store,
+        author: &Rights,
+        post: &Post,
+    ) -> std::result::Result<Option<PublicKey>, Trouble> {
+        let mut whose = None;
+        if !post.is_whole(author.key, self.key) {
             return Err(Trouble::NotAllowed);
         }
         if let Some(reply) = &post.reply {
             let target = store.said(reply.to).map_err(broken)?.ok_or(Trouble::Gone)?;
             let is_it = target.post.signature == reply.of && target.post.channel == post.channel;
+            if !author.eyes().see(target.whose) {
+                return Err(Trouble::Gone);
+            }
             if !is_it {
                 return Err(Trouble::NotAllowed);
             }
+            whose = target.whose;
         }
         let is_clean = |poll: &Poll| poll.is_clean() && poll.text() == post.text;
-        if post.poll.as_ref().is_none_or(is_clean) { Ok(()) } else { Err(Trouble::NotAllowed) }
+        if post.poll.as_ref().is_none_or(is_clean) { Ok(whose) } else { Err(Trouble::NotAllowed) }
     }
 
     /// Um de cada vez: com dois votos juntos, a conta mais velha não pode chegar por último.
-    fn show_tally(&self, id: i64, channel: i64) -> Answer {
+    fn show_tally(&self, id: i64, channel: i64, whose: Option<PublicKey>) -> Answer {
         let _turn = lock(&self.turn);
         let poll = lock(&self.store).poll(id).map_err(broken)?;
         let (_, tally) = poll.ok_or(Trouble::Gone)?;
-        self.tell_channel(&Tell::Tallied { id, channel, tally }, channel);
+        self.tell_channel(&Tell::Tallied { id, channel, tally }, channel, whose);
         Ok(())
     }
 
@@ -1784,7 +1832,7 @@ impl Hub {
         let open = store.reports().map_err(broken)?;
         drop(store);
         let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
-        if !rights.sees(Some(&access)) || said.author == key {
+        if !rights.sees(Some(&access)) || !rights.eyes().see(said.whose) || said.author == key {
             return Err(Trouble::NotAllowed);
         }
         let mine = || open.iter().filter(|it| it.by.key == key);
@@ -1850,7 +1898,7 @@ impl Hub {
         store.edit(said.id, &edit).map_err(broken)?;
         drop(store);
         let (id, channel) = (said.id, said.post.channel);
-        self.tell_channel(&Tell::Edited { id, channel, edit }, channel);
+        self.tell_channel(&Tell::Edited { id, channel, edit }, channel, said.whose);
         self.drop_loose();
         Ok(())
     }

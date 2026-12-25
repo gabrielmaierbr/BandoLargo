@@ -493,6 +493,9 @@ impl Worker {
                 let all = all.into_iter().filter_map(|said| said.proven(line.other));
                 state.pins.insert(channel, all.collect());
             }
+            Tell::Reacted { id, channel, all } => {
+                state.copies(id, channel).for_each(|said| said.reactions.clone_from(&all));
+            }
             Tell::Tallied { id, channel, tally } => {
                 state.copies(id, channel).for_each(|said| said.tally = Some(tally.clone()));
             }
