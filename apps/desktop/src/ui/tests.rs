@@ -2938,14 +2938,30 @@ fn every_label_fits_its_fixed_button() {
 #[ignore = "grava imagens para conferir a olho"]
 fn photos() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
-    let _ = std::fs::remove_dir_all(&folder);
+    // `FOTOS=voz,conversa` tira só as que começam assim, e deixa as outras como estão.
+    let only = std::env::var("FOTOS").unwrap_or_default();
+    let only: Vec<_> = only.split(',').filter(|name| !name.is_empty()).collect();
+    if only.is_empty() {
+        let _ = std::fs::remove_dir_all(&folder);
+    } else {
+        for file in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if only.iter().any(|it| name.starts_with(it)) {
+                std::fs::remove_file(file.path()).unwrap();
+            }
+        }
+    }
     let devices = choices();
     let sounds = Sounds::default();
     let (alone, some, full) = (room(0), room(4), room(14));
     let speaking = [PeerId(0)];
     let (pt, en, es) =
         (Language::PortugueseBrazil.texts(), Language::English.texts(), Language::Spanish.texts());
+    let wanted = |name: &str| only.is_empty() || only.iter().any(|it| name.starts_with(it));
     let photo = |name: &str, dark: bool, size: Size, element: Element<'_, Message>| {
+        if !wanted(name) {
+            return;
+        }
         let shot = simulate(element, size)
             .snapshot(&theme::new(if dark { Tone::Dark } else { Tone::Light }))
             .unwrap();
@@ -3082,7 +3098,9 @@ fn photos() {
     let mut hovered = simulate(shown(pt, true, &lively).view(HubPage::Talk(0)), USUAL);
     hovered.point_at(iced::Point::new(500.0, 520.0));
     let shot = hovered.snapshot(&theme::new(Tone::Dark)).unwrap();
-    assert!(shot.matches_image(folder.join("conversa-mouse")).unwrap());
+    assert!(
+        !wanted("conversa-mouse") || shot.matches_image(folder.join("conversa-mouse")).unwrap()
+    );
     drop(hovered);
     let (title, items) = shown(pt, true, &lively).said_options(2).unwrap();
     let at = Some(iced::Point::new(620.0, 300.0));
@@ -3105,6 +3123,48 @@ fn photos() {
     }
     let tall = Size::new(1264.0, 1500.0);
     photo("conversa-gerenciar", true, tall, shown(pt, true, &lively).view(HubPage::Manage(0)));
+    // Os sons do grupo, ao lado da chamada.
+    let mut sounding = call(pt, &full, &speaking);
+    sounding.home = Home { hubs: &lively, servers: &servers, ..sounding.home };
+    photo("voz-sons", true, USUAL, CallView { side: Some(Side::Sounds), ..sounding }.view());
+    // Mensagens de voz: a de outra pessoa, a minha e uma sendo gravada.
+    let (mut spoken, mut kept) = files_chat();
+    spoken.lines.truncate(3);
+    let names = ["audio-20261225-130512-12s.ogg", "musica do bando.ogg", "print.png"];
+    for (line, name) in spoken.lines.iter_mut().zip(names) {
+        line.files[0].name = name.into();
+        line.files[0].size = 96_000;
+        line.files[0].id.owner = Some(PeerId(9));
+    }
+    kept.truncate(3);
+    for it in &mut kept {
+        (it.state, it.id.owner) = (TransferState::Kept, Some(PeerId(9)));
+    }
+    let tone = bandolargo_audio::note::pack(&vec![0.1; 48_000 * 12]).unwrap();
+    let tone = bandolargo_audio::note::Sound::read(&tone).unwrap();
+    let heard = crate::film::Showing::start_audio(spoken.lines[1].files[0].id, tone, None, 0);
+    heard.go_to(0.4);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let talking = Snapshot { transfers: kept, ..room(2) };
+    let showing = Some(&heard);
+    let view = call(pt, &talking, &[]);
+    let view = CallView { side: Some(Side::Chat), chat: &spoken, showing, ..view };
+    photo("voz-no-chat", true, USUAL, view.view());
+    let recorder = bandolargo_audio::note::Recorder::start(None, |_| {}).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    spoken.recorder = Some(recorder);
+    let view = CallView { side: Some(Side::Chat), chat: &spoken, ..call(es, &talking, &[]) };
+    photo("voz-gravando-min-es", false, SMALLEST, view.view());
+    drop(spoken);
+    lively.lives[0].talk.chat.recorder = bandolargo_audio::note::Recorder::start(None, |_| {}).ok();
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    photo(
+        "voz-gravando-servidor",
+        true,
+        USUAL,
+        hub_view(pt, &servers, &lively).view(HubPage::Talk(0)),
+    );
+    lively.lives[0].talk.chat.recorder = None;
     let (servers, hubs) = hub(bandolargo_hub::Role::Owner);
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
@@ -3739,7 +3799,7 @@ fn photos() {
     let moved = iced::mouse::Event::CursorMoved { position: at };
     let _ = screen.simulate([iced::Event::Mouse(moved)]);
     let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
-    assert!(shot.matches_image(folder.join("chat-link")).unwrap());
+    assert!(!wanted("chat-link") || shot.matches_image(folder.join("chat-link")).unwrap());
     let mut linked = linked_chat();
     linked.lines[0].preview.as_mut().unwrap().picture = None;
     let view =
@@ -3770,7 +3830,7 @@ fn photos() {
         let moved = iced::mouse::Event::CursorMoved { position: at };
         let _ = screen.simulate([iced::Event::Mouse(moved)]);
         let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
-        assert!(shot.matches_image(folder.join(name)).unwrap());
+        assert!(!wanted(name) || shot.matches_image(folder.join(name)).unwrap());
     }
     let film = films.lines[1].files[0].id;
     let view = CallView { menu: menu(Target::File(film), 1100.0, 500.0), ..view() };

@@ -23,9 +23,10 @@ use super::widgets::{caption, input, quiet, select, title};
 use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
-use crate::film::Showing;
+use crate::film::{Showing, clock};
 use crate::mention;
 use crate::preview::LinkCard;
+use bandolargo_audio::note::Recorder;
 
 /// Para o cursor já estar no campo quando o painel abre.
 pub const FIELD: &str = "mensagem";
@@ -268,6 +269,7 @@ impl<'a> ChatView<'a> {
             .width(theme::CONTROL)
             .height(theme::CONTROL)
             .on_press_maybe(ready);
+        let go = self.or_record(go.into(), !is_alone);
         let clip = button(iced::widget::center(mark(Icon::Clip, 18.0)))
             .kind(Kind::Secondary)
             .padding(0)
@@ -286,12 +288,61 @@ impl<'a> ChatView<'a> {
         column![]
             .push((!self.chat.files.is_empty()).then(|| self.attachments(room)))
             .push(self.friend.is_none().then(|| row![caption(t.to), to].spacing(8).align_y(Center)))
-            .push(row![clip, field, go].spacing(8).align_y(Center))
+            .push(match &self.chat.recorder {
+                Some(recorder) => self.recording(recorder),
+                None => row![clip, field, go].spacing(8).align_y(Center).into(),
+            })
             .push(warning)
             .push(note)
             .spacing(8)
             .padding(12)
             .into()
+    }
+}
+
+impl<'a> ChatView<'a> {
+    /// Com o campo vazio, o microfone fica no lugar de enviar.
+    pub fn or_record(self, go: Element<'a, Message>, can: bool) -> Element<'a, Message> {
+        if !self.chat.draft.trim().is_empty() || !self.chat.files.is_empty() {
+            return go;
+        }
+        let record = button(iced::widget::center(mark(Icon::Mic, 16.0)))
+            .kind(Kind::Secondary)
+            .padding(0)
+            .width(theme::CONTROL)
+            .height(theme::CONTROL)
+            .on_press_maybe(can.then(|| send(ChatMessage::Record)));
+        hinted(record, self.t.files.record)
+    }
+
+    /// No lugar do campo, enquanto grava: descartar, quanto já foi e enviar.
+    pub fn recording(self, recorder: &'a Recorder) -> Element<'a, Message> {
+        let t = &self.t.files;
+        let tool = |icon, kind, size| {
+            button(iced::widget::center(mark(icon, size)))
+                .kind(kind)
+                .padding(0)
+                .width(theme::CONTROL)
+                .height(theme::CONTROL)
+        };
+        let drop = tool(Icon::Close, Kind::Secondary, 11.0);
+        let drop = hinted(drop.on_press(send(ChatMessage::Recorded(false))), t.record_drop);
+        let go = tool(Icon::Send, Kind::Primary, 16.0).on_press(send(ChatMessage::Recorded(true)));
+        let length = recorder.length();
+        // O aparelho leva um instante para abrir.
+        let is_deaf = !recorder.has_microphone() && length.is_zero();
+        let words = if is_deaf { t.record_none } else { t.recording };
+        let color: theme::Pick = if is_deaf { |c| c.warning } else { |c| c.secondary };
+        let icon = super::icons::icon(Icon::Mic, 14.0, |c| c.danger);
+        let level = iced::widget::progress_bar(0.0..=1.0, recorder.level().fraction())
+            .girth(6)
+            .style(theme::meter);
+        let inside = row![icon, caption(words).style(theme::tinted(color)), level]
+            .push(caption(clock(length)))
+            .spacing(10)
+            .align_y(Center);
+        let inside = container(inside).padding([0, 12]).center_y(theme::CONTROL).width(Fill);
+        row![drop, inside.style(theme::inset), go].spacing(8).align_y(Center).into()
     }
 }
 

@@ -2662,6 +2662,57 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Uma mensagem de voz fica no servidor, e toca sem ser salva.
+    #[test]
+    fn a_voice_message_plays_from_the_server() {
+        use crate::film::{Showing, audio_name};
+        let (mut ana, mut leo, server, folder) = toca("audio");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        #[allow(clippy::cast_precision_loss)]
+        let tone: Vec<_> = (0..3 * 48_000).map(|at| (at as f32 * 0.05).sin() * 0.3).collect();
+        let name = audio_name(Duration::from_secs(3));
+        let file = folder.join(&name);
+        std::fs::write(&file, bandolargo_audio::note::pack(&tone).unwrap()).unwrap();
+        let (_, address, me) = ana.hub_place(key).unwrap();
+        let sent = upload((&address, &me, key), &file, name, |_| true).unwrap();
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "abrir", |_, leo| leo.hubs.lives[0].channel.is_some());
+        let channel = leo.hubs.lives[0].channel.unwrap();
+        ana.say_in_hub(key, channel, String::new(), vec![sent]);
+        until([&mut ana, &mut leo], "chegar", |_, leo| {
+            !leo.hubs.lives[0].talk.chat.lines.is_empty()
+        });
+        let id = leo.hubs.lives[0].talk.chat.lines[0].files[0].id;
+        chat(&mut leo, ChatMessage::Volume(0));
+        chat(&mut leo, ChatMessage::Play(id));
+        let playing = |app: &App| app.hubs.lives[0].talk.showing.as_ref().map(Showing::state);
+        until([&mut ana, &mut leo], "abrir o som", |_, leo| playing(leo).is_some());
+        assert_eq!(playing(&leo).unwrap().length, Duration::from_secs(3));
+        // Uma máquina sem saída de som só abre o arquivo.
+        let output = bandolargo_audio::Flow::Output;
+        if !bandolargo_audio::devices(output).unwrap_or_default().is_empty() {
+            until([&mut ana, &mut leo], "tocar", |_, leo| {
+                playing(leo).unwrap().position > Duration::from_millis(300)
+            });
+            chat(&mut leo, ChatMessage::GoTo(0.9));
+            until([&mut ana, &mut leo], "acabar", |_, leo| playing(leo).unwrap().ended);
+        }
+        // Um arquivo qualquer com esse nome não derruba nada.
+        std::fs::write(&file, b"OggS isto nao e audio").unwrap();
+        let sent = upload((&address, &me, key), &file, "falso.ogg".into(), |_| true).unwrap();
+        ana.say_in_hub(key, channel, String::new(), vec![sent]);
+        until([&mut ana, &mut leo], "chegar o falso", |_, leo| {
+            leo.hubs.lives[0].talk.chat.lines.len() == 2
+        });
+        let id = leo.hubs.lives[0].talk.chat.lines[1].files[0].id;
+        leo.news = None;
+        chat(&mut leo, ChatMessage::Play(id));
+        until([&mut ana, &mut leo], "avisar", |_, leo| leo.news.is_some());
+        assert!(leo.hubs.lives[0].talk.showing.is_none());
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// A conversa era de quem entrou primeiro. Banido, ela recomeça sem ele, e ninguém clica em nada.
     #[test]
     fn the_talk_goes_on_when_the_first_one_is_banned() {

@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::app::HUB;
-use crate::film::is_film;
+use crate::film::{is_audio, is_film};
 use crate::friends::PAST;
 use crate::past::OLD;
 use crate::pictures::{Picture, comes_alone};
 use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
+use bandolargo_audio::note::Recorder;
 use bandolargo_network::{
     FileId, MAX_TEXT_LETTERS, PeerId, Preview, Snapshot, Transfer, TransferState, clean_text,
 };
@@ -97,6 +98,10 @@ pub struct FileCard {
 }
 
 impl FileCard {
+    pub fn is_audio(&self) -> bool {
+        is_audio(&self.name)
+    }
+
     pub fn is_film(&self) -> bool {
         is_film(&self.name)
     }
@@ -164,6 +169,8 @@ pub struct Chat {
     pub wanted: Option<FileId>,
     /// Dos vídeos, em porcentagem.
     pub volume: Volume,
+    /// A mensagem de voz que estou gravando.
+    pub recorder: Option<Recorder>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +232,12 @@ pub enum ChatMessage {
     FileCopied(FileId, bool),
     /// Abre o vídeo no programa que a pessoa usa.
     OpenOutside(FileId),
+    /// Começa a gravar uma mensagem de voz.
+    Record,
+    /// Manda o que foi gravado, ou joga fora.
+    Recorded(bool),
+    /// O arquivo dela, pronto para ir.
+    Spoken(Vec<Attachment>),
 }
 
 impl Chat {

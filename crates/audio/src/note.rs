@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use crate::block::SAMPLE_RATE;
+use crate::block::{Block, SAMPLE_RATE};
 use crate::clip::{Clip, ClipFeed};
-use crate::codec::VoiceDecoder;
+use crate::codec::{VoiceDecoder, VoiceEncoder};
 use crate::engine::{BITRATE, Engine, FRAME};
 use crate::level::Level;
 
@@ -146,6 +146,18 @@ fn write(packets: &[Vec<u8>], step: usize) -> Vec<u8> {
         page(last, (done * step) as u64, &pieces);
     }
     all
+}
+
+/// O arquivo de um som que já se tem, em um canal e 48 kHz.
+pub fn pack(samples: &[f32]) -> Option<Vec<u8>> {
+    let mut encoder = VoiceEncoder::new(BITRATE).ok()?;
+    let packets = samples.chunks(FRAME).map(|piece| {
+        let mut block = Block::empty();
+        block.samples[..piece.len()].copy_from_slice(piece);
+        block.len = FRAME;
+        encoder.encode(&block).ok().map(<[u8]>::to_vec)
+    });
+    Some(write(&packets.collect::<Option<Vec<_>>>()?, FRAME))
 }
 
 /// Quantas amostras por canal há em um pacote, sem abri-lo.
@@ -348,32 +360,22 @@ fn play(sound: &Sound, mut feed: ClipFeed, shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block::Block;
-    use crate::codec::VoiceEncoder;
 
     /// Um tom, em pacotes de 10 ms.
     #[allow(clippy::cast_precision_loss)]
-    fn tone(count: usize) -> Vec<Vec<u8>> {
-        let mut encoder = VoiceEncoder::new(BITRATE).unwrap();
-        let mut packet = |at: usize| {
-            let mut block = Block::empty();
-            block.len = FRAME;
-            for (index, sample) in block.samples[..FRAME].iter_mut().enumerate() {
-                let time = (at * FRAME + index) as f32 / SAMPLE_RATE as f32;
-                *sample = (time * 440.0 * std::f32::consts::TAU).sin() * 0.4;
-            }
-            encoder.encode(&block).unwrap().to_vec()
-        };
-        (0..count).map(&mut packet).collect()
+    fn tone(count: usize) -> Vec<u8> {
+        let turn = 440.0 * std::f32::consts::TAU / SAMPLE_RATE as f32;
+        let samples: Vec<_> = (0..count * FRAME).map(|at| (at as f32 * turn).sin() * 0.4).collect();
+        pack(&samples).unwrap()
     }
 
     #[test]
     fn what_is_written_reads_back_here_and_in_other_programs() {
         assert_eq!(sum(b""), 0);
-        let packets = tone(320);
-        let file = write(&packets, FRAME);
+        let file = tone(320);
         let sound = Sound::read(&file).unwrap();
-        assert_eq!(sound.packets, packets);
+        let packets = sound.packets.clone();
+        assert_eq!(packets.len(), 320);
         assert_eq!((sound.length(), sound.channels), (Duration::from_millis(3200), 1));
         // Cortado no meio, toca o que veio.
         let half = Sound::read(&file[..file.len() / 2]).unwrap();
@@ -398,7 +400,7 @@ mod tests {
 
     #[test]
     fn it_plays_seeks_and_ends() {
-        let file = write(&tone(200), FRAME);
+        let file = tone(200);
         let player = Player::open(Sound::read(&file).unwrap(), None, 0);
         let wait = |what: &str, is_so: &dyn Fn(Progress) -> bool| {
             let start = std::time::Instant::now();

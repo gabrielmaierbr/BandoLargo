@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::film::audio_comes_alone;
 use bandolargo_network::{FileId, clean_file_name};
 use bandolargo_window::{Pasted, Pixels};
 use iced::widget::image::Handle;
@@ -129,7 +130,8 @@ impl Album {
 
     /// Onde guardar esta, se ela puder chegar sozinha.
     pub fn place_for(&mut self, id: FileId, name: &str, size: u64) -> Option<PathBuf> {
-        if !comes_alone(name, size) || self.used + size > MOST {
+        let is_welcome = comes_alone(name, size) || audio_comes_alone(name, size);
+        if !is_welcome || self.used + size > MOST {
             return None;
         }
         let place = self.place(id, name)?;

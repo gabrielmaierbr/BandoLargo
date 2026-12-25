@@ -64,9 +64,15 @@ impl Talk {
         all.any(Picture::is_moving)
     }
 
+    /// Um vídeo, que pede a tela a cada quadro.
+    pub fn is_playing(&self) -> bool {
+        self.showing.as_ref().is_some_and(|it| it.screen().is_some())
+    }
+
     /// Há algo a acompanhar além do texto.
     pub fn is_busy(&self) -> bool {
         self.showing.is_some()
+            || self.chat.recorder.is_some()
             || self.chat.wanted.is_some()
             || !(self.arrived.is_empty() && self.saves.is_empty())
     }
@@ -212,7 +218,7 @@ impl Circle {
     }
 
     pub fn is_showing(&self) -> bool {
-        self.lives.values().any(|live| live.talk.showing.is_some())
+        self.lives.values().any(|live| live.talk.is_playing())
     }
 
     pub fn people(&self) -> impl Iterator<Item = &Person> {

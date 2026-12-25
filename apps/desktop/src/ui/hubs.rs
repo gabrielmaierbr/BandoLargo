@@ -1286,12 +1286,18 @@ impl<'a> HubView<'a> {
                 .id(super::chat::FIELD)
                 .on_submit_maybe(first.or_else(|| ready.clone()));
         let wide = |icon, kind| tool(icon, kind).width(theme::CONTROL).height(theme::CONTROL);
-        let go = wide(Icon::Send, Kind::Primary).on_press_maybe(ready);
+        let go = wide(Icon::Send, Kind::Primary).on_press_maybe(ready).into();
+        let can_speak = live.sending.is_none() && live.channel.is_some();
+        let go = if is_new { self.chat(live).or_record(go, can_speak) } else { go };
         let clip = wide(Icon::Clip, Kind::Secondary).on_press(send(ChatMessage::Attach));
         // Mudando uma mensagem, só o texto muda.
         let clip = is_new.then(|| hinted(clip, self.t.files.attach));
         let poll = is_new.then(|| self.poll_button(live)).flatten();
         let line = row![].push(clip).push(poll).push(field).push(go).spacing(8).align_y(Center);
+        let line: Element<'a, Message> = match &chat.recorder {
+            Some(recorder) => self.chat(live).recording(recorder),
+            None => line.into(),
+        };
         let people = (!offered.is_empty()).then(|| self.people_to_mark(live, &offered));
         let content = column![].push(people).push(rewriting).push(files).push(going).push(line);
         let key = live.state.key;

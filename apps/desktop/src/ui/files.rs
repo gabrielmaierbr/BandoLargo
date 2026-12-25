@@ -20,7 +20,7 @@ use super::widgets::{caption, small};
 use super::{fonts, widgets};
 use crate::app::{HUB, Message};
 use crate::chat::{Chat, ChatMessage, FileCard};
-use crate::film::{Showing, clock};
+use crate::film::{Showing, clock, length_in};
 use crate::pictures::Picture;
 
 /// Espaço do cartão, e o máximo que uma imagem ocupa da conversa.
@@ -184,6 +184,9 @@ impl<'a> Files<'a> {
         if file.is_film() && self.can_play(file) {
             return self.film(file);
         }
+        if file.is_audio() && self.can_play(file) {
+            return self.audio(file);
+        }
         // Do registro, que não diz o que foi feito dele.
         if file.is_old() {
             return head.spacing(8).align_y(Center).into();
@@ -221,9 +224,11 @@ impl<'a> Files<'a> {
         let here = file.here(self.snapshot);
         let state = file.arrival(self.snapshot).map(|transfer| &transfer.state);
         let mut items = Vec::new();
-        if file.is_film() && PLAYS_FILMS {
+        let plays = (file.is_film() && PLAYS_FILMS) || file.is_audio();
+        if plays {
             let volume = self.chat.volume.0;
-            items.push(Item::Slider(widgets::volume(f.film_volume, volume, 100, |percent| {
+            let label = if file.is_audio() { f.audio_volume } else { f.film_volume };
+            items.push(Item::Slider(widgets::volume(label, volume, 100, |percent| {
                 send(ChatMessage::Volume(percent))
             })));
         }
@@ -315,7 +320,7 @@ impl<'a> Files<'a> {
         let picture = match (showing, size) {
             // Ampliado, ele já está à vista.
             (Some(showing), Some(_)) if !is_enlarged => {
-                View::new(showing.player.screen.clone()).view()
+                showing.screen().map_or_else(|| space().into(), |it| View::new(it.clone()).view())
             }
             _ => space().into(),
         };
@@ -348,6 +353,40 @@ impl<'a> Files<'a> {
             .push(transfer)
             .spacing(6)
             .into()
+    }
+
+    /// Uma mensagem de voz: tocar, onde está e quanto dura.
+    fn audio(self, file: &'a FileCard) -> Element<'a, Message> {
+        let showing = self.showing.filter(|showing| showing.id == file.id);
+        let state = showing.map(Showing::state);
+        let is_playing = state.as_ref().is_some_and(|state| !state.paused);
+        let is_loading = self.chat.wanted == Some(file.id);
+        let icon = if is_playing { Icon::Pause } else { Icon::Play };
+        let play =
+            super::hubs::tool(icon, Kind::Secondary).on_press(send(ChatMessage::Play(file.id)));
+        let length = state.as_ref().map(|state| state.length).or_else(|| length_in(&file.name));
+        let part = state.as_ref().map_or(0.0, |state| {
+            state.position.as_secs_f32() / state.length.as_secs_f32().max(0.001)
+        });
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let now = (part * 1000.0) as u16;
+        let bar = widgets::slide(0..=1000_u16, now.min(1000), 1, |now| {
+            send(ChatMessage::GoTo(f32::from(now) / 1000.0))
+        });
+        let words = match (state, length) {
+            _ if is_loading => self.t.files.loading.to_owned(),
+            (Some(state), _) => format!("{} / {}", clock(state.position), clock(state.length)),
+            (None, Some(length)) => clock(length),
+            (None, None) => size(file.size, self.t),
+        };
+        let line = row![play, container(bar).width(Fill), caption(words)];
+        let line = line.spacing(10).align_y(Center);
+        let card = container(line).padding([6, 10]).width(Fill).max_width(WIDTH);
+        let card: Element<'a, Message> = card.style(theme::inset).into();
+        // Até todos receberem, quanto falta.
+        let is_mine = file.id.owner.is_none();
+        let name = is_mine.then(|| self.below(file, space().into()));
+        column![card].push(name).spacing(4).into()
     }
 
     /// Os botões por cima do vídeo, no cartão e ampliado.
@@ -386,11 +425,12 @@ impl<'a> Files<'a> {
         let showing = self.showing.filter(|showing| showing.id == file.id)?;
         let state = showing.state();
         let (width, height) = state.size?;
+        let screen = showing.screen()?;
         let film = responsive(move |space| {
             #[allow(clippy::cast_precision_loss)]
             let shape = height as f32 / width.max(1) as f32;
             let wide = space.width.min(space.height / shape);
-            let picture = View::new(showing.player.screen.clone()).view();
+            let picture = View::new(screen.clone()).view();
             let picture = container(picture).width(wide).height(wide * shape);
             let film = self.controls(file, picture.into(), Some(&state));
             let film = film.first(Icon::Close, send(ChatMessage::Enlarge(None)));
