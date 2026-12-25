@@ -378,11 +378,19 @@ impl Worker {
         let purpose = Purpose::Talk { code: self.code.clone() };
         line.send(&hello(&self.me, line.other, self.name.clone(), purpose))?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+        // Como apareço, se mudou depois da apresentação e antes de o servidor responder.
+        let mut later = Vec::new();
         while !self.is_closed() {
+            if self.was_open() {
+                for ask in later.drain(..) {
+                    line.send(&ask)?;
+                }
+            }
             loop {
                 match self.asked.try_recv() {
                     // O que se escreve fora do ar espera em `unsent`.
                     Ok(ask) if self.was_open() || matches!(ask, Ask::Code(_)) => line.send(&ask)?,
+                    Ok(ask @ (Ask::Mood(_) | Ask::Phrase(_) | Ask::Badge(_))) => later.push(ask),
                     Ok(_) => {}
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return Ok(true),

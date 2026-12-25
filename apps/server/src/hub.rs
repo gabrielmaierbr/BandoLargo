@@ -1123,6 +1123,7 @@ impl Hub {
                 let channel = whose.ok_or(Trouble::Gone)?.1;
                 sees(Kind::Text, channel)?;
                 can(Power::Messages)?;
+                let turn = lock(&self.turn);
                 let store = lock(&self.store);
                 if on && store.pins(channel).map_err(broken)?.len() >= MOST_PINS {
                     return Err(Trouble::Full);
@@ -1131,6 +1132,7 @@ impl Hub {
                 drop(store);
                 if has_changed {
                     self.tell_channel(&Tell::Pinned { id, channel, on }, channel);
+                    drop(turn);
                     self.note(key, &Deed::Pinned { place: self.place(channel), on });
                 }
             }
@@ -1734,7 +1736,9 @@ impl Hub {
         if post.poll.as_ref().is_none_or(is_clean) { Ok(()) } else { Err(Trouble::NotAllowed) }
     }
 
+    /// Um de cada vez: com dois votos juntos, a conta mais velha não pode chegar por último.
     fn show_tally(&self, id: i64, channel: i64) -> Answer {
+        let _turn = lock(&self.turn);
         let poll = lock(&self.store).poll(id).map_err(broken)?;
         let (_, tally) = poll.ok_or(Trouble::Gone)?;
         self.tell_channel(&Tell::Tallied { id, channel, tally }, channel);
@@ -1816,6 +1820,7 @@ impl Hub {
     }
 
     fn show_reports(&self) {
+        let _turn = lock(&self.turn);
         for rights in self.rights().into_iter().filter(|it| it.can(Power::Messages)) {
             let all = self.reports_for(rights.key);
             self.tell(&Tell::Reports(all), |key| key == rights.key);

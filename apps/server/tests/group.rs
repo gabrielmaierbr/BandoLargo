@@ -599,6 +599,9 @@ fn someone_can_be_hushed_for_everyone() {
     let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
         .map(|(number, name)| enter(&server, number, name, None));
     until(&ana, "os três", |it| it.members.len() == 3 && !it.voices.is_empty());
+    for one in [&bia, &leo] {
+        until(one, "entrar", |it| it.phase == Phase::Open);
+    }
     let voice = ana.with(|it| it.voices[0].id);
     let who = key(3).public();
     let is_hushed = |it: &State, voice| {
@@ -1063,7 +1066,7 @@ fn an_unlinked_computer_loses_the_server_at_once() {
     let (voice, secret) = other.with(|it| (it.voices[0].id, it.voices[0].secret.clone()));
     let ticket = Ticket::random().unwrap().to_string();
     other.ask(Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() });
-    until(&ana, "na voz", |it| it.voices[0].people.len() == 1);
+    until(&ana, "na voz", |it| it.voices.first().is_some_and(|it| it.people.len() == 1));
 
     main.set_linked(on(desktop_again, &one));
     until(&other, "desligado", |it| {
@@ -1140,7 +1143,7 @@ fn people_are_carried_between_voice_channels() {
     until(&ana, "entrar", |it| it.phase == Phase::Open);
     ana.ask(Ask::NewVoice { name: "jogos".into() });
     ana.ask(Ask::NewVoice { name: "chefes".into() });
-    for client in [&ana, &leo] {
+    for client in [&ana, &bia, &leo] {
         until(client, "ver os canais", |it| it.voices.len() == 3);
     }
     let [first, second, closed] =
@@ -1283,7 +1286,9 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
 
     // Religado, quem estava continua no canal, com o mesmo bilhete. Apagado, o canal não volta.
     ana.ask(Ask::DropVoice { id: second });
-    until(&leo, "o canal sumir", |it| it.voices.len() == 1);
+    for client in [&ana, &leo] {
+        until(client, "o canal sumir", |it| it.voices.len() == 1);
+    }
     let port = server.address.port();
     drop(server);
     until(&ana, "cair", |it| it.phase == Phase::Lost && people(it) == [0]);
@@ -1394,6 +1399,9 @@ fn grades_decide_who_sees_and_who_does_what() {
     let [ana, bia, leo] = [(1, "Ana"), (2, "Bia"), (3, "Leo")]
         .map(|(number, name)| enter(&server, number, name, None));
     until(&ana, "os três", |it| it.members.len() == 3 && it.voices.len() == 1);
+    for one in [&bia, &leo] {
+        until(one, "entrar", |it| it.phase == Phase::Open);
+    }
     let is_refused = |client: &Client, ask: Ask, why| {
         client.ask(ask);
         assert_eq!(trouble(client), why);
@@ -1405,6 +1413,7 @@ fn grades_decide_who_sees_and_who_does_what() {
         ana.ask(Ask::NewGrade { name: name.into() });
     }
     until(&leo, "ver os cargos", |it| it.grades.len() == 2);
+    until(&ana, "os cargos", |it| it.grades.len() == 2);
     let (table, keepers) = ana.with(|it| (it.grades[0].id, it.grades[1].id));
     ana.ask(Ask::Grant { key: key(2).public(), grades: vec![table, 999] });
     let grades = |it: &State, name: &str| {
@@ -1415,6 +1424,7 @@ fn grades_decide_who_sees_and_who_does_what() {
     // Um canal de texto e um de voz só da mesa.
     ana.ask(Ask::NewChannel { name: "mesa".into() });
     until(&leo, "o canal", |it| it.channels.len() == 2);
+    until(&ana, "o canal", |it| it.channels.len() == 2);
     let mut secret = ana.with(|it| it.channels[1].clone());
     secret.access = Some(Access::Only(vec![table]));
     ana.ask(Ask::ChangeChannel(secret.clone()));
