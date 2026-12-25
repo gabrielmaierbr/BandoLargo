@@ -988,8 +988,11 @@ fn a_backup_comes_back_whole() {
     for file in std::fs::read_dir(plan.folder.join("arquivos")).unwrap().flatten() {
         assert_ne!(file.file_name().to_string_lossy(), map);
     }
-    let text = std::fs::read(plan.folder.join(format!("copia-{first}.bando"))).unwrap();
+    let named = |brand: brand::Brand| plan.folder.join(format!("copia-{first}{}", brand.backup));
+    let text = std::fs::read(named(brand::NOW)).unwrap();
     assert!(!text.windows(6).any(|it| it == b"backup" || it == b"SQLite"));
+    // Feita com o outro nome, ela vale igual, até para restaurar.
+    std::fs::rename(named(brand::NOW), named(brand::OTHER)).unwrap();
 
     // Apagado do servidor, o arquivo só sai do backup quando nenhuma cópia o cita.
     let id = find(&ana, "mapa").id;
