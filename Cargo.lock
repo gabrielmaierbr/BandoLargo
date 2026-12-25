@@ -3024,6 +3024,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moment"
+version = "0.0.0"
+dependencies = [
+ "bandolargo-protocol",
+ "ogg",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

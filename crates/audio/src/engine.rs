@@ -14,6 +14,7 @@ use crate::codec::{VoiceDecoder, VoiceEncoder};
 use crate::gate::{Gate, Threshold};
 use crate::keeper::Keeper;
 use crate::level::Level;
+use crate::memory::{Memory, SIDES, Sides};
 use crate::microphone::{Leveler, Settings};
 use crate::note::Sound;
 use crate::platform::{self, Flow};
@@ -50,6 +51,9 @@ struct Shared {
     counters: Arc<Counters>,
     /// O que sobra da minha voz com o áudio total reduzido.
     kept: Volume,
+    /// Os últimos segundos, enquanto se quer lembrar deles.
+    memory: Mutex<Memory>,
+    remembers: AtomicBool,
 }
 
 /// Medidas da voz recebida.
@@ -83,8 +87,9 @@ impl Engine {
         shared.hearing.store(true, Ordering::Relaxed);
         let (captured, to_encode) = RingBuffer::<Block>::new(32);
         let (played, to_compare) = RingBuffer::<Block>::new(64);
+        let (heard, to_remember) = RingBuffer::<Block>::new(64);
         let cleaner = Cleaner::new(shared.cleaning.clone(), to_compare);
-        encode(VoiceEncoder::new(BITRATE)?, to_encode, cleaner, shared.clone());
+        encode(VoiceEncoder::new(BITRATE)?, (to_encode, to_remember), cleaner, shared.clone());
 
         let microphone = Arc::new(Mutex::new((Framer::new(FRAME), captured)));
         let input = Keeper::start(Flow::Input, input, move |device| {
@@ -100,8 +105,9 @@ impl Engine {
         let voices = shared.clone();
         // O que sai no fone é a referência para tirar o eco do microfone.
         let reference = Arc::new(Mutex::new((Framer::new(FRAME), played)));
+        let sides = Arc::new(Mutex::new((Sides::default(), heard)));
         let output = Keeper::start(Flow::Output, output, move |device| {
-            let (voices, reference) = (voices.clone(), reference.clone());
+            let (voices, reference, sides) = (voices.clone(), reference.clone(), sides.clone());
             platform::play(
                 device,
                 1,
@@ -110,10 +116,30 @@ impl Engine {
                     lock(&voices.mixer).fill(data, channels, at, audible);
                     let (framer, played) = &mut *lock(&reference);
                     push(framer, played, data, channels, at);
+                    if voices.remembers.load(Ordering::Relaxed) {
+                        let (sides, heard) = &mut *lock(&sides);
+                        sides.push(data, channels, at, |captured_at, samples| {
+                            let mut block = Block { captured_at, len: SIDES, ..Block::empty() };
+                            block.samples.copy_from_slice(samples);
+                            let _ = heard.push(block);
+                        });
+                    }
                 }),
             )
         });
         Ok(Self { shared, input, output })
+    }
+
+    /// Passa a lembrar dos últimos segundos, ou esquece tudo.
+    pub fn remember(&self, on: bool) {
+        if self.shared.remembers.swap(on, Ordering::Relaxed) && !on {
+            *lock(&self.shared.memory) = Memory::default();
+        }
+    }
+
+    /// O que se ouviu e se falou a partir deste instante, em dois canais e 48 kHz.
+    pub fn remembered(&self, from: u64, length: Duration) -> Vec<f32> {
+        lock(&self.shared.memory).mixed(from, length)
     }
 
     /// Para onde vai a voz captada.
@@ -320,7 +346,7 @@ fn push(
 
 fn encode(
     mut encoder: VoiceEncoder,
-    mut blocks: Consumer<Block>,
+    (mut blocks, mut heard): (Consumer<Block>, Consumer<Block>),
     mut cleaner: Cleaner,
     shared: Arc<Shared>,
 ) {
@@ -328,6 +354,9 @@ fn encode(
         let mut leveler = Leveler::new(shared.microphone.clone());
         let mut gate = Gate::new(shared.threshold.clone());
         while !shared.closed.load(Ordering::Relaxed) {
+            while let Ok(block) = heard.pop() {
+                lock(&shared.memory).hear(block.captured_at, block.samples());
+            }
             let Ok(mut block) = blocks.pop() else {
                 thread::sleep(Duration::from_micros(500));
                 continue;
@@ -343,6 +372,9 @@ fn encode(
             // Mudo: nada do microfone sai deste computador.
             if !shared.sending.load(Ordering::Relaxed) {
                 continue;
+            }
+            if shared.remembers.load(Ordering::Relaxed) {
+                lock(&shared.memory).say(block.captured_at, block.samples());
             }
             if let Some(send) = &*lock(&shared.destination)
                 && let Ok(packet) = encoder.encode(&block)

@@ -13,6 +13,7 @@ mod gate;
 pub mod jingle;
 mod keeper;
 mod level;
+mod memory;
 mod microphone;
 pub mod note;
 pub mod outside;

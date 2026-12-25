@@ -1,0 +1,15 @@
+[package]
+name = "moment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bandolargo-protocol = { path = "../protocol" }
+
+[dev-dependencies]
+ogg = { path = "../ogg" }
+
+[lints]
+workspace = true

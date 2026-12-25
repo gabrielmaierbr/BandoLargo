@@ -651,6 +651,28 @@ mod tests {
         }
     }
 
+    /// O que se salva da tela de alguém também abre no que o Windows usa, com som.
+    #[test]
+    #[ignore = "precisa dos clipes que `cargo test -p moment -- --ignored` faz"]
+    fn saved_moments_play() {
+        let (device, _) = create_device(None).unwrap();
+        Screen::set_window_adapter(crate::gpu::card_of(&device).unwrap());
+        for name in ["clipe-h264.mp4", "clipe-av1.mp4"] {
+            let ear = Arc::new(Ear::default());
+            let player = Player::open(film(&sample(name)), Box::new(Heard(ear.clone())));
+            wait(&player, "abrir", |now| now.size.is_some());
+            wait(&player, "andar", |now| now.position > Duration::from_millis(600));
+            player.seek(Duration::from_secs(20));
+            wait(&player, "pular", |now| now.position > Duration::from_millis(20_300));
+            let state = player.state();
+            let peak = *lock(&ear.peak);
+            println!("{name}: {:?} de {:?}, som {peak:.2}", state.size, state.length);
+            assert_eq!(state.size, Some((640, 360)), "{name}");
+            assert!(state.length.abs_diff(Duration::from_secs(30)) < Duration::from_millis(300));
+            assert!(peak > 0.05, "{name}: sem som");
+        }
+    }
+
     #[test]
     #[ignore = "precisa dos vídeos de tools/film-test.ps1"]
     fn every_format_plays_in_time_and_jumps() {
