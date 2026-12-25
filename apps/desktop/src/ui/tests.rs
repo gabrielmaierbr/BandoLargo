@@ -147,6 +147,7 @@ fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
         friends: &ALL,
         circle,
         can_invite: false,
+        elsewhere: false,
     }
 }
 
@@ -1885,7 +1886,7 @@ fn a_friend_shows_the_same_photo_everywhere() {
 fn a_profile_leaves_and_arrives_by_the_buttons() {
     let (devices, sounds) = (choices(), Sounds::default());
     let tall = Size::new(1280.0, 900.0);
-    let saved = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false };
+    let saved = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: false };
     let opening = |code: &str| {
         let file = std::sync::Arc::default();
         Carry::Opening { file, code: code.into(), is_wrong: false }
@@ -1909,7 +1910,35 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
         let page =
             Preferences { carrying: &saved, ..preferences(t, Tab::Profile, &sounds, &devices) };
         assert!(simulate(page.view(), tall).find("K7QW-MRT4-XH2P-ZN8C").is_ok());
+        // Vincular pede um nome antes. Só o principal vincula, copia a conta e desvincula.
+        let sent = press(&Carry::Idle, false, s.link);
+        assert!(matches!(sent[..], [Message::Carry(CarryMessage::Link)]), "{sent:?}");
+        assert!(press(&Carry::Naming(" ".into()), false, s.link).is_empty());
+        let sent = press(&Carry::Naming("Notebook".into()), false, s.link);
+        assert!(matches!(sent[..], [Message::Carry(CarryMessage::Make)]), "{sent:?}");
+        for is_main in [true, false] {
+            let computers = computers(is_main);
+            let page = preferences(t, Tab::Profile, &sounds, &devices);
+            let page = Preferences { computers: &computers, ..page };
+            let sent = click(page.view(), tall, s.unlink);
+            let asks = matches!(sent[..], [Message::Carry(CarryMessage::AskUnlink(Some(_)))]);
+            assert_eq!(asks, is_main, "{sent:?}");
+            for label in [s.link, s.carry_out] {
+                assert_eq!(click(page.view(), tall, label).is_empty(), !is_main);
+            }
+        }
     }
+}
+
+/// Dois computadores na conta, vistos do principal ou do outro.
+fn computers(is_main: bool) -> crate::app::Computers {
+    let one = |key: u8, name: &str, is_here| {
+        let (since, name) = (1_790_000_000, name.to_owned());
+        let computer = bandolargo_storage::Computer { key: String::new(), name, since };
+        (PublicKey([key; 32]), computer, is_here)
+    };
+    let all = vec![one(1, "GABRIEL-PC", is_main), one(2, "Notebook da sala", !is_main)];
+    crate::app::Computers { all, is_main }
 }
 
 /// O que a rede precisa está à mão nas preferências, na menor janela.
@@ -2098,6 +2127,7 @@ fn preferences<'a>(
         video: video(),
         show_game: true,
         phrase: "",
+        computers: Box::leak(Box::default()),
         cards: &[],
         auto_update: true,
         update: &Status::Latest,
@@ -3475,13 +3505,28 @@ fn photos() {
         ..preferences(es, Tab::Profile, &sounds, &devices)
     };
     photo("pref-perfil-min-es", false, SMALLEST, mine.view());
-    let carried = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false };
+    let carried = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: false };
     let file = std::sync::Arc::default();
     let opening = Carry::Opening { file, code: "K7QW".into(), is_wrong: true };
     let page =
         |t, carrying| Preferences { carrying, ..preferences(t, Tab::Profile, &sounds, &devices) };
     photo("pref-perfil-salvo", true, USUAL, page(pt, &carried).view());
     photo("pref-perfil-abrindo-en", false, USUAL, page(en, &opening).view());
+    const TALL: Size = Size::new(1280.0, 1400.0);
+    let (main, guest) = (computers(true), computers(false));
+    let of = |t, computers| Preferences { computers, ..page(t, &Carry::Idle) };
+    photo("computadores", true, TALL, of(pt, &main).view());
+    photo("computadores-outro-es", false, TALL, of(es, &guest).view());
+    let naming = Carry::Naming("Notebook".into());
+    photo("computadores-nome", true, TALL, page(pt, &naming).view());
+    let linked = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: false, links: true };
+    photo("computadores-codigo", true, TALL, page(pt, &linked).view());
+    let ask = super::preferences::unlink(pt, (PublicKey([2; 32]), "Notebook da sala"), None);
+    let layers = iced::widget::stack![of(pt, &main).view(), ask];
+    photo("computadores-desvincular", true, USUAL, layers.into());
+    let out = crate::app::Gate { step: crate::app::Step::Unlinked, ..Default::default() };
+    photo("computadores-fora", true, USUAL, super::gate::view(pt, true, &out));
+    photo("computadores-fora-min-es", false, SMALLEST, super::gate::view(es, false, &out));
     photo("inicio-sem-nome", true, USUAL, Home { nickname: "", ..home(pt) }.view());
     let about = preferences(pt, Tab::Updates, &sounds, &devices);
     let about = Preferences { update: &ready, in_call: true, ..about };
@@ -3626,6 +3671,13 @@ fn photos() {
         }
     }
     photo("amigos", true, USUAL, amid(&saved, &all).view());
+    for (name, t, dark, size) in [
+        ("amigos-em-outro", Language::PortugueseBrazil.texts(), true, USUAL),
+        ("amigos-em-outro-min-es", Language::Spanish.texts(), false, SMALLEST),
+    ] {
+        let friends = FriendsView { elsewhere: true, ..friends(t, &all) };
+        photo(name, dark, size, Home { friends, dark, ..home(t) }.view());
+    }
     // Os status, no meu cartão.
     let t = Language::PortugueseBrazil.texts();
     let options = |t: &'static Texts| {

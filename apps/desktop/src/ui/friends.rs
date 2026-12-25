@@ -59,6 +59,8 @@ pub enum FriendsMessage {
     /// O ID que a pessoa está escrevendo.
     Draft(String),
     Add,
+    /// Atende os amigos neste computador, no lugar do outro.
+    UseHere,
     /// Alguém de um servidor.
     AddKey(PublicKey),
     CopyId,
@@ -106,6 +108,8 @@ pub struct FriendsView<'a> {
     pub circle: &'a Circle,
     /// Estou em uma sala, e dá para chamar alguém.
     pub can_invite: bool,
+    /// Outro computador meu atende os amigos.
+    pub elsewhere: bool,
 }
 
 impl<'a> FriendsView<'a> {
@@ -191,7 +195,15 @@ impl<'a> FriendsView<'a> {
             })
             .style(theme::tinted(|c| c.warning))
         });
+        let elsewhere = self.elsewhere.then(|| {
+            let here = small(t.use_here, Kind::Primary, theme::SMALL);
+            let here = here.on_press(send(FriendsMessage::UseHere));
+            let words = text(t.elsewhere).size(13).width(Fill);
+            let content = row![words, here].spacing(8).align_y(Center);
+            container(content).padding(10).width(Fill).style(theme::panel)
+        });
         let top = column![title(t.title)]
+            .push(elsewhere)
             .push(id)
             .push(column![add.spacing(8)].push(trouble).spacing(6))
             .spacing(14)

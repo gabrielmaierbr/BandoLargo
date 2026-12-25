@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bandolargo_network::{Identity, PublicKey, code, pack, unpack};
-use bandolargo_storage::{Friend, KnownPerson, SavedRoom, SavedServer, Settings};
+use bandolargo_network::{Identity, PublicKey, Roster, clean_name, code, pack, unpack};
+use bandolargo_storage::{Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings};
 use iced::{Task, clipboard};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,14 @@ const MOST: u64 = 32 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub enum CarryMessage {
     Export,
+    /// Dá um nome ao computador que vai ser vinculado.
+    Link,
+    Name(String),
+    /// Salva o arquivo que o vincula.
+    Make,
+    /// Pergunta antes de desvincular este, ou desiste.
+    AskUnlink(Option<PublicKey>),
+    Unlink(PublicKey),
     /// Salvo, com o código que o abre. `None` se não deu.
     Saved(Option<String>),
     Copy,
@@ -36,9 +44,12 @@ pub enum CarryMessage {
 pub enum Carry {
     #[default]
     Idle,
+    Naming(String),
     Saved {
         code: String,
         copied: bool,
+        /// Vincula um computador. Senão, é uma cópia da conta.
+        links: bool,
     },
     Opening {
         file: Arc<Vec<u8>>,
@@ -62,12 +73,19 @@ pub struct Luggage {
     people: Vec<KnownPerson>,
     rooms: Vec<SavedRoom>,
     servers: Vec<SavedServer>,
+    /// Os computadores da conta. As versões até a 0.16.1 a ignoram.
+    links: Option<Links>,
 }
 
 impl Luggage {
     /// `None` com o código errado, ou um arquivo que não é um perfil.
     pub fn open(file: &[u8], code: &str) -> Option<Self> {
         serde_json::from_slice(&unpack(file, code)?).ok()
+    }
+
+    /// Veio do computador principal, para vincular este.
+    pub fn is_link(&self) -> bool {
+        self.links.as_ref().is_some_and(|links| links.keeper.is_none())
     }
 }
 
@@ -117,28 +135,48 @@ impl App {
     pub(super) fn carry(&mut self, message: CarryMessage) -> Task<Message> {
         match message {
             CarryMessage::Export => {
-                let Some((file, code)) = self.luggage() else {
-                    return self.carry(CarryMessage::Saved(None));
-                };
-                let (file, code) = (Arc::new(file), Arc::new(code));
-                let chosen = dialog(self.main, |dialog| {
-                    dialog.set_file_name(FILE).add_filter("BandoLargo", &[KIND]).save_file()
-                });
-                return chosen.and_then(move |chosen| {
-                    let (path, file) = (PathBuf::from(chosen.path()), file.clone());
-                    let code = code.clone();
-                    in_background(move || {
-                        std::fs::write(path, &*file).ok().map(|()| code.to_string())
-                    })
-                    .map(|code| Message::Carry(CarryMessage::Saved(code.flatten())))
-                });
+                self.new_links = None;
+                let luggage = self.luggage();
+                return self.save_luggage(luggage);
             }
-            CarryMessage::Saved(Some(code)) => self.carrying = Carry::Saved { code, copied: false },
+            CarryMessage::Link if self.computers.is_full() => {
+                let words = (self.t().settings.link_full)(&Roster::MOST.to_string());
+                self.news = Some((words, Instant::now()));
+            }
+            CarryMessage::Link => self.carrying = Carry::Naming(String::new()),
+            CarryMessage::Name(typed) => {
+                if let Carry::Naming(name) = &mut self.carrying {
+                    *name = typed.chars().take(32).collect();
+                }
+            }
+            CarryMessage::Make => {
+                let Carry::Naming(name) = &self.carrying else { return Task::none() };
+                let (name, here) = (clean_name(name), self.t().settings.link_here);
+                let both = self.seed.and_then(|seed| self.computers.with(seed, &name, here));
+                let (mine, theirs) = both.unzip();
+                self.new_links = mine;
+                let luggage = theirs.and_then(|theirs| self.luggage_with(Some(theirs)));
+                return self.save_luggage(luggage);
+            }
+            CarryMessage::AskUnlink(key) => self.unlinking = key,
+            CarryMessage::Unlink(key) => {
+                self.unlinking = None;
+                self.unlink(key);
+            }
+            // Só vale depois de o arquivo existir: antes, a lista teria um computador que ninguém usa.
+            CarryMessage::Saved(Some(code)) => {
+                let links = self.new_links.take();
+                let is_link = links.is_some();
+                if links.is_some_and(|links| !self.set_links(Some(links))) {
+                    return self.carry(CarryMessage::Saved(None));
+                }
+                self.carrying = Carry::Saved { code, copied: false, links: is_link };
+            }
             CarryMessage::Saved(None) | CarryMessage::Read(None) => {
                 self.news = Some((self.t().settings.carry_failed.to_owned(), Instant::now()));
             }
             CarryMessage::Copy => {
-                if let Carry::Saved { code, copied } = &mut self.carrying {
+                if let Carry::Saved { code, copied, .. } = &mut self.carrying {
                     *copied = true;
                     return clipboard::write(code.clone());
                 }
@@ -159,13 +197,15 @@ impl App {
                     return Task::none();
                 };
                 let luggage = Luggage::open(file, code);
+                let is_link = luggage.as_ref().is_some_and(Luggage::is_link);
                 let done = luggage.is_some_and(|luggage| self.adopt(luggage));
                 if let Carry::Opening { is_wrong, .. } = &mut self.carrying {
                     *is_wrong = !done;
                 }
                 if done {
                     self.carrying = Carry::Idle;
-                    let words = self.t().settings.carry_done;
+                    let t = &self.t().settings;
+                    let words = if is_link { t.link_done } else { t.carry_done };
                     self.news = Some((words.to_owned(), Instant::now()));
                     return self.recall();
                 }
@@ -177,6 +217,26 @@ impl App {
 
     /// O arquivo e o código. `None` quando a identidade não está guardada.
     pub(super) fn luggage(&self) -> Option<(Vec<u8>, String)> {
+        self.luggage_with(self.computers.links.clone())
+    }
+
+    fn save_luggage(&mut self, luggage: Option<(Vec<u8>, String)>) -> Task<Message> {
+        let Some((file, code)) = luggage else {
+            return self.carry(CarryMessage::Saved(None));
+        };
+        let (file, code) = (Arc::new(file), Arc::new(code));
+        let chosen = dialog(self.main, |dialog| {
+            dialog.set_file_name(FILE).add_filter("BandoLargo", &[KIND]).save_file()
+        });
+        chosen.and_then(move |chosen| {
+            let (path, file) = (PathBuf::from(chosen.path()), file.clone());
+            let code = code.clone();
+            in_background(move || std::fs::write(path, &*file).ok().map(|()| code.to_string()))
+                .map(|code| Message::Carry(CarryMessage::Saved(code.flatten())))
+        })
+    }
+
+    pub(super) fn luggage_with(&self, links: Option<Links>) -> Option<(Vec<u8>, String)> {
         let store = self.store.as_ref()?;
         let (banner, moving_banner) = store.banner();
         let luggage = Luggage {
@@ -192,6 +252,7 @@ impl App {
             rooms: self.settings.rooms.clone(),
             // O que fica aqui continua aqui. De lá, chega-se pelo código.
             servers: self.settings.servers.iter().cloned().map(away).collect(),
+            links,
         };
         pack(&serde_json::to_vec(&luggage).ok()?).ok()
     }
@@ -217,6 +278,8 @@ impl App {
         self.code = Some(code(identity.key()));
         self.identity = Some(Arc::new(identity));
         self.circle.erased.clear();
+        // A lista que valia aqui era a da outra conta.
+        self.set_links(luggage.links.take());
         unpack_into(&mut self.settings, &mut luggage);
         self.blocked = blocked(&self.settings.people);
         if let Some(photo) = luggage.photo {

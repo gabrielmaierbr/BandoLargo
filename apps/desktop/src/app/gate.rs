@@ -41,6 +41,8 @@ pub enum Step {
     Pin { id: String, removes: bool },
     /// Apagar este, que não tem PIN?
     Remove(String),
+    /// A conta deste perfil não vale mais neste computador.
+    Unlinked,
     /// Um arquivo escolhido, que precisa do código dele.
     Import(Arc<Vec<u8>>),
 }
@@ -122,15 +124,23 @@ pub fn arrive(hidden: bool) -> (Settings, Option<Store>, Option<Gate>) {
         let store = Store::open().ok();
         (store.as_ref().map(Store::load).unwrap_or_default(), store)
     };
+    let is_out = |store: &Option<Store>| store.as_ref().is_some_and(Store::is_unlinked);
+    let unlinked = |root, all| {
+        place::choose("");
+        (plain_settings(root), None, Some(Gate { all, step: Step::Unlinked, ..Gate::default() }))
+    };
     if !has_choice {
         let (settings, store) = open("");
+        if is_out(&store) {
+            return unlinked(root, all);
+        }
         return (settings, store, None);
     }
     let is_free = all.iter().any(|it| it.profile.id == last && !it.profile.has_pin);
     if is_free {
         // Sem ninguém para escolher, ou voltando de uma troca de versão no meio da chamada.
         let (settings, store) = open(&last);
-        if hidden || settings.interface.resume.is_some() {
+        if !is_out(&store) && (hidden || settings.interface.resume.is_some()) {
             return (settings, store, None);
         }
         place::choose("");
@@ -244,7 +254,7 @@ impl App {
                 }
                 return Task::batch([entered, self.recall()]);
             }
-            Step::Choose | Step::Remove(_) => {}
+            Step::Choose | Step::Remove(_) | Step::Unlinked => {}
         }
         Task::none()
     }
@@ -283,6 +293,12 @@ impl App {
             profiles::set_last(&root, id);
         }
         let store = Store::open().ok();
+        if store.as_ref().is_some_and(Store::is_unlinked) {
+            place::choose("");
+            pin::lock();
+            self.show_unlinked();
+            return Task::none();
+        }
         let settings = store.as_ref().map(Store::load).unwrap_or_default();
         let settings = if settings.interface.terms == 0 && settings.interface.language.is_none() {
             // Um perfil novo começa com a aparência que já estava na tela.
@@ -298,6 +314,12 @@ impl App {
         let begun = self.begin_profile();
         let updates = if updates { Task::done(Message::FollowUpdates) } else { Task::none() };
         Task::batch([begun, updates])
+    }
+
+    /// Diz, no lugar da escolha, que a conta não vale mais aqui.
+    pub(super) fn show_unlinked(&mut self) {
+        let all = place::root().as_deref().map(show).unwrap_or_default();
+        self.gate = Some(Gate { all, step: Step::Unlinked, ..Gate::default() });
     }
 
     /// Volta à escolha. O perfil de agora fica fechado, como se o programa tivesse saído.

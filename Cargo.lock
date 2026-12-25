@@ -578,6 +578,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "serde",
+ "serde_json",
  "toml",
  "windows 0.62.2",
 ]

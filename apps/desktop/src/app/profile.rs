@@ -46,6 +46,7 @@ impl App {
             || self.question.is_some()
             || self.camera_page.is_some()
             || self.forgetting.is_some()
+            || self.unlinking.is_some()
             || self.renaming.is_some()
     }
 

@@ -334,6 +334,13 @@ impl Live {
         }
     }
 
+    /// Os computadores da minha conta mudaram.
+    pub fn set_linked(&self, linked: Option<std::sync::Arc<bandolargo_network::Linked>>) {
+        if let Some(client) = &self.client {
+            client.set_linked(linked);
+        }
+    }
+
     /// E a frase do meu perfil.
     pub fn set_phrase(&self, phrase: &str) {
         if let Some(client) = &self.client {
@@ -472,6 +479,7 @@ impl App {
             let phrase = clean_phrase(&self.settings.interface.phrase);
             let me = Key::from_seed(seed);
             let me = me.map(|me| me.on_device(&self.device).in_mood(mood).with_phrase(&phrase));
+            let me = me.map(|me| me.linked_by(self.computers.linked()));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
                 let known = saved.key.parse().ok();
@@ -483,6 +491,10 @@ impl App {
             has_changed |= self.follow_hub(index);
         }
         has_changed |= self.join_twins();
+        let mut all = self.hubs.lives.iter();
+        if let Some(roster) = all.find_map(|live| live.state.unlinked.clone()) {
+            self.heard_unlinked(&roster);
+        }
         if has_changed {
             self.persist();
         }

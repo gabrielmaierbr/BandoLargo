@@ -90,6 +90,7 @@ pub use window_place::Seen;
 mod alerts;
 mod carry;
 mod circle;
+mod computers;
 mod faces;
 mod games;
 mod gate;
@@ -109,6 +110,7 @@ use voice::Seat;
 pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
+pub use computers::Shown as Computers;
 use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
@@ -579,6 +581,11 @@ pub struct App {
     robbed: Option<Action>,
     /// Sala guardada que a pessoa talvez queira esquecer.
     forgetting: Option<usize>,
+    computers: computers::Computers,
+    /// Computador que a pessoa talvez queira desvincular.
+    unlinking: Option<PublicKey>,
+    /// A lista que passa a valer quando o arquivo dela for salvo.
+    new_links: Option<bandolargo_storage::Links>,
     /// Sala com o nome sendo trocado, e o que já foi escrito.
     renaming: Option<(usize, String)>,
     /// A sala desta chamada em `settings.rooms`, pela chave.
@@ -703,6 +710,8 @@ impl App {
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
         let (identity, seed) = identity(store.as_ref()).unzip();
         let identity = identity.map(Arc::new);
+        let account = identity.as_ref().map(|it| it.key());
+        let computers = computers::Computers::load(store.as_ref(), account);
         let device = store.as_ref().and_then(Store::device).or_else(|| {
             // Sem onde guardar, vale só até fechar.
             let seed = bandolargo_hub::Key::random_seed().ok()?;
@@ -815,6 +824,9 @@ impl App {
             recording: None,
             robbed: None,
             forgetting: None,
+            computers,
+            unlinking: None,
+            new_links: None,
             renaming: None,
             saved_as: None,
             code: identity.as_ref().map(|identity| code(identity.key())),
@@ -2796,6 +2808,7 @@ impl App {
             || self.circle.considering.take().is_some()
             || self.cropping.take().is_some()
             || self.forgetting.take().is_some()
+            || self.unlinking.take().is_some()
             || self.renaming.take().is_some()
         {
             return Task::none();
@@ -2887,6 +2900,8 @@ impl App {
             lent: None,
             presence: self.standing().clone(),
             phrase: self.phrase().to_owned(),
+            linked: self.computers.linked(),
+            rosters: self.computers.rosters(),
         }
     }
 
@@ -3495,6 +3510,7 @@ impl App {
             self.look_for_cameras(),
             self.follow_game(),
             self.follow_mood(),
+            self.follow_unlinked(),
             self.follow_lender(),
         ]);
         self.follow_voice();
@@ -3710,6 +3726,8 @@ impl App {
     /// O que chega na conversa: mensagens, arquivos e as provas deles.
     fn hear(&mut self, event: Event) {
         match event {
+            Event::Listed(key, roster) => self.heard_list(key, *roster),
+            Event::Unlinked(roster) => self.heard_unlinked(&roster),
             Event::Said { from, number, text, private, proof } => {
                 self.note_said(from, private, text.clone(), proof);
                 self.hear_message((from, number), text, private, None);
@@ -4091,6 +4109,7 @@ impl App {
                 video: &self.settings.video,
                 show_game: self.settings.interface.show_game,
                 phrase: &self.settings.interface.phrase,
+                computers: &self.computers.shown,
                 cards: &self.cards,
                 auto_update: self.settings.interface.auto_update,
                 update: &self.update,

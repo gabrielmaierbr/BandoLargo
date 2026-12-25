@@ -241,7 +241,7 @@ pub fn status<'a>(
     saved: &SavedServer,
     live: Option<&HubLive>,
 ) -> Option<(&'a str, Pick)> {
-    let t = &t.hub;
+    let (t, unlinked) = (&t.hub, t.profiles.unlinked);
     if saved.address.is_empty() {
         return Some((t.no_address, |c| c.warning));
     }
@@ -274,6 +274,7 @@ pub fn status<'a>(
         Phase::Waiting => (t.waiting, |c| c.warning),
         Phase::Guarded => (t.new_device, |c| c.warning),
         Phase::Lost => (t.lost, |c| c.warning),
+        Phase::Unlinked => (unlinked, |c| c.danger),
         Phase::Refused(Refusal::No) => (t.refused, |c| c.danger),
         Phase::Refused(Refusal::Banned) => (t.banned, |c| c.danger),
         Phase::Refused(Refusal::Version) => (t.outdated, |c| c.danger),

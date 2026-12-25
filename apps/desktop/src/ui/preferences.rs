@@ -2,8 +2,8 @@
 
 use bandolargo_audio::Cue;
 use bandolargo_i18n::{Language, Texts};
-use bandolargo_network::Nat;
-use bandolargo_storage::{Shortcuts, Sounds, ThemeChoice, Video};
+use bandolargo_network::{Nat, PublicKey};
+use bandolargo_storage::{Computer, Shortcuts, Sounds, ThemeChoice, Video};
 use bandolargo_window::Firewall;
 use iced::widget::{column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill};
@@ -24,7 +24,9 @@ use super::widgets::{
     action, alert, avatar, caption, card, columns, field, footer, input, option, scroll, segmented,
     select, shorten, slide, small, title, volume,
 };
-use crate::app::{Carry, CarryMessage, GameMessage, Message, PhotoMessage, PinForm, PinMessage};
+use crate::app::{
+    Carry, CarryMessage, Computers, GameMessage, Message, PhotoMessage, PinForm, PinMessage,
+};
 use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
@@ -87,6 +89,34 @@ impl Tab {
     ];
 }
 
+/// O dia, no jeito de quem lê.
+fn day(at: u64) -> String {
+    bandolargo_window::local_moment(at)
+        .map_or_else(String::new, |it| format!("{:02}/{:02}/{}", it.day, it.month, it.year))
+}
+
+/// Pergunta antes de tirar um computador da conta.
+pub fn unlink<'a>(
+    t: &'a Texts,
+    (key, name): (PublicKey, &str),
+    frost: Option<&iced::widget::image::Handle>,
+) -> Element<'a, Message> {
+    let s = &t.settings;
+    let close = Message::Carry(CarryMessage::AskUnlink(None));
+    let buttons = footer(
+        action(t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(close.clone()),
+        action(s.unlink, Kind::Danger, theme::MEDIUM)
+            .on_press(Message::Carry(CarryMessage::Unlink(key))),
+    );
+    let content = column![
+        text((s.unlink_ask)(&shorten(name, 24))).size(18).font(fonts::BOLD),
+        super::widgets::quiet(s.unlink_text),
+        buttons
+    ];
+    let content = card(content.spacing(14)).width(Fill);
+    super::dialog::over(frost, container(content).width(440), Some(close))
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Preferences<'a> {
     pub t: &'a Texts,
@@ -108,6 +138,8 @@ pub struct Preferences<'a> {
     pub video: &'a Video,
     /// Os amigos veem o jogo aberto.
     pub show_game: bool,
+    /// Os que podem usar a conta. Vazio enquanto não vinculei nenhum.
+    pub computers: &'a Computers,
     /// A frase do perfil, enquanto se escreve.
     pub phrase: &'a str,
     /// Nomes das placas de vídeo.
@@ -291,20 +323,58 @@ impl<'a> Preferences<'a> {
         card(content.push(drop).push(buttons).spacing(12)).width(Fill).into()
     }
 
+    /// Um dos computadores que podem usar a conta.
+    fn computer(self, (key, it, is_here): &'a (PublicKey, Computer, bool)) -> Element<'a, Message> {
+        let t = &self.t.settings;
+        let detail = match (is_here, self.computers.is_main) {
+            (true, true) => t.link_here.to_owned(),
+            (true, false) => t.link_guest.to_owned(),
+            _ => (t.link_since)(&day(it.since)),
+        };
+        let icon = super::icons::icon(Icon::Screen, 18.0, |c| c.secondary);
+        let words = column![text(shorten(&it.name, 28)).size(14), caption(detail)].spacing(1);
+        let unlink = (self.computers.is_main && !is_here).then(|| {
+            let ask = Message::Carry(CarryMessage::AskUnlink(Some(*key)));
+            small(t.unlink, Kind::Secondary, theme::MEDIUM).on_press(ask)
+        });
+        let line = row![icon, words.width(Fill)].push(unlink).spacing(12).align_y(Center);
+        container(line).padding([8, 12]).width(Fill).style(theme::inset).into()
+    }
+
     /// Sair deste computador com o perfil, ou chegar com ele.
     fn carry(self) -> Element<'a, Message> {
         let (t, send) = (&self.t.settings, Message::Carry);
         let head = text(t.carry).size(14).font(super::fonts::SEMIBOLD);
         let content = match self.carrying {
             Carry::Idle => {
-                let import = (!self.in_call).then(|| send(CarryMessage::Import));
-                column![head].push(footer(
-                    action(t.carry_in, Kind::Secondary, theme::LARGE).on_press_maybe(import),
-                    action(t.carry_out, Kind::Secondary, theme::LARGE)
-                        .on_press(send(CarryMessage::Export)),
+                let import = action(t.carry_in, Kind::Secondary, theme::LARGE);
+                let import =
+                    import.on_press_maybe((!self.in_call).then(|| send(CarryMessage::Import)));
+                let all = self.computers.all.iter().map(|it| self.computer(it)).collect::<Vec<_>>();
+                let all = (!all.is_empty()).then(|| column(all).spacing(4));
+                let content = column![head].push(all);
+                // Só o principal muda a lista, e só a cópia dele serve para alguma coisa.
+                if self.computers.is_main {
+                    let link = action(t.link, Kind::Secondary, theme::LARGE);
+                    let copy = small(t.carry_out, Kind::Quiet, theme::LARGE);
+                    content
+                        .push(footer(import, link.on_press(send(CarryMessage::Link))))
+                        .push(copy.on_press(send(CarryMessage::Export)))
+                } else {
+                    content.push(footer(space(), import))
+                }
+            }
+            Carry::Naming(name) => {
+                let ready = (!name.trim().is_empty()).then(|| send(CarryMessage::Make));
+                let typed = input(t.link_name, name, move |name| send(CarryMessage::Name(name)))
+                    .on_submit_maybe(ready.clone());
+                column![head, field(t.link_name, typed)].push(footer(
+                    action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
+                        .on_press(send(CarryMessage::Close)),
+                    action(t.link, Kind::Primary, theme::LARGE).on_press_maybe(ready),
                 ))
             }
-            Carry::Saved { code, copied } => {
+            Carry::Saved { code, copied, links } => {
                 let f = &self.t.friends;
                 let label = if *copied { f.copied } else { f.copy };
                 let words = column![
@@ -312,7 +382,8 @@ impl<'a> Preferences<'a> {
                     text(code).size(18).font(super::fonts::BOLD),
                     caption(t.carry_note).style(theme::tinted(|c| c.warning)),
                 ];
-                column![head, words.spacing(4)].push(footer(
+                let hint = links.then(|| text(t.link_hint).size(14));
+                column![head].push(hint).push(words.spacing(4)).push(footer(
                     action(t.back, Kind::Quiet, theme::MEDIUM).on_press(send(CarryMessage::Close)),
                     action(label, Kind::Primary, theme::MEDIUM).on_press(send(CarryMessage::Copy)),
                 ))

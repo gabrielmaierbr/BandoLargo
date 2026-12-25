@@ -536,6 +536,60 @@ struct DeviceFile {
     hidden: String,
 }
 
+/// Um computador da conta, como a pessoa o vê. Os outros só conhecem a chave.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Computer {
+    /// A chave pública dele, em hexadecimal.
+    pub key: String,
+    pub name: String,
+    /// Em segundos desde 1970.
+    pub since: u64,
+}
+
+/// O que este computador sabe dos que podem usar a conta.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Links {
+    /// Os segredos, em hexadecimal: o deste computador e, só no principal, o que assina a lista.
+    pub device: String,
+    pub keeper: Option<String>,
+    /// A lista assinada, em JSON.
+    pub roster: String,
+    pub computers: Vec<Computer>,
+}
+
+/// Sem os segredos, que não podem parar em um registro.
+impl std::fmt::Debug for Links {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Links({} computadores)", self.computers.len())
+    }
+}
+
+/// `links.toml`.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct LinksFile {
+    hidden: String,
+    /// A conta não vale mais aqui.
+    unlinked: bool,
+}
+
+/// A lista de outra conta, em `rosters.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownRoster {
+    pub key: String,
+    /// Em JSON.
+    pub roster: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct RostersFile {
+    rosters: Vec<KnownRoster>,
+}
+
 /// Atalhos que valem com qualquer programa na frente, em `hotkeys.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -709,6 +763,50 @@ impl Store {
         fs::create_dir_all(&self.0).ok()?;
         self.write("device", &DeviceFile { hidden }).ok()?;
         Some(new)
+    }
+
+    /// Os computadores da conta. `None` enquanto não se vinculou nenhum.
+    pub fn links(&self) -> Option<Links> {
+        let file: LinksFile = self.read("links");
+        serde_json::from_str(&secret::unprotect(&file.hidden)).ok()
+    }
+
+    /// `None` esquece a lista, junto com o aviso de que a conta não vale aqui.
+    pub fn save_links(&self, links: Option<&Links>) -> io::Result<()> {
+        let hidden = match links {
+            Some(links) => {
+                let hidden = secret::protect(&serde_json::to_string(links)?);
+                if hidden.is_empty() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                hidden
+            }
+            None if !self.path("links", "toml").exists() => return Ok(()),
+            None => String::new(),
+        };
+        fs::create_dir_all(&self.0)?;
+        self.write("links", &LinksFile { hidden, unlinked: false })
+    }
+
+    /// A conta deixou de valer neste computador.
+    pub fn is_unlinked(&self) -> bool {
+        self.read::<LinksFile>("links").unlinked
+    }
+
+    pub fn set_unlinked(&self) -> io::Result<()> {
+        let file: LinksFile = self.read("links");
+        fs::create_dir_all(&self.0)?;
+        self.write("links", &LinksFile { unlinked: true, ..file })
+    }
+
+    /// As listas das outras contas.
+    pub fn rosters(&self) -> Vec<KnownRoster> {
+        self.read::<RostersFile>("rosters").rosters
+    }
+
+    pub fn save_rosters(&self, rosters: Vec<KnownRoster>) -> io::Result<()> {
+        fs::create_dir_all(&self.0)?;
+        self.write("rosters", &RostersFile { rosters })
     }
 
     /// Passa a usar a identidade deste segredo. A que estava em uso continua guardada, atrás dela.

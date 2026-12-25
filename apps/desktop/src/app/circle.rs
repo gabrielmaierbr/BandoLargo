@@ -276,6 +276,7 @@ impl App {
         if !self.wants_circle() {
             if self.circle.desk.is_some() {
                 self.circle.close();
+                self.computers.elsewhere = false;
             }
             return Task::none();
         }
@@ -294,6 +295,7 @@ impl App {
                 FriendEvent::Wants(contact) => self.wanted_by(&contact),
                 FriendEvent::Accepted(contact) => self.befriended(&contact),
                 FriendEvent::Delivered(code) => _ = self.circle.delivered.insert(code),
+                FriendEvent::Elsewhere(on) => self.computers.elsewhere = on,
                 FriendEvent::Linked { key, link, room } => {
                     let name = self.name_of(key);
                     if let Some(live) = self.circle.lives.get_mut(&key) {
@@ -362,6 +364,14 @@ impl App {
                 }
                 Event::CallOff => {
                     self.missed(key);
+                    continue;
+                }
+                Event::Listed(key, roster) => {
+                    self.heard_list(*key, (**roster).clone());
+                    continue;
+                }
+                Event::Unlinked(roster) => {
+                    self.heard_unlinked(roster);
                     continue;
                 }
                 Event::Over(end) => {
@@ -600,6 +610,12 @@ impl App {
             FriendsMessage::Draft(text) => {
                 (self.circle.draft, self.circle.trouble) = (text, None);
             }
+            FriendsMessage::UseHere => {
+                if let Some(desk) = &self.circle.desk {
+                    desk.claim();
+                }
+                self.computers.elsewhere = false;
+            }
             FriendsMessage::Add => self.circle.trouble = self.add_friend(),
             FriendsMessage::AddKey(key) => {
                 if self.ask_friend(code(key)).is_none() {
@@ -725,6 +741,7 @@ impl App {
             portraits: &self.portraits,
             friends: &self.settings.friends,
             circle: &self.circle,
+            elsewhere: self.computers.elsewhere,
             can_invite: self.voice.is_none()
                 && matches!(&self.stage, Stage::Call(call) if call.snapshot.invite.is_some()),
         }
@@ -888,7 +905,12 @@ impl App {
         let profile = profile.map(|profile| {
             dialog::over(frost, profile.view(), Some(Message::Profile(ProfileMessage::Close)))
         });
-        let room = self.home().question(frost);
+        let unlink = self.unlinking.and_then(|key| {
+            let all = &self.computers.shown.all;
+            let (_, it, _) = all.iter().find(|(it, ..)| *it == key)?;
+            Some(crate::ui::preferences::unlink(self.t(), (key, &it.name), frost))
+        });
+        let room = unlink.or_else(|| self.home().question(frost));
         let dialog = dialog.or(profile).or(room).filter(|_| self.is_dialog_ready());
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
         let is_busy = enlarged.is_some() || menu.is_some() || dialog.is_some();

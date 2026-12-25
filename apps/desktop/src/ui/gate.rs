@@ -65,6 +65,7 @@ pub fn view<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message
         Step::Choose => choose(t, dark, gate),
         Step::Pin { id, removes } => pin(t, gate, id, *removes),
         Step::Remove(id) => remove(t, gate, id),
+        Step::Unlinked => unlinked(t),
         Step::Import(_) => import(t, gate),
     };
     // Cada passo surge com suavidade, em vez de trocar de repente.
@@ -73,6 +74,7 @@ pub fn view<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message
         Step::Pin { .. } => 41,
         Step::Remove(_) => 42,
         Step::Import(_) => 43,
+        Step::Unlinked => 44,
     };
     let content = enter(step, container(content).center(Fill));
     container(content).style(theme::plain(|c| c.background)).into()
@@ -158,6 +160,18 @@ fn remove<'a>(t: &'a Texts, gate: &'a Gate, id: &str) -> Element<'a, Message> {
     let sure = action(p.remove, Kind::Danger, theme::MEDIUM).on_press(send(GateMessage::Remove));
     let ask = text((p.remove_ask)(&name)).size(18).font(fonts::BOLD);
     let content = column![ask, quiet(p.remove_text), footer(back(t), sure)].spacing(18);
+    container(card(content)).max_width(440).into()
+}
+
+/// Tiraram este computador da conta. Dá para usar outro perfil, ou vincular de novo.
+fn unlinked(t: &Texts) -> Element<'_, Message> {
+    let p = &t.profiles;
+    let import = action(p.import, Kind::Primary, theme::LARGE);
+    let buttons = footer(
+        action(t.settings.back, Kind::Secondary, theme::MEDIUM).on_press(send(GateMessage::Back)),
+        import.on_press(send(GateMessage::Import)),
+    );
+    let content = column![title(p.unlinked), quiet(p.unlinked_text), buttons].spacing(18);
     container(card(content)).max_width(440).into()
 }
 
