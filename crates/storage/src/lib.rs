@@ -27,6 +27,8 @@ pub enum ThemeChoice {
     #[default]
     Dark,
     Light,
+    /// Como o escuro, com o fundo todo preto.
+    Oled,
     Contrast,
     System,
 }
@@ -57,6 +59,8 @@ pub struct Interface {
     pub approval: bool,
     /// Nos canais de voz da tela inicial, mostrar só quem é amigo.
     pub only_friends: bool,
+    /// Desfoca as conversas recentes até o mouse chegar.
+    pub blur_talks: bool,
     /// Como apareço para os outros, e até quando, em segundos desde 1970.
     pub mood: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -119,6 +123,7 @@ impl Default for Interface {
             friends: true,
             approval: true,
             only_friends: false,
+            blur_talks: false,
             mood: String::new(),
             mood_until: None,
             overlay: false,
@@ -1058,6 +1063,7 @@ mod tests {
                 link_previews: false,
                 approval: false,
                 only_friends: true,
+                blur_talks: true,
                 mood: "ocupado".into(),
                 mood_until: Some(1_800_000_000),
                 overlay: true,

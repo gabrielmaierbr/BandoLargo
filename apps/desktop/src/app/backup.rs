@@ -288,7 +288,7 @@ pub(super) fn bring(
     };
     let key = setup.key().ok_or("sem chave")?.public();
     let place = fresh(&clean_file_name(&format!("{} (backup)", setup.name))).ok_or("sem lugar")?;
-    std::fs::rename(&arriving, &place)?;
+    backup::settle(&arriving, &place)?;
     prepare(&place, &code(key), None)?;
     Ok((setup, place, missing))
 }

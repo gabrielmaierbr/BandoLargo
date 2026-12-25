@@ -359,6 +359,8 @@ pub enum Message {
     CloseToTray(bool),
     /// Nos canais de voz da tela inicial, só quem é amigo.
     OnlyFriends(bool),
+    /// Desfoca as conversas recentes da tela inicial.
+    BlurTalks(bool),
     /// Entrar sem a tela que vem antes, daqui para a frente.
     SkipLobby(bool),
     StartWithSystem(bool),
@@ -877,6 +879,7 @@ impl App {
         match self.settings.interface.theme {
             ThemeChoice::Dark => Tone::Dark,
             ThemeChoice::Light => Tone::Light,
+            ThemeChoice::Oled => Tone::Oled,
             ThemeChoice::Contrast => Tone::Contrast,
             ThemeChoice::System if self.system_contrast => Tone::Contrast,
             ThemeChoice::System if self.system_dark => Tone::Dark,
@@ -1228,6 +1231,10 @@ impl App {
             }
             Message::OnlyFriends(on) => {
                 self.settings.interface.only_friends = on;
+                self.persist();
+            }
+            Message::BlurTalks(on) => {
+                self.settings.interface.blur_talks = on;
                 self.persist();
             }
             Message::AudioMenu => self.audio_menu = !self.audio_menu,
@@ -3092,6 +3099,7 @@ impl App {
             mute: self.my_mute(),
             group_volume: self.settings.sounds.group,
             only_friends: self.settings.interface.only_friends,
+            blurs: self.settings.interface.blur_talks,
             mini: self.mini(),
             known: &self.settings.people,
             online: self.online.as_ref().and_then(Online::count),
@@ -3193,6 +3201,18 @@ impl App {
     fn choose_image(&mut self, key: PublicKey, of: Option<Sign>) -> Task<Message> {
         self.image_for = of.map_or(ImageFor::Server(key), |of| ImageFor::Sign(key, of));
         self.photo(PhotoMessage::Choose)
+    }
+
+    /// O canal que vai ter a imagem sendo recortada, para mostrar como ele fica.
+    fn cropped_channel(&self) -> Option<crop::Channel> {
+        let ImageFor::Sign(key, of) = self.image_for else { return None };
+        let state = &self.hubs.lives.iter().find(|it| it.state.key == Some(key))?.state;
+        let (name, is_voice) = match of {
+            Sign::Text(id) => (&state.channels.iter().find(|it| it.id == id)?.name, false),
+            Sign::Voice(id) => (&state.voices.iter().find(|it| it.id == id)?.name, true),
+            Sign::Server => return None,
+        };
+        Some(crop::Channel { name: name.clone(), is_voice })
     }
 
     fn photo(&mut self, message: PhotoMessage) -> Task<Message> {
@@ -4118,7 +4138,9 @@ impl App {
         {
             Some(crate::ui::friends::request(self.t(), wants, frost))
         } else {
-            self.cropping.as_ref().map(|(draft, cut)| crop::view(self.t(), draft, *cut, frost))
+            let channel = || self.cropped_channel();
+            let crop = self.cropping.as_ref();
+            crop.map(|(draft, cut)| crop::view(self.t(), draft, *cut, channel(), frost))
         };
         let above = above.filter(|_| needs_terms || self.is_dialog_ready());
         // Em tela cheia, nada tapa o que se assiste.

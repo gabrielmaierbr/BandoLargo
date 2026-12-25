@@ -40,7 +40,8 @@ impl Shape {
         match self {
             Self::Square => 1.0,
             Self::Wide => 2.5,
-            Self::Strip => 4.5,
+            // O lugar que ela tem na lista, sem a borda: 192 por 50.
+            Self::Strip => 3.84,
         }
     }
 
@@ -250,6 +251,8 @@ pub struct Draft {
     path: PathBuf,
     whole: RgbaImage,
     pub handle: Handle,
+    /// O fundo de uma faixa em que a imagem não chega às bordas.
+    pub backdrop: Handle,
     pub size: (u32, u32),
 }
 
@@ -272,7 +275,24 @@ pub fn open(path: &Path) -> Option<Draft> {
     let shown = at_most(whole.clone(), SHOWN);
     let handle = Handle::from_rgba(shown.width(), shown.height(), shown.into_raw());
     let size = whole.dimensions();
-    Some(Draft { path: path.to_owned(), whole, handle, size })
+    let backdrop = backdrop_of(&whole, 480);
+    let backdrop = Handle::from_rgba(backdrop.width(), backdrop.height(), backdrop.into_raw());
+    Some(Draft { path: path.to_owned(), whole, handle, backdrop, size })
+}
+
+/// As cores da própria imagem, borradas e escuras, no tamanho de uma faixa.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn backdrop_of(whole: &RgbaImage, wide: u32) -> RgbaImage {
+    let few = part_of(whole, Cut::new(Shape::Strip), 8);
+    let mut few = imageops::blur(&few, 1.0);
+    for pixel in few.pixels_mut() {
+        let [r, g, b, a] = pixel.0;
+        // O que é transparente vira escuro.
+        let dim = |it: u8| (u16::from(it) * u16::from(a) / 255 * 2 / 5) as u8;
+        pixel.0 = [dim(r), dim(g), dim(b), 255];
+    }
+    let tall = (wide as f32 / Shape::Strip.ratio()).round() as u32;
+    imageops::resize(&few, wide, tall.max(1), FilterType::CatmullRom)
 }
 
 fn at_most(picture: RgbaImage, most: u32) -> RgbaImage {
@@ -304,7 +324,13 @@ impl Default for Cut {
 
 #[allow(clippy::cast_precision_loss)]
 impl Cut {
-    pub const ZOOM: RangeInclusive<u16> = 100..=400;
+    /// Em 100, a imagem cobre o lugar todo. Em uma faixa dá para afastar mais, até ela caber inteira.
+    pub const fn zooms(shape: Shape) -> RangeInclusive<u16> {
+        match shape {
+            Shape::Strip => 25..=400,
+            Shape::Square | Shape::Wide => 100..=400,
+        }
+    }
 
     pub fn new(shape: Shape) -> Self {
         Self { shape, ..Self::default() }
@@ -319,11 +345,13 @@ impl Cut {
 
     /// Sem passar das bordas da imagem.
     pub fn inside(self, size: (u32, u32)) -> Self {
-        let zoom = self.zoom.clamp(*Self::ZOOM.start(), *Self::ZOOM.end());
+        let zooms = Self::zooms(self.shape);
+        let zoom = self.zoom.clamp(*zooms.start(), *zooms.end());
         let area = Self { zoom, ..self }.area(size);
         let hold = |center: f32, part: f32, whole: u32| {
-            let margin = (part / 2.0 / whole as f32).min(0.5);
-            center.clamp(margin, 1.0 - margin)
+            let margin = part / 2.0 / whole as f32;
+            // Menor que o lugar, ela anda dentro dele. Maior, não passa das bordas.
+            center.clamp(margin.min(1.0 - margin), margin.max(1.0 - margin))
         };
         let (x, y) = (hold(self.x, area.0, size.0), hold(self.y, area.1, size.1));
         Self { x, y, zoom, ..self }
@@ -392,6 +420,16 @@ fn animate(draft: &Draft, cut: Cut) -> Option<Vec<u8>> {
 fn part_of(whole: &RgbaImage, cut: Cut, shown: u32) -> RgbaImage {
     let (width, height) = whole.dimensions();
     let cut = cut.inside((width, height));
+    let high = ((shown as f32 / cut.shape.ratio()).round() as u32).max(1);
+    if cut.zoom < 100 {
+        let place = cut.place((width, height), shown as f32);
+        let side = |it: f32| (it.round() as u32).max(1);
+        let small =
+            imageops::resize(whole, side(place.width), side(place.height), FilterType::Lanczos3);
+        let mut all = backdrop_of(whole, shown);
+        imageops::overlay(&mut all, &small, place.x.round() as i64, place.y.round() as i64);
+        return all;
+    }
     let (wide, tall) = cut.area((width, height));
     let within = |part: f32, whole: u32| (part.round() as u32).clamp(1, whole);
     let (wide, tall) = (within(wide, width), within(tall, height));
@@ -401,8 +439,7 @@ fn part_of(whole: &RgbaImage, cut: Cut, shown: u32) -> RgbaImage {
     };
     let (x, y) = (start(cut.x, wide, width), start(cut.y, tall, height));
     let part = imageops::crop_imm(whole, x, y, wide, tall);
-    let high = (shown as f32 / cut.shape.ratio()).round() as u32;
-    imageops::resize(&*part, shown, high.max(1), FilterType::Lanczos3)
+    imageops::resize(&*part, shown, high, FilterType::Lanczos3)
 }
 
 #[cfg(test)]
@@ -418,7 +455,8 @@ mod tests {
             Rgba([if x < 200 { 250 } else { 10 }, if y < 100 { 250 } else { 10 }, 60, 255])
         });
         let handle = Handle::from_rgba(1, 1, vec![0; 4]);
-        let draft = Draft { path: PathBuf::new(), whole, handle, size: (400, 200) };
+        let backdrop = handle.clone();
+        let draft = Draft { path: PathBuf::new(), whole, handle, backdrop, size: (400, 200) };
         let color = |cut: Cut| {
             let photo = make(&draft, cut).unwrap().photo;
             let [r, g, ..] = image::load_from_memory(&photo).unwrap().to_rgb8()[(112, 112)].0;
@@ -437,6 +475,17 @@ mod tests {
         let place = Cut::default().place((400, 200), 300.0);
         assert_eq!((place.x, place.y, place.width, place.height), (-150.0, 0.0, 600.0, 300.0));
         // A larga pega a largura toda, e corta em cima e embaixo.
+        // Em uma faixa, a imagem inteira cabe, e anda dentro dela sem ser cortada.
+        let strip = Cut { zoom: 25, x: 9.0, ..Cut::new(Shape::Strip) }.inside((400, 200));
+        let place = strip.place((400, 200), 384.0);
+        assert!(place.x.abs() < 0.01 && place.y >= 0.0 && place.height <= 100.0, "{place:?}");
+        let made = part_of(&draft.whole, strip, 384);
+        assert_eq!(made.dimensions(), (384, 100));
+        let left = made[(10, (place.y + 5.0) as u32)].0;
+        assert!(
+            left[0] > 200 && made[(380, 50)].0[0] < 120,
+            "à esquerda, com o fundo escuro ao lado"
+        );
         let wide = Cut::new(Shape::Wide);
         let place = wide.place((400, 200), 300.0);
         assert_eq!((place.x, place.y, place.width, place.height), (0.0, -15.0, 300.0, 150.0));

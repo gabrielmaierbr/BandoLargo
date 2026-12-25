@@ -95,6 +95,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         group_volume: 60,
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
+        blurs: false,
         servers: &[],
         hubs: no_hubs(),
         mini: None,
@@ -1860,21 +1861,52 @@ fn home_now() -> Element<'static, Message> {
     home(Language::PortugueseBrazil.texts()).view()
 }
 
-/// De cada conversa, só a última mensagem. Clicar abre o canal.
+/// Dois amigos com quem se falou, um deles com uma mensagem por ler.
+fn talked() -> Circle {
+    let mut all = circle();
+    let words = [(1, "Bora jogar hoje?", 1), (2, "Vi o seu perfil novo, ficou ótimo", 0)];
+    for (key, text, unread) in words {
+        let live = all.lives.entry(PublicKey([key; 32])).or_default();
+        live.talk.chat.lines.push(Line {
+            author: Author::Peer(PeerId(1)),
+            name: "Leo".into(),
+            private: false,
+            text: text.into(),
+            time: None,
+            since: Some(1_790_000_000 - u64::from(key) * 60),
+            at: std::time::Instant::now(),
+            files: Vec::new(),
+            number: 1,
+            preview: None,
+            waits_for: None,
+            seems_late: None,
+        });
+        live.talk.chat.unread = unread;
+    }
+    all
+}
+
+/// Só as conversas particulares, e a última mensagem de cada uma. Desfocadas, dá para abrir igual.
 #[test]
-fn recent_chats_show_the_last_words() {
+fn recent_chats_are_only_the_private_ones() {
+    let all = talked();
     for language in Language::ALL {
         let t = language.texts();
         let (servers, hubs) = hub(bandolargo_hub::Role::Member);
         let now = 1_790_000_400;
-        let view = || Home { servers: &servers, hubs: &hubs, now, ..home(t) }.view();
-        for words in [t.home.talks, "Toca do bando · # geral", "Toca do bando · # jogos"] {
-            assert!(simulate(view(), USUAL).find(words).is_ok(), "{words}");
+        let view = |blurs| {
+            let friends = friends(t, &all);
+            Home { servers: &servers, hubs: &hubs, now, blurs, friends, ..home(t) }.view()
+        };
+        for words in [t.home.talks, "Leo: Bora jogar hoje?"] {
+            assert!(simulate(view(false), USUAL).find(words).is_ok(), "{words}");
         }
-        let old = format!("{}: Boa! Sábado às nove, então?", t.room.you);
-        assert!(simulate(view(), USUAL).find(old.as_str()).is_err());
-        let sent = click(view(), Size::new(1280.0, 1200.0), "Toca do bando · # geral");
-        assert!(matches!(sent[..], [Message::Hub(HubMessage::OpenChannel(0, 1))]), "{sent:?}");
+        assert!(simulate(view(false), USUAL).find("Toca do bando · # geral").is_err());
+        for blurs in [false, true] {
+            let sent = click(view(blurs), USUAL, "Leo: Bora jogar hoje?");
+            let opens = matches!(sent[..], [Message::Friends(FriendsMessage::Open(_))]);
+            assert!(opens, "{sent:?}");
+        }
         assert!(simulate(home(t).view(), USUAL).find(t.home.talks).is_err(), "sem nada, some");
     }
 }
@@ -2453,7 +2485,7 @@ fn photo_is_cropped_with_the_mouse() {
     let (draft, cut) = (draft(), Cut { zoom: 200, ..Cut::default() });
     let middle = iced::Point::new(640.0, 340.0);
     let play = |steps: &[(iced::Point, iced::mouse::Event)]| {
-        let mut screen = simulate(super::crop::view(t, &draft, cut, None), USUAL);
+        let mut screen = simulate(super::crop::view(t, &draft, cut, None, None), USUAL);
         for (at, event) in steps {
             screen.point_at(*at);
             let _ = screen.simulate([iced::Event::Mouse(*event)]);
@@ -2469,7 +2501,7 @@ fn photo_is_cropped_with_the_mouse() {
     let sent = play(&[(middle, WheelScrolled { delta })]);
     assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Cut(Cut { zoom: 210, .. }))]));
     for size in [USUAL, SMALLEST] {
-        let view = || super::crop::view(t, &draft, cut, None);
+        let view = || super::crop::view(t, &draft, cut, None, None);
         let sent = click(view(), size, t.settings.photo_use);
         assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Use)]), "{sent:?}");
         let sent = click(view(), size, t.actions.cancel);
@@ -3705,7 +3737,20 @@ fn photos() {
     }
     let with_servers = Home { servers: &servers, hubs: &hubs, rooms: &saved, ..home(pt) };
     let (now, only) = (1_790_000_400, saved_rooms());
-    let one = Home { servers: &joined, hubs: &guest, now, ..with_servers };
+    let spoken = talked();
+    let one =
+        Home { servers: &joined, hubs: &guest, now, friends: friends(pt, &spoken), ..with_servers };
+    photo("inicio-desfoque", true, Size::new(1280.0, 1000.0), Home { blurs: true, ..one }.view());
+    // No tema todo preto, a tela inicial, um servidor, a chamada e as Preferências.
+    for (name, view) in [
+        ("oled-inicio", one.view()),
+        ("oled-servidor", hub_view(pt, &servers, &hubs).view(HubPage::Talk(0))),
+        ("oled-chamada", call(pt, &some, &speaking).view()),
+        ("oled-aparencia", preferences(pt, Tab::Look, &sounds, &devices).view()),
+    ] {
+        let shot = simulate(view, USUAL).snapshot(&theme::new(Tone::Oled)).unwrap();
+        assert!(!wanted(name) || shot.matches_image(folder.join(name)).unwrap());
+    }
     photo("inicio-conversas", true, USUAL, one.view());
     photo(
         "inicio-conversas-min-es",
@@ -3770,10 +3815,20 @@ fn photos() {
     }
     let draft = draft();
     let cut = crate::portraits::Cut { x: 0.62, y: 0.4, zoom: 160, ..Default::default() };
-    photo("recorte", true, USUAL, super::crop::view(pt, &draft, cut, None));
+    photo("recorte", true, USUAL, super::crop::view(pt, &draft, cut, None, None));
     let wide = crate::portraits::Cut::new(crate::portraits::Shape::Wide);
-    photo("recorte-banner", true, USUAL, super::crop::view(pt, &draft, wide, None));
-    photo("recorte-min-es", false, SMALLEST, super::crop::view(es, &draft, cut, None));
+    photo("recorte-banner", true, USUAL, super::crop::view(pt, &draft, wide, None, None));
+    let channel = |is_voice| Some(super::crop::Channel { name: "Counter-Strike".into(), is_voice });
+    let strip = crate::portraits::Cut::new(crate::portraits::Shape::Strip);
+    photo("recorte-canal", true, USUAL, super::crop::view(pt, &draft, strip, channel(true), None));
+    let away = crate::portraits::Cut { zoom: 30, x: 0.0, ..strip }.inside(draft.size);
+    photo(
+        "recorte-canal-longe-min-es",
+        false,
+        SMALLEST,
+        super::crop::view(es, &draft, away, channel(false), None),
+    );
+    photo("recorte-min-es", false, SMALLEST, super::crop::view(es, &draft, cut, None, None));
     photo(
         "inicio-min-es",
         false,

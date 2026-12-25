@@ -140,6 +140,19 @@ static LIGHT: Colors = Colors {
     ],
 };
 
+/// As cores do escuro sobre preto puro: em uma tela OLED, o fundo fica apagado.
+static OLED: Colors = Colors {
+    background: hex(0x00_0000),
+    subtle: hex(0x00_0000),
+    surface: hex(0x00_0000),
+    elevated: hex(0x0B_0B0E),
+    hover: hex(0x1A_1A21),
+    pressed: hex(0x26_262F),
+    inset: hex(0x00_0000),
+    edge: hex(0x22_222A),
+    ..DARK
+};
+
 /// Bordas claras, fundo preto e nenhum texto acinzentado.
 static CONTRAST: Colors = Colors {
     background: hex(0x00_0000),
@@ -181,6 +194,7 @@ static CONTRAST: Colors = Colors {
 pub enum Tone {
     Dark,
     Light,
+    Oled,
     Contrast,
 }
 
@@ -191,10 +205,10 @@ impl Tone {
 }
 
 pub fn colors(theme: &Theme) -> &'static Colors {
-    // Só o alto contraste tem fundo todo preto.
-    let background = theme.palette().background;
+    let theme::Palette { background, primary, .. } = theme.palette();
+    // Os dois de fundo preto se separam pela cor de destaque.
     if background == CONTRAST.background {
-        &CONTRAST
+        if primary == CONTRAST.accent { &CONTRAST } else { &OLED }
     } else if background == LIGHT.background {
         &LIGHT
     } else {
@@ -209,6 +223,7 @@ pub fn new(tone: Tone) -> Theme {
     let (name, c) = match tone {
         Tone::Dark => ("Gato Ninja", &DARK),
         Tone::Light => ("Gato Ninja claro", &LIGHT),
+        Tone::Oled => ("Gato Ninja OLED", &OLED),
         Tone::Contrast => ("Gato Ninja alto contraste", &CONTRAST),
     };
     let palette = theme::Palette {
@@ -704,9 +719,12 @@ mod tests {
 
     #[test]
     fn text_is_readable_in_every_theme() {
-        for (tone, c, least) in
-            [(Tone::Dark, &DARK, 4.5), (Tone::Light, &LIGHT, 4.5), (Tone::Contrast, &CONTRAST, 7.0)]
-        {
+        for (tone, c, least) in [
+            (Tone::Dark, &DARK, 4.5),
+            (Tone::Light, &LIGHT, 4.5),
+            (Tone::Oled, &OLED, 4.5),
+            (Tone::Contrast, &CONTRAST, 7.0),
+        ] {
             let mut pairs = vec![
                 (c.on_accent, c.accent),
                 (c.on_accent, c.accent_hover),

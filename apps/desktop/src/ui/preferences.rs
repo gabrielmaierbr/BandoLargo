@@ -794,6 +794,7 @@ impl<'a> Preferences<'a> {
             [
                 (ThemeChoice::Dark, t.dark),
                 (ThemeChoice::Light, t.light),
+                (ThemeChoice::Oled, t.oled),
                 (ThemeChoice::Contrast, t.contrast),
                 (ThemeChoice::System, t.system),
             ],

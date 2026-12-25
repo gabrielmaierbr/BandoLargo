@@ -21,6 +21,7 @@ use super::menu::{self, Item, Target};
 use super::motion::enter;
 use super::shell::{GAP, Mini, Shell, clock, voice_tools};
 use super::theme::{self, Kind, Voice};
+use super::veil::{blurred, reveal};
 use super::widgets::{action, avatar, caption, card, faces, footer, input, shorten, title};
 use super::{dialog, fonts, hint, widgets};
 use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, my_menu};
@@ -78,6 +79,8 @@ pub struct Home<'a> {
     pub game: Option<&'a bandolargo_video::Game>,
     /// Nos canais de voz, só quem é amigo aparece.
     pub only_friends: bool,
+    /// As conversas recentes ficam desfocadas até o mouse chegar.
+    pub blurs: bool,
     pub servers: &'a [SavedServer],
     pub hubs: &'a Hubs,
     /// A chamada em andamento.
@@ -626,40 +629,9 @@ impl<'a> Home<'a> {
         container(content).padding(10).width(Fill).style(theme::panel).into()
     }
 
-    /// O que se escreveu por último, nos servidores e com os amigos. A mais nova vem antes.
+    /// O que se escreveu por último em cada conversa particular. A mais nova vem antes.
     fn talks(self) -> Vec<Talking<'a>> {
         let mut all = Vec::new();
-        for (index, saved, live) in self.lives() {
-            let unread: Vec<_> = live.unread_channels(saved).map(|channel| channel.id).collect();
-            for channel in &live.state.channels {
-                let pages = live.state.pages.get(&channel.id);
-                let mut said = pages.into_iter().flat_map(|pages| pages.all.iter().rev());
-                let last = said.next().map(|said| {
-                    let is_mine = Some(said.author) == self.me;
-                    let files = said.post.files.iter().map(|file| file.name.as_str());
-                    Spoken {
-                        who: if is_mine { self.t.room.you } else { &said.name },
-                        what: spoken(said.text(), files),
-                        // O relógio de quem escreveu pode estar adiantado.
-                        at: (said.post.at / 1000).min(self.now),
-                    }
-                });
-                let is_new = unread.contains(&channel.id);
-                if last.is_none() && !is_new {
-                    continue;
-                }
-                let name = shorten(&saved.name, 24);
-                all.push(Talking {
-                    face: self.server_face(index, saved, LARGE),
-                    name: format!("{name} · # {}", shorten(&channel.name, 24)),
-                    is_new,
-                    // Por ler e ainda sem o texto, é novidade de agora.
-                    at: last.as_ref().map_or(self.now, |line| line.at),
-                    last,
-                    open: Message::Hub(HubMessage::OpenChannel(index, channel.id)),
-                });
-            }
-        }
         let friends = self.friends.friends.iter().enumerate();
         for (index, friend) in friends.filter(|(_, friend)| friend.bond == Bond::Friends) {
             let Ok(key) = friend.key.parse::<PublicKey>() else { continue };
@@ -693,22 +665,32 @@ impl<'a> Home<'a> {
     /// As conversas recentes, duas por linha, com o que se escreveu por último.
     fn recent_talks(self) -> Option<Element<'a, Message>> {
         let talks = self.talks().into_iter().map(|talk| {
-            let name = text(talk.name).size(14).font(fonts::BOLD).wrapping(text::Wrapping::None);
-            let when = talk
+            let when = talk.last.as_ref().map(|line| self.moment(line.at));
+            let last = talk
                 .last
-                .as_ref()
-                .map(|line| caption(self.moment(line.at)).wrapping(text::Wrapping::None));
-            let head = row![container(name).width(Fill).clip(true)]
-                .push(when)
-                .push(talk.is_new.then(live_dot))
-                .spacing(8)
-                .align_y(Center);
-            let last = talk.last.map(|line| {
-                let words = format!("{}: {}", shorten(line.who, 16), shorten(&line.what, 80));
-                let words = caption(words).wrapping(text::Wrapping::None);
-                container(words).width(Fill).clip(true)
+                .map(|line| format!("{}: {}", shorten(line.who, 16), shorten(&line.what, 80)));
+            let head = |name| {
+                let when = when.clone().map(|it| caption(it).wrapping(text::Wrapping::None));
+                let head = row![name].push(when).push(talk.is_new.then(live_dot));
+                head.spacing(8).align_y(Center)
+            };
+            let hidden = self.blurs.then(|| {
+                let name = blurred(talk.name.clone(), 14.0, fonts::BOLD, |c| c.text);
+                let last =
+                    last.clone().map(|last| blurred(last, 12.0, fonts::REGULAR, |c| c.secondary));
+                column![head(name)].push(last).spacing(2).width(Fill)
             });
-            let words = column![head].push(last).spacing(2).width(Fill);
+            let name = text(talk.name).size(14).font(fonts::BOLD).wrapping(text::Wrapping::None);
+            let last = last.map(|last| {
+                let last = caption(last).wrapping(text::Wrapping::None);
+                container(last).width(Fill).clip(true)
+            });
+            let shown = column![head(container(name).width(Fill).clip(true).into())];
+            let shown = shown.push(last).spacing(2).width(Fill);
+            let words = match hidden {
+                Some(hidden) => reveal(hidden, shown),
+                None => shown.into(),
+            };
             let line = row![talk.face, words].spacing(10).align_y(Center);
             button(container(line).center_y(Fill))
                 .kind(Kind::Quiet)
@@ -726,7 +708,14 @@ impl<'a> Home<'a> {
             .columns(2)
             .spacing(8)
             .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink));
-        let head = title(self.t.home.talks);
+        let (icon, hint) = if self.blurs {
+            (Icon::EyeOff, self.t.home.talks_show)
+        } else {
+            (Icon::Eye, self.t.home.talks_blur)
+        };
+        let blur = super::hubs::tool(icon, Kind::Quiet).on_press(Message::BlurTalks(!self.blurs));
+        let blur = super::hint::hint(blur, hint, super::hint::Side::Above);
+        let head = row![title(self.t.home.talks), space::horizontal(), blur].align_y(Center);
         Some(card(column![head, grid].spacing(10)).width(Fill).into())
     }
 

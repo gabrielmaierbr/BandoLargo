@@ -4,13 +4,14 @@ use bandolargo_i18n::Texts;
 use iced::mouse::{self, Button, Cursor, Interaction};
 use iced::widget::canvas::{self, Action, Event, Frame, Path, Stroke};
 use iced::widget::image::Handle;
-use iced::widget::{column, container, opaque, responsive, stack, text};
-use iced::{Element, Fill, Point, Rectangle, Renderer, Size, Theme, border};
+use iced::widget::{column, container, opaque, responsive, row, stack, text};
+use iced::{Center, Element, Fill, Padding, Point, Rectangle, Renderer, Size, Theme, border};
 
 use super::dialog;
 use super::fonts;
+use super::icons::{Icon, icon};
 use super::theme::{self, Kind};
-use super::widgets::{action, card, footer, measured, slide};
+use super::widgets::{action, card, footer, measured, shorten, slide};
 use crate::app::{Message, PhotoMessage};
 use crate::portraits::{Cut, Draft, Shape};
 
@@ -19,11 +20,14 @@ const SIDE: f32 = 300.0;
 const WIDE: f32 = 460.0;
 /// Título, barra, botões e espaços em volta dela.
 const REST: f32 = 232.0;
+/// E a prévia, em um canal: como ele fica na lista.
+const SAMPLE: Size = Size::new(192.0, 50.0);
 
 pub fn view<'a>(
     t: &'a Texts,
     draft: &'a Draft,
     cut: Cut,
+    channel: Option<Channel>,
     frost: Option<&'a Handle>,
 ) -> Element<'a, Message> {
     let send = Message::Photo;
@@ -33,27 +37,32 @@ pub fn view<'a>(
             Shape::Wide | Shape::Strip => (WIDE, t.settings.banner_crop, t.settings.banner_use),
         };
         let ratio = cut.shape.ratio();
-        let width = most.min((space.height - REST) * ratio).max(120.0);
+        let rest = if channel.is_some() { REST + SAMPLE.height + 20.0 } else { REST };
+        let width = most.min((space.height - rest) * ratio).max(120.0);
         let height = width / ratio;
-        let picture = canvas::Canvas::new(Cropper { draft, cut }).width(width).height(height);
+        let cropper = |is_sample| Cropper { draft, cut, is_sample };
+        let picture = canvas::Canvas::new(cropper(false)).width(width).height(height);
         let guides = canvas::Canvas::new(Guides).width(width).height(height);
-        let picture = container(stack![container(picture).clip(true), guides]).center_x(Fill);
+        // O nome por cima, do tamanho que terá: o que ele esconde se vê aqui.
+        let name = channel.as_ref().map(|it| it.over(width / SAMPLE.width));
+        let picture = stack![container(picture).clip(true)].push(name).push(guides);
+        let picture = container(picture.width(width).height(height)).center_x(Fill);
+        let sample = channel.as_ref().map(|it| {
+            let Size { width, height } = SAMPLE;
+            let picture = canvas::Canvas::new(cropper(true)).width(width).height(height);
+            let picture = stack![container(picture).clip(true), it.over(1.0)];
+            container(picture.width(width).height(height)).center_x(Fill)
+        });
         let near = move |zoom| send(PhotoMessage::Cut(Cut { zoom, ..cut }.inside(draft.size)));
-        let zoom = slide(Cut::ZOOM, cut.zoom, 5, near);
-        let zoom = measured(
-            t.settings.photo_zoom,
-            format!("{}%", cut.zoom),
-            53.0,
-            near(*Cut::ZOOM.start()),
-            zoom,
-        );
+        let zoom = slide(Cut::zooms(cut.shape), cut.zoom, 5, near);
+        let zoom = measured(t.settings.photo_zoom, format!("{}%", cut.zoom), 53.0, near(100), zoom);
         let buttons = footer(
             action(t.actions.cancel, Kind::Secondary, theme::MEDIUM)
                 .on_press(send(PhotoMessage::Cancel)),
             action(use_it, Kind::Primary, theme::MEDIUM).on_press(send(PhotoMessage::Use)),
         );
         let title = text(title).size(18).font(fonts::BOLD);
-        let content = column![title, picture, zoom, buttons];
+        let content = column![title, picture].push(sample).push(zoom).push(buttons);
         let card = card(content.spacing(16)).width(most + 80.0);
         dialog::over(frost, card, Some(send(PhotoMessage::Cancel)))
     });
@@ -63,6 +72,29 @@ pub fn view<'a>(
 struct Cropper<'a> {
     draft: &'a Draft,
     cut: Cut,
+    /// Só para ver.
+    is_sample: bool,
+}
+
+/// O canal que vai ter a imagem.
+#[derive(Clone)]
+pub struct Channel {
+    pub name: String,
+    pub is_voice: bool,
+}
+
+impl Channel {
+    /// O nome sobre a sombra, como na lista, `scale` vezes maior.
+    fn over<'a>(&self, scale: f32) -> Element<'a, Message> {
+        let icon = self.is_voice.then(|| icon(Icon::Sound, 14.0 * scale, |c| c.secondary));
+        let mark = if self.is_voice { "" } else { "# " };
+        let name = text(format!("{mark}{}", shorten(&self.name, 20)));
+        let name = name.size(13.0 * scale).font(fonts::MEDIUM).color(iced::Color::WHITE);
+        let name = name.wrapping(text::Wrapping::None);
+        let line = row![].push(icon).push(name).spacing(6.0 * scale).align_y(Center);
+        let line = container(line).padding(Padding::from([4.0 * scale, 10.0 * scale]));
+        line.width(Fill).align_bottom(Fill).style(theme::shade).into()
+    }
 }
 
 impl canvas::Program<Message> for Cropper<'_> {
@@ -76,6 +108,9 @@ impl canvas::Program<Message> for Cropper<'_> {
         bounds: Rectangle,
         cursor: Cursor,
     ) -> Option<Action<Message>> {
+        if self.is_sample {
+            return None;
+        }
         let send = |cut: Cut| {
             let cut = cut.inside(self.draft.size);
             Action::publish(Message::Photo(PhotoMessage::Cut(cut))).and_capture()
@@ -117,12 +152,17 @@ impl canvas::Program<Message> for Cropper<'_> {
         _: Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
+        if self.cut.zoom < 100 {
+            let whole = Rectangle::with_size(bounds.size());
+            frame.draw_image(whole, &self.draft.backdrop);
+        }
         frame.draw_image(self.cut.place(self.draft.size, bounds.width), &self.draft.handle);
         vec![frame.into_geometry()]
     }
 
     fn mouse_interaction(&self, drag: &Self::State, bounds: Rectangle, at: Cursor) -> Interaction {
         match drag {
+            _ if self.is_sample => Interaction::default(),
             Some(_) => Interaction::Grabbing,
             None if at.is_over(bounds) => Interaction::Grab,
             None => Interaction::default(),

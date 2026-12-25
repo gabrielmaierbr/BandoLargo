@@ -43,6 +43,7 @@ pub mod switch;
 pub mod theme;
 pub mod toast;
 pub mod tray;
+pub mod veil;
 pub mod volume;
 pub mod widgets;
 

@@ -298,6 +298,23 @@ pub fn code_in(folder: &Path) -> Option<String> {
     clean(fs::read_to_string(folder.join(CODE_FILE)).ok()?.lines().next()?)
 }
 
+/// Troca o nome no fim. Um antivírus ou o programa da nuvem pode estar com o arquivo na mão por um
+/// instante.
+///
+/// # Errors
+/// Quando não soltam, ou não dá mesmo.
+pub fn settle(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 0..20 {
+        match fs::rename(from, to) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+    fs::rename(from, to)
+}
+
 /// Escreve ao lado e troca no fim: uma queda não deixa um pela metade com o nome de um inteiro.
 fn whole(
     path: &Path,
@@ -307,7 +324,7 @@ fn whole(
     let mut out = BufWriter::new(File::create(&part)?);
     let done = write(&mut out).and_then(|()| out.into_inner()?.sync_all());
     match done {
-        Ok(()) => fs::rename(&part, path),
+        Ok(()) => settle(&part, path),
         Err(error) => {
             let _ = fs::remove_file(part);
             Err(error)
