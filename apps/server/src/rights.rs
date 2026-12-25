@@ -5,6 +5,16 @@ use bandolargo_protocol::PublicKey;
 
 use crate::store::Eyes;
 
+/// Quem passa por um canal.
+#[derive(Debug, Clone, Default)]
+pub struct Door {
+    pub access: Access,
+    /// Só estas pessoas, sejam da administração ou não.
+    pub circle: Option<Vec<PublicKey>>,
+    /// Quem já digitou o PIN. `None`: não há um.
+    pub opened: Option<Vec<PublicKey>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rights {
     pub key: PublicKey,
@@ -29,8 +39,23 @@ impl Rights {
         Eyes { key: self.key, all: self.can(Power::Messages) }
     }
 
-    pub fn sees(&self, access: Option<&Access>) -> bool {
-        access.is_none_or(|access| access.lets(self.role, &self.grades))
+    /// Sabe que o canal existe.
+    pub fn sees(&self, door: &Door) -> bool {
+        match &door.circle {
+            Some(people) => people.contains(&self.key),
+            None => door.access.lets(self.role, &self.grades),
+        }
+    }
+
+    /// Passou do PIN. A administração pode trocá-lo, e por isso não precisa dele.
+    pub fn passes(&self, door: &Door) -> bool {
+        let is_open = door.opened.as_ref().is_none_or(|opened| opened.contains(&self.key));
+        is_open || self.role >= Role::Admin
+    }
+
+    /// Lê, escreve e fala nele.
+    pub fn enters(&self, door: &Door) -> bool {
+        self.sees(door) && self.passes(door)
     }
 
     /// Ninguém bloqueia quem manda tanto quanto ele.

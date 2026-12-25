@@ -53,7 +53,7 @@ pub fn check<'a>(
 }
 
 /// Só do tamanho do que há dentro, e até `most`. `is_long`: guarda lugar para a barra de rolagem.
-fn up_to<'a>(
+pub fn up_to<'a>(
     most: f32,
     content: impl Into<Element<'a, Message>>,
     is_long: bool,

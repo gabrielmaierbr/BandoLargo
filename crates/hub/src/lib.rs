@@ -5,6 +5,7 @@
 
 mod address;
 mod client;
+mod doors;
 mod extra;
 mod guard;
 mod key;
@@ -15,6 +16,7 @@ mod switch;
 
 pub use address::{Address, PORT};
 pub use client::{Client, Event, Pages, Phase, State, download, fetch, upload, upload_bytes};
+pub use doors::{Apart, Circles, Proposal, is_pin};
 pub use extra::{Category, Poll, Reaction, Reply, Report, Sound, Tally};
 pub use guard::Guard;
 pub use key::{Key, sha256};

@@ -3,6 +3,7 @@
 use bandolargo_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
+use crate::doors::Circles;
 use crate::extra::Category;
 use crate::{Key, Poll, Reaction, Reply, Report, Sound, Tally};
 
@@ -234,6 +235,12 @@ pub struct VoiceChannel {
     pub people: Vec<PublicKey>,
     #[serde(default)]
     pub access: Option<Access>,
+    /// Só estas pessoas o veem, seja qual for o cargo. Desde a 0.18.1, como o de baixo.
+    #[serde(default)]
+    pub circle: Option<Vec<PublicKey>>,
+    /// `None`: não tem PIN. Verdadeiro: falta eu digitá-lo, e nada do que há dentro vem.
+    #[serde(default)]
+    pub locked: Option<bool>,
     /// Todos os que podem entrar, para a chamada recusar os outros. Vazio em um servidor de antes
     /// dos cargos: qualquer membro.
     #[serde(default)]
@@ -281,6 +288,12 @@ pub struct Channel {
     /// Quem escreve e quem lê. `None` em um pedido deixa como está. Desde a 0.18.0.
     #[serde(default)]
     pub mode: Option<Mode>,
+    /// Só estas pessoas o veem, seja qual for o cargo. Desde a 0.18.1, como o de baixo.
+    #[serde(default)]
+    pub circle: Option<Vec<PublicKey>>,
+    /// `None`: não tem PIN. Verdadeiro: falta eu digitá-lo, e nada do que há dentro vem.
+    #[serde(default)]
+    pub locked: Option<bool>,
 }
 
 /// Que tipo de conversa há em um canal de texto.
@@ -652,6 +665,25 @@ pub enum Deed {
     CategoryGone {
         name: String,
     },
+    /// Pôs ou tirou o PIN.
+    Locked {
+        place: String,
+        on: bool,
+    },
+    /// Pediu que só estas pessoas vejam o canal.
+    CircleAsked {
+        place: String,
+        people: Vec<String>,
+    },
+    CircleAnswered {
+        place: String,
+        yes: bool,
+    },
+    /// Todos concordaram, ou ele voltou a ser de todos.
+    Circled {
+        place: String,
+        on: bool,
+    },
     /// Encerrou uma denúncia sobre esta pessoa.
     ReportClosed {
         who: Named,
@@ -903,6 +935,25 @@ pub enum Ask {
     Keep(Likeness),
     /// O meu nome mudou.
     Name(String),
+    /// Põe um PIN em um canal, troca ou tira. Só para servidores de nível 4, como os de baixo.
+    Lock {
+        of: Sign,
+        pin: Option<String>,
+    },
+    Unlock {
+        of: Sign,
+        pin: String,
+    },
+    /// Pede que só estas pessoas vejam o canal. Vazio, desiste do pedido, ou abre o canal de novo.
+    Circle {
+        of: Sign,
+        people: Vec<PublicKey>,
+    },
+    /// Se concordo com este pedido. Uma recusa basta para acabar com ele.
+    Agree {
+        id: i64,
+        yes: bool,
+    },
     Ping,
 }
 
@@ -930,6 +981,8 @@ pub enum Tell {
     /// O que outro computador meu mandou por último. Vem antes do `Welcome`, só para programas de
     /// nível 4.
     Kept(Option<Likeness>),
+    /// Só para a administração, em programas de nível 4.
+    Circles(Circles),
     /// Um administrador precisa aceitar. A ligação continua, à espera.
     Waiting {
         server: String,
@@ -1089,4 +1142,6 @@ pub enum Trouble {
     /// Este servidor só deixa com a segunda verificação ligada.
     NeedsGuard,
     WrongCode,
+    /// O PIN deste canal é outro.
+    WrongPin,
 }

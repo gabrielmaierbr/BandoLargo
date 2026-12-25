@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::digest::{Context, SHA256};
 use bandolargo_protocol::{Linked, Mood, PublicKey, Roster};
 
+use crate::doors::{Circles, Proposal};
 use crate::extra::Category;
 use crate::line::Packet;
 use crate::{
@@ -118,6 +119,8 @@ pub struct State {
     pub categories: Vec<Category>,
     /// As denúncias em aberto, a quem cuida das mensagens.
     pub reports: Vec<Report>,
+    /// Os pedidos para separar canais, e os que não vejo. Só para a administração.
+    pub circles: Circles,
     /// O que escrevi e ainda não chegou.
     pub unsent: Vec<(u64, Post)>,
     /// O servidor sabe levar o meu perfil aos meus outros computadores.
@@ -149,7 +152,9 @@ impl State {
     /// Uma conversa que deixou de estar à vista não fica na memória.
     fn forget_closed(&mut self) {
         let mut pages = std::mem::take(&mut self.pages);
-        pages.retain(|id, _| self.channel(*id).is_some());
+        // Nem a de um canal em que falta digitar o PIN.
+        let is_open = |id| self.channel(id).is_some_and(|it| it.locked != Some(true));
+        pages.retain(|id, _| is_open(*id));
         self.pages = pages;
     }
 
@@ -185,6 +190,8 @@ pub enum Event {
     Played(i64, PublicKey),
     /// Uma denúncia nova, de alguém sobre alguém.
     Reported(Box<Report>),
+    /// Alguém quer separar um canal, e falta a minha resposta ou a de outro.
+    Proposed(Box<Proposal>),
     Trouble(Trouble),
 }
 
@@ -575,6 +582,14 @@ impl Worker {
             Tell::Categories(all) => state.categories = all,
             Tell::Played { id, by } => {
                 let _ = self.tells.send(Event::Played(id, by));
+            }
+            Tell::Circles(all) => {
+                let is_new =
+                    |new: &&Proposal| state.circles.proposals.iter().all(|old| old.id != new.id);
+                for new in all.proposals.iter().filter(is_new) {
+                    let _ = self.tells.send(Event::Proposed(Box::new(new.clone())));
+                }
+                state.circles = all;
             }
             Tell::Reports(all) => {
                 let newest = state.reports.iter().map(|it| it.id).max();

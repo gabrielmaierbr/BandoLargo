@@ -19,6 +19,7 @@ use bandolargo_storage::{SavedBackup, SavedServer};
 use iced::Task;
 
 use super::backup::{self, BackupMessage, Kept, Restoring};
+use super::doors::DoorMessage;
 use super::extra::{self, Draft, ExtraMessage, Jingles, Replying};
 use super::hosting::{Broken, Hosted, Move, code_of, prepare, read_place};
 use super::shelf::Shelf;
@@ -89,6 +90,8 @@ pub enum HubMessage {
     Rewrite(i64),
     /// Responder, fixar, votar, denunciar e os sons do grupo.
     Extra(ExtraMessage),
+    /// O PIN de um canal, e os que só alguns veem.
+    Door(DoorMessage),
     /// Copiar um servidor que fica aqui, e trazer de volta.
     Backup(BackupMessage),
     /// Marca esta pessoa no que está sendo escrito neste servidor.
@@ -258,6 +261,10 @@ pub enum HubDialog {
     Log,
     /// Levar esta pessoa a este canal com o que ela está mostrando?
     CarryLive(usize, PublicKey, i64),
+    /// O PIN deste canal, para entrar nele.
+    Pin(usize, Sign),
+    /// Quem vai ver este canal do servidor à vista.
+    Circle(Sign),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,6 +356,11 @@ pub struct Hubs {
     /// Como está o do servidor à vista.
     pub backup_status: Option<bandolargo_server::backup::Status>,
     pub restoring: Restoring,
+    /// O PIN que se digita, e o canal de voz em que se entra com ele.
+    pub pin: String,
+    pub entering: Option<(usize, i64)>,
+    /// Quem foi escolhido para ver um canal.
+    pub some: Vec<PublicKey>,
     pub new_category: String,
     pub category_name: String,
     pub new_grade: String,
@@ -595,6 +607,7 @@ impl App {
             has_changed |= self.follow_hub(index);
         }
         has_changed |= self.join_twins();
+        self.follow_doors();
         let mut all = self.hubs.lives.iter();
         if let Some(roster) = all.find_map(|live| live.state.unlinked.clone()) {
             self.heard_unlinked(&roster);
@@ -646,7 +659,10 @@ impl App {
         let talks = || live.state.voices.iter().filter_map(|voice| voice.talk.as_ref());
         let ids = || live.state.channels.iter().chain(talks()).map(|channel| channel.id);
         if live.channel.is_none_or(|id| ids().all(|known| known != id)) {
-            live.channel = ids().next();
+            // De preferência um que esteja aberto.
+            let is_open =
+                |id: &i64| live.state.channel(*id).is_some_and(|it| it.locked != Some(true));
+            live.channel = ids().find(is_open).or_else(|| ids().next());
         }
         // Em outro canal, ou apagada por alguém, não há mais o que mudar.
         let mut over = false;
@@ -660,7 +676,12 @@ impl App {
         if live.state.phase == Phase::Open {
             saved.seen.retain(|id, _| ids().any(|known| known.to_string() == *id));
         }
-        if let Some(id) = live.channel.filter(|_| is_shown && live.state.phase == Phase::Open) {
+        // Um canal que trancou pede as mensagens de novo quando abrir.
+        let is_locked = |id: i64| live.state.channel(id).is_some_and(|it| it.locked == Some(true));
+        let locked: Vec<_> = live.opened.iter().copied().filter(|id| is_locked(*id)).collect();
+        let shown = live.channel.filter(|id| is_shown && !is_locked(*id));
+        live.opened.retain(|id| !locked.contains(id));
+        if let Some(id) = shown.filter(|_| live.state.phase == Phase::Open) {
             if !live.opened.contains(&id) {
                 live.ask(Ask::History { channel: id, before: None });
                 live.opened.push(id);
@@ -730,6 +751,14 @@ impl App {
                 }
             }
             Event::Played(id, by) => self.hear_sound(index, *id, *by),
+            Event::Proposed(wish) => {
+                let me = self.identity.as_ref().map(|it| it.key());
+                if wish.waiting.iter().any(|it| Some(it.key) == me) {
+                    let words = (t.some_told)(&shorten(&wish.by.name, 24), &wish.place);
+                    self.news = Some((words, Instant::now()));
+                    self.play(Cue::JoinRequest);
+                }
+            }
             Event::Reported(_) => {
                 let words = (t.reported)(&live.state.server);
                 self.news = Some((words, Instant::now()));
@@ -743,6 +772,7 @@ impl App {
                     Trouble::Slow(left) => (t.slow_wait)(&crate::ui::staff::span(u64::from(*left))),
                     Trouble::NeedsGuard => t.needs_guard.to_owned(),
                     Trouble::WrongCode => t.wrong_code.to_owned(),
+                    Trouble::WrongPin => self.t().profiles.pin_wrong.to_owned(),
                     Trouble::TooFast if is_locked || self.hubs.dialog == Some(HubDialog::Guard) => {
                         t.too_many_codes.to_owned()
                     }
@@ -826,6 +856,7 @@ impl App {
         match message {
             HubMessage::Open(dialog) => {
                 let before = std::mem::replace(&mut self.hubs.dialog, dialog);
+                self.hubs.pin.clear();
                 (self.hubs.folder, self.hubs.asks_code) = (None, false);
                 if dialog == Some(HubDialog::Host) {
                     let saved = shown.and_then(|index| self.settings.servers.get(index));
@@ -1040,6 +1071,7 @@ impl App {
                     live.channel = Some(id);
                     live.state.found = None;
                 }
+                self.hubs.pin.clear();
                 self.follow_hubs();
             }
             HubMessage::GuardOf(index) => {
@@ -1049,6 +1081,7 @@ impl App {
                 return Task::batch([there, open]);
             }
             HubMessage::Extra(message) => return self.extra(message),
+            HubMessage::Door(message) => return self.door(message),
             HubMessage::Backup(message) => return self.backup(message),
             HubMessage::Chat(key, message) => return self.write_to(Other::Hub(key), message),
             HubMessage::QuietChannel(index, channel, time) => {
@@ -1173,6 +1206,7 @@ impl App {
             }
             HubMessage::Edit(editing) => {
                 self.hubs.editing = editing;
+                self.hubs.pin.clear();
                 if let (Some(Editing::Category(id)), Some(live)) =
                     (editing, shown.and_then(|index| self.hubs.lives.get(index)))
                 {
@@ -1249,6 +1283,9 @@ impl App {
             }
             HubMessage::Imaged(_, _, None) => {
                 self.news = Some((self.t().hub.send_failed.to_owned(), Instant::now()));
+            }
+            HubMessage::JoinVoice(index, id) if self.is_voice_locked(index, id) => {
+                return self.ask_pin(index, id);
             }
             HubMessage::JoinVoice(index, id) => self.enter_voice(index, id),
             HubMessage::OpenChannel(index, id) => {
@@ -2765,6 +2802,50 @@ mod tests {
         });
         assert!(at(&leo) == before && at(&laptop) == before);
         drop((ana, leo, laptop, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Leo só lê, escreve e fala depois do PIN, e tudo fecha de novo quando ele muda.
+    #[test]
+    fn a_pin_opens_a_channel_and_its_talk() {
+        let (mut ana, mut leo, server, folder) = toca("porta");
+        let say = |app: &mut App, message| press(app, HubMessage::Door(message));
+        let text = Sign::Text(ana.hubs.lives[0].state.channels[0].id);
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        chat(&mut ana, ChatMessage::Draft("a senha do wi-fi".into()));
+        chat(&mut ana, ChatMessage::Send);
+        until([&mut ana, &mut leo], "Leo ler", |_, leo| texts(leo).len() == 1);
+        for of in [text, Sign::Voice(voice)] {
+            say(&mut ana, DoorMessage::Pin("2468".into()));
+            say(&mut ana, DoorMessage::Lock(of));
+        }
+        let locked = |app: &App| {
+            let state = &app.hubs.lives[0].state;
+            (state.channels[0].locked == Some(true), state.voices[0].locked == Some(true))
+        };
+        until([&mut ana, &mut leo], "trancar", |_, leo| locked(leo) == (true, true));
+        assert_eq!(locked(&ana), (false, false));
+        assert!(!leo.hubs.lives[0].state.pages.contains_key(&1), "o que já tinha vindo some");
+        say(&mut leo, DoorMessage::Pin("1111".into()));
+        say(&mut leo, DoorMessage::Unlock(0, text));
+        until([&mut ana, &mut leo], "o errado", |_, leo| {
+            let wrong = leo.t().profiles.pin_wrong;
+            leo.news.as_ref().is_some_and(|(words, _)| words == wrong)
+        });
+        say(&mut leo, DoorMessage::Pin("2468".into()));
+        say(&mut leo, DoorMessage::Unlock(0, text));
+        until([&mut ana, &mut leo], "ler de novo", |_, leo| texts(leo).len() == 1);
+
+        // Na voz, o PIN é pedido ao clicar, e com ele a pessoa já entra.
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        assert_eq!(leo.hubs.dialog, Some(HubDialog::Pin(0, Sign::Voice(voice))));
+        assert!(leo.voice_place().is_none());
+        say(&mut leo, DoorMessage::Pin("2468".into()));
+        say(&mut leo, DoorMessage::Unlock(0, Sign::Voice(voice)));
+        until([&mut ana, &mut leo], "entrar na voz", |_, leo| {
+            leo.voice_place() == Some((0, voice)) && leo.hubs.dialog.is_none()
+        });
+        drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

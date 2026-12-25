@@ -241,9 +241,16 @@ pub fn mode_mark<'a>(mode: Option<Mode>, size: f32) -> Option<Element<'a, Messag
 }
 
 /// Só alguns veem este canal.
-fn lock<'a>(access: Option<&Access>) -> Option<Element<'a, Message>> {
+fn lock<'a>(
+    access: Option<&Access>,
+    circle: Option<&Vec<PublicKey>>,
+    locked: Option<bool>,
+) -> Option<Element<'a, Message>> {
     let is_closed = access.is_some_and(|access| *access != Access::Everyone);
-    is_closed.then(|| super::icons::icon(Icon::Lock, 11.0, |c| c.secondary).into())
+    // Falta eu digitar o PIN.
+    let color: Pick = if locked == Some(true) { |c| c.warning } else { |c| c.secondary };
+    let has_door = is_closed || circle.is_some() || locked.is_some();
+    has_door.then(|| super::icons::icon(Icon::Lock, 11.0, color).into())
 }
 
 /// Avisa quando as imagens desta mensagem estão chegando à vista.
@@ -348,7 +355,7 @@ pub fn text_room<'a>(
     let marks = if is_shown { 0 } else { view.marks(saved, live, channel.id) };
     let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
     let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
-    let lock = lock(channel.access.as_ref());
+    let lock = lock(channel.access.as_ref(), channel.circle.as_ref(), channel.locked);
     let mode = mode_mark(channel.mode, 12.0);
     let dot = (is_new && marks == 0)
         .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
@@ -415,6 +422,8 @@ impl<'a> HubView<'a> {
             HubDialog::Backup => self.backup(),
             HubDialog::Restore => self.restore(),
             HubDialog::Report(id) => self.report(id),
+            HubDialog::Pin(index, of) => self.pin_dialog(index, of),
+            HubDialog::Circle(of) => self.circle_dialog(of),
         };
         let is_wide = matches!(
             dialog,
@@ -667,8 +676,15 @@ impl<'a> HubView<'a> {
             let name = container(name).padding(Padding::from([0, 10]).left(16));
             column![name, line()]
         });
-        let words = column![].push(name).push(self.messages(saved, live)).push(line());
-        let words = block(words.push(self.compose(live)));
+        let channel = live.channel.and_then(|id| live.state.channel(id));
+        let locked = channel.filter(|it| it.locked == Some(true) && live.state.found.is_none());
+        let words = match locked.and_then(|it| self.pin_page(live, it.id)) {
+            Some(page) => block(column![].push(name).push(page)),
+            None => {
+                let words = column![].push(name).push(self.messages(saved, live)).push(line());
+                block(words.push(self.compose(live)))
+            }
+        };
         let is_roomy = width >= ROOMY;
         let friends = self.hubs.friends.then(|| self.home.friends.view());
         if !is_roomy {
@@ -936,7 +952,8 @@ impl<'a> HubView<'a> {
         let name = name.wrapping(text::Wrapping::None).width(Fill);
         let line = row![].push(grip(is_free)).spacing(6);
         let line = line.push(super::icons::icon(Icon::Sound, 14.0, color)).push(name);
-        let line = line.push(lock(voice.access.as_ref()));
+        let lock = lock(voice.access.as_ref(), voice.circle.as_ref(), voice.locked);
+        let line = line.push(lock);
         let talk = voice.talk.as_ref();
         let is_new = talk.zip(self.servers.get(index)).is_some_and(|(talk, saved)| {
             let is_quiet = saved.quiet.contains_key(&talk.id.to_string());
@@ -1259,7 +1276,11 @@ impl<'a> HubView<'a> {
     fn offered(self, live: &'a HubLive) -> Vec<&'a Member> {
         let channel = live.channel.and_then(|id| live.state.channel(id));
         let access = channel.and_then(|channel| channel.access.as_ref());
-        mention::offer(&live.talk.chat.draft, &live.state.members, access, self.me)
+        let mut all = mention::offer(&live.talk.chat.draft, &live.state.members, access, self.me);
+        if let Some(circle) = channel.and_then(|channel| channel.circle.as_ref()) {
+            all.retain(|member| circle.contains(&member.key));
+        }
+        all
     }
 
     fn people_to_mark(self, live: &'a HubLive, offered: &[&'a Member]) -> Element<'a, Message> {
@@ -1369,7 +1390,8 @@ impl<'a> HubView<'a> {
             let rows = all.into_iter().map(|(index, member)| self.member(index, live, member));
             column![head].extend(rows).spacing(2).into()
         });
-        let list = column![].push(self.knocking(live)).extend(groups).spacing(12);
+        let list = column![].push(self.knocking(live)).push(self.wishes(live));
+        let list = list.extend(groups).spacing(12);
         container(scroll(container(list).padding([12, 8])))
             .width(PEOPLE)
             .height(Fill)
@@ -1488,8 +1510,10 @@ impl<'a> HubView<'a> {
         let grades = has_grades.then(|| self.manage_grades(live));
         let (reports, sounds) = (self.manage_reports(live), self.manage_sounds(live));
         let safety = self.manage_safety(live);
+        let wishes = self.wishes(live).map(|it| card(it).width(Fill).into());
+        let apart = has_channels.then(|| self.apart(live)).flatten();
         let categories = self.manage_categories(live);
-        [reports, channels, voices, categories, sounds, grades, safety]
+        [wishes, reports, channels, voices, apart, categories, sounds, grades, safety]
             .into_iter()
             .flatten()
             .collect()
@@ -1648,6 +1672,8 @@ impl<'a> HubView<'a> {
                 self.gate(live, editing, channel.access.as_ref(), move |access| {
                     HubMessage::Keep(Channel { access: Some(access), ..channel.clone() })
                 });
+            let door = (channel.circle.as_ref(), channel.locked);
+            let choices = self.with_doors(live, Sign::Text(channel.id), door, choices);
             let sign = self.sign_tools(live, Sign::Text(channel.id));
             let (slow, paces) = self.pace(channel);
             let (mode, modes) = self.mode(live, channel);
@@ -1717,6 +1743,8 @@ impl<'a> HubView<'a> {
             let (gate, choices) = self.gate(live, editing, voice.access.as_ref(), move |access| {
                 HubMessage::ChangeVoice { id: voice.id, name: voice.name.clone(), access }
             });
+            let door = (voice.circle.as_ref(), voice.locked);
+            let choices = self.with_doors(live, Sign::Voice(voice.id), door, choices);
             let sign = self.sign_tools(live, Sign::Voice(voice.id));
             let line = line.push(sign).push(gate).push(hinted(drop, t.drop_channel));
             column![line].push(choices).spacing(8).into()

@@ -11,6 +11,7 @@ pub mod cover;
 pub mod crop;
 pub mod dialog;
 pub mod done;
+pub mod doors;
 pub mod extra;
 pub mod files;
 pub mod float;

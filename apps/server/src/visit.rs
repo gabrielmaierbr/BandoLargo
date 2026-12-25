@@ -168,20 +168,20 @@ fn prove(line: &mut Line, hub: &Hub, device: &str) -> Result<bool> {
 fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let me = line.other;
-    let knows_likeness = hello.level > 3;
-    let kept = hub.likeness(me).filter(|_| knows_likeness);
+    let knows_new = hello.level > 3;
+    let kept = hub.likeness(me).filter(|_| knows_new);
     // O perfil mudou em outro computador: o nome, a frase e o status que este traz são os antigos.
     // Até ele se acertar, em um instante, não aparece: a pessoa pode ter escolhido ficar invisível.
     let is_behind = kept.as_ref().is_some_and(|kept| kept.at > hello.look);
     let name = if is_behind { "" } else { &hello.name };
     let standing = hub.greet(me, name, code);
-    if knows_likeness && !matches!(standing, Ok(Standing::Banned) | Err(_)) {
+    if knows_new && !matches!(standing, Ok(Standing::Banned) | Err(_)) {
         line.send(&Tell::Kept(kept.clone()))?;
     }
     match standing {
         Ok(Standing::Banned) => return Ok(line.send(&Tell::Refused(Refusal::Banned))?),
         Ok(Standing::Waiting) => line.send(&Tell::Waiting { server: hub.name() })?,
-        Ok(Standing::In(_)) => match hub.welcome(me) {
+        Ok(Standing::In(_)) => match hub.welcome(me, knows_new) {
             Ok(welcome) => line.send(&welcome)?,
             Err(why) => return Ok(line.send(&Tell::Sorry { why, ticket: None })?),
         },
@@ -212,7 +212,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
         },
     );
     // Pode ter mudado entre a apresentação e agora.
-    let newer = hub.likeness(me).filter(|_| knows_likeness);
+    let newer = hub.likeness(me).filter(|_| knows_new);
     if newer != kept {
         line.send(&Tell::Kept(newer))?;
     }

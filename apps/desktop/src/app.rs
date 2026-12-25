@@ -94,6 +94,7 @@ pub mod backup;
 mod carry;
 mod circle;
 mod computers;
+mod doors;
 pub mod extra;
 mod faces;
 mod games;
@@ -118,6 +119,7 @@ pub use alerts::Told;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
+pub use doors::DoorMessage;
 use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]

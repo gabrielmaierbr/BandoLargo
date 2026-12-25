@@ -11,6 +11,8 @@ use bandolargo_hub::{
 use bandolargo_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use crate::rights::Door;
+
 const DAY: u64 = 24 * 3600 * 1000;
 /// Salas de fora que passam por aqui, e por quantos dias sem ninguém as abrir.
 const MOST_LENT: u32 = 20;
@@ -83,6 +85,19 @@ CREATE TABLE IF NOT EXISTS faces (
 CREATE TABLE IF NOT EXISTS banners (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
+CREATE TABLE IF NOT EXISTS locks (
+    kind INTEGER NOT NULL, channel INTEGER NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL,
+    PRIMARY KEY (kind, channel)) STRICT;
+CREATE TABLE IF NOT EXISTS opened (
+    kind INTEGER NOT NULL, channel INTEGER NOT NULL,
+    key TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE,
+    PRIMARY KEY (kind, channel, key)) STRICT;
+CREATE TABLE IF NOT EXISTS circles (
+    kind INTEGER NOT NULL, channel INTEGER NOT NULL, people TEXT NOT NULL,
+    PRIMARY KEY (kind, channel)) STRICT;
+CREATE TABLE IF NOT EXISTS proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind INTEGER NOT NULL, channel INTEGER NOT NULL,
+    by TEXT NOT NULL, people TEXT NOT NULL, agreed TEXT NOT NULL, UNIQUE (kind, channel)) STRICT;
 CREATE TABLE IF NOT EXISTS likenesses (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     at INTEGER NOT NULL, sealed TEXT NOT NULL) STRICT;
@@ -166,7 +181,7 @@ fn place_in(order: &[i64], id: i64) -> usize {
 }
 
 /// De que lista é um canal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Text = 0,
     Voice = 1,
@@ -199,6 +214,27 @@ const fn role_of(number: i64) -> Role {
 /// O SQLite só tem inteiros com sinal.
 fn signed(number: u64) -> i64 {
     i64::try_from(number).unwrap_or(i64::MAX)
+}
+
+/// O sal e o resumo de um PIN.
+pub type Lock = (Vec<u8>, Vec<u8>);
+
+/// Um pedido para separar um canal, à espera da administração.
+#[derive(Debug, Clone)]
+pub struct CircleWish {
+    pub id: i64,
+    pub room: (Kind, i64),
+    pub by: PublicKey,
+    pub people: Vec<PublicKey>,
+    pub agreed: Vec<PublicKey>,
+}
+
+fn read_keys(text: &str) -> Vec<PublicKey> {
+    text.split(' ').filter_map(|key| key.parse().ok()).collect()
+}
+
+fn write_keys(keys: &[PublicKey]) -> String {
+    keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
 }
 
 pub struct Store(Connection);
@@ -395,18 +431,157 @@ impl Store {
         work.commit()
     }
 
+    /// Quem lê a conversa de um canal de voz é quem pode entrar nele.
+    fn room(&self, kind: Kind, channel: i64) -> Answer<(Kind, i64)> {
+        if kind == Kind::Voice {
+            return Ok((kind, channel));
+        }
+        let mut query = self.0.prepare_cached("SELECT voice FROM talks WHERE channel = ?")?;
+        let voice = query.query_row([channel], |row| row.get(0)).optional()?;
+        Ok(voice.map_or((kind, channel), |voice| (Kind::Voice, voice)))
+    }
+
+    /// Tudo o que decide quem passa por este canal.
+    pub fn door(&self, kind: Kind, channel: i64) -> Answer<Door> {
+        let (kind, channel) = self.room(kind, channel)?;
+        let access = self.access(kind, channel)?;
+        let query = "SELECT people FROM circles WHERE kind = ? AND channel = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let people = query.query_row([kind as i64, channel], |row| row.get::<_, String>(0));
+        let circle = people.optional()?.map(|people| read_keys(&people));
+        let opened = if self.lock(kind, channel)?.is_some() {
+            let query = "SELECT key FROM opened WHERE kind = ? AND channel = ?";
+            let mut query = self.0.prepare_cached(query)?;
+            let all = query.query_map([kind as i64, channel], |row| row.get::<_, String>(0))?;
+            let all = all.collect::<Answer<Vec<_>>>()?;
+            Some(all.iter().filter_map(|key| key.parse().ok()).collect())
+        } else {
+            None
+        };
+        Ok(Door { access, circle, opened })
+    }
+
+    /// O sal e o resumo do PIN.
+    pub fn lock(&self, kind: Kind, channel: i64) -> Answer<Option<Lock>> {
+        let query = "SELECT salt, hash FROM locks WHERE kind = ? AND channel = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        query.query_row([kind as i64, channel], |row| Ok((row.get(0)?, row.get(1)?))).optional()
+    }
+
+    /// Só `inside` continua com a porta aberta.
+    pub fn set_lock(
+        &self,
+        (kind, channel): (Kind, i64),
+        lock: Option<&Lock>,
+        inside: &[PublicKey],
+    ) -> Answer<()> {
+        for table in ["locks", "opened"] {
+            let query = format!("DELETE FROM {table} WHERE kind = ? AND channel = ?");
+            self.0.execute(&query, [kind as i64, channel])?;
+        }
+        if let Some((salt, hash)) = lock {
+            let query = "INSERT INTO locks VALUES (?, ?, ?, ?)";
+            self.0.execute(query, params![kind as i64, channel, salt, hash])?;
+            for key in inside {
+                self.unlock((kind, channel), *key)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn unlock(&self, (kind, channel): (Kind, i64), key: PublicKey) -> Answer<()> {
+        let query = "INSERT INTO opened VALUES (?, ?, ?) ON CONFLICT DO NOTHING";
+        self.0.execute(query, params![kind as i64, channel, key.to_string()]).map(drop)
+    }
+
+    /// `None`: o canal volta a ser de quem o acesso dele diz.
+    pub fn set_circle(
+        &self,
+        (kind, channel): (Kind, i64),
+        people: Option<&[PublicKey]>,
+    ) -> Answer<()> {
+        let Some(people) = people else {
+            let query = "DELETE FROM circles WHERE kind = ? AND channel = ?";
+            return self.0.execute(query, [kind as i64, channel]).map(drop);
+        };
+        let query = "INSERT INTO circles VALUES (?, ?, ?) \
+            ON CONFLICT DO UPDATE SET people = excluded.people";
+        self.0.execute(query, params![kind as i64, channel, write_keys(people)]).map(drop)
+    }
+
+    pub fn wishes(&self) -> Answer<Vec<CircleWish>> {
+        let query = "SELECT id, kind, channel, by, people, agreed FROM proposals ORDER BY id";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let kind = if row.get::<_, i64>(1)? == 0 { Kind::Text } else { Kind::Voice };
+            let keys = |at| Ok::<_, rusqlite::Error>(read_keys(&row.get::<_, String>(at)?));
+            Ok(CircleWish {
+                id: row.get(0)?,
+                room: (kind, row.get(2)?),
+                by: row.get::<_, String>(3)?.parse().unwrap_or(PublicKey([0; 32])),
+                people: keys(4)?,
+                agreed: keys(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Um pedido novo toma o lugar do que havia para o mesmo canal.
+    pub fn wish(
+        &self,
+        (kind, channel): (Kind, i64),
+        by: PublicKey,
+        people: &[PublicKey],
+    ) -> Answer<()> {
+        self.drop_wish((kind, channel))?;
+        let query = "INSERT INTO proposals (kind, channel, by, people, agreed) \
+            VALUES (?, ?, ?, ?, ?)";
+        let (people, agreed) = (write_keys(people), write_keys(&[by]));
+        self.0
+            .execute(query, params![kind as i64, channel, by.to_string(), people, agreed])
+            .map(drop)
+    }
+
+    pub fn agree(&self, id: i64, agreed: &[PublicKey]) -> Answer<()> {
+        let query = "UPDATE proposals SET agreed = ? WHERE id = ?";
+        self.0.execute(query, params![write_keys(agreed), id]).map(drop)
+    }
+
+    /// Devolve se havia um.
+    pub fn drop_wish(&self, (kind, channel): (Kind, i64)) -> Answer<bool> {
+        let query = "DELETE FROM proposals WHERE kind = ? AND channel = ?";
+        Ok(self.0.execute(query, [kind as i64, channel])? > 0)
+    }
+
+    /// Quem deixa o servidor deixa também os canais só de alguns: se voltar, não entra sozinho.
+    pub fn leave_doors(&self, key: PublicKey) -> Answer<()> {
+        self.0.execute("DELETE FROM opened WHERE key = ?", [key.to_string()])?;
+        let mut query = self.0.prepare("SELECT kind, channel, people FROM circles")?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
+        })?;
+        for (kind, channel, people) in rows.collect::<Answer<Vec<_>>>()? {
+            let mut people = read_keys(&people);
+            let before = people.len();
+            people.retain(|it| *it != key);
+            if people.len() != before {
+                let query = "UPDATE circles SET people = ? WHERE kind = ? AND channel = ?";
+                self.0.execute(query, params![write_keys(&people), kind, channel])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Um canal foi apagado: o número dele pode voltar em outro.
+    fn drop_doors(&self, kind: Kind, channel: i64) -> Answer<()> {
+        self.set_lock((kind, channel), None, &[])?;
+        self.set_circle((kind, channel), None)?;
+        self.drop_wish((kind, channel)).map(drop)
+    }
+
     /// Uma regra que não dá para ler fecha o canal, em vez de abrir.
     pub fn access(&self, kind: Kind, channel: i64) -> Answer<Access> {
-        // Quem lê a conversa de um canal de voz é quem pode entrar nele.
-        let (kind, channel) = match kind {
-            Kind::Voice => (kind, channel),
-            Kind::Text => {
-                let mut query =
-                    self.0.prepare_cached("SELECT voice FROM talks WHERE channel = ?")?;
-                let voice = query.query_row([channel], |row| row.get(0)).optional()?;
-                voice.map_or((kind, channel), |voice| (Kind::Voice, voice))
-            }
-        };
+        let (kind, channel) = self.room(kind, channel)?;
         let query = "SELECT rule FROM access WHERE kind = ? AND channel = ?";
         let mut query = self.0.prepare_cached(query)?;
         let rule = query.query_row([kind as i64, channel], |row| row.get::<_, String>(0));
@@ -559,6 +734,8 @@ impl Store {
                 people,
                 allowed,
                 access: None,
+                circle: None,
+                locked: None,
                 doing: Vec::new(),
                 talk: None,
             })
@@ -626,7 +803,17 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let talk = query.query_row([voice], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(Channel { id, name, keep_days, last, access: None, slow: None, mode: None })
+            Ok(Channel {
+                id,
+                name,
+                keep_days,
+                last,
+                access: None,
+                slow: None,
+                mode: None,
+                circle: None,
+                locked: None,
+            })
         });
         talk.optional()
     }
@@ -667,6 +854,7 @@ impl Store {
         }
         self.0.execute("DELETE FROM hushed WHERE voice = ?", [id])?;
         self.set_sign(Sign::Voice(id), None)?;
+        self.drop_doors(Kind::Voice, id)?;
         Ok(self.0.execute("DELETE FROM voices WHERE id = ?", [id])? > 0)
     }
 
@@ -677,7 +865,17 @@ impl Store {
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([], |row| {
             let (id, name, keep_days, last) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            Ok(Channel { id, name, keep_days, last, access: None, slow: None, mode: None })
+            Ok(Channel {
+                id,
+                name,
+                keep_days,
+                last,
+                access: None,
+                slow: None,
+                mode: None,
+                circle: None,
+                locked: None,
+            })
         })?;
         let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
         for channel in &mut all {
@@ -890,6 +1088,7 @@ impl Store {
 
     pub fn drop_channel(&self, id: i64) -> Answer<()> {
         self.set_sign(Sign::Text(id), None)?;
+        self.drop_doors(Kind::Text, id)?;
         // Um por um, para a busca também esquecer.
         self.0.execute("DELETE FROM messages WHERE channel = ?", [id])?;
         self.0.execute("DELETE FROM channels WHERE id = ?", [id]).map(drop)

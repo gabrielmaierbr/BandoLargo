@@ -2,16 +2,20 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use aws_lc_rs::constant_time::verify_slices_are_equal;
+use aws_lc_rs::pbkdf2;
 use bandolargo_hub::{
-    Access, Ask, Bell, Category, Channel, Deed, Doing, Edit, Face, Grade, Guard, Likeness, Limits,
-    LinkPreview, Member, Mode, Named, Poll, Post, Power, Reaction, Refusal, Report, Result, Role,
-    Rules, Said, Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, sha256,
+    Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard, Likeness,
+    Limits, LinkPreview, Member, Mode, Named, Poll, Post, Power, Proposal, Reaction, Refusal,
+    Report, Result, Role, Rules, Said, Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel,
+    clean_title, is_pin, sha256,
 };
 use bandolargo_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -20,8 +24,8 @@ use bandolargo_protocol::{
 
 use crate::Flag;
 use crate::files::{Files, is_hash};
-use crate::rights::Rights;
-use crate::store::{Gone, Kind, Standing, Store};
+use crate::rights::{Door, Rights};
+use crate::store::{CircleWish, Gone, Kind, Standing, Store};
 
 /// Um arquivo mandado e ainda não citado espera por este tempo.
 const PATIENCE: u64 = 3600 * 1000;
@@ -40,6 +44,8 @@ const APPROVAL: &str = "aprovacao";
 
 /// Códigos errados, e por quanto tempo depois disso nenhum vale.
 const MOST_TRIES: u32 = 5;
+/// Uma tentativa leva perto de um décimo de segundo.
+const PIN_ROUNDS: NonZeroU32 = NonZeroU32::new(200_000).unwrap();
 const LOCKED: Duration = Duration::from_secs(15 * 60);
 const SPARE: usize = 8;
 
@@ -51,6 +57,11 @@ const BETWEEN_SOUNDS: Duration = Duration::from_millis(1500);
 const MOST_GRADES: usize = 30;
 /// Os canais de voz do começo já foram criados. Apagados todos, não voltam.
 const VOICES: &str = "voz";
+
+/// Um canal de texto ou de voz.
+type Room = (Kind, i64);
+/// Alguém tentando o PIN de um canal.
+type Knock = (PublicKey, Room);
 
 /// Alguém ligado, em um programa.
 pub struct Seat {
@@ -98,6 +109,8 @@ pub struct Hub {
     sounded: Mutex<HashMap<PublicKey, Instant>>,
     /// Códigos errados da segunda verificação.
     tries: Mutex<HashMap<PublicKey, (u32, Instant)>>,
+    /// E PINs errados, em cada canal.
+    knocks: Mutex<HashMap<Knock, (u32, Instant)>>,
     seats: Mutex<HashMap<u64, Seat>>,
     /// Quem conta uma mudança lê e manda de uma vez só. Sem isto, duas ao mesmo tempo poderiam sair
     /// fora de ordem, e a lista velha ficaria na tela de todos.
@@ -186,6 +199,7 @@ impl Hub {
             spoke: Mutex::default(),
             sounded: Mutex::default(),
             tries: Mutex::default(),
+            knocks: Mutex::default(),
             seats: Mutex::default(),
             turn: Mutex::default(),
         })
@@ -431,6 +445,9 @@ impl Hub {
             let all = self.reports_for(key);
             self.tell(&Tell::Reports(all), |other| other == key);
         }
+        if self.role(key).is_some_and(|role| role >= Role::Admin) {
+            self.show_circles();
+        }
         self.show_members();
         // A todos: quem está em um canal de voz só deixa entrar quem ele sabe que pode.
         self.show_voices(|_| true);
@@ -517,9 +534,8 @@ impl Hub {
     /// `whose`: só esta pessoa e quem cuida das mensagens.
     fn tell_channel(&self, tell: &Tell, channel: i64, whose: Option<PublicKey>) {
         // Na dúvida, ninguém recebe.
-        let access = lock(&self.store).access(Kind::Text, channel);
-        let Ok(access) = access else { return };
-        let sees = |it: &Rights| it.sees(Some(&access)) && it.eyes().see(whose);
+        let Ok(door) = lock(&self.store).door(Kind::Text, channel) else { return };
+        let sees = |it: &Rights| it.enters(&door) && it.eyes().see(whose);
         let all: Vec<_> = self.rights().iter().filter(|it| sees(it)).map(|it| it.key).collect();
         // Um programa que não conhece a conversa dos canais de voz só tocaria um aviso sem motivo.
         let is_talk = lock(&self.store).is_talk(channel).unwrap_or(false);
@@ -590,14 +606,13 @@ impl Hub {
                 Sign::Text(id) => (Kind::Text, *id),
                 Sign::Voice(id) => (Kind::Voice, *id),
             };
-            lock(&self.store).access(kind, id).ok()
+            lock(&self.store).door(kind, id).ok()
         };
         let rooms = all.iter().flat_map(|it| it.rooms.iter().copied());
         let known: Vec<_> = rooms.filter_map(|room| Some((room, access(&room)?))).collect();
         for rights in self.rights().into_iter().filter(|it| wants(it.key)) {
-            let sees = |room: &Sign| {
-                known.iter().any(|(it, access)| it == room && rights.sees(Some(access)))
-            };
+            let sees =
+                |room: &Sign| known.iter().any(|(it, access)| it == room && rights.sees(access));
             let mut seen = all.clone();
             seen.iter_mut().for_each(|it| it.rooms.retain(sees));
             if !rights.can(Power::Channels) {
@@ -624,17 +639,17 @@ impl Hub {
         let signs = lock(&self.store).signs().unwrap_or_default();
         let access = |of: &Sign| {
             let (kind, id) = match of {
-                Sign::Server => return Some(Access::Everyone),
+                Sign::Server => return Some(Door::default()),
                 Sign::Text(id) => (Kind::Text, *id),
                 Sign::Voice(id) => (Kind::Voice, *id),
             };
             // Na dúvida, ninguém recebe.
-            lock(&self.store).access(kind, id).ok()
+            lock(&self.store).door(kind, id).ok()
         };
         let signs: Vec<_> =
             signs.into_iter().filter_map(|(of, face)| Some((access(&of)?, (of, face)))).collect();
         for rights in self.rights().into_iter().filter(|it| wants(it.key)) {
-            let seen = signs.iter().filter(|(access, _)| rights.sees(Some(access)));
+            let seen = signs.iter().filter(|(door, _)| rights.sees(door));
             let seen = seen.map(|(_, sign)| sign.clone()).collect();
             self.tell(&Tell::Signs(seen), |key| key == rights.key);
         }
@@ -662,8 +677,10 @@ impl Hub {
 
     /// Conta a quem acabou de ser aceito tudo o que há aqui.
     fn receive(&self, key: PublicKey) -> Answer {
-        let welcome = self.welcome(key)?;
-        self.tell(&welcome, |other| other == key);
+        for knows in [true, false] {
+            let welcome = self.welcome(key, knows)?;
+            self.tell_seats(&welcome, |seat| seat.key == key && (seat.level > 3) == knows);
+        }
         self.show_grades(|other| other == key);
         self.show_image(|other| other == key);
         self.show_signs(|other| other == key);
@@ -674,22 +691,38 @@ impl Hub {
         Ok(())
     }
 
-    /// Os canais de texto que esta pessoa vê.
-    fn channels_of(&self, rights: &Rights) -> std::result::Result<Vec<Channel>, Trouble> {
+    /// Os canais de texto que esta pessoa vê. `knows`: o programa dela entende o PIN. Os outros nem
+    /// ficam sabendo de um canal em que não têm como entrar.
+    fn channels_of(
+        &self,
+        rights: &Rights,
+        knows: bool,
+    ) -> std::result::Result<Vec<Channel>, Trouble> {
         let store = lock(&self.store);
-        let mut channels = store.channels().map_err(broken)?;
-        channels.retain(|channel| rights.sees(channel.access.as_ref()));
-        // Que alguém escreveu a quem cuida do canal também não é da conta dos outros.
-        for channel in &mut channels {
-            channel.last = store.last_for(channel.id, rights.eyes()).map_err(broken)?;
+        let mut channels = Vec::new();
+        for mut channel in store.channels().map_err(broken)? {
+            let door = store.door(Kind::Text, channel.id).map_err(broken)?;
+            let passes = rights.passes(&door);
+            if !rights.sees(&door) || !(passes || knows) {
+                continue;
+            }
+            channel.locked = door.opened.is_some().then_some(!passes);
+            channel.circle = door.circle;
+            // Que alguém escreveu a quem cuida do canal também não é da conta dos outros.
+            channel.last = if passes {
+                store.last_for(channel.id, rights.eyes()).map_err(broken)?
+            } else {
+                0
+            };
+            channels.push(channel);
         }
         Ok(channels)
     }
 
-    pub fn welcome(&self, key: PublicKey) -> std::result::Result<Tell, Trouble> {
+    pub fn welcome(&self, key: PublicKey, knows: bool) -> std::result::Result<Tell, Trouble> {
         let server = self.name();
         let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
-        let channels = self.channels_of(&rights)?;
+        let channels = self.channels_of(&rights, knows)?;
         let used = lock(&self.store).used().map_err(broken)?;
         let (role, limits) = (rights.role, Limits { used, ..self.limits });
         let version = env!("CARGO_PKG_VERSION").to_owned();
@@ -699,9 +732,12 @@ impl Hub {
     fn show_channels(&self) -> Answer {
         let _turn = lock(&self.turn);
         for rights in self.rights() {
-            let tell = Tell::Channels(self.channels_of(&rights)?);
-            self.tell(&tell, |key| key == rights.key);
+            for knows in [true, false] {
+                let tell = Tell::Channels(self.channels_of(&rights, knows)?);
+                self.tell_seats(&tell, |seat| seat.key == rights.key && (seat.level > 3) == knows);
+            }
         }
+        self.show_circles();
         Ok(())
     }
 
@@ -719,17 +755,39 @@ impl Hub {
             }
         }
         let rights = self.rights();
+        let mut doors = HashMap::new();
         for voice in &mut all {
             // A ordem não muda a cada aviso.
             voice.people.sort_unstable_by_key(|key| key.0);
             voice.doing.sort_unstable_by_key(|(key, _)| key.0);
-            let allowed = rights.iter().filter(|it| it.sees(voice.access.as_ref()));
-            voice.allowed = allowed.map(|it| it.key).collect();
+            // Na dúvida, ninguém entra.
+            let Ok(door) = lock(&self.store).door(Kind::Voice, voice.id) else { continue };
+            voice.allowed = rights.iter().filter(|it| it.enters(&door)).map(|it| it.key).collect();
+            voice.circle.clone_from(&door.circle);
+            voice.locked = door.opened.is_some().then_some(false);
+            doors.insert(voice.id, door);
         }
         let relay = self.switch.is_some() && !self.is_inside;
-        for Rights { key, .. } in rights.iter().filter(|it| wants(it.key)) {
-            let all = all.iter().filter(|voice| voice.allowed.contains(key)).cloned().collect();
-            self.tell(&Tell::Voices { all, relay }, |other| other == *key);
+        for it in rights.iter().filter(|it| wants(it.key)) {
+            for knows in [true, false] {
+                let seen = |voice: &VoiceChannel| {
+                    let door = doors.get(&voice.id).filter(|door| it.sees(door))?;
+                    if it.passes(door) {
+                        return Some(voice.clone());
+                    }
+                    // Sem o PIN, só o nome e quem está lá: a senha da conversa não sai daqui.
+                    let (secret, pass) = Default::default();
+                    let (locked, talk) = (Some(true), None);
+                    let allowed = Vec::new();
+                    let voice =
+                        VoiceChannel { secret, pass, locked, talk, allowed, ..voice.clone() };
+                    knows.then_some(voice)
+                };
+                let all = all.iter().filter_map(seen).collect();
+                self.tell_seats(&Tell::Voices { all, relay }, |seat| {
+                    seat.key == it.key && (seat.level > 3) == knows
+                });
+            }
         }
     }
 
@@ -738,7 +796,8 @@ impl Hub {
         let voices = lock(&self.store).voices().unwrap_or_default();
         let rights = self.rights();
         let allowed = |voice: &VoiceChannel| {
-            let all = rights.iter().filter(|it| it.sees(voice.access.as_ref()));
+            let door = lock(&self.store).door(Kind::Voice, voice.id).ok();
+            let all = rights.iter().filter(|it| door.as_ref().is_some_and(|door| it.enters(door)));
             all.map(|it| it.key).collect()
         };
         voices.iter().map(|voice| (voice.id, allowed(voice))).collect()
@@ -782,9 +841,7 @@ impl Hub {
         let store = lock(&self.store);
         store.is_face(sha256).unwrap_or(false)
             || store.cited_in(sha256, rights.eyes()).unwrap_or_default().into_iter().any(
-                |channel| {
-                    store.access(Kind::Text, channel).is_ok_and(|access| rights.sees(Some(&access)))
-                },
+                |channel| store.door(Kind::Text, channel).is_ok_and(|door| rights.enters(&door)),
             )
     }
 
@@ -797,9 +854,13 @@ impl Hub {
         let _ = store.set_face(key, None);
         let _ = store.set_banner(key, None);
         let _ = store.drop_likeness(key);
+        let _ = store.leave_doors(key);
         drop(store);
+        self.settle_wishes();
         self.renew_voices();
         self.show_voices(|other| other != key);
+        // Os canais só de alguns mostram de quem são.
+        let _ = self.show_channels();
     }
 
     fn voice(
@@ -935,11 +996,9 @@ impl Hub {
         }
         let voices = lock(&self.store).voices().map_err(broken)?;
         // Os dois precisam poder entrar nele.
-        let is_open = |voice: &VoiceChannel| {
-            let access = voice.access.as_ref();
-            voice.id == channel && mine.sees(access) && theirs.sees(access)
-        };
-        if !voices.iter().any(is_open) {
+        let door = lock(&self.store).door(Kind::Voice, channel).map_err(broken)?;
+        let is_open = mine.enters(&door) && theirs.enters(&door);
+        if !is_open || voices.iter().all(|voice| voice.id != channel) {
             return Err(Trouble::Gone);
         }
         let by = {
@@ -1026,8 +1085,14 @@ impl Hub {
         let can = |power| if rights.can(power) { proven() } else { Err(Trouble::NotAllowed) };
         // Um canal que a pessoa não vê é, para ela, um que não existe.
         let sees = |kind, channel| {
-            let access = lock(&self.store).access(kind, channel).map_err(broken)?;
-            if rights.sees(Some(&access)) { Ok(()) } else { Err(Trouble::Gone) }
+            let door = lock(&self.store).door(kind, channel).map_err(broken)?;
+            if rights.enters(&door) { Ok(()) } else { Err(Trouble::Gone) }
+        };
+        // Quem ficou de fora de um canal só de alguns ainda pode apagá-lo, sem ler nada.
+        let drops = |kind, channel| {
+            let door = lock(&self.store).door(kind, channel).map_err(broken)?;
+            let is_apart = role >= Role::Admin && door.circle.is_some();
+            if is_apart || rights.enters(&door) { Ok(()) } else { Err(Trouble::Gone) }
         };
         // O autor e o canal de uma mensagem que esta pessoa vê. As outras não existem para ela.
         let known = |id: i64| {
@@ -1048,9 +1113,9 @@ impl Hub {
             }
             Ask::Search { text } => {
                 let voices = lock(&self.store).voices().map_err(broken)?;
-                let talks = voices.into_iter().filter(|voice| rights.sees(voice.access.as_ref()));
+                let talks = voices.into_iter().filter(|voice| sees(Kind::Voice, voice.id).is_ok());
                 let talks = talks.filter_map(|voice| Some(voice.talk?.id));
-                let channels = self.channels_of(&rights)?.into_iter().map(|it| it.id);
+                let channels = self.channels_of(&rights, false)?.into_iter().map(|it| it.id);
                 let channels: Vec<_> = channels.chain(talks).collect();
                 let all = lock(&self.store).search(&text, &channels, rights.eyes());
                 let all = all.map_err(broken)?;
@@ -1312,6 +1377,26 @@ impl Hub {
                 self.note(key, &Deed::ReportClosed { who: report.about });
                 self.show_reports();
             }
+            Ask::Lock { of, pin } => {
+                can(Power::Channels)?;
+                let room = room_of(of)?;
+                sees(room.0, room.1)?;
+                self.has_channel(room.0, room.1)?;
+                self.lock_room(room, pin.as_deref())?;
+                let (place, on) = (self.room_name(room), pin.is_some());
+                self.note(key, &Deed::Locked { place, on });
+            }
+            Ask::Unlock { of, pin } => self.open_room(&rights, room_of(of)?, &pin)?,
+            Ask::Circle { of, people } => {
+                needs(Role::Admin)?;
+                let room = room_of(of)?;
+                self.has_channel(room.0, room.1)?;
+                self.circle(&rights, room, people)?;
+            }
+            Ask::Agree { id, yes } => {
+                needs(Role::Admin)?;
+                self.agree(key, id, yes)?;
+            }
             Ask::Keep(new) => {
                 if new.sealed.len() > Likeness::MOST {
                     return Err(Trouble::TooBig);
@@ -1380,6 +1465,7 @@ impl Hub {
                     self.tell(&Tell::YourRole(Role::Admin), |it| it == key);
                 }
                 self.note(key, &Deed::Role { who: self.named(other), role });
+                self.settle_wishes();
             }
             Ask::Ban { key: other, on } => {
                 can(Power::People)?;
@@ -1457,7 +1543,7 @@ impl Hub {
             }
             Ask::DropChannel { id } => {
                 can(Power::Channels)?;
-                sees(Kind::Text, id)?;
+                drops(Kind::Text, id)?;
                 let store = lock(&self.store);
                 if store.is_talk(id).map_err(broken)? {
                     return Err(Trouble::NotAllowed);
@@ -1594,7 +1680,7 @@ impl Hub {
             }
             Ask::DropVoice { id } => {
                 can(Power::Channels)?;
-                sees(Kind::Voice, id)?;
+                drops(Kind::Voice, id)?;
                 let place = self.voice_name(id);
                 if !lock(&self.store).drop_voice(id).map_err(broken)? {
                     return Err(Trouble::Gone);
@@ -1853,11 +1939,11 @@ impl Hub {
     fn report(&self, key: PublicKey, id: i64, reason: &str) -> Answer {
         let store = lock(&self.store);
         let said = store.said(id).map_err(broken)?.ok_or(Trouble::Gone)?;
-        let access = store.access(Kind::Text, said.post.channel).map_err(broken)?;
+        let door = store.door(Kind::Text, said.post.channel).map_err(broken)?;
         let open = store.reports().map_err(broken)?;
         drop(store);
         let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
-        if !rights.sees(Some(&access)) || !rights.eyes().see(said.whose) || said.author == key {
+        if !rights.enters(&door) || !rights.eyes().see(said.whose) || said.author == key {
             return Err(Trouble::NotAllowed);
         }
         let mine = || open.iter().filter(|it| it.by.key == key);
@@ -1897,6 +1983,178 @@ impl Hub {
         for rights in self.rights().into_iter().filter(|it| it.can(Power::Messages)) {
             let all = self.reports_for(rights.key);
             self.tell(&Tell::Reports(all), |key| key == rights.key);
+        }
+    }
+
+    fn room_name(&self, (kind, id): Room) -> String {
+        if kind == Kind::Text { self.place(id) } else { self.voice_name(id) }
+    }
+
+    fn lock_room(&self, room: Room, pin: Option<&str>) -> Answer {
+        let sealed = match pin {
+            Some(pin) if is_pin(pin) => {
+                let mut salt = [0; 16];
+                aws_lc_rs::rand::fill(&mut salt).map_err(|_| Trouble::Broken)?;
+                Some((salt.to_vec(), seal_pin(pin, &salt).to_vec()))
+            }
+            Some(_) => return Err(Trouble::NotAllowed),
+            None => None,
+        };
+        // Quem já está na voz continua: não faz sentido expulsar a própria conversa.
+        let inside: Vec<_> = lock(&self.seats)
+            .values()
+            .filter(|seat| room.0 == Kind::Voice && seat.voice == Some(room.1))
+            .map(|seat| seat.key)
+            .collect();
+        self.regroup(|store| store.set_lock(room, sealed.as_ref(), &inside).map_err(broken))
+    }
+
+    /// Vale até o PIN mudar, em qualquer computador da pessoa.
+    fn open_room(&self, rights: &Rights, room: Room, pin: &str) -> Answer {
+        let store = lock(&self.store);
+        let door = store.door(room.0, room.1).map_err(broken)?;
+        let known = store.lock(room.0, room.1).map_err(broken)?;
+        drop(store);
+        let (salt, hash) = known.filter(|_| rights.sees(&door)).ok_or(Trouble::Gone)?;
+        let who = (rights.key, room);
+        {
+            let mut tries = lock(&self.knocks);
+            tries.retain(|_, (_, since)| since.elapsed() < LOCKED);
+            let (count, since) = tries.entry(who).or_insert((0, Instant::now()));
+            if *count >= MOST_TRIES {
+                return Err(Trouble::TooFast);
+            }
+            (*count, *since) = (*count + 1, Instant::now());
+        }
+        if !is_pin(pin) || verify_slices_are_equal(&seal_pin(pin, &salt), &hash).is_err() {
+            return Err(Trouble::WrongPin);
+        }
+        lock(&self.knocks).remove(&who);
+        lock(&self.store).unlock(room, rights.key).map_err(broken)?;
+        // A todos: quem está na voz só deixa entrar quem ele sabe que pode.
+        self.show_voices(|_| true);
+        self.show_channels()
+    }
+
+    /// Só estas pessoas, ou todos de novo.
+    fn circle(&self, rights: &Rights, room: Room, people: Vec<PublicKey>) -> Answer {
+        let key = rights.key;
+        let door = lock(&self.store).door(room.0, room.1).map_err(broken)?;
+        if people.is_empty() {
+            // Desistir de um pedido, meu ou de outro, é o mesmo que recusá-lo.
+            if lock(&self.store).drop_wish(room).map_err(broken)? {
+                self.note(key, &Deed::CircleAnswered { place: self.room_name(room), yes: false });
+                self.show_circles();
+                return Ok(());
+            }
+            if door.circle.is_none() || !rights.enters(&door) {
+                return Err(Trouble::Gone);
+            }
+            self.regroup(|store| store.set_circle(room, None).map_err(broken))?;
+            self.note(key, &Deed::Circled { place: self.room_name(room), on: false });
+            return Ok(());
+        }
+        if !rights.enters(&door) {
+            return Err(Trouble::Gone);
+        }
+        let mut all: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        all.retain(|key| people.contains(key));
+        if all.is_empty() || door.circle.as_ref() == Some(&all) {
+            return Err(Trouble::Gone);
+        }
+        lock(&self.store).wish(room, key, &all).map_err(broken)?;
+        let names = all.iter().map(|key| self.named(*key).name).collect();
+        self.note(key, &Deed::CircleAsked { place: self.room_name(room), people: names });
+        self.settle_wishes();
+        self.show_circles();
+        Ok(())
+    }
+
+    fn agree(&self, key: PublicKey, id: i64, yes: bool) -> Answer {
+        let all = lock(&self.store).wishes().map_err(broken)?;
+        let mut wish = all.into_iter().find(|it| it.id == id).ok_or(Trouble::Gone)?;
+        let place = self.room_name(wish.room);
+        if yes {
+            if !wish.agreed.contains(&key) {
+                wish.agreed.push(key);
+            }
+            lock(&self.store).agree(id, &wish.agreed).map_err(broken)?;
+        } else {
+            lock(&self.store).drop_wish(wish.room).map_err(broken)?;
+        }
+        self.note(key, &Deed::CircleAnswered { place, yes });
+        self.settle_wishes();
+        self.show_circles();
+        Ok(())
+    }
+
+    /// De quem falta o aval. Para separar um canal, de toda a administração. Se ele já é só de
+    /// alguns, só de quem dela perderia o acesso.
+    fn waiting_for(&self, wish: &CircleWish) -> Vec<PublicKey> {
+        let door = lock(&self.store).door(wish.room.0, wish.room.1).unwrap_or_default();
+        let staff = self.inside().into_iter().filter(|(_, role)| *role >= Role::Admin);
+        let staff = staff.map(|(key, _)| key).filter(|key| match &door.circle {
+            None => true,
+            Some(circle) => circle.contains(key) && !wish.people.contains(key),
+        });
+        staff.filter(|key| !wish.agreed.contains(key)).collect()
+    }
+
+    /// Cumpre os pedidos com que todos concordaram.
+    fn settle_wishes(&self) {
+        let all = lock(&self.store).wishes().unwrap_or_default();
+        for wish in all {
+            // Quem pediu precisa continuar podendo pedir.
+            if self.role(wish.by).is_none_or(|role| role < Role::Admin) {
+                let _ = lock(&self.store).drop_wish(wish.room);
+                continue;
+            }
+            if !self.waiting_for(&wish).is_empty() {
+                continue;
+            }
+            let done = self.regroup(|store| {
+                store.drop_wish(wish.room).map_err(broken)?;
+                store.set_circle(wish.room, Some(&wish.people)).map_err(broken)
+            });
+            if done.is_ok() {
+                self.note(wish.by, &Deed::Circled { place: self.room_name(wish.room), on: true });
+            }
+        }
+    }
+
+    /// À administração: os pedidos, e os canais de que ela ficou de fora.
+    fn show_circles(&self) {
+        let named = |all: &[PublicKey]| all.iter().map(|key| self.named(*key)).collect();
+        let sign = |(kind, id)| if kind == Kind::Text { Sign::Text(id) } else { Sign::Voice(id) };
+        let wishes = lock(&self.store).wishes().unwrap_or_default();
+        let proposals: Vec<_> = wishes
+            .iter()
+            .map(|wish| Proposal {
+                id: wish.id,
+                of: sign(wish.room),
+                place: self.room_name(wish.room),
+                by: self.named(wish.by),
+                people: named(&wish.people),
+                waiting: named(&self.waiting_for(wish)),
+            })
+            .collect();
+        let rooms = {
+            let store = lock(&self.store);
+            let texts = store.channels().unwrap_or_default().into_iter().map(|it| it.id);
+            let voices = store.voices().unwrap_or_default().into_iter().map(|it| it.id);
+            let all = texts.map(|id| (Kind::Text, id)).chain(voices.map(|id| (Kind::Voice, id)));
+            let circle = |room: Room| Some((room, store.door(room.0, room.1).ok()?.circle?));
+            all.filter_map(circle).collect::<Vec<_>>()
+        };
+        for (key, _) in self.inside().into_iter().filter(|(_, role)| *role >= Role::Admin) {
+            let apart = rooms.iter().filter(|(_, people)| !people.contains(&key));
+            let apart = apart.map(|(room, people)| Apart {
+                of: sign(*room),
+                place: self.room_name(*room),
+                people: named(people),
+            });
+            let all = Circles { proposals: proposals.clone(), apart: apart.collect() };
+            self.tell_seats(&Tell::Circles(all), |seat| seat.key == key && seat.level > 3);
         }
     }
 
@@ -1951,6 +2209,21 @@ fn check_face(store: &Store, face: Option<&Face>) -> Answer {
         }
     }
     Ok(())
+}
+
+fn room_of(of: Sign) -> std::result::Result<Room, Trouble> {
+    match of {
+        Sign::Server => Err(Trouble::NotAllowed),
+        Sign::Text(id) => Ok((Kind::Text, id)),
+        Sign::Voice(id) => Ok((Kind::Voice, id)),
+    }
+}
+
+/// Lento de propósito, para quem um dia tiver o banco na mão.
+fn seal_pin(pin: &str, salt: &[u8]) -> [u8; 32] {
+    let mut hash = [0; 32];
+    pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, PIN_ROUNDS, salt, pin.as_bytes(), &mut hash);
+    hash
 }
 
 fn title(name: &str) -> std::result::Result<String, Trouble> {

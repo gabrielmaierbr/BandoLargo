@@ -8,8 +8,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Address, Ask, Attached, Channel, Client, Deed, Doing, Edit, Event, Face, Grade, Guard,
-    Key, Likeness, LinkPreview, Mode, Mood, Phase, Poll, Post, Power, Refusal, Role, Said, Setup,
-    Sign, Sound, State, Trouble, download, fetch, upload, upload_bytes,
+    Hello, Key, Likeness, LinkPreview, Mode, Mood, Packet, Phase, Poll, Post, Power, Purpose,
+    Refusal, Role, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect, download,
+    fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -335,6 +336,8 @@ fn files_stay_whole_and_within_the_limits() {
         access: None,
         slow: None,
         mode: None,
+        circle: None,
+        locked: None,
     };
     ana.ask(Ask::ChangeChannel(keep));
     until(&ana, "mudar", |it| it.channels[1].keep_days == Some(7));
@@ -1305,7 +1308,6 @@ fn someone_can_be_expelled_from_a_voice_channel() {
 /// Quem cuida das pessoas leva alguém a outro canal de voz, e só a um que os dois veem.
 #[test]
 fn people_are_carried_between_voice_channels() {
-    use bandolargo_hub::{Hello, Purpose, VERSION, connect};
     let place = Place::new("levar");
     let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
     let server = start(&place.0, &setup).unwrap();
@@ -1474,7 +1476,7 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
 /// antigos davam a ele não vira aviso.
 #[test]
 fn waiting_is_silent() {
-    use bandolargo_hub::{Hello, Packet, Purpose, Tell, VERSION, accept, connect};
+    use bandolargo_hub::accept;
     let place = Place::new("espera");
     let server = start(&place.0, &setup()).unwrap();
     let mut line = connect(&address(&server), &key(2), None).unwrap();
@@ -2003,4 +2005,195 @@ fn a_likeness_reaches_the_other_computers_of_an_account() {
     let leo = enter(&server, 2, "Leo", None);
     until(&leo, "Leo voltar", |it| it.phase == Phase::Open && it.keeps);
     assert!(leo.with(|it| it.kept.is_none()));
+}
+
+/// Um PIN no canal: sem ele, só se sabe que o canal existe. A administração não precisa dele.
+#[test]
+fn a_pin_keeps_a_channel_closed() {
+    let place = Place::new("pin");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    let leo = enter(&server, 2, "Leo", None);
+    for client in [&ana, &leo] {
+        until(client, "abrir", |it| it.phase == Phase::Open && it.voices.len() == 1);
+    }
+    ana.ask(Ask::NewChannel { name: "cofre".into() });
+    for client in [&ana, &leo] {
+        until(client, "o canal", |it| it.channels.len() == 2);
+    }
+    let id = ana.with(|it| it.channels[1].id);
+    let post = write(&ana, 1, id, "segredo", Vec::new());
+    ana.ask(Ask::Say { ticket: 1, post });
+    until(&leo, "a mensagem", |it| it.channels[1].last > 0);
+    let (text, voice) = (Sign::Text(id), Sign::Voice(leo.with(|it| it.voices[0].id)));
+    leo.ask(Ask::Lock { of: text, pin: Some("1234".into()) });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::Lock { of: text, pin: Some("123".into()) });
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    for of in [text, voice] {
+        ana.ask(Ask::Lock { of, pin: Some("1234".into()) });
+    }
+    until(&leo, "fechar", |it| {
+        let voice = &it.voices[0];
+        it.channels[1].locked == Some(true)
+            && it.channels[1].last == 0
+            && voice.locked == Some(true)
+            && voice.secret.is_empty()
+            && voice.pass.is_empty()
+            && voice.talk.is_none()
+    });
+    until(&ana, "para a dona, não", |it| {
+        it.channels[1].locked == Some(false) && !it.voices[0].secret.is_empty()
+    });
+    // Nada de dentro sai, nem pela busca.
+    leo.ask(Ask::History { channel: id, before: None });
+    assert_eq!(trouble(&leo), Trouble::Gone);
+    leo.ask(Ask::Search { text: "segredo".into() });
+    until(&leo, "a busca", |it| it.found.is_some());
+    assert!(leo.with(|it| it.found.as_ref().unwrap().1.is_empty()));
+    let ticket = Ticket::random().unwrap().to_string();
+    let Sign::Voice(room) = voice else { unreachable!() };
+    leo.ask(Ask::Voice { channel: Some(room), ticket, doing: Doing::default() });
+    assert_eq!(trouble(&leo), Trouble::Gone);
+
+    leo.ask(Ask::Unlock { of: text, pin: "9999".into() });
+    assert_eq!(trouble(&leo), Trouble::WrongPin);
+    for of in [text, voice] {
+        leo.ask(Ask::Unlock { of, pin: "1234".into() });
+    }
+    until(&leo, "abrir com o PIN", |it| {
+        it.channels[1].locked == Some(false) && !it.voices[0].secret.is_empty()
+    });
+    leo.ask(Ask::History { channel: id, before: None });
+    until(&leo, "ler", |it| texts(it, id) == ["segredo"]);
+    // Continua aberto ao voltar. Um PIN novo fecha de novo.
+    drop(leo);
+    let leo = enter(&server, 2, "Leo", None);
+    until(&leo, "voltar", |it| it.channels.len() == 2 && it.channels[1].locked == Some(false));
+    ana.ask(Ask::Lock { of: text, pin: Some("abcd".into()) });
+    until(&leo, "o PIN novo", |it| it.channels[1].locked == Some(true));
+    for _ in 0..5 {
+        leo.ask(Ask::Unlock { of: text, pin: "1234".into() });
+        assert_eq!(trouble(&leo), Trouble::WrongPin);
+    }
+    leo.ask(Ask::Unlock { of: text, pin: "abcd".into() });
+    assert_eq!(trouble(&leo), Trouble::TooFast, "tentar todos não funciona");
+    ana.ask(Ask::Lock { of: text, pin: None });
+    until(&leo, "sem PIN", |it| it.channels[1].locked.is_none() && it.channels[1].last > 0);
+
+    // Um programa que não entende o PIN nem vê o canal.
+    let mut old = connect(&address(&server), &key(5), None).unwrap();
+    old.send(&Hello {
+        version: VERSION,
+        name: "Eva".into(),
+        purpose: Purpose::Talk { code: None },
+        voice: true,
+        moves: true,
+        level: 3,
+        mood: Mood::default(),
+        phrase: String::new(),
+        badge: None,
+        look: 0,
+        device: String::new(),
+    })
+    .unwrap();
+    let voices = loop {
+        if let Packet::Message(Tell::Voices { all, .. }) =
+            old.wait::<Tell>(Duration::from_secs(10)).unwrap()
+        {
+            break all;
+        }
+    };
+    assert!(voices.is_empty());
+}
+
+/// Um canal só de alguns: toda a administração precisa concordar antes, e quem fica de fora sabe que
+/// ele existe, mas não lê nada.
+#[test]
+fn a_channel_for_some_needs_every_admin_to_agree() {
+    let place = Place::new("alguns");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let all = [(1, "Ana"), (2, "Leo"), (3, "Bia"), (4, "Duda")];
+    let [ana, leo, bia, duda] = all.map(|(number, name)| enter(&server, number, name, None));
+    for client in [&ana, &leo, &bia, &duda] {
+        until(client, "abrir", |it| it.phase == Phase::Open && it.members.len() == 4);
+    }
+    for number in [2, 3] {
+        ana.ask(Ask::SetRole { key: key(number).public(), role: Role::Admin });
+    }
+    ana.ask(Ask::NewChannel { name: "festa".into() });
+    for client in [&ana, &leo, &bia, &duda] {
+        until(client, "o canal", |it| it.channels.len() == 2);
+    }
+    until(&bia, "ser da administração", |it| it.role == Role::Admin);
+    let id = ana.with(|it| it.channels[1].id);
+    let of = Sign::Text(id);
+    let some = |numbers: &[u8]| numbers.iter().map(|it| key(*it).public()).collect::<Vec<_>>();
+    duda.ask(Ask::Circle { of, people: some(&[4]) });
+    assert_eq!(trouble(&duda), Trouble::NotAllowed);
+
+    // Leo quer um canal dele com Duda. Nada muda até as duas concordarem.
+    let ask = || leo.ask(Ask::Circle { of, people: some(&[2, 4]) });
+    ask();
+    until(&bia, "o pedido", |it| it.circles.proposals.len() == 1);
+    let wish = bia.with(|it| it.circles.proposals[0].clone());
+    assert_eq!((wish.by.name.as_str(), wish.people.len(), wish.waiting.len()), ("Leo", 2, 2));
+    bia.ask(Ask::Agree { id: wish.id, yes: false });
+    until(&leo, "a recusa", |it| it.circles.proposals.is_empty());
+    assert!(ana.with(|it| it.channels.len() == 2 && it.channels[1].circle.is_none()));
+    ask();
+    until(&bia, "de novo", |it| it.circles.proposals.iter().any(|it| it.id != wish.id));
+    let again = bia.with(|it| it.circles.proposals[0].id);
+    ana.ask(Ask::Agree { id: wish.id, yes: true });
+    assert_eq!(trouble(&ana), Trouble::Gone, "o aval era para o outro pedido");
+    bia.ask(Ask::Agree { id: again, yes: true });
+    until(&ana, "faltar só ela", |it| {
+        it.circles.proposals.first().is_some_and(|it| it.waiting.len() == 1)
+    });
+    assert!(bia.with(|it| it.channels.len() == 2), "ainda vê");
+    ana.ask(Ask::Agree { id: again, yes: true });
+    for client in [&ana, &bia] {
+        until(client, "deixar de ver", |it| {
+            it.channels.len() == 1 && it.circles.apart.len() == 1 && it.circles.proposals.is_empty()
+        });
+    }
+    let apart = ana.with(|it| it.circles.apart[0].clone());
+    assert_eq!((apart.of, apart.place.as_str(), apart.people.len()), (of, "# festa", 2));
+    for client in [&leo, &duda] {
+        until(client, "continuar vendo", |it| {
+            it.channels.len() == 2 && it.channels[1].circle.as_ref().is_some_and(|it| it.len() == 2)
+        });
+    }
+    let post = write(&duda, 4, id, "só nós", Vec::new());
+    duda.ask(Ask::Say { ticket: 1, post });
+    leo.ask(Ask::History { channel: id, before: None });
+    until(&leo, "ler", |it| texts(it, id) == ["só nós"]);
+    ana.ask(Ask::History { channel: id, before: None });
+    assert_eq!(trouble(&ana), Trouble::Gone);
+    ana.ask(Ask::Circle { of, people: Vec::new() });
+    assert_eq!(trouble(&ana), Trouble::Gone, "quem está fora não abre");
+
+    // Pôr alguém não tira nada de ninguém. Tirar Bia, agora dentro, precisa do aval dela.
+    leo.ask(Ask::Circle { of, people: some(&[2, 3, 4]) });
+    until(&bia, "voltar a ver", |it| it.channels.len() == 2 && it.circles.apart.is_empty());
+    leo.ask(Ask::Circle { of, people: some(&[2, 4]) });
+    until(&bia, "o novo pedido", |it| it.circles.proposals.len() == 1);
+    let waiting = bia.with(|it| it.circles.proposals[0].waiting.clone());
+    assert!(waiting.len() == 1 && waiting[0].key == key(3).public());
+    leo.ask(Ask::Circle { of, people: Vec::new() });
+    until(&bia, "Leo desistir", |it| it.circles.proposals.is_empty());
+    assert!(bia.with(|it| it.channels.len() == 2));
+
+    // Quem sai do servidor e volta não entra sozinho. E quem está fora pode apagar, sem ler.
+    duda.ask(Ask::Leave { erase: false });
+    until(&leo, "Duda sair", |it| it.channels[1].circle.as_ref().is_some_and(|it| it.len() == 2));
+    drop(duda);
+    let duda = enter(&server, 4, "Duda", None);
+    until(&duda, "Duda voltar", |it| it.phase == Phase::Open && it.members.len() == 4);
+    assert!(duda.with(|it| it.channels.len() == 1 && it.circles.apart.is_empty()));
+    ana.ask(Ask::DropChannel { id });
+    until(&leo, "apagar", |it| it.channels.len() == 1);
+    until(&ana, "a lista", |it| it.circles.apart.is_empty());
 }

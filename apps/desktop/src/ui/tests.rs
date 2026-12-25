@@ -465,6 +465,8 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         ),
     ];
     let channel = |id, name: &str, last, keep_days| Channel {
+        circle: None,
+        locked: None,
         id,
         name: name.into(),
         keep_days,
@@ -474,6 +476,8 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         mode: Some(bandolargo_hub::Mode::Open),
     };
     let voice = |id, name: &str, people: &[u8]| VoiceChannel {
+        circle: None,
+        locked: None,
         id,
         name: name.into(),
         secret: String::new(),
@@ -3658,6 +3662,8 @@ fn photos() {
     live.state.approval = Some(true);
     live.state.members[1].hushed = vec![1];
     let talk = bandolargo_hub::Channel {
+        circle: None,
+        locked: None,
         id: 50,
         name: "voz".into(),
         keep_days: None,
@@ -3901,6 +3907,54 @@ fn photos() {
     let smallest = Preferences { has_pin: true, ..safe(es) };
     photo("pref-seguranca-pin-min-es", false, SMALLEST, smallest.view());
     photo("perfis-meu-perfil", true, USUAL, usual().view());
+    // Canais com PIN, e os só de alguns.
+    let (closed, mut doors) = door_hub();
+    let free = doors.lives[0].channel;
+    let door = |t, doors: &'static Hubs| {
+        let closed: &'static [SavedServer] = Box::leak(closed.clone().into_boxed_slice());
+        hub_view(t, closed, doors)
+    };
+    let fixed = |doors: &Hubs| -> &'static Hubs {
+        let (_, mut new) = door_hub();
+        new.lives[0].channel = doors.lives[0].channel;
+        new.editing = doors.editing;
+        new.some.clone_from(&doors.some);
+        new.pin.clone_from(&doors.pin);
+        new.page = doors.page;
+        Box::leak(Box::new(new))
+    };
+    doors.lives[0].channel = Some(doors.lives[0].state.channels[1].id);
+    doors.pin = "1234".into();
+    let now = fixed(&doors);
+    photo("porta-pin", true, USUAL, door(pt, now).view(HubPage::Talk(0)));
+    photo("porta-pin-min-es", false, SMALLEST, door(es, now).view(HubPage::Talk(0)));
+    let dialog = HubDialog::Pin(0, Sign::Voice(now.lives[0].state.voices[1].id));
+    let below = door(pt, now).view(HubPage::Talk(0));
+    photo(
+        "porta-voz",
+        true,
+        USUAL,
+        iced::widget::stack![below, door(pt, now).dialog(dialog, None)].into(),
+    );
+    doors.lives[0].channel = free;
+    doors.pin.clear();
+    doors.page = Some(HubPage::Manage(0));
+    doors.some = vec![PublicKey([1; 32]), PublicKey([2; 32])];
+    for (name, channel) in [("porta-gerenciar", 1), ("porta-gerenciar-alguns", 2)] {
+        let id = doors.lives[0].state.channels[channel].id;
+        doors.editing = Some(crate::app::Editing::Channel(id));
+        let now = fixed(&doors);
+        photo(name, true, USUAL, door(pt, now).view(HubPage::Manage(0)));
+        let small = format!("{name}-min-es");
+        photo(&small, false, SMALLEST, door(es, now).view(HubPage::Manage(0)));
+    }
+    let now = fixed(&doors);
+    let below = door(pt, now).view(HubPage::Manage(0));
+    let dialog = door(pt, now).dialog(HubDialog::Circle(Sign::Text(1)), None);
+    photo("porta-escolher", true, USUAL, iced::widget::stack![below, dialog].into());
+    let below = door(es, now).view(HubPage::Manage(0));
+    let dialog = door(es, now).dialog(HubDialog::Circle(Sign::Text(1)), None);
+    photo("porta-escolher-min-es", false, SMALLEST, iced::widget::stack![below, dialog].into());
     let guide = crate::app::Guide::default();
     let layers = iced::widget::stack![home(pt).view(), guide.view(pt, true, None)];
     photo("guia-nome", true, USUAL, layers.into());
@@ -4668,6 +4722,77 @@ fn photos() {
     wide.invite = None;
     wide.reach = Reach::Checking;
     photo("vazia-preparando", true, USUAL, call(pt, &wide, &[]).view());
+}
+
+/// Um canal trancado, um só de Leo e Bia, um pedido à espera e um que não vejo.
+fn door_hub() -> (Vec<SavedServer>, Hubs) {
+    use bandolargo_hub::{Apart, Named, Proposal};
+    let (servers, mut hubs) = lively_hub();
+    let named = |number: u8, name: &str| Named { key: PublicKey([number; 32]), name: name.into() };
+    let some = vec![named(2, "Leo"), named(3, "Bia Fernandes")];
+    let state = &mut hubs.lives[0].state;
+    state.keeps = true;
+    state.channels[1].locked = Some(true);
+    state.voices[1].locked = Some(true);
+    state.channels[2].circle = Some(some.iter().map(|it| it.key).collect());
+    state.circles.apart =
+        vec![Apart { of: Sign::Text(90), place: "# surpresa".into(), people: some.clone() }];
+    state.circles.proposals = vec![Proposal {
+        id: 7,
+        of: Sign::Text(1),
+        place: "# geral".into(),
+        by: some[0].clone(),
+        people: some,
+        waiting: vec![named(1, "Gabriel")],
+    }];
+    hubs.page = Some(HubPage::Talk(0));
+    (servers, hubs)
+}
+
+/// Sem o PIN não há conversa nem onde escrever, e quem administra responde aos pedidos.
+#[test]
+fn a_closed_channel_asks_for_its_pin() {
+    use crate::app::DoorMessage;
+    let (servers, mut hubs) = door_hub();
+    let (voice, locked) = (hubs.lives[0].state.voices[1].id, hubs.lives[0].state.channels[1].id);
+    for language in Language::ALL {
+        let t = language.texts();
+        for size in [USUAL, SMALLEST] {
+            hubs.lives[0].channel = Some(locked);
+            hubs.pin = "1234".into();
+            let page = || hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+            let mut seen = simulate(page(), size);
+            assert!(seen.find((t.hub.pin_ask)("# jogos").as_str()).is_ok());
+            assert!(seen.find(t.chat.hint).is_err(), "não há onde escrever");
+            let sent = click(page(), size, t.hub.enter);
+            let is_it = |it: &Message| {
+                matches!(it, Message::Hub(HubMessage::Door(DoorMessage::Unlock(0, Sign::Text(id))))
+                    if *id == locked)
+            };
+            assert!(sent.iter().any(is_it), "{sent:?}");
+            drop(seen);
+            let dialog = HubDialog::Pin(0, Sign::Voice(voice));
+            let dialog = hub_view(t, &servers, &hubs).dialog(dialog, None);
+            let sent = click(dialog, size, t.hub.enter);
+            assert!(matches!(
+                sent[..],
+                [Message::Hub(HubMessage::Door(DoorMessage::Unlock(0, Sign::Voice(_))))]
+            ));
+            let manage = hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
+            let sent = click(manage, size, t.hub.some_agree);
+            assert!(matches!(
+                sent[..],
+                [Message::Hub(HubMessage::Door(DoorMessage::Answer(7, true)))]
+            ));
+            hubs.pin.clear();
+            let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+            assert!(click(page, size, t.hub.enter).is_empty(), "sem PIN, nada");
+        }
+        hubs.some = vec![PublicKey([2; 32])];
+        let dialog = hub_view(t, &servers, &hubs).dialog(HubDialog::Circle(Sign::Text(1)), None);
+        let sent = click(dialog, USUAL, t.hub.some_ask);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Door(DoorMessage::Ask(_)))]));
+    }
 }
 
 /// Algo que aparece em cima do campo, como a lista de quem marcar, não tira o cursor dele.
