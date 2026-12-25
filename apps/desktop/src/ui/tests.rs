@@ -3905,12 +3905,13 @@ fn photos() {
     let channel = room(4);
     photo("inicio-chamada", true, USUAL, there(pt).view());
     let mut shut = servers.clone();
-    shut[0].shut = vec![2];
+    shut[0].shut = vec![hubs.lives[0].state.voices[0].id];
     shut[0].quiet.insert(SavedServer::WHOLE.into(), u64::MAX);
     let calm = Home { servers: &shut, hubs: &hubs, ..home(pt) };
     let (title, items) = calm.hub().server_menu(0).unwrap();
     let at = Some(iced::Point::new(120.0, 130.0));
     let menu = super::menu::view(title, items, at, USUAL);
+    photo("servidor-recolhido", true, USUAL, calm.view());
     photo("servidor-menu", true, USUAL, iced::widget::stack![calm.view(), menu].into());
     let ask = there(es).hub().dialog(HubDialog::Leave(0), None);
     photo(
@@ -4161,6 +4162,19 @@ fn photos() {
         ..Default::default()
     };
     photo("perfis", true, USUAL, super::gate::view(pt, true, &gate));
+    for (name, t, size) in [("perfis-versao", pt, USUAL), ("perfis-versao-min-es", es, SMALLEST)] {
+        let toast = super::toast::Toast::new(|c| c.info, (t.update.ready)("0.21.0"));
+        let toast = toast.icon(super::icons::Icon::Refresh).close(Message::DismissNotice);
+        let toast =
+            toast.action(t.update.install, super::theme::Kind::Primary, Message::InstallUpdate);
+        let toast = super::toast::view(vec![toast], &[]);
+        photo(
+            name,
+            true,
+            size,
+            iced::widget::stack![super::gate::view(t, true, &gate)].push(toast).into(),
+        );
+    }
     gate.all.push(shown("3", "Trabalho", false));
     gate.managing = true;
     photo("perfis-min-es", false, SMALLEST, super::gate::view(es, false, &gate));
