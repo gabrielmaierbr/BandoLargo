@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bandolargo_hub::{
-    Access, Attached, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Named, Post, Record,
-    Result, Role, Said, Sign, VoiceChannel,
+    Access, Attached, Channel, Deed, Edit, Face, Grade, LinkPreview, Member, Named, Poll, Post,
+    Record, Reply, Report, Result, Role, Said, Sign, Sound, Tally, VoiceChannel,
 };
 use bandolargo_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -99,6 +99,24 @@ CREATE TABLE IF NOT EXISTS guards (
 CREATE TABLE IF NOT EXISTS devices (
     key TEXT NOT NULL, device TEXT NOT NULL, since INTEGER NOT NULL,
     PRIMARY KEY (key, device)) STRICT;
+CREATE TABLE IF NOT EXISTS replies (
+    message INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+    target INTEGER NOT NULL, of TEXT NOT NULL, signature TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS polls (
+    message INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+    poll TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0) STRICT;
+CREATE TABLE IF NOT EXISTS votes (
+    message INTEGER NOT NULL REFERENCES polls (message) ON DELETE CASCADE,
+    key TEXT NOT NULL, options TEXT NOT NULL, PRIMARY KEY (message, key)) STRICT;
+CREATE TABLE IF NOT EXISTS pins (
+    message INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+    at INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS sounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+    sha256 TEXT NOT NULL REFERENCES files (sha256)) STRICT;
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by TEXT NOT NULL,
+    about TEXT NOT NULL, report TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS rosters (key TEXT PRIMARY KEY, roster TEXT NOT NULL) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
@@ -371,6 +389,7 @@ impl Store {
         let query = "SELECT EXISTS (SELECT 1 FROM faces WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM banners WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM signs WHERE still = ?1 OR motion = ?1 \
+            UNION SELECT 1 FROM sounds WHERE sha256 = ?1 \
             UNION SELECT 1 FROM facts WHERE name IN ('imagem', 'imagem-animada') AND value = ?1)";
         self.0.query_row(query, [sha256], |row| row.get(0))
     }
@@ -746,17 +765,149 @@ impl Store {
                     let query = "INSERT INTO attached VALUES (?, ?, ?, ?)";
                     work.execute(query, params![id, position, file.sha256, file.name])?;
                 }
+                if let Some(Reply { to, of, signature }) = &post.reply {
+                    let query = "INSERT INTO replies VALUES (?, ?, ?, ?)";
+                    work.execute(query, params![id, to, of, signature])?;
+                }
+                if let Some(poll) = &post.poll {
+                    let poll = serde_json::to_string(poll).unwrap_or_default();
+                    let query = "INSERT INTO polls (message, poll) VALUES (?, ?)";
+                    work.execute(query, params![id, poll])?;
+                }
                 id
             }
         };
         work.commit()?;
-        let name = name.to_owned();
-        let said = Said { id, author, name, post: post.clone(), preview: None, edit: None };
+        let said = self.said(id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         Ok((said, old.is_none()))
     }
 
+    /// A mensagem, com a que ela responde.
     fn read(&self, row: &Row<'_>) -> Answer<Option<Said>> {
+        let Some(mut said) = self.read_alone(row)? else { return Ok(None) };
+        if let Some(reply) = &said.post.reply {
+            let query = "SELECT id, channel, author, name, at, text, signature FROM messages \
+                WHERE id = ?";
+            let mut query = self.0.prepare_cached(query)?;
+            let quoted = query.query_row([reply.to], |row| self.read_alone(row)).optional()?;
+            said.quoted = quoted.flatten().map(Box::new);
+        }
+        Ok(Some(said))
+    }
+
+    fn reply_of(&self, id: i64) -> Answer<Option<Reply>> {
+        let query = "SELECT target, of, signature FROM replies WHERE message = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let reply = query.query_row([id], |row| {
+            Ok(Reply { to: row.get(0)?, of: row.get(1)?, signature: row.get(2)? })
+        });
+        reply.optional()
+    }
+
+    /// A enquete desta mensagem, e como ela está.
+    pub fn poll(&self, id: i64) -> Answer<Option<(Poll, Tally)>> {
+        let mut query =
+            self.0.prepare_cached("SELECT poll, closed FROM polls WHERE message = ?")?;
+        let poll = query.query_row([id], |row| {
+            Ok((serde_json::from_str(&row.get::<_, String>(0)?).ok(), row.get::<_, i64>(1)? != 0))
+        });
+        let Some((Some(poll), closed)) = poll.optional()? else { return Ok(None) };
+        let query = "SELECT key, options FROM votes WHERE message = ? ORDER BY rowid";
+        let mut query = self.0.prepare_cached(query)?;
+        let votes = query.query_map([id], |row| {
+            let options = serde_json::from_str(&row.get::<_, String>(1)?).unwrap_or_default();
+            Ok(row.get::<_, String>(0)?.parse().ok().map(|key| (key, options)))
+        })?;
+        let votes = votes.filter_map(Transposed::transpose_answer).collect::<Answer<_>>()?;
+        Ok(Some((poll, Tally { votes, closed })))
+    }
+
+    pub fn vote(&self, id: i64, who: PublicKey, options: &[u8]) -> Answer<()> {
+        let who = who.to_string();
+        if options.is_empty() {
+            let query = "DELETE FROM votes WHERE message = ? AND key = ?";
+            return self.0.execute(query, params![id, who]).map(drop);
+        }
+        let options = serde_json::to_string(options).unwrap_or_default();
+        let query = "INSERT INTO votes VALUES (?, ?, ?) \
+            ON CONFLICT DO UPDATE SET options = excluded.options";
+        self.0.execute(query, params![id, who, options]).map(drop)
+    }
+
+    pub fn close_poll(&self, id: i64) -> Answer<()> {
+        self.0.execute("UPDATE polls SET closed = 1 WHERE message = ?", [id]).map(drop)
+    }
+
+    fn is_pinned(&self, id: i64) -> Answer<bool> {
+        self.0.prepare_cached("SELECT 1 FROM pins WHERE message = ?")?.exists([id])
+    }
+
+    /// Falso se já estava assim.
+    pub fn pin(&self, id: i64, on: bool, now: u64) -> Answer<bool> {
+        let changed = if on {
+            let query = "INSERT INTO pins VALUES (?, ?) ON CONFLICT DO NOTHING";
+            self.0.execute(query, params![id, signed(now)])?
+        } else {
+            self.0.execute("DELETE FROM pins WHERE message = ?", [id])?
+        };
+        Ok(changed > 0)
+    }
+
+    /// As fixadas de um canal, a última fixada primeiro.
+    pub fn pins(&self, channel: i64) -> Answer<Vec<Said>> {
+        let query = "SELECT id, channel, author, name, messages.at, text, signature \
+            FROM messages JOIN pins ON message = id WHERE channel = ? \
+            ORDER BY pins.at DESC, id DESC";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([channel], |row| self.read(row))?;
+        rows.filter_map(Transposed::transpose_answer).collect()
+    }
+
+    pub fn sounds(&self) -> Answer<Vec<Sound>> {
+        let query = "SELECT id, name, sha256 FROM sounds ORDER BY name COLLATE NOCASE, id";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            Ok(Sound { id: row.get(0)?, name: row.get(1)?, sha256: row.get(2)? })
+        })?;
+        rows.collect()
+    }
+
+    pub fn add_sound(&self, name: &str, sha256: &str) -> Answer<()> {
+        let query = "INSERT INTO sounds (name, sha256) VALUES (?, ?)";
+        self.0.execute(query, [name, sha256]).map(drop)
+    }
+
+    pub fn drop_sound(&self, id: i64) -> Answer<()> {
+        self.0.execute("DELETE FROM sounds WHERE id = ?", [id]).map(drop)
+    }
+
+    pub fn add_report(&self, report: &Report) -> Answer<()> {
+        let text = serde_json::to_string(report).unwrap_or_default();
+        let (by, about) = (report.by.key.to_string(), report.about.key.to_string());
+        let query = "INSERT INTO reports (at, by, about, report) VALUES (?, ?, ?, ?)";
+        self.0.execute(query, params![signed(report.at), by, about, text]).map(drop)
+    }
+
+    /// Em aberto, da mais nova à mais antiga.
+    pub fn reports(&self) -> Answer<Vec<Report>> {
+        let query = "SELECT id, report FROM reports ORDER BY id DESC LIMIT 200";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let report = serde_json::from_str::<Report>(&row.get::<_, String>(1)?).ok();
+            let id = row.get(0)?;
+            Ok(report.map(|report| Report { id, ..report }))
+        })?;
+        rows.filter_map(Transposed::transpose_answer).collect()
+    }
+
+    pub fn drop_report(&self, id: i64) -> Answer<()> {
+        self.0.execute("DELETE FROM reports WHERE id = ?", [id]).map(drop)
+    }
+
+    fn read_alone(&self, row: &Row<'_>) -> Answer<Option<Said>> {
         let id = row.get(0)?;
+        let (poll, tally) = self.poll(id)?.unzip();
+        let (reply, pinned) = (self.reply_of(id)?, self.is_pinned(id)?);
         let query = "SELECT sha256, name, size FROM attached JOIN files USING (sha256) \
             WHERE message = ? ORDER BY position";
         let mut query = self.0.prepare_cached(query)?;
@@ -772,6 +923,8 @@ impl Store {
             text: row.get(5)?,
             files,
             signature: row.get(6)?,
+            reply,
+            poll,
         };
         let name = row.get(3)?;
         let query = "SELECT link, title, picture, signature FROM previews WHERE message = ?";
@@ -782,7 +935,18 @@ impl Store {
         });
         let preview = preview.optional()?;
         let edit = self.edits(id, 1)?.pop();
-        Ok(author.map(|author| Said { id, author, name, post, preview, edit }))
+        let quoted = None;
+        Ok(author.map(|author| Said {
+            id,
+            author,
+            name,
+            post,
+            preview,
+            edit,
+            quoted,
+            pinned,
+            tally,
+        }))
     }
 
     /// Os últimos textos que a mensagem teve depois do primeiro, do mais antigo ao de agora.
@@ -883,6 +1047,7 @@ impl Store {
 
     /// Tudo o que esta pessoa escreveu: as mensagens e os canais delas.
     pub fn erase(&self, author: PublicKey) -> Answer<Vec<(i64, i64)>> {
+        self.0.execute("DELETE FROM votes WHERE key = ?", [author.to_string()])?;
         let mut query =
             self.0.prepare("DELETE FROM messages WHERE author = ? RETURNING id, channel")?;
         let rows = query.query_map([author.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?;
@@ -912,6 +1077,8 @@ impl Store {
             "DELETE FROM log WHERE at < ? OR id <= (SELECT max(id) FROM log) - 50000",
             [old],
         )?;
+        let old = signed(now.saturating_sub(Report::DAYS * DAY));
+        self.0.execute("DELETE FROM reports WHERE at < ?", [old])?;
         let query = "DELETE FROM messages WHERE id IN (SELECT messages.id FROM messages \
             JOIN channels ON channels.id = channel \
             WHERE arrived < ?1 - keep_days * ?2) RETURNING id, channel";
@@ -932,6 +1099,7 @@ impl Store {
             UNION SELECT still FROM signs \
             UNION SELECT motion FROM signs WHERE motion IS NOT NULL \
             UNION SELECT picture FROM previews WHERE picture IS NOT NULL \
+            UNION SELECT sha256 FROM sounds \
             UNION SELECT value FROM facts WHERE name IN ('imagem', 'imagem-animada')) \
             RETURNING sha256";
         let mut query = self.0.prepare(query)?;

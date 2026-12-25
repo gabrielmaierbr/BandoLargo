@@ -3,7 +3,7 @@
 use bandolargo_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
-use crate::Key;
+use crate::{Key, Poll, Reply, Report, Sound, Tally};
 
 /// Muda só quando os dois lados deixam de se entender.
 pub const VERSION: u32 = 1;
@@ -45,9 +45,10 @@ pub struct Hello {
 }
 
 impl Hello {
+    /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.17.2.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 2;
+    pub const LEVEL: u32 = 3;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,6 +281,11 @@ pub struct Post {
     #[serde(default)]
     pub files: Vec<Attached>,
     pub signature: String,
+    /// Cada um com a própria assinatura. Desde a 0.17.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
 }
 
 impl Post {
@@ -298,9 +304,30 @@ impl Post {
         text: String,
         files: Vec<Attached>,
     ) -> Self {
-        let post = Self { channel, at, text, files, signature: String::new() };
+        let signature = String::new();
+        let post = Self { channel, at, text, files, signature, reply: None, poll: None };
         let signature = me.sign(&post.signed(server));
         Self { signature, ..post }
+    }
+
+    /// Em resposta à mensagem `to`, com a assinatura `of`.
+    #[must_use]
+    pub fn replying(self, me: &Key, server: PublicKey, to: i64, of: String) -> Self {
+        let reply = Some(Reply::write(me, (server, &self.signature), to, of));
+        Self { reply, ..self }
+    }
+
+    #[must_use]
+    pub fn asking(self, me: &Key, server: PublicKey, poll: Poll) -> Self {
+        let poll = Some(poll.sign(me, (server, &self.signature)));
+        Self { poll, ..self }
+    }
+
+    /// O que vai junto também é de quem a escreveu.
+    pub fn is_whole(&self, author: PublicKey, server: PublicKey) -> bool {
+        let mine = self.signature.as_str();
+        self.reply.as_ref().is_none_or(|it| it.is_from(author, server, mine))
+            && self.poll.as_ref().is_none_or(|it| it.is_from(author, server, mine))
     }
 
     pub fn is_from(&self, author: PublicKey, server: PublicKey) -> bool {
@@ -392,6 +419,14 @@ pub struct Said {
     /// O texto de agora, se quem escreveu mudou o primeiro.
     #[serde(default)]
     pub edit: Option<Edit>,
+    /// A que ela responde, se ainda existir. Nunca com outra dentro.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted: Option<Box<Self>>,
+    #[serde(default)]
+    pub pinned: bool,
+    /// Os votos, se ela tiver uma enquete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tally: Option<Tally>,
 }
 
 impl Said {
@@ -415,7 +450,18 @@ impl Said {
         let is_theirs = |it: &LinkPreview| it.is_from(author, server, of);
         let preview = self.preview.take().filter(is_theirs);
         let edit = self.edit.take().filter(|it| it.is_from(author, server, of));
-        self.post.is_from(author, server).then_some(Self { preview, edit, ..self })
+        if !self.post.is_from(author, server) {
+            return None;
+        }
+        let mine = self.post.signature.clone();
+        self.post.reply = self.post.reply.filter(|it| it.is_from(author, server, &mine));
+        self.post.poll = self.post.poll.filter(|it| it.is_from(author, server, &mine));
+        let reply = self.post.reply.as_ref();
+        let is_it = |it: &Self| reply.is_some_and(|reply| reply.of == it.post.signature);
+        let quoted = self.quoted.take().filter(|it| is_it(it));
+        let quoted = quoted.and_then(|it| Self { quoted: None, ..*it }.proven(server));
+        let tally = self.tally.take().filter(|_| self.post.poll.is_some());
+        Some(Self { preview, edit, quoted: quoted.map(Box::new), tally, ..self })
     }
 }
 
@@ -538,6 +584,21 @@ pub enum Deed {
     },
     /// Entrou de um computador novo, com o código.
     NewDevice,
+    /// Fixou ou soltou uma mensagem.
+    Pinned {
+        place: String,
+        on: bool,
+    },
+    SoundNew {
+        name: String,
+    },
+    SoundGone {
+        name: String,
+    },
+    /// Encerrou uma denúncia sobre esta pessoa.
+    ReportClosed {
+        who: Named,
+    },
     /// De um servidor mais novo que este programa.
     #[serde(other)]
     Unknown,
@@ -630,6 +691,46 @@ pub enum Ask {
     Phrase(String),
     /// A lista dos computadores da minha conta mudou. Desde a 0.17.1.
     Badge(Badge),
+    /// Fixa uma mensagem no canal, ou a solta. Desde a 0.17.2, como os de baixo até `Expel`.
+    Pin {
+        id: i64,
+        on: bool,
+    },
+    /// As fixadas deste canal.
+    Pins {
+        channel: i64,
+    },
+    /// O que marco nesta enquete. Vazio, tira o meu voto.
+    Vote {
+        id: i64,
+        options: Vec<u8>,
+    },
+    /// Quem fez a enquete, ou quem cuida das mensagens, encerra a votação.
+    ClosePoll {
+        id: i64,
+    },
+    /// Um som do grupo, já mandado como arquivo. Só o dono pode, como o de baixo.
+    AddSound {
+        name: String,
+        sha256: String,
+    },
+    DropSound {
+        id: i64,
+    },
+    /// Toca para todos no canal de voz em que estou.
+    PlaySound {
+        id: i64,
+    },
+    /// Avisa quem cuida do servidor sobre esta mensagem.
+    Report {
+        id: i64,
+        reason: String,
+    },
+    /// As denúncias em aberto, a quem cuida das mensagens.
+    Reports,
+    CloseReport {
+        id: i64,
+    },
     /// Tira alguém do canal de voz em que está. Ela pode voltar. Desde a 0.16.0.
     Expel(PublicKey),
     /// Ninguém ouve mais esta pessoa neste canal de voz, ou em todos. Desde a 0.15.2.
@@ -745,6 +846,28 @@ pub enum Tell {
     Refused(Refusal),
     /// A conta tem esta lista, e este computador não está nela. Só para programas de nível 2.
     Unlinked(Roster),
+    /// Só para programas de nível 3, como os de baixo até `Members`.
+    Pinned {
+        id: i64,
+        channel: i64,
+        on: bool,
+    },
+    Pins {
+        channel: i64,
+        all: Vec<Said>,
+    },
+    Tallied {
+        id: i64,
+        channel: i64,
+        tally: Tally,
+    },
+    Sounds(Vec<Sound>),
+    /// Alguém tocou um som do grupo no canal de voz em que estou.
+    Played {
+        id: i64,
+        by: PublicKey,
+    },
+    Reports(Vec<Report>),
     Members {
         members: Vec<Member>,
         waiting: Vec<Member>,

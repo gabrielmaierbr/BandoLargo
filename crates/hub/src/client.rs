@@ -16,8 +16,8 @@ use bandolargo_protocol::{Linked, Mood, PublicKey, Roster};
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Key, Limits, Line,
-    Member, Post, Power, Purpose, Record, Refusal, Result, Role, Rules, Said, Sign, Tell, Trouble,
-    VERSION, VoiceChannel, connect, sha256,
+    Member, Post, Power, Purpose, Record, Refusal, Report, Result, Role, Rules, Said, Sign, Sound,
+    Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -109,6 +109,12 @@ pub struct State {
     pub found: Option<(String, Vec<Said>)>,
     /// Os textos que esta mensagem já teve, da última que se quis ver.
     pub edits: Option<(i64, Vec<Edit>)>,
+    /// As fixadas de cada canal que se quis ver.
+    pub pins: HashMap<i64, Vec<Said>>,
+    /// Os sons do grupo.
+    pub sounds: Vec<Sound>,
+    /// As denúncias em aberto, a quem cuida das mensagens.
+    pub reports: Vec<Report>,
     /// O que escrevi e ainda não chegou.
     pub unsent: Vec<(u64, Post)>,
 }
@@ -142,7 +148,8 @@ impl State {
     fn copies(&mut self, id: i64, channel: i64) -> impl Iterator<Item = &mut Said> {
         let pages = self.pages.get_mut(&channel).into_iter().flat_map(|pages| &mut pages.all);
         let found = self.found.iter_mut().flat_map(|(_, found)| found);
-        pages.chain(found).filter(move |said| said.id == id)
+        let pins = self.pins.get_mut(&channel).into_iter().flatten();
+        pages.chain(found).chain(pins).filter(move |said| said.id == id)
     }
 
     /// Se `me` pode fazer isto: a administração, ou alguém com um cargo que deixa.
@@ -165,6 +172,10 @@ pub enum Event {
     Carried(i64, String, bool),
     /// Tirado do canal de voz, por esta pessoa.
     Expelled(String),
+    /// Alguém tocou este som do grupo, no canal de voz em que estou.
+    Played(i64, PublicKey),
+    /// Uma denúncia nova, de alguém sobre alguém.
+    Reported(Box<Report>),
     Trouble(Trouble),
 }
 
@@ -460,6 +471,31 @@ impl Worker {
             Tell::Expelled { by } => {
                 let _ = self.tells.send(Event::Expelled(by));
             }
+            Tell::Pinned { id, channel, on } => {
+                state.copies(id, channel).for_each(|said| said.pinned = on);
+                // Quem está vendo a lista a recebe de novo.
+                if state.pins.contains_key(&channel) {
+                    line.send(&Ask::Pins { channel })?;
+                }
+            }
+            Tell::Pins { channel, all } => {
+                let all = all.into_iter().filter_map(|said| said.proven(line.other));
+                state.pins.insert(channel, all.collect());
+            }
+            Tell::Tallied { id, channel, tally } => {
+                state.copies(id, channel).for_each(|said| said.tally = Some(tally.clone()));
+            }
+            Tell::Sounds(all) => state.sounds = all,
+            Tell::Played { id, by } => {
+                let _ = self.tells.send(Event::Played(id, by));
+            }
+            Tell::Reports(all) => {
+                let newest = state.reports.iter().map(|it| it.id).max();
+                for new in all.iter().filter(|it| newest.is_some_and(|newest| it.id > newest)) {
+                    let _ = self.tells.send(Event::Reported(Box::new(new.clone())));
+                }
+                state.reports = all;
+            }
             Tell::Renamed { server } => state.server = server,
             Tell::YourRole(role) => state.role = role,
             Tell::Said { said, ticket } => {
@@ -524,6 +560,14 @@ impl Worker {
                 }
                 if let Some((_, found)) = &mut state.found {
                     found.retain(|said| said.id != id);
+                }
+                if let Some(pins) = state.pins.get_mut(&channel) {
+                    pins.retain(|said| said.id != id);
+                }
+                // Quem a respondia fica sem ela.
+                let all = state.pages.get_mut(&channel).into_iter().flat_map(|it| &mut it.all);
+                for said in all.filter(|said| said.quoted.as_ref().is_some_and(|it| it.id == id)) {
+                    said.quoted = None;
                 }
             }
             Tell::Sorry { why, ticket } => {

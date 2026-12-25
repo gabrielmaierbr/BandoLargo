@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Address, Ask, Attached, Channel, Client, Deed, Doing, Edit, Event, Face, Grade, Guard,
-    Key, LinkPreview, Mood, Phase, Post, Power, Refusal, Role, Setup, Sign, State, Trouble,
-    download, fetch, upload, upload_bytes,
+    Key, LinkPreview, Mood, Phase, Poll, Post, Power, Refusal, Role, Said, Setup, Sign, Sound,
+    State, Trouble, download, fetch, upload, upload_bytes,
 };
 use bandolargo_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use bandolargo_server::Server;
@@ -667,6 +667,234 @@ fn an_invisible_member_looks_offline() {
         assert!(!ana.with(shown).0);
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Três membros com a primeira conversa aberta. Ana é a dona.
+fn three(place: &Place) -> (Server, [Client; 3]) {
+    three_in(place, &Setup { owner: Some(key(1).public()), approval: false, ..setup() })
+}
+
+fn three_in(place: &Place, setup: &Setup) -> (Server, [Client; 3]) {
+    let server = start(&place.0, setup).unwrap();
+    let all = [(1, "Ana"), (2, "Bia"), (3, "Leo")].map(|(it, name)| enter(&server, it, name, None));
+    for one in &all {
+        until(one, "todos", |it| it.members.len() == 3 && !it.voices.is_empty());
+        one.ask(Ask::History { channel: 1, before: None });
+        until(one, "a conversa", |it| it.pages.get(&1).is_some_and(|it| it.ready));
+    }
+    (server, all)
+}
+
+/// A mensagem com este texto, como este programa a vê.
+fn find(client: &Client, text: &str) -> Said {
+    until(client, text, |it| texts(it, 1).iter().any(|it| it == text));
+    client.with(|it| it.pages[&1].all.iter().find(|it| it.text() == text).unwrap().clone())
+}
+
+#[test]
+fn an_answer_carries_what_it_answers() {
+    let place = Place::new("responder");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let (server, [ana, bia, leo]) = three_in(&place, &setup);
+    let known = ana.with(|it| it.key.unwrap());
+    say(&ana, 1, 1, "Que horas?");
+    let first = find(&bia, "Que horas?");
+    let answer = |who: u8, text: &str, to: i64, of: &str| {
+        write(&bia, who, 1, text, Vec::new()).replying(&key(who), known, to, of.into())
+    };
+    let post = answer(2, "Às nove", first.id, &first.post.signature);
+    bia.ask(Ask::Say { ticket: 2, post });
+    let seen = find(&leo, "Às nove");
+    let quoted = seen.quoted.as_ref().unwrap();
+    assert_eq!((quoted.author, quoted.text()), (key(1).public(), "Que horas?"));
+    // Vale também para quem abre depois, e depois de o servidor reiniciar.
+    drop((ana, leo, server));
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "voltar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::History { channel: 1, before: None });
+    assert_eq!(find(&ana, "Às nove").quoted.unwrap().text(), "Que horas?");
+    // Não dá para responder ao que não existe, nem trocar a de quem se responde.
+    for (to, of) in [(99, first.post.signature.as_str()), (first.id, "outra")] {
+        let post = write(&ana, 1, 1, "hum", Vec::new()).replying(&key(1), known, to, of.into());
+        ana.ask(Ask::Say { ticket: 9, post });
+        assert!(matches!(trouble(&ana), Trouble::Gone | Trouble::NotAllowed));
+    }
+    // Apagada a primeira, a resposta continua, sem ela.
+    ana.ask(Ask::Delete { id: first.id });
+    until(&ana, "sem a citada", |it| {
+        it.pages[&1].all.len() == 1 && it.pages[&1].all[0].quoted.is_none()
+    });
+}
+
+#[test]
+fn what_matters_stays_pinned() {
+    let place = Place::new("fixar");
+    let (_server, [ana, bia, leo]) = three(&place);
+    say(&bia, 2, 1, "O endereço é este");
+    let id = find(&ana, "O endereço é este").id;
+    bia.ask(Ask::Pin { id, on: true });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed, "só quem cuida das mensagens");
+    leo.ask(Ask::Pins { channel: 1 });
+    until(&leo, "nenhuma", |it| it.pins.get(&1).is_some_and(Vec::is_empty));
+    ana.ask(Ask::Pin { id, on: true });
+    until(&leo, "a fixada chega sozinha", |it| {
+        it.pins[&1].len() == 1 && it.pages[&1].all[0].pinned
+    });
+    ana.ask(Ask::Pin { id, on: false });
+    until(&leo, "solta", |it| it.pins[&1].is_empty() && !it.pages[&1].all[0].pinned);
+    ana.ask(Ask::Pin { id, on: true });
+    until(&leo, "de novo", |it| it.pins[&1].len() == 1);
+    ana.ask(Ask::Delete { id });
+    until(&leo, "apagada, não está mais fixada", |it| it.pins[&1].is_empty());
+}
+
+#[test]
+fn a_poll_counts_each_one_once() {
+    let place = Place::new("enquete");
+    let (_server, [ana, bia, leo]) = three(&place);
+    let known = ana.with(|it| it.key.unwrap());
+    let ask = |many: bool, ticket: u64| {
+        let options = ["sexta", "sábado", "domingo"].map(str::to_owned);
+        let poll = Poll::draft(&format!("Que dia? {ticket}"), &options, many).unwrap();
+        let post = write(&bia, 2, 1, &poll.text(), Vec::new()).asking(&key(2), known, poll);
+        bia.ask(Ask::Say { ticket, post: post.clone() });
+        find(&ana, &post.text).id
+    };
+    let tally = |client: &Client, id: i64| {
+        client.with(|it| it.pages[&1].all.iter().find(|it| it.id == id).unwrap().tally.clone())
+    };
+    let counts = |client: &Client, id: i64| {
+        let tally = tally(client, id).unwrap_or_default();
+        [0, 1, 2].map(|at| tally.who(at).count())
+    };
+    let wait = |id: i64, want: [usize; 3]| {
+        let start = Instant::now();
+        while counts(&leo, id) != want {
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "{:?} e não {want:?}",
+                counts(&leo, id)
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let id = ask(false, 1);
+    find(&leo, "Que dia? 1\n1. sexta\n2. sábado\n3. domingo");
+    ana.ask(Ask::Vote { id, options: vec![1] });
+    leo.ask(Ask::Vote { id, options: vec![1] });
+    wait(id, [0, 2, 0]);
+    // Mudar de ideia não conta dois, e dá para tirar o voto.
+    ana.ask(Ask::Vote { id, options: vec![0] });
+    wait(id, [1, 1, 0]);
+    ana.ask(Ask::Vote { id, options: Vec::new() });
+    wait(id, [0, 1, 0]);
+    for options in [vec![0, 1], vec![7]] {
+        ana.ask(Ask::Vote { id, options });
+        assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    }
+    let many = ask(true, 2);
+    find(&leo, "Que dia? 2\n1. sexta\n2. sábado\n3. domingo");
+    ana.ask(Ask::Vote { id: many, options: vec![2, 0, 2] });
+    wait(many, [1, 0, 1]);
+    // Encerrada, ninguém mais vota. Leo não fez nem cuida dela.
+    leo.ask(Ask::ClosePoll { id });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    bia.ask(Ask::ClosePoll { id });
+    let start = Instant::now();
+    while !tally(&leo, id).unwrap().closed {
+        assert!(start.elapsed() < Duration::from_secs(8));
+        thread::sleep(Duration::from_millis(5));
+    }
+    ana.ask(Ask::Vote { id, options: vec![0] });
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    // O texto precisa dizer o mesmo que a enquete: um programa antigo só vê o texto.
+    let poll = Poll::draft("Vai?", &["sim".into(), "não".into()], false).unwrap();
+    let post = write(&bia, 2, 1, "Outra coisa", Vec::new()).asking(&key(2), known, poll);
+    bia.ask(Ask::Say { ticket: 8, post });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+}
+
+#[test]
+fn the_owner_chooses_the_sounds_and_everyone_plays_them() {
+    let place = Place::new("sons");
+    let (server, [ana, bia, leo]) = three(&place);
+    let known = ana.with(|it| it.key.unwrap());
+    let sent =
+        |who: u8, data: &[u8]| upload_bytes((&address(&server), &key(who), known), data).unwrap();
+    let horn = sent(1, &[7; 5000]);
+    bia.ask(Ask::AddSound { name: "Buzina".into(), sha256: horn.clone() });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed, "só o dono");
+    let big = sent(1, &vec![1; Sound::BIGGEST as usize + 1]);
+    ana.ask(Ask::AddSound { name: "Grande".into(), sha256: big });
+    assert_eq!(trouble(&ana), Trouble::TooBig);
+    ana.ask(Ask::AddSound { name: "Buzina".into(), sha256: horn.clone() });
+    until(&leo, "o som", |it| it.sounds.len() == 1 && it.sounds[0].name == "Buzina");
+    let id = leo.with(|it| it.sounds[0].id);
+    assert_eq!(fetch((&address(&server), &key(3), known), &horn, 1 << 20).unwrap(), [7; 5000]);
+    // Só em um canal de voz, e só quem está nele ouve.
+    leo.ask(Ask::PlaySound { id });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    let voice = ana.with(|it| it.voices[0].id);
+    for client in [&bia, &leo] {
+        let ticket = Ticket::random().unwrap().to_string();
+        client.ask(Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() });
+    }
+    until(&ana, "na voz", |it| it.voices[0].people.len() == 2);
+    leo.ask(Ask::PlaySound { id });
+    let played = |client: &Client| {
+        let start = Instant::now();
+        loop {
+            match client.poll() {
+                Some(Event::Played(id, by)) => return Some((id, by)),
+                Some(_) => {}
+                None if start.elapsed() > Duration::from_millis(600) => return None,
+                None => thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    };
+    let want = Some((id, key(3).public()));
+    assert_eq!([played(&bia), played(&leo), played(&ana)], [want, want, None]);
+    // Sem metralhadora.
+    leo.ask(Ask::PlaySound { id });
+    leo.ask(Ask::PlaySound { id });
+    assert_eq!(trouble(&leo), Trouble::TooFast);
+    // O que saiu da lista some, com o arquivo.
+    ana.ask(Ask::DropSound { id });
+    until(&leo, "sem som", |it| it.sounds.is_empty());
+}
+
+#[test]
+fn a_report_reaches_who_takes_care_and_never_the_reported() {
+    let place = Place::new("denunciar");
+    let (_server, [ana, bia, leo]) = three(&place);
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Admin });
+    until(&bia, "administradora", |it| it.role == Role::Admin);
+    say(&leo, 3, 1, "ofensa");
+    let id = find(&ana, "ofensa").id;
+    leo.ask(Ask::Report { id, reason: "eu mesmo".into() });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    say(&bia, 2, 1, "da Bia");
+    let hers = find(&leo, "da Bia").id;
+    // Sobre a administradora: só a dona vê, e ela não a encerra.
+    leo.ask(Ask::Report { id: hers, reason: "abuso".into() });
+    until(&ana, "a denúncia", |it| it.reports.len() == 1);
+    let report = ana.with(|it| it.reports[0].clone());
+    assert_eq!((report.text.as_str(), report.reason.as_str()), ("da Bia", "abuso"));
+    assert_eq!((report.by.key, report.about.key), (key(3).public(), key(2).public()));
+    ana.ask(Ask::Report { id, reason: String::new() });
+    until(&bia, "a outra", |it| it.reports.len() == 1 && it.reports[0].message == id);
+    bia.ask(Ask::CloseReport { id: report.id });
+    assert_eq!(trouble(&bia), Trouble::Gone);
+    leo.ask(Ask::Reports);
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    assert!(leo.with(|it| it.reports.is_empty()));
+    // Apagar a mensagem não apaga a denúncia, e repetir não dobra.
+    leo.ask(Ask::Delete { id });
+    ana.ask(Ask::Report { id: hers, reason: "de novo".into() });
+    until(&ana, "três", |it| it.reports.len() == 3);
+    ana.ask(Ask::CloseReport { id: report.id });
+    until(&ana, "encerrada", |it| it.reports.iter().all(|it| it.id != report.id));
 }
 
 /// A conta de Bia vale em dois computadores ao mesmo tempo, até ela desvincular um.

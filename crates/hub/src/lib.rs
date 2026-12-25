@@ -5,6 +5,7 @@
 
 mod address;
 mod client;
+mod extra;
 mod guard;
 mod key;
 mod line;
@@ -14,6 +15,7 @@ mod switch;
 
 pub use address::{Address, PORT};
 pub use client::{Client, Event, Pages, Phase, State, download, fetch, upload, upload_bytes};
+pub use extra::{Poll, Reply, Report, Sound, Tally};
 pub use guard::Guard;
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};

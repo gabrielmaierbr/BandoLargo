@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bandolargo_hub::{
     Access, Ask, Bell, Channel, Deed, Doing, Edit, Face, Grade, Guard, Limits, LinkPreview, Member,
-    Named, Post, Power, Refusal, Result, Role, Rules, Said, Setup, Sign, Switch, Tell, Trouble,
-    VoiceChannel, clean_title, sha256,
+    Named, Poll, Post, Power, Refusal, Report, Result, Role, Rules, Said, Setup, Sign, Sound,
+    Switch, Tell, Trouble, VoiceChannel, clean_title, sha256,
 };
 use bandolargo_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -44,6 +44,10 @@ const LOCKED: Duration = Duration::from_secs(15 * 60);
 const SPARE: usize = 8;
 
 const MOST_VOICES: usize = 20;
+/// Por canal.
+const MOST_PINS: usize = 50;
+/// Entre dois sons do grupo, da mesma pessoa.
+const BETWEEN_SOUNDS: Duration = Duration::from_millis(1500);
 const MOST_GRADES: usize = 30;
 /// Os canais de voz do começo já foram criados. Apagados todos, não voltam.
 const VOICES: &str = "voz";
@@ -90,6 +94,8 @@ pub struct Hub {
     is_inside: bool,
     /// Última mensagem de cada um em cada canal, para o modo lento.
     spoke: Mutex<HashMap<(i64, PublicKey), Instant>>,
+    /// Último som do grupo que cada um tocou.
+    sounded: Mutex<HashMap<PublicKey, Instant>>,
     /// Códigos errados da segunda verificação.
     tries: Mutex<HashMap<PublicKey, (u32, Instant)>>,
     seats: Mutex<HashMap<u64, Seat>>,
@@ -178,6 +184,7 @@ impl Hub {
             switch: switch.map(Mutex::new),
             is_inside,
             spoke: Mutex::default(),
+            sounded: Mutex::default(),
             tries: Mutex::default(),
             seats: Mutex::default(),
             turn: Mutex::default(),
@@ -414,6 +421,11 @@ impl Hub {
         self.show_signs(|other| other == key);
         self.show_approval(|other| other == key);
         self.show_rules(|other| other == key);
+        self.show_sounds(|other| other == key);
+        if self.rights_of(key).is_some_and(|it| it.can(Power::Messages)) {
+            let all = self.reports_for(key);
+            self.tell(&Tell::Reports(all), |other| other == key);
+        }
         self.show_members();
         // A todos: quem está em um canal de voz só deixa entrar quem ele sabe que pode.
         self.show_voices(|_| true);
@@ -452,7 +464,18 @@ impl Hub {
                 tell,
                 Tell::Rules(_) | Tell::Log { .. } | Tell::Spare(_) | Tell::Guarded { .. }
             );
-            let is_known = (seat.knows_voice || !is_new) && (seat.level > 0 || !is_newer);
+            let is_newest = matches!(
+                tell,
+                Tell::Pinned { .. }
+                    | Tell::Pins { .. }
+                    | Tell::Tallied { .. }
+                    | Tell::Sounds(_)
+                    | Tell::Played { .. }
+                    | Tell::Reports(_)
+            );
+            let is_known = (seat.knows_voice || !is_new)
+                && (seat.level > 0 || !is_newer)
+                && (seat.level > 2 || !is_newest);
             if !is_known || !wants(seat) {
                 return true;
             }
@@ -1050,6 +1073,99 @@ impl Hub {
                     self.learn(key, Some(&badge));
                 }
             }
+            Ask::Pin { id, on } => {
+                let whose = lock(&self.store).whose(id).map_err(broken)?;
+                let channel = whose.ok_or(Trouble::Gone)?.1;
+                sees(Kind::Text, channel)?;
+                can(Power::Messages)?;
+                let store = lock(&self.store);
+                if on && store.pins(channel).map_err(broken)?.len() >= MOST_PINS {
+                    return Err(Trouble::Full);
+                }
+                let has_changed = store.pin(id, on, now()).map_err(broken)?;
+                drop(store);
+                if has_changed {
+                    self.tell_channel(&Tell::Pinned { id, channel, on }, channel);
+                    self.note(key, &Deed::Pinned { place: self.place(channel), on });
+                }
+            }
+            Ask::Pins { channel } => {
+                sees(Kind::Text, channel)?;
+                let all = lock(&self.store).pins(channel).map_err(broken)?;
+                reply(Tell::Pins { channel, all });
+            }
+            Ask::Vote { id, options } => {
+                let (_, channel) =
+                    lock(&self.store).whose(id).map_err(broken)?.ok_or(Trouble::Gone)?;
+                sees(Kind::Text, channel)?;
+                let store = lock(&self.store);
+                let (poll, tally) = store.poll(id).map_err(broken)?.ok_or(Trouble::Gone)?;
+                let mut options = options;
+                options.sort_unstable();
+                options.dedup();
+                let is_right = options.iter().all(|it| usize::from(*it) < poll.options.len())
+                    && (poll.many || options.len() < 2);
+                if tally.closed || !is_right {
+                    return Err(Trouble::NotAllowed);
+                }
+                store.vote(id, key, &options).map_err(broken)?;
+                drop(store);
+                self.show_tally(id, channel)?;
+            }
+            Ask::ClosePoll { id } => {
+                let (author, channel) =
+                    lock(&self.store).whose(id).map_err(broken)?.ok_or(Trouble::Gone)?;
+                sees(Kind::Text, channel)?;
+                if author != key {
+                    can(Power::Messages)?;
+                }
+                lock(&self.store).close_poll(id).map_err(broken)?;
+                self.show_tally(id, channel)?;
+            }
+            Ask::AddSound { name, sha256 } => {
+                needs(Role::Owner)?;
+                let name = title(&name)?;
+                let store = lock(&self.store);
+                if store.sounds().map_err(broken)?.len() >= Sound::MOST {
+                    return Err(Trouble::Full);
+                }
+                let size = Some(&sha256).filter(|it| is_hash(it));
+                let size = size.map(|it| store.has_file(it)).transpose().map_err(broken)?;
+                match size.flatten() {
+                    None => return Err(Trouble::Gone),
+                    Some(size) if size > Sound::BIGGEST => return Err(Trouble::TooBig),
+                    Some(_) => store.add_sound(&name, &sha256).map_err(broken)?,
+                }
+                drop(store);
+                self.note(key, &Deed::SoundNew { name });
+                self.show_sounds(|_| true);
+            }
+            Ask::DropSound { id } => {
+                needs(Role::Owner)?;
+                let store = lock(&self.store);
+                let all = store.sounds().map_err(broken)?;
+                let name = all.into_iter().find(|it| it.id == id).ok_or(Trouble::Gone)?.name;
+                store.drop_sound(id).map_err(broken)?;
+                drop(store);
+                self.note(key, &Deed::SoundGone { name });
+                self.show_sounds(|_| true);
+                self.drop_loose();
+            }
+            Ask::PlaySound { id } => self.play_sound(key, seat, id)?,
+            Ask::Report { id, reason } => self.report(key, id, &reason)?,
+            Ask::Reports => {
+                can(Power::Messages)?;
+                reply(Tell::Reports(self.reports_for(key)));
+            }
+            Ask::CloseReport { id } => {
+                can(Power::Messages)?;
+                // Ninguém encerra uma denúncia sobre si.
+                let all = self.reports_for(key);
+                let report = all.into_iter().find(|it| it.id == id).ok_or(Trouble::Gone)?;
+                lock(&self.store).drop_report(id).map_err(broken)?;
+                self.note(key, &Deed::ReportClosed { who: report.about });
+                self.show_reports();
+            }
             Ask::Phrase(phrase) => {
                 if let Some(seat) = lock(&self.seats).get_mut(&seat) {
                     seat.phrase = clean_phrase(&phrase);
@@ -1470,6 +1586,7 @@ impl Hub {
                 return Err(Trouble::Gone);
             }
         }
+        self.is_fine(&store, key, &post)?;
         let members = store.members(false).map_err(broken)?;
         let name = members.into_iter().find(|it| it.key == key).map(|it| it.name);
         let (said, is_new) =
@@ -1484,6 +1601,110 @@ impl Hub {
             self.tell_channel(&Tell::Said { said, ticket: None }, channel);
         }
         Ok(())
+    }
+
+    /// O que acompanha a mensagem é de quem a escreveu, e aponta para algo do mesmo canal.
+    fn is_fine(&self, store: &Store, author: PublicKey, post: &Post) -> Answer {
+        if !post.is_whole(author, self.key) {
+            return Err(Trouble::NotAllowed);
+        }
+        if let Some(reply) = &post.reply {
+            let target = store.said(reply.to).map_err(broken)?.ok_or(Trouble::Gone)?;
+            let is_it = target.post.signature == reply.of && target.post.channel == post.channel;
+            if !is_it {
+                return Err(Trouble::NotAllowed);
+            }
+        }
+        let is_clean = |poll: &Poll| poll.is_clean() && poll.text() == post.text;
+        if post.poll.as_ref().is_none_or(is_clean) { Ok(()) } else { Err(Trouble::NotAllowed) }
+    }
+
+    fn show_tally(&self, id: i64, channel: i64) -> Answer {
+        let poll = lock(&self.store).poll(id).map_err(broken)?;
+        let (_, tally) = poll.ok_or(Trouble::Gone)?;
+        self.tell_channel(&Tell::Tallied { id, channel, tally }, channel);
+        Ok(())
+    }
+
+    fn show_sounds(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let all = lock(&self.store).sounds().unwrap_or_default();
+        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        self.tell(&Tell::Sounds(all), |key| wants(key) && inside.contains(&key));
+    }
+
+    /// Para todos os que estão no mesmo canal de voz, e quem tocou também.
+    fn play_sound(&self, key: PublicKey, seat: u64, id: i64) -> Answer {
+        let voice = lock(&self.seats).get(&seat).and_then(|seat| seat.voice);
+        let voice = voice.ok_or(Trouble::NotAllowed)?;
+        let all = lock(&self.store).sounds().map_err(broken)?;
+        if all.iter().all(|sound| sound.id != id) {
+            return Err(Trouble::Gone);
+        }
+        // Quem a administração calou aqui também não faz barulho.
+        let members = lock(&self.store).members(false).map_err(broken)?;
+        if members.iter().any(|member| member.key == key && member.is_hushed(voice)) {
+            return Err(Trouble::NotAllowed);
+        }
+        let mut sounded = lock(&self.sounded);
+        let now = Instant::now();
+        sounded.retain(|_, at| now.duration_since(*at) < BETWEEN_SOUNDS);
+        if sounded.contains_key(&key) {
+            return Err(Trouble::TooFast);
+        }
+        sounded.insert(key, now);
+        drop(sounded);
+        self.tell_seats(&Tell::Played { id, by: key }, |seat| seat.voice == Some(voice));
+        Ok(())
+    }
+
+    fn report(&self, key: PublicKey, id: i64, reason: &str) -> Answer {
+        let store = lock(&self.store);
+        let said = store.said(id).map_err(broken)?.ok_or(Trouble::Gone)?;
+        let access = store.access(Kind::Text, said.post.channel).map_err(broken)?;
+        let open = store.reports().map_err(broken)?;
+        drop(store);
+        let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
+        if !rights.sees(Some(&access)) || said.author == key {
+            return Err(Trouble::NotAllowed);
+        }
+        let mine = || open.iter().filter(|it| it.by.key == key);
+        // A mesma pessoa, sobre a mesma mensagem: uma basta.
+        if mine().any(|it| it.message == id) {
+            return Ok(());
+        }
+        if mine().count() >= Report::MOST_EACH {
+            return Err(Trouble::TooFast);
+        }
+        let reason = clean_text(reason).chars().take(Report::LONGEST).collect();
+        let report = Report {
+            id: 0,
+            at: now(),
+            by: self.named(key),
+            about: Named { key: said.author, name: said.name.clone() },
+            place: self.place(said.post.channel),
+            message: id,
+            text: said.text().to_owned(),
+            files: said.post.files.len(),
+            reason,
+        };
+        lock(&self.store).add_report(&report).map_err(broken)?;
+        self.show_reports();
+        Ok(())
+    }
+
+    /// As que esta pessoa pode ver: nunca as que são sobre ela.
+    fn reports_for(&self, key: PublicKey) -> Vec<Report> {
+        let mut all = lock(&self.store).reports().unwrap_or_default();
+        all.retain(|report| report.about.key != key);
+        all
+    }
+
+    fn show_reports(&self) {
+        for rights in self.rights().into_iter().filter(|it| it.can(Power::Messages)) {
+            let all = self.reports_for(rights.key);
+            self.tell(&Tell::Reports(all), |key| key == rights.key);
+        }
     }
 
     /// Só quem escreveu muda o que escreveu, e nem quem hospeda consegue mudar por outro.
