@@ -151,6 +151,13 @@ pub fn read_place(text: &str) -> Option<String> {
     read_code(text).or_else(|| Some(text.parse::<Address>().ok()?.to_string()))
 }
 
+/// A porta, só deste computador, em que um servidor daqui atende. Sempre a mesma para cada um, para
+/// um bot que rode aqui também saber onde ele está.
+pub fn local_port(server: PublicKey) -> u16 {
+    // Acima das conhecidas, e abaixo das que o sistema sorteia.
+    48_000 + u16::from_le_bytes([server.0[0], server.0[1]]) % 1_150
+}
+
 fn seed_of(setup: &Setup) -> Option<Arc<Identity>> {
     let seed = setup.key.parse::<PublicKey>().ok()?;
     Identity::from_seed(&seed.0).map(Arc::new)
@@ -158,8 +165,14 @@ fn seed_of(setup: &Setup) -> Option<Arc<Identity>> {
 
 fn start(folder: &Path, setup: &Setup, network: Network) -> bandolargo_hub::Result<Hosted> {
     // Só daqui: nenhuma porta se abre para fora. Quem é de fora chega por um túnel, com a voz também.
-    let setup = Setup { port: 0, ..setup.clone() };
-    let server = Server::start(folder, &setup, &[Ipv4Addr::LOCALHOST.into()])?;
+    let usual = setup.key().map_or(0, |key| local_port(key.public()));
+    let open = |port| {
+        let setup = Setup { port, ..setup.clone() };
+        Server::start(folder, &setup, &[Ipv4Addr::LOCALHOST.into()])
+    };
+    // Outro programa pode estar nela: qualquer uma serve, e só os bots ficam sem saber qual.
+    let server = open(usual).or_else(|_| open(0))?;
+    let setup = setup.clone();
     let mut judge = server.judge();
     let identity = Some(seed_of(&setup).ok_or("sem chave")?);
     let gate = Gate::open(Network { identity, ..network }, server.address, move |key, name| {

@@ -235,7 +235,7 @@ const fn other_of(wish: Wish) -> Option<Other> {
 }
 
 /// A mensagem do chat de onde a janela foi aberta.
-fn to(wish: Wish, message: ChatMessage) -> Message {
+pub(super) fn to(wish: Wish, message: ChatMessage) -> Message {
     match wish {
         Wish::Friend(key) => Message::Friend(key, message),
         Wish::Hub(key) => Message::Hub(HubMessage::Chat(key, message)),

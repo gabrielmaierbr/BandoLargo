@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
-use bandolargo_hub::Sign;
+use bandolargo_hub::{Grade, Sign};
 use bandolargo_i18n::{Language, Texts};
 use bandolargo_network::{
     Each, Feed, FileId, Invite, Keeping, Look, Mood, Nat, Path, PeerId, Person, Phase, Playing,
@@ -40,7 +40,7 @@ use super::toast::{self, Toast};
 use super::{fonts, theme};
 use crate::app::{
     CallPlace, Carry, CarryMessage, DeviceChoice, HubDialog, HubLive, HubMessage, HubPage, Hubs,
-    Message, ProfileMessage, Question,
+    Message, MoreMessage, ProfileMessage, Question,
 };
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::friends::{Circle, Doubt, Live, Trouble};
@@ -95,6 +95,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         phrase: "",
         mute: MuteState::default(),
         group_volume: 60,
+        music_volume: 50,
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
         blurs: false,
@@ -464,6 +465,9 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         hushed: Vec::new(),
         guarded: false,
         bot: false,
+        made: false,
+        real: None,
+        color: None,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -916,6 +920,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         camera_preview: None,
         sharing: None,
         absent: 0,
+        music: None,
         full_screen: None,
     }
 }
@@ -3742,6 +3747,62 @@ fn photos() {
         moods.friends = false;
         photo(name, dark, size, hub_view(t, &servers, &moods).view(HubPage::Talk(0)));
     }
+    {
+        let (_, mut newest) = newest_hub();
+        newest.page = Some(HubPage::Manage(0));
+        newest.more.bot = "DJ da toca".into();
+        photo(
+            "novo-gerenciar",
+            true,
+            Size::new(1500.0, 1700.0),
+            hub_view(pt, &servers, &newest).view(HubPage::Manage(0)),
+        );
+        for (name, dialog) in [
+            ("novo-convite", HubDialog::Invite),
+            ("novo-bot", HubDialog::Bot),
+            ("novo-apelido", HubDialog::Nick(0, PublicKey([2; 32]))),
+        ] {
+            for (t, dark, size, end) in [(pt, true, USUAL, ""), (es, false, SMALLEST, "-min-es")] {
+                let view = hub_view(t, &servers, &newest).dialog(dialog, None);
+                let layers = iced::widget::stack![
+                    hub_view(t, &servers, &newest).view(HubPage::Manage(0)),
+                    view
+                ];
+                photo(&format!("{name}{end}"), dark, size, layers.into());
+            }
+        }
+        newest.more.made = Some(bandolargo_hub::BotKey {
+            address: "bando.exemplo.com".into(),
+            server: PublicKey([9; 32]),
+            seed: [7; 32],
+        });
+        let view = hub_view(pt, &servers, &newest).dialog(HubDialog::Bot, None);
+        photo(
+            "novo-bot-chave",
+            true,
+            USUAL,
+            iced::widget::stack![hub_view(pt, &servers, &newest).view(HubPage::Manage(0)), view]
+                .into(),
+        );
+        let texts = [
+            "**Sábado às nove**, e *sem atraso*! O mapa é `de_nuke`.",
+            "O final do filme: ||o mordomo **era** o vilão|| quem diria",
+            "Rode assim:\n```\nbandolargo-servidor bot chave -- python dj.py\nsegunda linha\n```\ne pronto, @Leozinho",
+        ];
+        let live = &mut newest.lives[0];
+        let all = &mut live.state.pages.get_mut(&1).unwrap().all;
+        all.truncate(3);
+        for (said, text) in all.iter_mut().zip(texts) {
+            (said.post.text, said.post.files) = (text.into(), Vec::new());
+            (said.edit, said.reactions) = (None, Vec::new());
+        }
+        live.state.version += 1;
+        live.arrange(Some(PublicKey([1; 32])));
+        newest.page = Some(HubPage::Talk(0));
+        let chat = |t, hubs| hub_view(t, &servers, hubs).view(HubPage::Talk(0));
+        photo("novo-estilos", true, USUAL, chat(pt, &newest));
+        photo("novo-estilos-min-es", false, SMALLEST, chat(es, &newest));
+    }
     photo("servidor-canal-menu", false, SMALLEST, iced::widget::stack![below, menu].into());
     photo("servidor-min-es", false, SMALLEST, view(es, HubPage::Talk(0)));
     let mut graded = hub(bandolargo_hub::Role::Owner).1;
@@ -4926,7 +4987,8 @@ fn bots_are_not_counted_as_people() {
     assert!(has(&hubs, t.moods.online) && has(&hubs, "Bia Fernandes"));
 }
 
-/// Um bot tem a marca ao lado do nome, e ninguém lhe pede amizade por ali.
+/// Um bot tem a marca ao lado do nome, e ninguém lhe pede amizade por ali. A de antes da 0.20.0 dá
+/// para tirar, e não para pôr: agora um bot é criado como um.
 #[test]
 fn nobody_befriends_a_bot() {
     let (servers, mut hubs) = lively_hub();
@@ -4935,20 +4997,126 @@ fn nobody_befriends_a_bot() {
     hubs.page = Some(HubPage::Talk(0));
     for language in Language::ALL {
         let t = language.texts();
-        for is_bot in [false, true] {
-            hubs.lives[0].state.members[2].bot = is_bot;
+        for (is_bot, made) in [(false, false), (true, false), (true, true)] {
+            let member = &mut hubs.lives[0].state.members[2];
+            (member.bot, member.made) = (is_bot, made);
             let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
             assert_eq!(simulate(page, USUAL).find(t.hub.bot).is_ok(), is_bot);
             let items = hub_view(t, &servers, &hubs).member_options(0, bia);
-            let marks = items.iter().any(|item| {
-                matches!(item, Item::Check(label, on, Message::Hub(HubMessage::Bot(0, key, next)))
-                    if *label == t.hub.bot_mark && *on == is_bot && *next != is_bot && *key == bia)
+            let unmarks = items.iter().any(|item| {
+                matches!(item, Item::Action(label, Message::Hub(HubMessage::Bot(0, key, false)))
+                    if *label == t.hub.bot_unmark && *key == bia)
             });
-            assert!(marks);
+            assert_eq!(unmarks, is_bot && !made);
             let profile = stranger(t, is_bot);
             assert_eq!(simulate(profile.view(), USUAL).find(t.friends.befriend).is_ok(), !is_bot);
         }
     }
+}
+
+/// Convites, bots, apelido, música, quem escreve e o canal de quem está ausente: o que se clica manda
+/// o que se espera, nos três idiomas e na menor janela.
+#[test]
+fn what_is_new_in_a_server_works_with_a_click() {
+    let (servers, mut hubs) = newest_hub();
+    let send = |t, hubs: &Hubs, page, words: &str| {
+        click(hub_view(t, &servers, hubs).view(page), TALL, words)
+    };
+    const TALL: Size = Size::new(1500.0, 3200.0);
+    let page = HubPage::Manage(0);
+    hubs.page = Some(page);
+    for language in Language::ALL {
+        let t = language.texts();
+        let sent = send(t, &hubs, page, t.hub.invite_new);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Open(Some(HubDialog::Invite)))]));
+        let sent = send(t, &hubs, page, t.hub.bot_new);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Open(Some(HubDialog::Bot)))]));
+        for (dialog, words) in [
+            (HubDialog::Invite, t.hub.invite_new),
+            (HubDialog::Nick(0, PublicKey([2; 32])), t.hub.save),
+        ] {
+            for size in [USUAL, SMALLEST] {
+                let view = hub_view(t, &servers, &hubs).dialog(dialog, None);
+                let sent = keyboard::sent_by(view, size);
+                let is_it = |it: &Message| {
+                    matches!(
+                        (it, dialog),
+                        (Message::Hub(HubMessage::More(MoreMessage::Invite)), HubDialog::Invite)
+                            | (Message::Hub(HubMessage::More(MoreMessage::SaveNick)), _)
+                    )
+                };
+                assert!(sent.iter().any(is_it), "{words}: {sent:?}");
+            }
+        }
+        // Sem nome, o bot não se cria. Criado, a chave aparece inteira e se copia.
+        let view = |hubs: &Hubs| {
+            let sent =
+                keyboard::sent_by(hub_view(t, &servers, hubs).dialog(HubDialog::Bot, None), USUAL);
+            sent.iter().any(|it| matches!(it, Message::Hub(HubMessage::More(MoreMessage::MakeBot))))
+        };
+        hubs.more.bot.clear();
+        assert!(!view(&hubs));
+        hubs.more.bot = "DJ".into();
+        assert!(view(&hubs));
+        let bot = bandolargo_hub::BotKey {
+            address: "a.com".into(),
+            server: PublicKey([9; 32]),
+            seed: [1; 32],
+        };
+        hubs.more.made = Some(bot.clone());
+        let mut screen =
+            simulate(hub_view(t, &servers, &hubs).dialog(HubDialog::Bot, None), SMALLEST);
+        assert!(screen.find(bot.to_string()).is_ok());
+        drop(screen);
+        hubs.more.made = None;
+        // Quem escreve aparece em cima do campo, no canal dele.
+        hubs.lives[0].state.typing[0].2 = std::time::Instant::now();
+        let mut talk = simulate(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), USUAL);
+        assert!(talk.find((t.hub.typing_one)("Leozinho")).is_ok());
+    }
+}
+
+/// Um servidor de nível 5, com tudo o que a 0.20.0 trouxe.
+fn newest_hub() -> (Vec<SavedServer>, Hubs) {
+    use bandolargo_hub::{Invitation, Named, Rest};
+    let (servers, mut hubs) = lively_hub();
+    let state = &mut hubs.lives[0].state;
+    (state.is_newest, state.keeps) = (true, true);
+    let by = Named { key: PublicKey([1; 32]), name: "Gabriel".into() };
+    let soon = crate::journal::now() + 3 * 3600 * 1000 + 5_000;
+    let invite = |code: &str, until, left, grade| Invitation {
+        code: code.into(),
+        by: by.clone(),
+        until,
+        left,
+        grade,
+    };
+    state.grades =
+        vec![Grade { id: 1, name: "Visita".into(), color: 2, powers: Vec::new(), apart: None }];
+    state.invites = vec![
+        invite("K7QW-2MRT-XH4P-ZN8C", Some(soon), Some(5), Some(1)),
+        invite("CASW-AVAB-KXLR-HTKY", None, None, None),
+    ];
+    state.rest = Some(Rest { voice: 1, minutes: 15 });
+    let leo = &mut state.members[1];
+    (leo.real, leo.name, leo.color) = (Some("Leo".into()), "Leozinho".into(), Some(3));
+    let robot = bandolargo_hub::Member {
+        key: PublicKey([8; 32]),
+        name: "DJ da toca".into(),
+        role: bandolargo_hub::Role::Member,
+        bot: true,
+        made: true,
+        real: None,
+        color: None,
+        grades: Vec::new(),
+        ..state.members[0].clone()
+    };
+    state.members.push(robot);
+    state.typing = vec![(1, PublicKey([2; 32]), std::time::Instant::now())];
+    hubs.more.nick = "Leozinho".into();
+    hubs.more.color = Some(3);
+    hubs.more.hours = Some(24);
+    (servers, hubs)
 }
 
 /// Um canal trancado, um só de Leo e Bia, um pedido à espera e um que não vejo.

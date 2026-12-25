@@ -17,7 +17,7 @@ use super::theme::{self, Kind};
 use super::widgets::{action, caption, card, footer, input, quiet, scroll, shorten, small, title};
 use super::{call::Side, fonts};
 use crate::app::extra::ExtraMessage;
-use crate::app::{Editing, HubDialog, HubLive, HubMessage, Message};
+use crate::app::{Editing, HubDialog, HubLive, HubMessage, Message, Which};
 
 /// A partir desta, o servidor aceita respostas, fixadas, enquetes, sons e denúncias.
 const TALKS: [u32; 3] = [0, 18, 0];
@@ -66,7 +66,8 @@ pub fn up_to<'a>(
 
 /// O começo de uma mensagem, em uma linha só.
 fn first_line(said: &Said, most: usize) -> String {
-    let words = said.text().split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = crate::marks::plain(said.text());
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     match said.post.files.first().filter(|_| words.is_empty()) {
         Some(file) => shorten(&file.name, most),
         None => shorten(&words, most),
@@ -102,6 +103,9 @@ impl<'a> HubView<'a> {
                 HubMessage::Rewrite(id)
             };
             items.push(Item::Action(t.edit, send(press)));
+        }
+        if is_here && !said.text().is_empty() {
+            items.push(Item::More(self.t.chat.remind, Target::Remind(Which::Post(id))));
         }
         if is_open && is_new && rules {
             let label = if said.pinned { t.unpin } else { t.pin };

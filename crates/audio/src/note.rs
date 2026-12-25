@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use ogg::Opus;
+
 use crate::block::{Block, SAMPLE_RATE};
 use crate::clip::{Clip, ClipFeed};
 use crate::codec::{VoiceDecoder, VoiceEncoder};
@@ -160,78 +162,17 @@ pub fn pack(samples: &[f32]) -> Option<Vec<u8>> {
     Some(write(&packets.collect::<Option<Vec<_>>>()?, FRAME))
 }
 
-/// Quantas amostras por canal há em um pacote, sem abri-lo.
-fn samples_in(packet: &[u8]) -> Option<usize> {
-    let first = *packet.first()?;
-    let kind = usize::from(first >> 3);
-    // Em 48 kHz, 120 amostras são 2,5 ms.
-    let each = match kind {
-        0..12 => [480, 960, 1920, 2880][kind % 4],
-        12..16 => [480, 960][kind % 2],
-        _ => 120 << (kind % 4),
-    };
-    let count = match first & 3 {
-        0 => 1,
-        1 | 2 => 2,
-        _ => usize::from(packet.get(1)? & 0x3f),
-    };
-    Some(each * count).filter(|all| (1..=5760).contains(all))
-}
-
 /// Uma mensagem de voz pronta para tocar.
-pub struct Sound {
-    packets: Vec<Vec<u8>>,
-    /// Em que amostra cada pacote começa, e onde o último acaba.
-    starts: Vec<u64>,
-    channels: usize,
-}
+pub struct Sound(pub(crate) Opus);
 
 impl Sound {
     /// `None` se não for um Ogg com Opus, ou se tiver pacotes maiores do que se sabe abrir.
-    pub fn read(mut data: &[u8]) -> Option<Self> {
-        let mut packets = Vec::new();
-        let mut open = Vec::new();
-        while let Some(rest) = data.strip_prefix(b"OggS") {
-            let (head, rest) = rest.split_at_checked(23)?;
-            let (sizes, rest) = rest.split_at_checked(usize::from(head[22]))?;
-            let mut rest = rest;
-            for size in sizes {
-                // Um arquivo cortado toca até onde veio.
-                let Some((piece, after)) = rest.split_at_checked(usize::from(*size)) else {
-                    rest = &[];
-                    break;
-                };
-                open.extend_from_slice(piece);
-                rest = after;
-                if *size < 255 {
-                    packets.push(std::mem::take(&mut open));
-                }
-            }
-            data = rest;
-        }
-        let mut packets = packets.into_iter();
-        let head = packets.next()?;
-        let channels = usize::from(*head.strip_prefix(b"OpusHead")?.get(1)?);
-        packets.next().filter(|tags| tags.starts_with(b"OpusTags"))?;
-        let packets: Vec<_> = packets.filter(|packet| !packet.is_empty()).collect();
-        let mut starts = vec![0_u64];
-        for packet in &packets {
-            let samples = samples_in(packet)?;
-            if samples * channels > crate::block::MAX_SAMPLES {
-                return None;
-            }
-            starts.push(starts.last()? + samples as u64);
-        }
-        let is_known = (1..=2).contains(&channels) && !packets.is_empty();
-        is_known.then_some(Self { packets, starts, channels })
-    }
-
-    fn whole(&self) -> u64 {
-        self.starts.last().copied().unwrap_or(0)
+    pub fn read(data: &[u8]) -> Option<Self> {
+        Opus::read(data).map(Self)
     }
 
     pub fn length(&self) -> Duration {
-        Duration::from_millis(self.whole() * 1000 / RATE)
+        Duration::from_millis(self.0.millis())
     }
 }
 
@@ -270,7 +211,7 @@ impl Player {
         let shared = Arc::new(Shared::default());
         shared.seek.store(NOWHERE, Ordering::Relaxed);
         let length = sound.length();
-        let packets = u32::try_from(sound.packets.len()).unwrap_or(NOWHERE - 1);
+        let packets = u32::try_from(sound.0.packets.len()).unwrap_or(NOWHERE - 1);
         let status = shared.clone();
         thread::spawn(move || play(&sound, feed, &status));
         Self { shared, length, packets, clip }
@@ -315,7 +256,7 @@ impl Drop for Player {
 }
 
 fn play(sound: &Sound, mut feed: ClipFeed, shared: &Shared) {
-    let Ok(mut decoder) = VoiceDecoder::new(sound.channels) else {
+    let Ok(mut decoder) = VoiceDecoder::new(sound.0.channels) else {
         shared.ended.store(true, Ordering::Relaxed);
         return;
     };
@@ -328,18 +269,18 @@ fn play(sound: &Sound, mut feed: ClipFeed, shared: &Shared) {
             feed.clear();
             shared.ended.store(false, Ordering::Relaxed);
             at = seek as usize;
-            for packet in &sound.packets[at.saturating_sub(WARM)..at] {
+            for packet in &sound.0.packets[at.saturating_sub(WARM)..at] {
                 let _ = decoder.decode(packet, 0);
             }
         }
         feed.hold(shared.paused.load(Ordering::Relaxed));
         let waiting = ((whole - feed.free()) / 2) as u64;
-        shared.position.store(sound.starts[at].saturating_sub(waiting), Ordering::Relaxed);
-        if at < sound.packets.len() && feed.free() >= 2 * crate::block::MAX_SAMPLES {
+        shared.position.store(sound.0.starts[at].saturating_sub(waiting), Ordering::Relaxed);
+        if at < sound.0.packets.len() && feed.free() >= 2 * crate::block::MAX_SAMPLES {
             pairs.clear();
             // Um pacote estragado vira silêncio, e o resto toca.
-            if let Ok(block) = decoder.decode(&sound.packets[at], 0) {
-                if sound.channels == 2 {
+            if let Ok(block) = decoder.decode(&sound.0.packets[at], 0) {
+                if sound.0.channels == 2 {
                     pairs.extend_from_slice(block.samples());
                 } else {
                     pairs.extend(block.samples().iter().flat_map(|it| [*it; 2]));
@@ -349,7 +290,7 @@ fn play(sound: &Sound, mut feed: ClipFeed, shared: &Shared) {
             at += 1;
             continue;
         }
-        if at == sound.packets.len() && waiting == 0 {
+        if at == sound.0.packets.len() && waiting == 0 {
             shared.ended.store(true, Ordering::Relaxed);
             shared.paused.store(true, Ordering::Relaxed);
         }
@@ -374,12 +315,12 @@ mod tests {
         assert_eq!(sum(b""), 0);
         let file = tone(320);
         let sound = Sound::read(&file).unwrap();
-        let packets = sound.packets.clone();
+        let packets = sound.0.packets.clone();
         assert_eq!(packets.len(), 320);
-        assert_eq!((sound.length(), sound.channels), (Duration::from_millis(3200), 1));
+        assert_eq!((sound.length(), sound.0.channels), (Duration::from_millis(3200), 1));
         // Cortado no meio, toca o que veio.
         let half = Sound::read(&file[..file.len() / 2]).unwrap();
-        assert!((100..320).contains(&half.packets.len()));
+        assert!((100..320).contains(&half.0.packets.len()));
         // Outro leitor de Ogg o entende, com a conta de cada página.
         use symphonia::core::formats::FormatReader;
         let source = std::io::Cursor::new(file.clone());

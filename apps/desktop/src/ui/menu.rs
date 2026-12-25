@@ -19,7 +19,7 @@ use super::motion::unfold;
 use super::reach::{Press, reach};
 use super::stage::Owner;
 use super::theme::{self, Kind};
-use crate::app::{Message, ProfileMessage};
+use crate::app::{Message, ProfileMessage, Which};
 
 const WIDTH: f32 = 244.0;
 const ITEM: f32 = 34.0;
@@ -58,6 +58,12 @@ pub enum Target {
     Said(PeerId),
     /// Mensagem de um servidor, na conversa à vista.
     Post(i64),
+    /// Mensagem na conversa com este amigo, pelo lugar dela.
+    Line(PublicKey, usize),
+    /// Daqui a quanto tempo lembrar de uma mensagem.
+    Remind(Which),
+    /// Negrito e o resto, para o que se escreve nesta conversa.
+    Style(Wish),
     /// Alguém da lista de amigos.
     Friend(PublicKey),
     /// Uma pasta da lista de amigos, e em qual pôr um deles.

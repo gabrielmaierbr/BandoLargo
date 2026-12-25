@@ -42,6 +42,7 @@ use crate::crash;
 use crate::film::{Showing, is_audio, keep_audio};
 use crate::friends::{self, Circle, Other, Talk};
 use crate::journal::{self, CallLog, Journal, What, Who, calls};
+use crate::marks;
 use crate::people::{
     Meeting, blocked, is_blocked, known, meet, set_blocked, set_checked, set_volume_of, silence,
     volume_of,
@@ -57,7 +58,7 @@ use crate::stickers::{self, Sticker};
 use crate::tray;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
-use crate::ui::chat::{FIELD, TO_FRIEND};
+use crate::ui::chat::{FIELD, HIDDEN, TO_FRIEND};
 use crate::ui::crop;
 use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
@@ -105,6 +106,7 @@ mod hubs;
 mod leaving;
 mod looks;
 mod mood;
+mod more;
 mod overlay;
 pub mod picker;
 mod places;
@@ -128,6 +130,7 @@ pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use leaving::{Leaving, passing, slot};
 pub use mood::{mood_name, my_menu};
+pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
 pub use overlay::OverlayMessage;
 use picker::{Making, Picker, PickerMessage};
 pub use profile::ProfileMessage;
@@ -2049,7 +2052,22 @@ impl App {
         let is_friend = matches!(self.talking, Some(Other::Friend(_)));
         let field = if is_friend { TO_FRIEND } else { FIELD };
         match message {
-            ChatMessage::Draft(draft) => self.talk.chat.write(&draft),
+            ChatMessage::Draft(draft) => {
+                self.talk.chat.write(&draft);
+                self.tell_writing();
+            }
+            ChatMessage::Style(sign) => {
+                let text = marks::wrap(&self.talk.chat.draft, sign);
+                let end = text.chars().count();
+                self.talk.chat.write(&text);
+                // Sem nada escrito, o cursor fica no meio dos sinais.
+                let is_new = text.len() == 2 * sign.text().len();
+                let at = if is_new { end / 2 } else { end };
+                return Task::batch([
+                    operation::focus(field),
+                    operation::move_cursor_to(field, at),
+                ]);
+            }
             ChatMessage::To(recipient) => {
                 self.talk.chat.choose(recipient);
                 return operation::focus(field);
@@ -2131,6 +2149,11 @@ impl App {
                 if let Some(text) = self.talk.chat.copy(index) {
                     return clipboard::write(text);
                 }
+            }
+            ChatMessage::Link(index, link) if link.starts_with(HIDDEN) => {
+                let which = link[HIDDEN.len()..].parse().ok();
+                let line = self.talk.chat.lines.get(index).map(|line| line.at);
+                self.talk.chat.revealed.extend(line.zip(which));
             }
             ChatMessage::Link(_, link) if self.ctrl => {
                 bandolargo_window::open_link(&link);
@@ -3185,6 +3208,7 @@ impl App {
             phrase: self.phrase(),
             mute: self.my_mute(),
             group_volume: self.settings.sounds.group,
+            music_volume: self.settings.sounds.music,
             only_friends: self.settings.interface.only_friends,
             blurs: self.settings.interface.blur_talks,
             mini: self.mini(),
@@ -3726,6 +3750,9 @@ impl App {
         self.follow_hubs();
         self.follow_looks();
         self.follow_sounds();
+        self.follow_music();
+        self.follow_speech();
+        self.follow_reminders();
         let friends = Task::batch([
             friends,
             rings,
@@ -3958,7 +3985,18 @@ impl App {
         match event {
             Event::Listed(key, roster) => self.heard_list(key, *roster),
             Event::Unlinked(roster) => self.heard_unlinked(&roster),
+            Event::Typing(from) => {
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
+                let people = line.map_or(&[][..], |(_, snapshot)| &snapshot.people);
+                let who = people.iter().find(|person| person.id == from);
+                let is_blocked = |key| self.blocked.iter().any(|(blocked, _)| *blocked == key);
+                let who = who.filter(|person| !person.identity.is_some_and(is_blocked));
+                if let Some(name) = who.map(|person| person.name.clone()) {
+                    self.talk.chat.hear_writing(from, name);
+                }
+            }
             Event::Said { from, number, text, private, proof } => {
+                self.talk.chat.stop_writing(from);
                 self.note_said(from, private, text.clone(), proof);
                 self.hear_message((from, number), text, private, None);
             }
@@ -4487,6 +4525,7 @@ impl App {
             camera_preview: call.camera(),
             sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),
             absent: self.absent().len(),
+            music: self.my_music(),
             full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
         })
     }
@@ -5089,6 +5128,14 @@ pub mod tests {
         let (a, l) = (key(&ana), key(&leo));
         let online = |app: &App, key| app.circle.lives.get(&key).is_some_and(|it| it.is_online());
         until([&mut ana, &mut leo], "online", |ana, leo| online(ana, l) && online(leo, a));
+        // Quem escreve aparece para o outro. Quem está invisível, não.
+        let _ = leo.update(Message::Friends(Said::Open(a)));
+        let writes = |app: &App, key| app.circle.lives[&key].talk.chat.writers().count();
+        let _ = ana.update(Message::Friend(l, ChatMessage::Draft("oi".into())));
+        until([&mut ana, &mut leo], "escrevendo", |_, leo| writes(leo, a) == 1);
+        let _ = ana.update(Message::Friend(l, ChatMessage::Send));
+        until([&mut ana, &mut leo], "escreveu", |_, leo| writes(leo, a) == 0);
+        let _ = leo.update(Message::Friends(Said::Close));
         // Fora de uma sala não há para onde chamar.
         let _ = ana.update(Message::Friends(Said::Invite(l)));
         assert!(ana.rings.calling.is_empty());
@@ -5131,6 +5178,9 @@ pub mod tests {
         let seems_late =
             |app: &App| app.circle.lives[&l].talk.chat.lines.last().unwrap().seems_late.is_some();
         assert!(seems_late(&ana));
+        // Ana pediu para saber quando ele voltasse.
+        let _ = ana.update(Message::Friends(Said::Tell(l, true)));
+        ana.news = None;
         // Volta, e conta o que está jogando.
         leo.moods_play_for_test("Counter-Strike 2", 4980);
         let _ = leo.update(Message::Mood(Mood::Online));
@@ -5140,6 +5190,9 @@ pub mod tests {
             })
         });
         assert!(!seems_late(&ana) && online(&ana, l));
+        until([&mut ana, &mut leo], "o aviso", |ana, _| {
+            ana.news.as_ref().is_some_and(|(words, _)| words.contains("está online"))
+        });
         // A frase só vai quando ele para de escrever, e some quando é apagada.
         let phrase = |app: &App| app.circle.lives[&l].phrase().map(str::to_owned);
         for text in ["J", "Já volt", "Já volto  "] {

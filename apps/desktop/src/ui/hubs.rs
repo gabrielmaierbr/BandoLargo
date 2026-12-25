@@ -1,8 +1,8 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
 use bandolargo_hub::{
-    Access, Channel, Grade, Member, Mode, Mood, Phase, Power, Refusal, Role, Said, Sign,
-    VoiceChannel,
+    Access, Channel, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role, Said,
+    Sign, VoiceChannel,
 };
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, PublicKey, Way, code};
@@ -34,7 +34,7 @@ use super::widgets::{
 };
 use super::{fonts, hint};
 use crate::app::{
-    Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message,
+    Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, MoreMessage,
     ProfileMessage, passing, read_place, to_other,
 };
 use crate::chat::ChatMessage;
@@ -430,6 +430,9 @@ impl<'a> HubView<'a> {
             HubDialog::Report(id) => self.report(id),
             HubDialog::Pin(index, of) => self.pin_dialog(index, of),
             HubDialog::Circle(of) => self.circle_dialog(of),
+            HubDialog::Invite => self.invite_dialog(),
+            HubDialog::Bot => self.bot_dialog(),
+            HubDialog::Nick(index, key) => self.nick_dialog(index, key),
         };
         let is_wide = matches!(
             dialog,
@@ -478,7 +481,8 @@ impl<'a> HubView<'a> {
 
     fn enter(self) -> Element<'a, Message> {
         let t = &self.t.hub;
-        let ready = read_place(&self.hubs.address).map(|_| send(HubMessage::Enter));
+        let (place, _) = Invitation::split(&self.hubs.address);
+        let ready = read_place(place).map(|_| send(HubMessage::Enter));
         let address = input(t.ask_host, &self.hubs.address, |it| send(HubMessage::Address(it)))
             .on_submit_maybe(ready.clone());
         // Quase ninguém tem um: é só de quem ligou o servidor em outra máquina, na primeira vez.
@@ -847,6 +851,12 @@ impl<'a> HubView<'a> {
         let mut items: Vec<_> = self.carry_option(index, key).into_iter().collect();
         let Some(live) = self.hubs.lives.get(index) else { return items };
         let member = live.state.members.iter().find(|member| member.key == key);
+        let is_mine = Some(key) == self.me;
+        let may_name = is_mine || member.is_some_and(|member| self.can_rule(live, member));
+        if may_name && live.state.is_newest {
+            let nick = HubMessage::More(MoreMessage::Nick(index, key));
+            items.push(Item::Action(self.t.hub.nick, send(nick)));
+        }
         let Some(member) = member.filter(|member| self.can_rule(live, member)) else {
             return items;
         };
@@ -867,9 +877,9 @@ impl<'a> HubView<'a> {
         if is_in_voice && version(&live.state.running) >= EXPELS {
             items.push(Item::Danger(t.expel, send(HubMessage::Expel(index, key))));
         }
-        if live.state.keeps {
-            let mark = HubMessage::Bot(index, key, !member.bot);
-            items.push(Item::Check(t.bot_mark, member.bot, send(mark)));
+        // Um bot é criado como um. A marca de antes da 0.20.0 só sai.
+        if member.bot && !member.made {
+            items.push(Item::Action(t.bot_unmark, send(HubMessage::Bot(index, key, false))));
         }
         let ban = HubMessage::Open(Some(HubDialog::Ban(index, key)));
         items.push(Item::Danger(t.ban_here, send(ban)));
@@ -1253,6 +1263,8 @@ impl<'a> HubView<'a> {
             Some(grade) => who.style(theme::grade(grade.color)),
             None => who,
         };
+        // A que a própria pessoa escolheu vale mais.
+        let who = super::more::colored(who, known);
         let place = channel.map(|name| caption(format!("# {name}")));
         let is_mine = Some(said.author) == self.me;
         let edited = said.edit.as_ref().map(|_| {
@@ -1421,7 +1433,11 @@ impl<'a> HubView<'a> {
         });
         let answering = self.answering(live).filter(|_| is_new);
         let desk = self.desk(live).filter(|_| is_new);
-        container(super::widgets::under([desk, answering], content)).padding(12).into()
+        let names: Vec<_> = live.channel.map_or_else(Vec::new, |id| {
+            live.state.writers(id).map(|member| member.name.as_str()).collect()
+        });
+        let content = container(super::widgets::under([desk, answering], content)).padding(12);
+        column![super::chat::writing(self.t, &names), content].into()
     }
 
     /// Algum servidor em que estou é antigo, e mostra a todos que estou aqui.
@@ -1466,7 +1482,11 @@ impl<'a> HubView<'a> {
         let is_me = Some(member.key) == self.me;
         let mood = if is_me { Some(self.home.mood) } else { Some(member.mood) };
         let mood = mood.filter(|_| member.online || is_me);
-        let name = if mood.is_some() { name } else { name.style(theme::tinted(|c| c.secondary)) };
+        let name = if mood.is_some() {
+            super::more::colored(name, Some(member))
+        } else {
+            name.style(theme::tinted(|c| c.secondary))
+        };
         let grades: Vec<_> = grades_of(live, member)
             .map(|grade| {
                 let name = text(shorten(&grade.name, 20)).size(12).font(fonts::SEMIBOLD);
@@ -1574,10 +1594,9 @@ impl<'a> HubView<'a> {
         let wishes = self.wishes(live).map(|it| card(it).width(Fill).into());
         let apart = has_channels.then(|| self.apart(live)).flatten();
         let categories = self.manage_categories(live);
-        [wishes, reports, channels, voices, apart, categories, sounds, grades, safety]
-            .into_iter()
-            .flatten()
-            .collect()
+        let (invites, bots) = (self.manage_invites(live), self.manage_bots(live));
+        let people = [invites, reports, channels, voices, apart, categories];
+        [wishes].into_iter().chain(people).chain([sounds, grades, bots, safety]).flatten().collect()
     }
 
     /// Imagem, nome, endereço, espaço e versão.
@@ -1804,8 +1823,12 @@ impl<'a> HubView<'a> {
             let door = (voice.circle.as_ref(), voice.locked);
             let choices = self.with_doors(live, Sign::Voice(voice.id), door, choices);
             let sign = self.sign_tools(live, Sign::Voice(voice.id));
-            let line = line.push(sign).push(gate).push(hinted(drop, t.drop_channel));
-            column![line].push(choices).spacing(8).into()
+            let editing = Editing::Rest(voice.id);
+            let is_open = self.hubs.editing == Some(editing);
+            let edit = send(HubMessage::Edit((!is_open).then_some(editing)));
+            let (rest, times) = self.rest(live, voice, is_open, edit);
+            let line = line.push(sign).push(rest).push(gate).push(hinted(drop, t.drop_channel));
+            column![line].push(times.or(choices)).spacing(8).into()
         });
         let head = text(t.voices).size(14).font(fonts::SEMIBOLD);
         card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
@@ -1849,11 +1872,13 @@ impl<'a> HubView<'a> {
                 let ask = HubMessage::Edit(Some(Editing::Unguarding(key)));
                 hinted(tool(Icon::Shield, Kind::Quiet).on_press(send(ask)), t.unguard)
             });
-            let give = (can_give && member.role != Role::Owner).then(|| {
+            // Um bot não manda no servidor.
+            let give = (can_give && member.role != Role::Owner && !member.made).then(|| {
                 let give = tool(Icon::Star, Kind::Quiet);
                 hinted(give.on_press(send(HubMessage::AskGive(Some(key)))), t.give)
             });
-            let change = (role == Role::Owner && member.role != Role::Owner).then(|| {
+            let may_rule = role == Role::Owner && member.role != Role::Owner && !member.made;
+            let change = may_rule.then(|| {
                 let (label, next) = match member.role {
                     Role::Admin => (t.demote, Role::Member),
                     _ => (t.promote, Role::Admin),

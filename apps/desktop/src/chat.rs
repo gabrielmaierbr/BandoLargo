@@ -1,5 +1,6 @@
 //! Conversa escrita da chamada. Só existe em memória: some ao sair da sala.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -7,11 +8,13 @@ use std::time::{Duration, Instant};
 use crate::app::HUB;
 use crate::film::{is_audio, is_film};
 use crate::friends::PAST;
+use crate::marks;
 use crate::past::OLD;
 use crate::pictures::{Picture, comes_alone};
 use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
 use bandolargo_audio::note::Recorder;
+use bandolargo_hub::TYPING;
 use bandolargo_network::{
     FileId, MAX_TEXT_LETTERS, PeerId, Preview, Snapshot, Transfer, TransferState, clean_text,
 };
@@ -171,6 +174,12 @@ pub struct Chat {
     pub volume: Volume,
     /// A mensagem de voz que estou gravando.
     pub recorder: Option<Recorder>,
+    /// Os spoilers que já quis ver: de que mensagem, e qual dela.
+    pub revealed: HashSet<(Instant, usize)>,
+    /// Quem está escrevendo aqui, e quando contou.
+    writing: Vec<(PeerId, String, Instant)>,
+    /// Quando contei que estou escrevendo.
+    told: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,6 +194,8 @@ impl Default for Volume {
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
     Draft(String),
+    /// Põe este sinal em volta do que está escrito, ou o tira.
+    Style(marks::Sign),
     To(Recipient),
     Send,
     /// Copia a mensagem nesta posição.
@@ -245,6 +256,39 @@ pub enum ChatMessage {
 }
 
 impl Chat {
+    /// Esta pessoa está escrevendo.
+    pub fn hear_writing(&mut self, who: PeerId, name: String) {
+        self.writing.retain(|(id, _, at)| *id != who && at.elapsed() < TYPING);
+        self.writing.push((who, name, Instant::now()));
+    }
+
+    /// Ela mandou, ou saiu.
+    pub fn stop_writing(&mut self, who: PeerId) {
+        self.writing.retain(|(id, ..)| *id != who);
+    }
+
+    pub fn writers(&self) -> impl Iterator<Item = &str> {
+        let now = self.writing.iter().filter(|(.., at)| at.elapsed() < TYPING);
+        now.map(|(_, name, _)| name.as_str())
+    }
+
+    /// Se é hora de contar que estou escrevendo: ao começar, e de tempos em tempos.
+    pub fn tells_writing(&mut self) -> bool {
+        let letters = self.draft.trim().chars().count();
+        // A primeira letra é outra mensagem: a de antes já foi.
+        if letters < 2 {
+            self.told = self.told.filter(|at| at.elapsed().as_secs() < 1);
+        }
+        if letters == 0 {
+            return false;
+        }
+        let is_time = self.told.is_none_or(|at| at.elapsed() >= TYPING / 2);
+        if is_time {
+            self.told = Some(Instant::now());
+        }
+        is_time
+    }
+
     pub fn write(&mut self, text: &str) {
         self.draft = text.chars().take(MAX_TEXT_LETTERS).collect();
     }
@@ -337,7 +381,8 @@ impl Chat {
     /// Chegou com o painel fechado.
     pub fn announce(&mut self, who: String, text: &str) {
         self.unread += 1;
-        self.preview = Some((who, shorten(&text.replace('\n', " "), PREVIEW), Instant::now()));
+        let text = marks::plain(text).replace('\n', " ");
+        self.preview = Some((who, shorten(&text, PREVIEW), Instant::now()));
     }
 
     /// Quem mandou e o começo do texto, por alguns segundos.

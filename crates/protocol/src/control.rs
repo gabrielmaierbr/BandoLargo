@@ -185,6 +185,10 @@ pub enum Control {
     Presence(Presence),
     /// A frase do perfil de quem envia. Vazia, não há. Desde a 0.17.1.
     Phrase(String),
+    /// Quem envia está escrevendo para quem recebe. Desde a 0.20.0, como a de baixo.
+    Typing,
+    /// Quem envia salvou os últimos segundos da tela desta pessoa.
+    Clipped(PeerId),
     /// Quanto quem envia reduziu o próprio áudio, no que fala e no que ouve, em porcentagem.
     Reduced(u8),
     /// Quem envia tem esta chave, com a assinatura que prova isso nesta conexão.

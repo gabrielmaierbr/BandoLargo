@@ -262,11 +262,13 @@ pub struct Sounds {
     pub volume: u8,
     /// Os sons que o grupo toca nas chamadas. Em zero, nenhum.
     pub group: u8,
+    /// A música dos bots.
+    pub music: u8,
 }
 
 impl Default for Sounds {
     fn default() -> Self {
-        Self { enabled: true, volume: 75, group: 60 }
+        Self { enabled: true, volume: 75, group: 60, music: 50 }
     }
 }
 
@@ -510,6 +512,33 @@ pub struct Friend {
     /// A pasta em que está, pelo nome dela. Vazia, nenhuma.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub folder: String,
+    /// Avisa quando ela ficar online.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tells: bool,
+}
+
+/// Uma mensagem que pedi para lembrar, em `reminders.toml`. Vai cifrada: é um pedaço de conversa.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reminder {
+    /// Quando avisar, em segundos desde 1970.
+    pub at: u64,
+    pub name: String,
+    pub text: String,
+    /// A chave do servidor em que ela está, e o canal. Sem ela, a conversa é com um amigo.
+    pub server: String,
+    pub channel: i64,
+    pub friend: String,
+}
+
+impl Reminder {
+    pub const MOST: usize = 50;
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct RemindersFile {
+    hidden: String,
 }
 
 /// Um grupo de amigos na lista.
@@ -710,6 +739,7 @@ pub struct Settings {
     /// As pastas da lista de amigos, na ordem.
     pub folders: Vec<Folder>,
     pub servers: Vec<SavedServer>,
+    pub reminders: Vec<Reminder>,
 }
 
 impl Settings {
@@ -780,6 +810,7 @@ impl Store {
             friends,
             folders,
             servers: self.read_servers(),
+            reminders: self.read_reminders(),
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
@@ -805,7 +836,22 @@ impl Store {
             self.write_friends(&settings.friends, &settings.folders)?;
         }
         self.write_servers(&settings.servers)?;
+        self.write_reminders(&settings.reminders)?;
         self.write_rooms(&settings.rooms)
+    }
+
+    fn read_reminders(&self) -> Vec<Reminder> {
+        let file: RemindersFile = self.read("reminders");
+        serde_json::from_str(&secret::unprotect(&file.hidden)).unwrap_or_default()
+    }
+
+    fn write_reminders(&self, all: &[Reminder]) -> io::Result<()> {
+        // A cifra sai diferente a cada vez: só regrava se algo mudou.
+        if self.read_reminders() == all {
+            return Ok(());
+        }
+        let hidden = secret::protect(&serde_json::to_string(all)?);
+        self.write("reminders", &RemindersFile { hidden })
     }
 
     /// O segredo da identidade deste computador, ou o de `new`, que passa a ser o dele. `None`
@@ -1148,7 +1194,7 @@ mod tests {
                 boost: true,
                 people: BTreeMap::from([("Zé “Aspas”".into(), 240)]),
             },
-            sounds: Sounds { enabled: false, volume: 30, group: 45 },
+            sounds: Sounds { enabled: false, volume: 30, group: 45, music: 35 },
             video: Video {
                 height: 0,
                 fps: 15,
@@ -1213,6 +1259,15 @@ mod tests {
                 quiet_until: Some(Friend::FOREVER),
                 pinned: true,
                 folder: "Time".into(),
+                tells: true,
+            }],
+            reminders: vec![Reminder {
+                at: 1_800_000_000,
+                name: "Leo".into(),
+                text: "levar “o mapa”".into(),
+                server: "ab".into(),
+                channel: 3,
+                friend: String::new(),
             }],
             folders: vec![Folder { name: "Time".into(), folded: true }],
         };
@@ -1287,7 +1342,10 @@ mod tests {
         assert_eq!((loud.input_volume, loud.volume_of("Bia")), (200, 200));
         // Campo que falta usa o padrão, sem perder o resto.
         fs::write(store.path("audio", "toml"), "version = 1\n[alerts]\nvolume = 200").unwrap();
-        assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100, group: 60 });
+        assert_eq!(
+            store.load().sounds,
+            Sounds { enabled: true, volume: 100, group: 60, music: 50 }
+        );
         fs::write(
             store.path("video", "toml"),
             "version = 1\nheight = 7\nfps = 30\nupload = 0\ncamera_fps = 7",
@@ -1314,7 +1372,7 @@ mod tests {
         fs::write(store.path("audio", "toml"), "version = 1\njoin_muted = true").unwrap();
         fs::write(store.path("sons", "toml"), "version = 1\nenabled = false\nvolume = 20").unwrap();
         let settings = store.load();
-        assert_eq!(settings.sounds, Sounds { enabled: false, volume: 20, group: 60 });
+        assert_eq!(settings.sounds, Sounds { enabled: false, volume: 20, group: 60, music: 50 });
         assert!(settings.audio.join_muted);
         store.save(&settings).unwrap();
         assert!(!store.path("sons", "toml").exists());

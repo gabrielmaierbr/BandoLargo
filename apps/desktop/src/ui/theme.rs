@@ -489,6 +489,16 @@ pub const fn accent(dark: bool) -> Color {
     if dark { DARK.accent } else { LIGHT.accent }
 }
 
+/// Atrás de um pedaço de código.
+pub fn code(dark: bool) -> Color {
+    if dark { DARK.strong_edge.scale_alpha(0.55) } else { LIGHT.strong_edge.scale_alpha(0.45) }
+}
+
+/// O que tapa um spoiler.
+pub const fn lid(dark: bool) -> Color {
+    if dark { DARK.secondary } else { LIGHT.secondary }
+}
+
 /// A cor de cada status.
 pub fn mood_color(mood: Option<Mood>) -> Pick {
     match mood {

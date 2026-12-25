@@ -26,6 +26,7 @@ pub mod icons;
 pub mod loader;
 pub mod lobby;
 pub mod menu;
+pub mod more;
 pub mod mosaic;
 pub mod motion;
 pub mod order;

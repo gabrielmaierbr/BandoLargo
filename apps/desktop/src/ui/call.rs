@@ -203,6 +203,8 @@ pub struct CallView<'a> {
     pub sharing: Option<Option<bool>>,
     /// Amigos online que já estiveram nesta sala e não estão nela.
     pub absent: usize,
+    /// O que um bot toca aqui: a música, em que ponto está, e se posso pará-la.
+    pub music: Option<(&'a bandolargo_hub::Music, u64, bool)>,
     /// Só a tela em destaque. Dentro, se os controles aparecem.
     pub full_screen: Option<bool>,
 }
@@ -267,7 +269,8 @@ impl<'a> CallView<'a> {
         let old = || Some(container(panel(self.leaving?.side?)).align_right(Fill).into());
         let above = passing(above, || old().filter(|_| self.side.is_none()));
         let middle = row![block(middle)].push(beside).spacing(SPACE).height(Fill);
-        let page = column![stack![middle].push(above), self.dock(size)].spacing(SPACE);
+        let page = column![stack![middle].push(above)].push(self.music()).push(self.dock(size));
+        let page = page.spacing(SPACE);
         stack![page]
             .push(passing(self.leave_menu.then(|| self.menu()), || {
                 self.leaving?.end.map(|()| self.menu())
@@ -280,6 +283,16 @@ impl<'a> CallView<'a> {
                 || self.leaving?.share.map(|()| self.share_options(size)),
             ))
             .into()
+    }
+
+    /// A música de um bot, em cima dos controles.
+    fn music(self) -> Option<Element<'a, Message>> {
+        let (music, at, can_stop) = self.music?;
+        let live = self.server.and_then(|index| self.home.hubs.lives.get(index))?;
+        let by = live.state.members.iter().find(|it| it.key == music.by);
+        let by = by.map_or("", |it| it.name.as_str());
+        let shown = (by, music.title.as_str(), at, music.lasts);
+        Some(self.home.hub().music(shown, can_stop, self.home.music_volume))
     }
 
     /// O nome da sala, com quem está nela e há quanto tempo.
@@ -424,6 +437,9 @@ impl<'a> CallView<'a> {
             | Target::Channels(_)
             | Target::Channel(..)
             | Target::Post(_)
+            | Target::Line(..)
+            | Target::Remind(_)
+            | Target::Style(_)
             | Target::Category(..)
             | Target::Emoji(_)
             | Target::Folder(_)

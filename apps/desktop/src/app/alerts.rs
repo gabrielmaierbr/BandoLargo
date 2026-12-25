@@ -4,7 +4,7 @@ use bandolargo_network::{Phase, code};
 use bandolargo_storage::Settings;
 use bandolargo_window::Firewall;
 
-use super::{App, Message, Stage, Strange};
+use super::{App, HubMessage, Message, MoreMessage, Stage, Strange};
 use crate::people::is_namesake;
 use crate::ui::friends::FriendsMessage;
 use crate::ui::icons::Icon;
@@ -79,6 +79,16 @@ impl App {
                 Toast::new(|c| c.danger, t.crash.minor)
                     .action(t.crash.see, Kind::Secondary, Message::Fault(true))
                     .close(Message::Fault(false)),
+            );
+        }
+        if let Some((at, reminder)) = self.due() {
+            let more = |message| Message::Hub(HubMessage::More(message));
+            let words = format!("{}: {}", shorten(&reminder.name, 24), shorten(&reminder.text, 90));
+            all.push(
+                Toast::new(|c| c.info, (t.chat.reminded)(&words))
+                    .icon(Icon::Clock)
+                    .press(more(MoreMessage::Remember(at)))
+                    .close(more(MoreMessage::Forget(at))),
             );
         }
         if let Some(notice) = &self.notice {

@@ -42,6 +42,7 @@ const WIDEST: f32 = 1760.0;
 
 const SOURCE: &str = "https://github.com/gabrielmaierbr/BandoLargo";
 const NEWS: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases/latest";
+pub const BOTS: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/BOTS.md";
 pub const TROUBLE: &str = "https://github.com/gabrielmaierbr/BandoLargo/issues";
 
 /// Como a rede trata quem vem de fora, quando a pessoa pede para ver.

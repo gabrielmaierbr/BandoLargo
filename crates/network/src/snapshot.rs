@@ -304,6 +304,13 @@ pub enum Event {
     Unlinked(Box<Roster>),
     /// Um arquivo que aceitei está guardado.
     FileKept(FileId),
+    /// Esta pessoa está escrevendo para mim, ou para todos.
+    Typing(PeerId),
+    /// `by` salvou os últimos segundos da tela de `of`.
+    Clipped {
+        by: PeerId,
+        of: PeerId,
+    },
     /// Alguém pediu para entrar.
     Arrived,
     /// Outra pessoa passou a ser a anfitriã. Pode ser eu.

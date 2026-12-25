@@ -199,8 +199,17 @@ pub fn beside<'a>(
     t: &'a Texts,
     wish: super::menu::Wish,
 ) -> Element<'a, Message> {
-    let field = field.padding(Padding::from(super::widgets::FIELD).right(38));
-    let smile = container(opener(t, wish)).align_right(Fill).center_y(theme::CONTROL);
+    let field = field.padding(Padding::from(super::widgets::FIELD).right(70));
+    let target = super::menu::Target::Style(wish);
+    let style = button(iced::widget::center(mark(Icon::Aa, 17.0)))
+        .kind(Kind::Quiet)
+        .padding(0)
+        .width(30)
+        .height(30)
+        .on_press(Message::Menu(Some(super::menu::Menu { target, at: None })));
+    let style = hint(super::menu::opener(style, target), t.chat.style, Side::Above);
+    let tools = iced::widget::row![style, opener(t, wish)].spacing(2);
+    let smile = container(tools).align_right(Fill).center_y(theme::CONTROL);
     iced::widget::stack![field, smile.padding(Padding::ZERO.right(5))].into()
 }
 

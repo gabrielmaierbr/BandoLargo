@@ -101,6 +101,8 @@ pub enum FriendsMessage {
     Quiet(PublicKey, Option<u64>),
     /// Prende no alto da lista, ou solta.
     Pin(PublicKey, bool),
+    /// Avisar quando ele ficar online.
+    Tell(PublicKey, bool),
     /// Põe em uma pasta, pelo nome dela, ou tira.
     File(PublicKey, Option<String>),
     /// Pergunta o nome de uma pasta, nova ou não, ou desiste.

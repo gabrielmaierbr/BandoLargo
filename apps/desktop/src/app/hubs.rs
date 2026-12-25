@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use bandolargo_audio::Cue;
 use bandolargo_hub::{
-    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Key, Likeness, Mood,
-    Pages, Phase, Poll, Post, Role, Said, Setup, Sign, State, Trouble, upload,
+    Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Invitation, Key,
+    Likeness, Mood, Pages, Phase, Poll, Post, Role, Said, Setup, Sign, State, Trouble, upload,
 };
 use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
@@ -22,6 +22,7 @@ use super::backup::{self, BackupMessage, Kept, Restoring};
 use super::doors::DoorMessage;
 use super::extra::{self, Draft, ExtraMessage, Jingles, Replying};
 use super::hosting::{Broken, Hosted, Move, code_of, prepare, read_place};
+use super::more::{self, More, MoreMessage};
 use super::shelf::Shelf;
 use super::{App, CallPlace, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
@@ -94,6 +95,8 @@ pub enum HubMessage {
     Bot(usize, PublicKey, bool),
     /// O PIN de um canal, e os que só alguns veem.
     Door(DoorMessage),
+    /// Convites, apelidos, bots e lembretes.
+    More(MoreMessage),
     /// Copiar um servidor que fica aqui, e trazer de volta.
     Backup(BackupMessage),
     /// Marca esta pessoa no que está sendo escrito neste servidor.
@@ -227,6 +230,8 @@ pub enum Editing {
     Member(PublicKey),
     /// O modo lento deste canal.
     Slow(i64),
+    /// Se este canal de voz é o de quem está ausente.
+    Rest(i64),
     /// Que tipo de canal é este.
     Mode(i64),
     /// Os canais desta categoria.
@@ -269,6 +274,11 @@ pub enum HubDialog {
     Pin(usize, Sign),
     /// Quem vai ver este canal do servidor à vista.
     Circle(Sign),
+    /// Um convite novo, e um bot novo, no servidor à vista.
+    Invite,
+    Bot,
+    /// O apelido desta pessoa neste servidor da lista.
+    Nick(usize, PublicKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,6 +362,7 @@ pub struct Hubs {
     pub poll: Draft,
     pub reason: String,
     pub jingles: Jingles,
+    pub more: More,
     /// As cópias automáticas em andamento, pela chave do servidor, e a que está sendo mudada.
     pub backups: HashMap<String, Kept>,
     pub backup: SavedBackup,
@@ -882,6 +893,7 @@ impl App {
                 }
                 (self.hubs.guarding, self.hubs.proof) = (None, String::new());
                 extra::open(self, dialog);
+                more::open(self, dialog);
                 backup::open(self, dialog);
                 match dialog {
                     Some(HubDialog::Guard) => {
@@ -956,9 +968,15 @@ impl App {
                 self.hubs.code.clear();
             }
             HubMessage::Enter => {
-                let Some(address) = read_place(&self.hubs.address) else {
+                // O convite pode vir junto do endereço.
+                let typed = self.hubs.address.clone();
+                let (place, invite) = Invitation::split(&typed);
+                let Some(address) = read_place(place) else {
                     return Task::none();
                 };
+                if let Some(invite) = invite.filter(|_| self.hubs.code.trim().is_empty()) {
+                    invite.clone_into(&mut self.hubs.code);
+                }
                 let servers = &mut self.settings.servers;
                 let known = servers.iter().position(|server| server.address == address);
                 let index = known.unwrap_or_else(|| {
@@ -1095,6 +1113,7 @@ impl App {
             }
             HubMessage::Extra(message) => return self.extra(message),
             HubMessage::Door(message) => return self.door(message),
+            HubMessage::More(message) => return self.more(message),
             HubMessage::Bot(index, key, on) => {
                 if let Some(live) = self.hubs.lives.get(index) {
                     live.ask(Ask::Bot { key, on });
@@ -1624,6 +1643,7 @@ mod tests {
     use bandolargo_server::Server;
 
     use super::super::tests::{app, until};
+    use super::super::{Stage, Which};
     use super::*;
     use crate::ui::menu;
 
@@ -2930,6 +2950,166 @@ mod tests {
         mark(&mut leo, leo_key, true);
         assert!(leo.am_bot());
         mark(&mut leo, leo_key, false);
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Ana cria um convite com um cargo, Leo cola o endereço com ele e entra sem esperar. Quem escreve
+    /// aparece para o outro, e o apelido só vale ali.
+    #[test]
+    fn an_invitation_is_pasted_with_the_address() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let owner = ana.identity.as_ref().map(|it| it.key());
+        let folder = std::env::temp_dir().join(format!("bando-convite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let setup = Setup { port: 0, ..Setup::new("Toca", owner).unwrap() };
+        let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
+        let address = format!("127.0.0.1:{}", server.address.port());
+        press(&mut ana, HubMessage::Address(address.clone()));
+        press(&mut ana, HubMessage::Enter);
+        let is_open = |app: &App| app.hubs.lives.first().is_some_and(|it| it.state.is_newest);
+        until([&mut ana, &mut leo], "abrir", |ana, _| is_open(ana));
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Invite)));
+        press(&mut ana, HubMessage::More(MoreMessage::Uses(Some(1))));
+        press(&mut ana, HubMessage::More(MoreMessage::Invite));
+        assert!(ana.hubs.dialog.is_none());
+        until([&mut ana, &mut leo], "o convite", |ana, _| {
+            ana.hubs.lives[0].state.invites.len() == 1
+        });
+        let code = ana.hubs.lives[0].state.invites[0].code.clone();
+        press(&mut leo, HubMessage::Address(format!(" {address}#{code} ")));
+        press(&mut leo, HubMessage::Enter);
+        until([&mut ana, &mut leo], "entrar", |ana, leo| {
+            is_open(leo) && ana.hubs.lives[0].state.members.len() == 2
+        });
+        assert_eq!(leo.settings.servers[0].address, address, "o convite não fica salvo");
+        // Quem escreve aparece, some ao mandar, e só uma vez a cada tantos segundos.
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        let writers = |app: &App| {
+            let state = &app.hubs.lives[0].state;
+            let names: Vec<_> = state.writers(1).map(|it| it.name.clone()).collect();
+            names
+        };
+        chat(&mut leo, ChatMessage::Draft("oi".into()));
+        until([&mut ana, &mut leo], "escrever", |ana, _| writers(ana) == ["Leo"]);
+        assert!(writers(&leo).is_empty());
+        chat(&mut leo, ChatMessage::Style(crate::marks::Sign::Bold));
+        assert_eq!(leo.hubs.lives[0].talk.chat.draft, "**oi**");
+        chat(&mut leo, ChatMessage::Send);
+        until([&mut ana, &mut leo], "mandar", |ana, _| {
+            texts(ana) == ["**oi**"] && writers(ana).is_empty()
+        });
+        let who = leo.identity.as_ref().unwrap().key();
+        press(&mut leo, HubMessage::More(MoreMessage::Nick(0, who)));
+        press(&mut leo, HubMessage::More(MoreMessage::NickName("Leozinho".into())));
+        press(&mut leo, HubMessage::More(MoreMessage::NickColor(Some(3))));
+        press(&mut leo, HubMessage::More(MoreMessage::SaveNick));
+        until([&mut ana, &mut leo], "o apelido", |ana, _| {
+            let member = ana.hubs.lives[0].state.members.iter().find(|it| it.key == who).unwrap();
+            member.name == "Leozinho" && member.color == Some(3)
+        });
+        assert_eq!(leo.settings.interface.nickname, "Leo");
+        // De novo, o apelido vem no campo. O nome de sempre, não.
+        press(&mut leo, HubMessage::More(MoreMessage::Nick(0, who)));
+        assert_eq!(leo.hubs.more.nick, "Leozinho");
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Ana cria um bot, que se liga com a chave dele e põe uma música. Ela toca para quem está no canal,
+    /// e quem fica parado vai para outro, mudo.
+    #[test]
+    fn a_bot_plays_and_who_rests_moves() {
+        let (mut ana, mut leo, server, folder) = toca("bot-toca");
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Bot)));
+        press(&mut ana, HubMessage::More(MoreMessage::BotName("DJ".into())));
+        press(&mut ana, HubMessage::More(MoreMessage::MakeBot));
+        let key: bandolargo_hub::BotKey =
+            ana.hubs.more.made.as_ref().unwrap().to_string().parse().unwrap();
+        until([&mut ana, &mut leo], "o bot", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().any(|it| it.made && it.name == "DJ")
+        });
+        press(&mut ana, HubMessage::Open(None));
+        assert!(ana.hubs.more.made.is_none(), "a chave não fica na tela");
+        let me = key.key().unwrap();
+        let place: bandolargo_hub::Address = key.address.parse().unwrap();
+        let bot = Client::open(place.clone(), me, "x".into(), Some(key.server), None);
+        let tone: Vec<f32> =
+            (0..480_u16).cycle().take(192_000).map(|at| f32::from(at) / 4800.0).collect();
+        let file = bandolargo_audio::note::pack(&tone).unwrap();
+        press(&mut leo, HubMessage::EnterVoice(voice));
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        until([&mut ana, &mut leo], "a voz", |ana, _| {
+            bot.with(|it| it.phase == Phase::Open)
+                && ana.hubs.lives[0].state.voices[0].people.len() == 1
+        });
+        let sha256 =
+            bandolargo_hub::upload_bytes((&place, &key.key().unwrap(), key.server), &file).unwrap();
+        bot.ask(Ask::Play(bandolargo_hub::Music {
+            voice,
+            by: key.server,
+            title: "Samba".into(),
+            sha256,
+            size: file.len() as u64,
+            lasts: 4_000,
+            at: 0,
+        }));
+        until([&mut ana, &mut leo], "tocar", |_, leo| leo.is_music_playing());
+        let (title, can_stop) = leo.my_music().map(|(it, _, can)| (it.title.clone(), can)).unwrap();
+        assert!(title == "Samba" && !can_stop && ana.my_music().is_none());
+        // Acabou, ou o bot saiu: silêncio.
+        drop(bot);
+        until([&mut ana, &mut leo], "parar", |_, leo| !leo.is_music_playing());
+        // Um canal para quem está ausente.
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::NewVoice("longe".into()));
+        press(&mut ana, HubMessage::AddVoice);
+        until([&mut ana, &mut leo], "o canal", |_, leo| leo.hubs.lives[0].state.voices.len() == 2);
+        let away = ana.hubs.lives[0].state.voices[1].id;
+        let rest = bandolargo_hub::Rest { voice: away, minutes: 5 };
+        press(&mut ana, HubMessage::More(MoreMessage::Rest(Some(rest))));
+        until([&mut ana, &mut leo], "a escolha", |_, leo| {
+            leo.hubs.lives[0].state.rest == Some(rest)
+        });
+        let idle = Some(Duration::from_secs(301));
+        // Quem falou há pouco, ou mexe no computador, fica onde está.
+        leo.follow_rest(idle);
+        leo.silent_since(Duration::from_secs(301));
+        leo.follow_rest(Some(Duration::from_secs(10)));
+        assert_eq!(leo.voice_place(), Some((0, voice)));
+        leo.follow_rest(idle);
+        assert_eq!(leo.voice_place(), Some((0, away)));
+        assert!(matches!(&leo.stage, Stage::Call(call) if call.mute().is_mic_muted()));
+        // Lá, já não há para onde ir.
+        leo.follow_rest(idle);
+        assert_eq!(leo.voice_place(), Some((0, away)));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Um lembrete espera a hora, avisa e leva à conversa.
+    #[test]
+    fn a_reminder_waits_and_leads_back() {
+        let (mut ana, mut leo, server, folder) = toca("lembrete");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        say(&mut ana, "**sábado** às ||nove||");
+        until([&mut ana, &mut leo], "a mensagem", |ana, _| texts(ana).len() == 1);
+        let id = ana.hubs.lives[0].state.pages[&1].all[0].id;
+        let remind = |seconds| HubMessage::More(MoreMessage::Remind(Which::Post(id), seconds));
+        press(&mut ana, remind(3600));
+        assert!(ana.due().is_none() && ana.settings.reminders.len() == 1);
+        press(&mut ana, remind(0));
+        let (at, reminder) = ana.due().unwrap();
+        assert_eq!((at, reminder.text.as_str()), (0, "sábado às ▒▒▒"));
+        press(&mut ana, HubMessage::Go(None));
+        press(&mut ana, HubMessage::More(MoreMessage::Remember(at)));
+        assert_eq!(ana.hubs.page, Some(HubPage::Talk(0)));
+        assert!(ana.due().is_none() && ana.settings.reminders.len() == 1);
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

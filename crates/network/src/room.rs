@@ -317,6 +317,16 @@ impl Room {
         self.command(Command::Link(linked, rosters));
     }
 
+    /// Conta que estou escrevendo, a todos ou só a esta pessoa. Vale por alguns segundos.
+    pub fn typing(&self, to: Option<PeerId>) {
+        self.command(Command::Typing(to));
+    }
+
+    /// Conta a todos que salvei os últimos segundos da tela desta pessoa.
+    pub fn clipped(&self, of: PeerId) {
+        self.command(Command::Clipped(of));
+    }
+
     /// Conta a todos a frase do meu perfil.
     pub fn set_phrase(&self, phrase: &str) {
         self.command(Command::Phrase(phrase.to_owned()));

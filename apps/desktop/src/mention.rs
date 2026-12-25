@@ -167,6 +167,9 @@ mod tests {
             hushed: Vec::new(),
             guarded: false,
             bot: false,
+            made: false,
+            real: None,
+            color: None,
         }
     }
 

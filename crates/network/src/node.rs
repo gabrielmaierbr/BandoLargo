@@ -134,6 +134,9 @@ pub enum Command {
     CallOff,
     Presence(Standing),
     Phrase(String),
+    /// Estou escrevendo, para todos ou só para esta pessoa.
+    Typing(Option<PeerId>),
+    Clipped(PeerId),
     /// A lista da minha conta mudou, ou a de outras.
     Link(Option<Arc<Linked>>, Rosters),
     /// Encerra para todos.
@@ -549,6 +552,13 @@ impl Node {
                     peer.reduced = if cut < 100 { cut } else { 0 };
                 }
             }
+            Control::Typing => self.board.tell(Event::Typing(from)),
+            Control::Clipped(of) => {
+                let is_here = self.members.iter().any(|member| member.id == of);
+                if is_here && of != from {
+                    self.board.tell(Event::Clipped { by: from, of });
+                }
+            }
             Control::Phrase(text) => {
                 if let Some(peer) = self.peer(from) {
                     peer.phrase = clean_phrase(&text);
@@ -893,6 +903,9 @@ impl Node {
                     self.broadcast(&presence);
                 }
             }
+            Command::Typing(None) => self.broadcast(&Control::Typing),
+            Command::Typing(Some(to)) => self.send(to, &Control::Typing),
+            Command::Clipped(of) => self.broadcast(&Control::Clipped(of)),
             Command::Phrase(phrase) => {
                 self.broadcast(&Control::Phrase(phrase.clone()));
                 self.network.phrase = phrase;

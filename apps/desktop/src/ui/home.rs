@@ -79,6 +79,8 @@ pub struct Home<'a> {
     pub mute: MuteState,
     /// O volume dos sons que o grupo toca, de 0 a 100.
     pub group_volume: u8,
+    /// E da música dos bots.
+    pub music_volume: u8,
     /// O jogo aberto agora.
     pub game: Option<&'a bandolargo_video::Game>,
     /// Nos canais de voz, só quem é amigo aparece.

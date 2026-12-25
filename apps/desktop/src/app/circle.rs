@@ -12,10 +12,14 @@ use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 
 use super::leaving::{passing, slot};
-use super::{App, HubMessage, HubPage, Message, ProfileMessage, Stage, TERMS, in_background, line};
+use super::{
+    App, HubMessage, HubPage, Message, MoreMessage, ProfileMessage, Stage, TERMS, Which,
+    in_background, line,
+};
 use crate::chat::{Author, ChatMessage, Line, Recipient};
 use crate::friends::{Doubt, Live, Naming, Other, Talk, Trouble};
 use crate::journal::now;
+use crate::marks;
 use crate::past::{erase, recall};
 use crate::ui::call::Side;
 use crate::ui::chat::TO_FRIEND;
@@ -340,6 +344,7 @@ impl App {
         let Some(live) = self.circle.lives.get_mut(&key) else { return };
         let Some((link, room)) = &live.link else { return };
         let link = *link;
+        let was_here = live.is_online() && live.mood().is_some_and(Mood::is_visible);
         // Nesta ordem, o retrato nunca é mais velho que o que aconteceu.
         let events: Vec<_> = std::iter::from_fn(|| room.poll()).collect();
         let mut snapshot = room.snapshot();
@@ -358,9 +363,12 @@ impl App {
             self.met_friend(key, &person);
         }
         let peer = self.circle.lives.get(&key).and_then(|live| live.peer);
+        self.tell_online(key, was_here);
         for event in events {
             let is_theirs = match &event {
-                Event::Said { from, .. } | Event::Previewed { from, .. } => Some(*from) == peer,
+                Event::Said { from, .. } | Event::Previewed { from, .. } | Event::Typing(from) => {
+                    Some(*from) == peer
+                }
                 Event::FileOffered { id, .. } => id.owner == peer,
                 Event::Called { invite, room } if peer.is_some() => {
                     self.ring(key, invite.clone(), room.clone());
@@ -707,6 +715,12 @@ impl App {
                     self.persist();
                 }
             }
+            FriendsMessage::Tell(key, on) => {
+                if let Some(friend) = self.friend_mut(key) {
+                    friend.tells = on;
+                    self.persist();
+                }
+            }
             FriendsMessage::File(key, folder) => {
                 if let Some(friend) = self.friend_mut(key) {
                     friend.folder = folder.unwrap_or_default();
@@ -845,6 +859,9 @@ impl App {
             | Target::Channels(_)
             | Target::Channel(..)
             | Target::Post(_)
+            | Target::Line(..)
+            | Target::Remind(_)
+            | Target::Style(_)
             | Target::Category(..)
             | Target::Folder(_)
             | Target::Filing(_)
@@ -886,6 +903,8 @@ impl App {
                     items.push(Item::Action(label, send(pin)));
                     items.push(Item::More(t.friends.folder_move, Target::Filing(key)));
                     items.push(quiet_item(t, &self.circle, key));
+                    let tell = send(FriendsMessage::Tell(key, !friend.tells));
+                    items.push(Item::Check(t.friends.tell_online, friend.tells, tell));
                 }
                 if has_lines {
                     items.push(Item::Danger(t.friends.erase, ask(Doubt::Erase)));
@@ -957,6 +976,37 @@ impl App {
             Target::Channel(index, of) => self.home().hub().sign_options(index, of),
             Target::Category(index, of) => self.home().hub().category_list(index, of),
             Target::Post(id) => self.home().hub().said_options(id),
+            Target::Line(key, at) => {
+                let copy = Message::Friend(key, ChatMessage::Copy(at));
+                let remind = Target::Remind(Which::Line(key, at));
+                let items =
+                    vec![Item::Action(t.friends.copy, copy), Item::More(t.chat.remind, remind)];
+                let line = self.circle.talk(key)?.chat.lines.get(at)?;
+                Some((shorten(&line.name, 24), items))
+            }
+            Target::Remind(about) => {
+                let remind =
+                    |seconds| Message::Hub(HubMessage::More(MoreMessage::Remind(about, seconds)));
+                let soon = [1800, 3600, 3 * 3600]
+                    .map(|seconds| Item::Named(crate::ui::staff::span(seconds), remind(seconds)));
+                let tomorrow = Item::Action(t.chat.remind_tomorrow, remind(24 * 3600));
+                let items = soon.into_iter().chain([tomorrow]).collect();
+                Some((t.chat.remind.to_owned(), items))
+            }
+            Target::Style(wish) => {
+                let items = marks::Sign::OFFERED.map(|sign| {
+                    let name = match sign {
+                        marks::Sign::Bold => t.chat.bold,
+                        marks::Sign::Italic => t.chat.italic,
+                        marks::Sign::Code => t.chat.code,
+                        _ => t.chat.spoiler,
+                    };
+                    let mark = sign.text();
+                    let label = format!("{mark}{}{mark}", name.to_lowercase());
+                    Item::Named(label, super::picker::to(wish, ChatMessage::Style(sign)))
+                });
+                Some((t.chat.style.to_owned(), items.into()))
+            }
             Target::Member(index, key) => self.member_options(index, key),
             Target::Carry(index, key) => self.home().hub().carry_list(index, key),
             Target::Game => {

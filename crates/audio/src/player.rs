@@ -59,6 +59,8 @@ pub(crate) struct Player {
     position: usize,
     /// Quadros esperados antes de começar ou recomeçar.
     margin: usize,
+    /// Quantos a mais podem esperar.
+    excess: usize,
     playing: bool,
     /// Amostras seguidas do mesmo instante, uma por lado.
     channels: usize,
@@ -73,6 +75,7 @@ impl Player {
             current: Block::empty(),
             position: 0,
             margin,
+            excess: MAX_EXCESS,
             playing: false,
             channels: 1,
             volume: Volume::default(),
@@ -89,6 +92,11 @@ impl Player {
         Self { channels: 2, volume, ..self }
     }
 
+    /// Música: já está toda aqui, e quem a manda não passa do que cabe.
+    pub fn patient(self) -> Self {
+        Self { excess: usize::MAX / 2, ..self }
+    }
+
     /// A pessoa saiu e tudo que ela disse já tocou.
     fn is_over(&self) -> bool {
         self.blocks.is_abandoned() && self.blocks.is_empty() && self.position == self.current.len
@@ -96,7 +104,7 @@ impl Player {
 
     /// Soma à saída. `plays_at` é o instante em que a primeira amostra sai no fone.
     fn mix(&mut self, output: &mut [f32], channels: usize, plays_at: u64, audible: bool) {
-        while self.blocks.slots() > self.margin + MAX_EXCESS {
+        while self.blocks.slots() > self.margin + self.excess {
             let _ = self.blocks.pop();
             self.counters.dropped.fetch_add(1, Ordering::Relaxed);
         }

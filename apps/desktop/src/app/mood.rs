@@ -55,6 +55,11 @@ pub fn touch(event: &iced::Event) {
     }
 }
 
+/// Há quanto tempo o programa está aberto.
+pub fn open_for() -> Duration {
+    BEGAN.elapsed()
+}
+
 /// Há quanto tempo ninguém mexe na janela.
 fn forgotten() -> Duration {
     let now = BEGAN.elapsed().as_secs();
@@ -149,6 +154,7 @@ impl App {
     }
 
     pub(super) fn heard_idle(&mut self, idle: Option<Duration>) {
+        self.follow_rest(idle);
         // Quem joga com um controle ou conversa não mexe no teclado, e está aqui.
         let is_here = matches!(self.stage, Stage::Call(_)) || self.suggested_game().is_some();
         self.moods.is_idle = !is_here && is_away(idle, forgotten());

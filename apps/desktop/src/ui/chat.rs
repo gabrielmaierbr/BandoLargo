@@ -5,6 +5,7 @@ use bandolargo_i18n::Texts;
 use bandolargo_links::find;
 use bandolargo_network::Snapshot;
 use iced::widget::image::Handle;
+use iced::widget::text::Span;
 use iced::widget::{
     column, container, image, mouse_area, responsive, rich_text, row, scrollable, space, span,
     stack, text,
@@ -24,12 +25,15 @@ use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
 use crate::film::{Showing, clock};
+use crate::marks::{self, Look, Piece};
 use crate::mention;
 use crate::preview::LinkCard;
 use bandolargo_audio::note::Recorder;
 
 /// Para o cursor já estar no campo quando o painel abre.
 pub const FIELD: &str = "mensagem";
+/// O começo do “link” de um spoiler tapado. Depois vem qual deles é.
+pub const HIDDEN: &str = "\0spoiler ";
 /// O da conversa com um amigo, que pode estar à vista ao lado da de um servidor.
 pub const TO_FRIEND: &str = "mensagem-amigo";
 
@@ -148,48 +152,100 @@ impl<'a> ChatView<'a> {
             return bubble.into();
         }
         let bubble = mouse_area(bubble).on_press(copy).interaction(mouse::Interaction::Pointer);
+        if let Wish::Friend(key) = self.wish {
+            return menu::spot(bubble, Target::Line(key, index));
+        }
         match line.author {
             Author::Peer(id) => menu::spot(bubble, Target::Said(id)),
             Author::Me(_) => bubble.into(),
         }
     }
 
-    /// O texto, com os links sublinhados, e a prévia do primeiro.
+    /// O texto, com os links sublinhados, o que tem estilo, e a prévia do primeiro link.
     pub fn words(self, index: usize, line: &'a Line) -> Element<'a, Message> {
         if let Some(all) = crate::emoji::only(&line.text) {
             return super::picker::large(&all);
         }
         let links = find(&line.text);
-        let marks = mention::find(&line.text, self.members);
-        if links.is_empty() && marks.is_empty() {
+        let names = mention::find(&line.text, self.members);
+        let kept: Vec<_> =
+            links.iter().cloned().chain(names.iter().map(|it| it.range.clone())).collect();
+        let pieces = marks::read(&line.text, &kept);
+        let is_plain = kept.is_empty() && pieces.iter().all(|it| it.look == Look::default());
+        if is_plain {
             return text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into();
         }
-        let mut spans = Vec::new();
-        let mut from = 0;
-        let has_links = !links.is_empty();
-        let links = links.into_iter().map(|range| (range, false));
-        let marks = marks.into_iter().map(|mark| (mark.range, true));
-        let mut all: Vec<_> = links.chain(marks).collect();
-        all.sort_by_key(|(range, _)| range.start);
-        for (range, is_mark) in all {
-            spans.push(span(&line.text[from..range.start]));
-            let words = &line.text[range.clone()];
-            spans.push(if is_mark {
-                span(words).font(fonts::BOLD).color(theme::accent(self.dark))
-            } else {
-                span(words).underline(true).link(words.to_owned())
-            });
-            from = range.end;
-        }
-        spans.push(span(&line.text[from..]));
         let press = move |link| send(ChatMessage::Link(index, link));
-        let words = rich_text(spans).size(13).wrapping(text::Wrapping::WordOrGlyph);
-        if !has_links {
-            return words.on_link_click(press).into();
+        let mut parts: Vec<Element<'a, Message>> = Vec::new();
+        for pieces in pieces.chunk_by(|a, b| !a.block && !b.block) {
+            if let [Piece { range, block: true, .. }] = pieces {
+                let code = text(&line.text[range.clone()]).size(12).font(fonts::CODE);
+                let code = code.wrapping(text::Wrapping::WordOrGlyph);
+                let code = container(code).padding([8, 10]).width(Fill).style(theme::inset);
+                parts.push(code.into());
+                continue;
+            }
+            let mut spans = Vec::new();
+            for piece in pieces {
+                // Entre dois blocos, a quebra de linha já é o espaço entre eles.
+                let mut from = piece.range.start;
+                let inside = |it: &std::ops::Range<usize>| {
+                    it.start >= piece.range.start && it.end <= piece.range.end
+                };
+                let links = links.iter().filter(|it| inside(it)).map(|it| (it.clone(), false));
+                let names = names.iter().map(|it| &it.range).filter(|it| inside(it));
+                let mut all: Vec<_> = links.chain(names.map(|it| (it.clone(), true))).collect();
+                all.sort_by_key(|(range, _)| range.start);
+                let is_hidden = |it: usize| !self.chat.revealed.contains(&(line.at, it));
+                if let Some(at) = piece.look.spoiler.filter(|it| is_hidden(*it)) {
+                    // Do tamanho do que tapa, sem dizer o que é.
+                    let len = line.text[piece.range.clone()].chars().count();
+                    let cover = span("\u{a0}".repeat(len)).link(format!("{HIDDEN}{at}"));
+                    spans.push(cover.background(theme::lid(self.dark)));
+                    continue;
+                }
+                for (range, is_name) in all {
+                    spans.push(self.dressed(&line.text[from..range.start], piece.look));
+                    let words = &line.text[range.clone()];
+                    spans.push(if is_name {
+                        span(words).font(fonts::BOLD).color(theme::accent(self.dark))
+                    } else {
+                        self.dressed(words, piece.look).underline(true).link(words.to_owned())
+                    });
+                    from = range.end;
+                }
+                spans.push(self.dressed(&line.text[from..piece.range.end], piece.look));
+            }
+            let words = rich_text(spans).size(13).wrapping(text::Wrapping::WordOrGlyph);
+            parts.push(words.on_link_click(press).into());
         }
-        let words = hint(words.on_link_click(press), self.t.chat.link_hint, hint::Side::Above);
+        let words = match parts.len() {
+            1 => parts.remove(0),
+            _ => column(parts).spacing(6).into(),
+        };
+        if links.is_empty() {
+            return words;
+        }
+        let words = hint(words, self.t.chat.link_hint, hint::Side::Above);
         let preview = line.preview.as_ref().map(|card| self.preview(index, card));
         column![words].push(preview).spacing(8).into()
+    }
+
+    fn dressed(self, words: &'a str, look: Look) -> Span<'a, String> {
+        if look.code {
+            let back = theme::code(self.dark);
+            return span(words).font(fonts::CODE).background(back).padding([0, 3]);
+        }
+        let weight = if look.bold { fonts::BOLD } else { fonts::REGULAR };
+        let style = if look.italic { iced::font::Style::Italic } else { weight.style };
+        let words = span(words);
+        let words = if look.bold || look.italic {
+            words.font(iced::Font { style, ..weight })
+        } else {
+            words
+        };
+        // Já mostrado, continua com cara de spoiler.
+        if look.spoiler.is_some() { words.background(theme::code(self.dark)) } else { words }
     }
 
     fn preview(self, index: usize, card: &'a LinkCard) -> Element<'a, Message> {
@@ -299,7 +355,9 @@ impl<'a> ChatView<'a> {
             None => row![clip, field, go].spacing(8).align_y(Center).into(),
         };
         let below = column![line].push(warning).push(note).spacing(8);
-        container(widgets::under([files, to], below)).padding(12).into()
+        let content = container(widgets::under([files, to], below)).padding(12);
+        let names: Vec<_> = self.chat.writers().collect();
+        column![writing(self.t, &names), content].into()
     }
 }
 
@@ -347,6 +405,22 @@ impl<'a> ChatView<'a> {
         let inside = container(inside).padding([0, 12]).center_y(theme::CONTROL).width(Fill);
         row![drop, inside.style(theme::inset), go].spacing(8).align_y(Center).into()
     }
+}
+
+/// Altura da linha que diz quem está escrevendo. Ela não muda: nada pula quando alguém começa.
+const WRITING: f32 = 18.0;
+
+/// Quem está escrevendo agora, em cima do campo.
+pub fn writing<'a>(t: &'a Texts, names: &[&str]) -> Element<'a, Message> {
+    let short = |name: &str| widgets::shorten(name, 18);
+    let words = match names {
+        [] => String::new(),
+        [one] => (t.hub.typing_one)(&short(one)),
+        [one, two] => (t.hub.typing_two)(&short(one), &short(two)),
+        _ => t.hub.typing_many.to_owned(),
+    };
+    let words = caption(words).size(11).wrapping(text::Wrapping::None);
+    container(words).padding(Padding::ZERO.left(16).top(4)).height(WRITING).width(Fill).into()
 }
 
 /// Altura de uma imagem sozinha, e a de cada uma quando há várias.

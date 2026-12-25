@@ -1,6 +1,6 @@
 //! Liga microfone e fone às vozes da sala.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -10,11 +10,12 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::Result;
 use crate::block::{Block, Framer};
 use crate::cleaner::{Cleaner, Switches};
-use crate::codec::VoiceEncoder;
+use crate::codec::{VoiceDecoder, VoiceEncoder};
 use crate::gate::{Gate, Threshold};
 use crate::keeper::Keeper;
 use crate::level::Level;
 use crate::microphone::{Leveler, Settings};
+use crate::note::Sound;
 use crate::platform::{self, Flow};
 use crate::player::{Counters, Mixer, Player, Volume};
 use crate::speaker::Speaker;
@@ -239,6 +240,64 @@ impl Speakers {
         let player = Player::new(to_play, Arc::default(), SCREEN_MARGIN);
         lock(&self.0.mixer).add(player.stereo(volume));
         Ok(speaker)
+    }
+}
+
+/// A música de um bot tocando na chamada, junto das vozes. Descartar a para.
+pub struct Music {
+    closed: Arc<AtomicBool>,
+    /// Em milésimos.
+    position: Arc<AtomicU64>,
+}
+
+impl Music {
+    pub fn position(&self) -> Duration {
+        Duration::from_millis(self.position.load(Ordering::Relaxed))
+    }
+}
+
+impl Drop for Music {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Speakers {
+    /// Toca a partir de `from`. Sai no mesmo fone das vozes: o áudio total a cala, e o microfone sabe
+    /// tirá-la do eco.
+    pub fn play_music(&self, sound: Sound, volume: Volume, from: Duration) -> Music {
+        /// Pacotes abertos antes do ponto, para o som não começar torto.
+        const WARM: usize = 6;
+        /// Quantos esperam a vez, de 10 em 10 ms.
+        const AHEAD: usize = 20;
+        let (mut ready, to_play) = RingBuffer::new(64);
+        let mut player = Player::new(to_play, Arc::default(), SCREEN_MARGIN).patient();
+        player =
+            if sound.0.channels == 2 { player.stereo(volume) } else { player.with_volume(volume) };
+        lock(&self.0.mixer).add(player);
+        let music = Music { closed: Arc::default(), position: Arc::default() };
+        let (closed, position) = (music.closed.clone(), music.position.clone());
+        thread::spawn(move || {
+            let Ok(mut decoder) = VoiceDecoder::new(sound.0.channels) else { return };
+            let start = sound.0.at(u64::try_from(from.as_millis()).unwrap_or(u64::MAX));
+            for packet in &sound.0.packets[start.saturating_sub(WARM)..start] {
+                let _ = decoder.decode(packet, 0);
+            }
+            for (packet, at) in sound.0.packets.iter().zip(&sound.0.starts).skip(start) {
+                while ready.buffer().capacity() - ready.slots() >= AHEAD {
+                    if closed.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                position.store(at * 1000 / ogg::RATE, Ordering::Relaxed);
+                // Um pacote estragado vira silêncio, e o resto toca.
+                if let Ok(block) = decoder.decode(packet, 0) {
+                    let _ = ready.push(block);
+                }
+            }
+        });
+        music
     }
 }
 

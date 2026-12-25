@@ -92,6 +92,15 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         }
         Deed::Circled { place, on } => (if *on { d.circled_on } else { d.circled_off })(place),
         Deed::ReportClosed { who } => (d.report_closed)(&name(who)),
+        Deed::Invited => d.invited.to_owned(),
+        Deed::InviteGone => d.invite_gone.to_owned(),
+        Deed::CameBy { who } => (d.came_by)(&name(who)),
+        Deed::Nicknamed { who, to: Some(to) } => (d.nicknamed)(&name(who), &shorten(to, 24)),
+        Deed::Nicknamed { who, to: None } => (d.unnicknamed)(&name(who)),
+        Deed::BotNew { who } => (d.bot_new)(&name(who)),
+        Deed::BotGone { who } => (d.bot_gone)(&name(who)),
+        Deed::Rested { place: Some(place) } => (d.rested)(place),
+        Deed::Rested { place: None } => d.unrested.to_owned(),
         Deed::NewDevice => d.new_device.to_owned(),
         Deed::Unknown => d.unknown.to_owned(),
     }
