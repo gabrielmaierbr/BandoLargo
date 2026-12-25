@@ -34,7 +34,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Quando quem cria a sala tem um servidor de grupo na internet, ela passa por ele, já cifrada, e ninguém recebe o IP de ninguém. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
+Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Quando quem cria a sala tem um servidor de grupo na internet, ela passa por ele, já cifrada, e só recebe o seu IP quem é seu amigo ou quem você conferiu, se a pessoa também fez o mesmo com você. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
 
 No computador de cada participante ficam salvos, por **6 meses**:
 
@@ -51,7 +51,9 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro, e as imagens do servidor e dos canais. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
 
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
-- Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Voz, tela e câmera passam pelo servidor, já cifradas, para um membro não ver o IP do outro, e nada disso fica salvo nele. Se quem hospeda desligar o repasse, vão direto entre os computadores, e os membros veem o IP uns dos outros. A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
+- Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Em um servidor na internet, como uma VPS, voz, tela e câmera passam por ele, já cifradas, para um membro não ver o IP do outro, e nada disso fica salvo nele. **Duas pessoas que são amigas, ou que se conferiram uma à outra,** se ligam direto, e uma pode ver o IP da outra, como na lista de amigos. Os dois lados precisam ter escolhido.
+- **Em um servidor na casa de alguém**, voz, tela e câmera vão direto entre os computadores de quem está no canal, e **os membros podem ver o IP uns dos outros**. O mesmo vale se quem hospeda desligar o repasse. Um programa anterior à versão 0.21.0 continua passando pelo servidor.
+- A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
 - Ao editar uma mensagem, as versões anteriores continuam no servidor, e quem vê o canal pode lê-las. Apagar a mensagem apaga todas.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.

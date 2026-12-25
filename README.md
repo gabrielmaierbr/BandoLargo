@@ -22,7 +22,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Os últimos 30 segundos da tela a que você assiste, em vídeo e com o som, com aviso a quem está na chamada
 - Lista de amigos pelo ID, que mostra quem está online, com conversa particular e chamada com toque
 - Vários perfis no mesmo computador, cada um com PIN se quiser
-- Nos servidores de grupo, ninguém vê o IP de ninguém, com verificação em duas etapas e registro da administração
+- Nos servidores de grupo em uma VPS, só amigos se ligam direto: os outros não veem o seu IP. Com verificação em duas etapas e registro da administração
 - Perfil com nome e foto, também animada
 - Registro das conversas só no computador de quem participou, por 6 meses, com botões para denunciar e bloquear
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
