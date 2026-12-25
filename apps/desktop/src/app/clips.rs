@@ -1,11 +1,11 @@
 //! Salvar os últimos segundos da tela de alguém.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use iced::Task;
 use nekoyobu_network::{PeerId, clean_file_name};
 
+use super::alerts::Topic;
 use super::{App, Message, Stage, in_background};
 use crate::call::Moment;
 use crate::journal::now;
@@ -40,12 +40,12 @@ impl App {
         let t = &self.t().share;
         let Stage::Call(call) = &self.stage else { return Task::none() };
         let Some(moment) = call.moment(id) else {
-            self.news = Some((t.clip_soon.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(t.clip_soon);
             return Task::none();
         };
         let person = call.snapshot.people.iter().find(|person| person.id == id);
         let name = name(person.map_or("", |person| &person.name), now() / 1000);
-        self.news = Some((t.clip_saving.to_owned(), Instant::now()));
+        self.news = Topic::Done.tell(t.clip_saving);
         let folder = self.clips_folder();
         in_background(move || keep(&moment, &folder?, &name))
             .map(move |path| Message::Clipped(id, path.flatten()))
@@ -61,7 +61,7 @@ impl App {
     pub(super) fn clipped(&mut self, of: PeerId, path: Option<PathBuf>) {
         let t = &self.t().share;
         if path.is_none() {
-            self.news = Some((t.clip_failed.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(t.clip_failed);
             return;
         }
         (self.clip, self.news) = (path, None);
@@ -80,7 +80,7 @@ impl App {
             // Quem está na sala e não é nenhum dos outros sou eu.
             None => (t.clipped_mine)(&by),
         };
-        self.news = Some((words, Instant::now()));
+        self.news = Topic::Call.tell(words);
     }
 }
 

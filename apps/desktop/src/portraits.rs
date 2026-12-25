@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use iced::Rectangle;
 use iced::widget::image::Handle;
@@ -17,7 +17,7 @@ use image::imageops::{self, FilterType};
 use nekoyobu_hub::Sign;
 use nekoyobu_network::{Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
 
-use crate::pictures::{self, Film};
+use crate::pictures::{self, Film, Reel};
 
 /// O que se aceita de outra pessoa.
 const LARGEST: u32 = 512;
@@ -80,12 +80,14 @@ const MOST_READ: usize = 400;
 const MARK: &[u8; 8] = b"BANDOGIF";
 
 /// O arquivo, e a imagem que há nele. O mesmo com os quadros, se ela for animada.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Portrait {
     photo: Arc<[u8]>,
     shown: Option<Handle>,
     motion: Photo,
+    /// Cada quadro ocupa memória: com o programa esquecido atrás de outro, eles saem.
     film: Option<Film>,
+    shape: Shape,
 }
 
 /// Prontas para mostrar. Sem `PeerId`, a minha.
@@ -102,9 +104,38 @@ pub struct Portraits {
     signs: HashMap<(PublicKey, Sign), Portrait>,
     /// Com outro programa na frente, as animadas param, para não gastar a placa de vídeo.
     pub is_still: bool,
+    /// Desde quando estão paradas, e se os quadros já saíram da memória.
+    still_since: Option<Instant>,
+    is_resting: bool,
 }
 
+/// Até soltar os quadros. Quem só foi ver outra janela não espera nada ao voltar.
+const REST: Duration = Duration::from_secs(20);
+
 impl Portraits {
+    /// Solta os quadros de quem ficou muito tempo parado, e os abre de novo na volta.
+    pub fn follow_focus(&mut self, now: Instant) {
+        let since = self.still_since.get_or_insert(now);
+        if !self.is_still {
+            self.still_since = None;
+        } else if self.is_resting || now.duration_since(*since) < REST {
+            return;
+        }
+        if self.is_still != self.is_resting {
+            self.is_resting = self.is_still;
+            let is_resting = self.is_resting;
+            for portrait in self.everyone() {
+                portrait.roll(is_resting);
+            }
+        }
+    }
+
+    fn everyone(&mut self) -> impl Iterator<Item = &mut Portrait> {
+        let people = self.all.values_mut().chain(self.members.values_mut());
+        let wide = self.banners.values_mut().chain(self.covers.values_mut());
+        people.chain(wide).chain(self.signs.values_mut())
+    }
+
     pub fn of(&self, id: Option<PeerId>) -> Option<&Handle> {
         self.show(self.all.get(&id)?)
     }
@@ -118,7 +149,7 @@ impl Portraits {
     }
 
     pub fn set_cover(&mut self, key: Option<PublicKey>, cover: Photo) {
-        put(&mut self.covers, key, cover, None, Shape::Square);
+        put(&mut self.covers, key, cover, None, Shape::Square, self.is_resting);
     }
 
     /// As de quem ainda ouve algo. A minha fica.
@@ -131,7 +162,7 @@ impl Portraits {
     }
 
     pub fn set_sign(&mut self, of: (PublicKey, Sign), look: Look) {
-        put(&mut self.signs, of, look.still, look.motion, shape_of(of.1));
+        put(&mut self.signs, of, look.still, look.motion, shape_of(of.1), self.is_resting);
     }
 
     pub fn keep_signs(&mut self, wants: impl Fn(&(PublicKey, Sign)) -> bool) {
@@ -155,7 +186,7 @@ impl Portraits {
     }
 
     pub fn set_banner(&mut self, key: Option<PublicKey>, banner: Look) {
-        put(&mut self.banners, key, banner.still, banner.motion, Shape::Wide);
+        put(&mut self.banners, key, banner.still, banner.motion, Shape::Wide, self.is_resting);
     }
 
     /// Fica só a minha: cada quadro das outras ocupa memória.
@@ -183,11 +214,11 @@ impl Portraits {
     }
 
     pub fn set(&mut self, id: Option<PeerId>, photo: Photo, motion: Photo) {
-        put(&mut self.all, id, photo, motion, Shape::Square);
+        put(&mut self.all, id, photo, motion, Shape::Square, self.is_resting);
     }
 
     pub fn set_member(&mut self, key: PublicKey, photo: Photo, motion: Photo) {
-        put(&mut self.members, key, photo, motion, Shape::Square);
+        put(&mut self.members, key, photo, motion, Shape::Square, self.is_resting);
     }
 
     pub fn keep_members(&mut self, wants: impl Fn(&PublicKey) -> bool) {
@@ -203,12 +234,20 @@ impl Portraits {
     }
 }
 
+impl Portrait {
+    fn roll(&mut self, is_resting: bool) {
+        let motion = self.motion.as_deref().filter(|_| !is_resting);
+        self.film = motion.and_then(|motion| read_frames(motion, self.shape));
+    }
+}
+
 fn put<K: Copy + Eq + Hash>(
     all: &mut HashMap<K, Portrait>,
     id: K,
     photo: Photo,
     motion: Photo,
     shape: Shape,
+    is_resting: bool,
 ) {
     let Some(photo) = photo else {
         all.remove(&id);
@@ -216,11 +255,11 @@ fn put<K: Copy + Eq + Hash>(
     };
     if all.get(&id).is_none_or(|known| known.photo != photo) {
         let shown = pictures::open_small(&photo, LARGEST).map(|(handle, _)| handle);
-        all.insert(id, Portrait { photo, shown, motion: None, film: None });
+        all.insert(id, Portrait { photo, shown, shape, ..Portrait::default() });
     }
     if let Some(known) = all.get_mut(&id).filter(|known| known.motion != motion) {
-        known.film = motion.as_deref().and_then(|motion| read_frames(motion, shape));
         known.motion = motion;
+        known.roll(is_resting);
     }
 }
 
@@ -244,6 +283,22 @@ fn write_frames(frames: &[(Vec<u8>, Duration)]) -> Option<Vec<u8>> {
 
 /// O contrário. Vem de outra pessoa, e pode ser qualquer coisa.
 fn read_frames(file: &[u8], shape: Shape) -> Option<Film> {
+    /// As que estão abertas, pelo resumo do arquivo. A foto de um amigo aparece na lista, no
+    /// servidor e na chamada, e basta abri-la uma vez.
+    static OPEN: Mutex<Vec<(String, Weak<Reel>, (u32, u32))>> = Mutex::new(Vec::new());
+    let name = nekoyobu_hub::sha256(file);
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    open.retain(|(_, frames, _)| frames.strong_count() > 0);
+    let known = open.iter().find(|(known, ..)| *known == name);
+    if let Some((frames, size)) = known.and_then(|(_, it, size)| Some((it.upgrade()?, *size))) {
+        return Film::new(frames, size);
+    }
+    let film = open_frames(file, shape)?;
+    open.push((name, Arc::downgrade(film.frames()), film.size()));
+    Some(film)
+}
+
+fn open_frames(file: &[u8], shape: Shape) -> Option<Film> {
     let (count, mut rest) = file.strip_prefix(MARK)?.split_first()?;
     if usize::from(*count) > MOST_FRAMES || *count < 2 {
         return None;
@@ -259,7 +314,7 @@ fn read_frames(file: &[u8], shape: Shape) -> Option<Film> {
         frames.push((handle, end));
         (rest, size) = (left, dimensions);
     }
-    Film::new(frames, size)
+    Film::new(frames.into(), size)
 }
 
 /// Imagem escolhida, à espera do recorte.
@@ -569,6 +624,25 @@ mod tests {
         assert!(portraits.has_moving_banner(false));
         portraits.close_banners();
         assert!(!portraits.has_moving_banner(false) && portraits.has_moving_banner(true));
+        // A mesma, em outro lugar, usa os mesmos quadros. Esquecida, eles saem, e voltam depois.
+        portraits.set_member(
+            PublicKey([3; 32]),
+            Some(made.photo.into()),
+            Some(motion.clone().into()),
+        );
+        let frames = |it: &Portrait| it.film.as_ref().map(|film| film.frames().clone());
+        let (mine, member) =
+            (frames(&portraits.all[&None]), frames(&portraits.members[&PublicKey([3; 32])]));
+        assert!(Arc::ptr_eq(&mine.unwrap(), &member.unwrap()));
+        let now = Instant::now();
+        portraits.is_still = true;
+        portraits.follow_focus(now);
+        assert!(portraits.all[&None].film.is_some());
+        portraits.follow_focus(now + REST);
+        assert!(portraits.everyone().all(|it| it.film.is_none()));
+        portraits.is_still = false;
+        portraits.follow_focus(now + REST);
+        assert!(portraits.is_moving(false) && portraits.has_moving_banner(true));
         // Com outro programa na frente, fica parada.
         portraits.is_still = true;
         assert!(

@@ -62,6 +62,8 @@ pub struct Colors {
     pub info: Color,
     /// Só o microfone desligado. Quem também não ouve fica em `danger`.
     pub hushed: Color,
+    /// Uma versão nova.
+    pub fresh: Color,
     /// Quantas coisas há por ler. Se destaca até em cima do rosa.
     pub notice: Color,
     pub on_notice: Color,
@@ -101,6 +103,7 @@ static DARK: Colors = Colors {
     on_danger: hex(0x0D_0D12),
     info: hex(0x4D_A3FF),
     hushed: hex(0xB4_9BFF),
+    fresh: hex(0xB9_E35C),
     notice: hex(0xFF_D60A),
     on_notice: hex(0x0D_0D12),
     focus: hex(0xFF_FFFF),
@@ -139,6 +142,7 @@ static LIGHT: Colors = Colors {
     on_danger: hex(0xFF_FFFF),
     info: hex(0x15_65C0),
     hushed: hex(0x6B_46C9),
+    fresh: hex(0x4B_7300),
     notice: hex(0xFF_C800),
     on_notice: hex(0x0D_0D12),
     focus: hex(0x0D_0D12),
@@ -191,6 +195,7 @@ static CONTRAST: Colors = Colors {
     on_danger: hex(0x00_0000),
     info: hex(0x8C_C5FF),
     hushed: hex(0xCD_BAFF),
+    fresh: hex(0xD0_F47F),
     notice: hex(0xFF_E600),
     on_notice: hex(0x00_0000),
     focus: hex(0xFF_E600),
@@ -767,7 +772,12 @@ mod tests {
                 (c.on_notice, c.notice),
             ];
             for surface in [c.background, c.subtle, c.surface, c.elevated, c.inset] {
-                pairs.extend([(c.text, surface), (c.secondary, surface), (c.hushed, surface)]);
+                pairs.extend([
+                    (c.text, surface),
+                    (c.secondary, surface),
+                    (c.hushed, surface),
+                    (c.fresh, surface),
+                ]);
             }
             pairs.extend(c.avatars.iter().map(|(fill, ink)| (*ink, *fill)));
             for (ink, fill) in pairs {

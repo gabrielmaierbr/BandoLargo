@@ -12,6 +12,7 @@ use nekoyobu_audio::jingle;
 use nekoyobu_hub::{Ask, Key, Mode, Poll, Post, Report, Sound, fetch, upload_bytes};
 use nekoyobu_network::{PublicKey, clean_name};
 
+use super::alerts::Topic;
 use super::hubs::{HubDialog, HubMessage, Live};
 use super::{App, Message, SafetyMessage, Stage, dialog, in_background};
 use crate::people::is_silenced;
@@ -240,7 +241,7 @@ impl App {
                 let reason = std::mem::take(&mut self.hubs.reason);
                 live.ask(Ask::Report { id, reason });
                 self.hubs.dialog = None;
-                self.news = Some((self.t().hub.report_sent.to_owned(), Instant::now()));
+                self.news = Topic::Done.tell(self.t().hub.report_sent);
             }
             ExtraMessage::Save(id) => return self.save_said(index, id),
             ExtraMessage::CloseReport(id) => live.ask(Ask::CloseReport { id }),
@@ -268,7 +269,7 @@ impl App {
             Err(Failed::Empty) => t.sound_empty,
             Err(Failed::Sending) => t.send_failed,
         };
-        self.news = Some((words.to_owned(), Instant::now()));
+        self.news = Topic::Trouble.tell(words);
     }
 
     fn send_poll(&mut self, index: usize) {

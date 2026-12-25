@@ -10,6 +10,7 @@ use nekoyobu_network::{
 };
 use nekoyobu_session::MuteState;
 
+use super::alerts::Topic;
 use super::{App, CallPlace, Goal, HubPage, Message, Stage, in_background};
 use crate::call::Images;
 
@@ -147,7 +148,7 @@ impl App {
         if let Some(voice) = voices.iter().find(|voice| voice.id == channel) {
             let t = &self.t().hub;
             let words = if has_images { t.carried_live } else { t.carried };
-            self.news = Some((words(by, &voice.name), Instant::now()));
+            self.news = Topic::Server.tell(words(by, &voice.name));
         }
     }
 
@@ -323,7 +324,7 @@ impl App {
             return;
         }
         let Some(voice) = state.voices.iter().find(|voice| voice.id == channel) else {
-            self.news = Some((self.t().hub.gone.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(self.t().hub.gone);
             return self.close_call(false);
         };
         let mine = self.identity.as_ref().map(|it| it.key());
@@ -355,7 +356,7 @@ impl App {
         {
             let t = &self.t().room;
             let words = if is_hushed { t.hushed_hint } else { t.unhushed };
-            self.news = Some((words.to_owned(), Instant::now()));
+            self.news = Topic::Server.tell(words);
         }
     }
 

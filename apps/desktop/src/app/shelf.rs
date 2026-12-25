@@ -14,6 +14,7 @@ use nekoyobu_audio::Cue;
 use nekoyobu_hub::{Address, Ask, Attached, Key, LinkPreview, Said, download, fetch, upload_bytes};
 use nekoyobu_network::{FileId, PeerId, Preview, PublicKey, Snapshot, Transfer, TransferState};
 
+use super::alerts::Topic;
 use super::circle::to_other;
 use super::hubs::Live;
 use super::{App, HubMessage, Message, in_background};
@@ -30,8 +31,8 @@ const LARGEST: u64 = 10 * 1024 * 1024;
 const TOGETHER: usize = 3;
 /// O que se guarda no disco para não baixar de novo, até fechar o programa.
 const STOCK: u64 = 1024 * 1024 * 1024;
-/// E abertas, na memória.
-const MEMORY: usize = 256 * 1024 * 1024;
+/// E abertas, na memória. As de longe se abrem de novo ao chegar à vista.
+const MEMORY: usize = 64 * 1024 * 1024;
 /// Espera para tentar de novo a imagem de uma prévia.
 const AGAIN: Duration = Duration::from_secs(60);
 
@@ -393,7 +394,7 @@ impl App {
             self.play(Cue::FileComplete);
         }
         if is_lost {
-            self.news = Some((self.t().hub.get_failed.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(self.t().hub.get_failed);
         }
     }
 

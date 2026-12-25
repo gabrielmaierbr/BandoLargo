@@ -18,6 +18,7 @@ use nekoyobu_network::{
 };
 use nekoyobu_storage::{SavedBackup, SavedServer};
 
+use super::alerts::Topic;
 use super::backup::{self, BackupMessage, Kept, Restoring};
 use super::doors::DoorMessage;
 use super::extra::{self, Draft, ExtraMessage, Jingles, Replying};
@@ -777,7 +778,7 @@ impl App {
                 self.play(if calls_me { Cue::MessagePrivate } else { Cue::MessageGroup });
                 // Ocupado, nada aparece por cima: a marca fica contada ao lado do canal.
                 if let Some(words) = words.filter(|_| !self.is_busy()) {
-                    self.news = Some((words, Instant::now()));
+                    self.news = Topic::Message.tell(words);
                 }
             }
             Event::Knocked(name) => {
@@ -785,14 +786,14 @@ impl App {
                     return;
                 }
                 let words = (t.knocked)(name, &live.state.server);
-                self.news = Some((words, Instant::now()));
+                self.news = Topic::Server.tell(words);
                 self.play(Cue::JoinRequest);
             }
             Event::Expelled(by) => {
                 let words = (t.expelled)(by);
                 if self.voice_place().is_some_and(|(at, _)| at == index) {
                     self.close_call(false);
-                    self.news = Some((words, Instant::now()));
+                    self.news = Topic::Server.tell(words);
                 }
             }
             Event::Played(id, by) => self.hear_sound(index, *id, *by),
@@ -800,13 +801,13 @@ impl App {
                 let me = self.identity.as_ref().map(|it| it.key());
                 if wish.waiting.iter().any(|it| Some(it.key) == me) {
                     let words = (t.some_told)(&shorten(&wish.by.name, 24), &wish.place);
-                    self.news = Some((words, Instant::now()));
+                    self.news = Topic::Server.tell(words);
                     self.play(Cue::JoinRequest);
                 }
             }
             Event::Reported(_) => {
                 let words = (t.reported)(&live.state.server);
-                self.news = Some((words, Instant::now()));
+                self.news = Topic::Server.tell(words);
                 self.play(Cue::JoinRequest);
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
@@ -829,7 +830,7 @@ impl App {
                     Trouble::Broken => t.broken.to_owned(),
                     Trouble::Old => t.their_old.to_owned(),
                 };
-                self.news = Some((words, Instant::now()));
+                self.news = Topic::Trouble.tell(words);
             }
         }
     }
@@ -1052,7 +1053,7 @@ impl App {
                 };
                 if saved.is_some_and(|saved| saved.folder.is_some()) && !plan.has_data() {
                     // Ali começaria outro, vazio, com o mesmo nome.
-                    self.news = Some((self.t().hub.folder_empty.to_owned(), Instant::now()));
+                    self.news = Topic::Trouble.tell(self.t().hub.folder_empty);
                     return Task::none();
                 }
                 (self.hubs.dialog, self.hubs.folder) = (None, None);
@@ -1078,7 +1079,7 @@ impl App {
                         self.hubs.address.clone_from(&plan.code);
                     }
                 } else {
-                    self.news = Some((self.t().hub.host_failed.to_owned(), Instant::now()));
+                    self.news = Topic::Trouble.tell(self.t().hub.host_failed);
                 }
                 if let Some(live) = self.hubs.lives.get_mut(index) {
                     *live = Live::default();
@@ -1109,14 +1110,14 @@ impl App {
             HubMessage::CopyCode => {
                 let saved = shown.and_then(|index| self.settings.servers.get(index));
                 if let Some(code) = saved.and_then(code_of) {
-                    self.news = Some((self.t().hub.code_copied.to_owned(), Instant::now()));
+                    self.news = Topic::Done.tell(self.t().hub.code_copied);
                     return iced::clipboard::write(code);
                 }
             }
             HubMessage::Exported(done) => {
                 let t = &self.t().hub;
                 let words = if done == Some(true) { t.exported } else { t.export_failed };
-                self.news = Some((words.to_owned(), Instant::now()));
+                self.news = Topic::done(done == Some(true)).tell(words);
             }
             HubMessage::Channel(id) => {
                 if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
@@ -1179,7 +1180,7 @@ impl App {
                 if chat.draft.is_empty() {
                     chat.draft = text;
                 }
-                self.news = Some((self.t().hub.send_failed.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().hub.send_failed);
             }
             HubMessage::Looked(key, ask) => {
                 let index = self.hub_index(key);
@@ -1354,7 +1355,7 @@ impl App {
                 }
             }
             HubMessage::Imaged(_, _, None) => {
-                self.news = Some((self.t().hub.send_failed.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().hub.send_failed);
             }
             HubMessage::JoinVoice(index, id) if self.is_voice_locked(index, id) => {
                 return self.ask_pin(index, id);
@@ -1483,7 +1484,7 @@ impl App {
                 }
             }
             HubMessage::TooOld => {
-                self.news = Some((self.t().hub.too_old.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().hub.too_old);
             }
             HubMessage::MoveVoice(id, before) => {
                 ask(self, Ask::MoveVoice { id, before });
@@ -1538,7 +1539,7 @@ impl App {
             && folder.exists()
             && setup.write(&folder).is_err()
         {
-            self.news = Some((self.t().hub.export_failed.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(self.t().hub.export_failed);
             return;
         }
         // A conversa do canal dele não tem mais de onde vir.
@@ -1614,7 +1615,7 @@ impl App {
     pub(super) fn is_too_soon(&mut self, index: usize, channel: i64) -> bool {
         let Some(left) = self.slow_left(index, channel) else { return false };
         let words = (self.t().hub.slow_wait)(&crate::ui::staff::span(left));
-        self.news = Some((words, Instant::now()));
+        self.news = Topic::Trouble.tell(words);
         true
     }
 

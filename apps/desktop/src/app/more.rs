@@ -10,6 +10,7 @@ use nekoyobu_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, fetch};
 use nekoyobu_network::{Mood, PublicKey, clean_name};
 use nekoyobu_storage::Reminder;
 
+use super::alerts::Topic;
 use super::hosting::local_port;
 use super::hubs::{HubDialog, HubMessage, HubPage};
 use super::{App, Message, Stage};
@@ -128,7 +129,7 @@ impl App {
                 }) else {
                     return Task::none();
                 };
-                self.news = Some((self.t().hub.invite_copied.to_owned(), Instant::now()));
+                self.news = Topic::Done.tell(self.t().hub.invite_copied);
                 return iced::clipboard::write(format!("{address}#{code}"));
             }
             MoreMessage::DropInvite(code) => ask(self, Ask::DropInvite { code }),
@@ -337,7 +338,7 @@ impl App {
         {
             call.toggle_mic();
         }
-        self.news = Some(((self.t().hub.rested)(&name), Instant::now()));
+        self.news = Topic::Server.tell((self.t().hub.rested)(&name));
     }
 
     /// Anota que estou falando.
@@ -377,7 +378,7 @@ impl App {
         all.truncate(Reminder::MOST);
         self.persist();
         let words = (self.t().chat.remind_set)(&crate::ui::staff::span(seconds));
-        self.news = Some((words, Instant::now()));
+        self.news = Topic::Reminder.tell(words);
     }
 
     /// O mais antigo dos que já chegaram à hora.
@@ -431,7 +432,7 @@ impl App {
         if self.is_busy() {
             return;
         }
-        self.news = Some(((self.t().friends.came_online)(&name), Instant::now()));
+        self.news = Topic::Friend.tell((self.t().friends.came_online)(&name));
         self.is_calling |= !self.focused;
         self.play(nekoyobu_audio::Cue::FriendRequest);
     }

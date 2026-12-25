@@ -212,7 +212,7 @@ mod tests {
         say(&mut app, menu(Target::Emoji(Wish::Room)));
         assert!(app.leaving.menu.is_some() && app.picker.is_some());
         draw(&app);
-        app.news = Some(("Pronto".into(), std::time::Instant::now()));
+        app.news = crate::app::alerts::Topic::Done.tell("Pronto");
         say(&mut app, Message::Go(false));
         assert!(app.picker.is_none() && app.leaving.picker.is_some());
         say(&mut app, Message::DismissNotice);

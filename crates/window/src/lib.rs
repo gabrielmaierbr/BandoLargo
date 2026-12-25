@@ -21,9 +21,9 @@ pub use clipboard::{copy, paste};
 mod desktop;
 #[cfg(windows)]
 pub use desktop::{
-    beside_mouse, downloads, harden, hide_from_capture, local_moment, local_time, open_file,
-    open_link, open_page, primary, reopen, reveal, show_quietly, videos, wants_animations,
-    wants_contrast,
+    beside_mouse, claim_thread, downloads, harden, hide_from_capture, local_moment, local_time,
+    open_file, open_link, open_page, primary, reopen, reveal, show_quietly, videos,
+    wants_animations, wants_contrast,
 };
 
 #[cfg(not(windows))]

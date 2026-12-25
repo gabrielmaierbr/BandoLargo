@@ -44,7 +44,10 @@ fn main() -> iced::Result {
         return crash::serve(&words);
     }
     #[cfg(windows)]
-    nekoyobu_window::harden();
+    {
+        nekoyobu_window::harden();
+        nekoyobu_window::claim_thread();
+    }
     graphics::prefer_x11();
     // Antes de trocar a versão: a cópia aberta pode estar no meio de uma chamada.
     if !tray::claim() || update::take_over() {

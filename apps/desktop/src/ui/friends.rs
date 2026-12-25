@@ -325,8 +325,9 @@ impl<'a> FriendsView<'a> {
                 .padding([4, 8])
                 .width(Fill)
                 .on_press(send(FriendsMessage::Fold(index)));
-            let rows = (!folder.folded).then(|| column(shown(inside)).spacing(2));
-            column![spot(line, Target::Folder(index))].push(rows).spacing(4).into()
+            let rows = container(column(shown(inside)).spacing(2)).padding(Padding::ZERO.top(4));
+            let rows = super::motion::fold(folder.folded, rows);
+            column![spot(line, Target::Folder(index)), rows].into()
         });
         let is_empty = self.friends.iter().all(|friend| friend.bond == Bond::Refused);
         let list = column![].push(part(t.requests, requests)).push(part(t.pinned, pinned));

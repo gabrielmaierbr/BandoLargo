@@ -11,6 +11,7 @@ use nekoyobu_network::{
 };
 use nekoyobu_storage::{Bond, Folder, Friend};
 
+use super::alerts::Topic;
 use super::leaving::{passing, slot};
 use super::{
     App, HubMessage, HubPage, Message, MoreMessage, ProfileMessage, Stage, TERMS, Which,
@@ -478,14 +479,14 @@ impl App {
         };
         if !matches!(bond(self), Some(Bond::Friends | Bond::Asked)) {
             if let Some(Trouble::Full) = self.ask_friend(id.clone()) {
-                self.news = Some((self.t().friends.full.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().friends.full);
                 return Task::none();
             }
             self.know_friend(key);
         }
         let friend = self.settings.friends.iter_mut().find(|friend| friend.code == id);
         let Some(friend) = friend.filter(|it| it.waiting.len() < Friend::MOST_WAITING) else {
-            self.news = Some((self.t().friends.too_many.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(self.t().friends.too_many);
             return Task::none();
         };
         friend.waiting.push(text.clone());
@@ -580,7 +581,7 @@ impl App {
             friend.mailbox = contact.mailbox.to_string();
             friend.name.clone_from(&contact.name);
             friend.bond = Bond::Friends;
-            self.news = Some(((self.t().friends.now_friends)(&contact.name), Instant::now()));
+            self.news = Topic::Friend.tell((self.t().friends.now_friends)(&contact.name));
             self.play(Cue::FriendRequest);
             self.persist();
         }
@@ -674,7 +675,7 @@ impl App {
             FriendsMessage::AddKey(key) => {
                 if self.ask_friend(code(key)).is_none() {
                     self.know_friend(key);
-                    self.news = Some((self.t().friends.asked.to_owned(), Instant::now()));
+                    self.news = Topic::Friend.tell(self.t().friends.asked);
                 }
             }
             FriendsMessage::CopyId => {
@@ -787,7 +788,7 @@ impl App {
             FriendsMessage::Erased(done) => {
                 let t = &self.t().friends;
                 let words = if done { t.erased } else { t.erase_failed };
-                self.news = Some((words.to_owned(), Instant::now()));
+                self.news = Topic::done(done).tell(words);
             }
             FriendsMessage::Recalled(me, mut past) => {
                 // A conta pode ter mudado enquanto isso.

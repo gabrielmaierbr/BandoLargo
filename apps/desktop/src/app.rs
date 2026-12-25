@@ -88,7 +88,7 @@ pub use guide::Guide;
 pub use guide::GuideMessage;
 pub use window_place::Seen;
 
-mod alerts;
+pub mod alerts;
 pub mod backup;
 mod carry;
 mod circle;
@@ -119,6 +119,7 @@ mod window_place;
 use voice::Seat;
 
 pub use alerts::Told;
+use alerts::Topic;
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
@@ -553,13 +554,15 @@ pub struct App {
     last_page: picker::Page,
     /// A coleção, depois de aberta.
     stickers: Option<Vec<Sticker>>,
+    /// Desde quando a janela dela está fechada.
+    stickers_closed: Option<Instant>,
     making: Making,
     /// Os outros vão poder abrir a sala que estou criando ou abrindo.
     guests_open: bool,
     /// Um arquivo está sendo arrastado sobre a janela.
     dropping: bool,
     /// Novidade da chamada, como a troca de anfitrião.
-    news: Option<(String, Instant)>,
+    news: Option<(String, alerts::Since)>,
     /// O último trecho salvo, enquanto o aviso está na tela.
     clip: Option<PathBuf>,
     /// Pontos de encontro. Os testes usam outros.
@@ -854,6 +857,7 @@ impl App {
             picker: None,
             last_page: picker::Page::default(),
             stickers: None,
+            stickers_closed: None,
             making: Making::default(),
             profile: None,
             frost: None,
@@ -1513,6 +1517,7 @@ impl App {
                 if self.main == Some(id) {
                     self.focused = on;
                     self.portraits.is_still = !on;
+                    self.portraits.follow_focus(Instant::now());
                     if let Some(tray) = self.tray.as_ref().filter(|_| on) {
                         tray.set_news(false);
                     }
@@ -2249,14 +2254,14 @@ impl App {
             }
             ChatMessage::Attached(files) => {
                 if files.is_empty() {
-                    self.news = Some((self.t().files.no_folders.to_owned(), Instant::now()));
+                    self.news = Topic::Trouble.tell(self.t().files.no_folders);
                     return Task::none();
                 }
                 let files = self.that_fit(files);
                 let pictures = files.iter().filter(|file| file.picture.is_some());
                 let sketches: Vec<_> = pictures.map(|file| file.path.clone()).collect();
                 if !self.talk.chat.attach(files) {
-                    self.news = Some((self.t().files.too_many.to_owned(), Instant::now()));
+                    self.news = Topic::Trouble.tell(self.t().files.too_many);
                 }
                 if self.talking.is_none() {
                     self.side = Some(Side::Chat);
@@ -2386,7 +2391,7 @@ impl App {
                 (self.talk.chat.draft, self.talk.chat.files) = (draft, kept);
                 if is_left && self.news.is_none() {
                     let words = self.t().picker.not_now.to_owned();
-                    self.news = Some((words, Instant::now()));
+                    self.news = Topic::Trouble.tell(words);
                 }
                 return sent;
             }
@@ -2434,7 +2439,7 @@ impl App {
             }
             ChatMessage::FileCopied(id, true) => self.talk.chat.copied_file(id),
             ChatMessage::FileCopied(_, false) => {
-                self.news = Some((self.t().files.not_copied.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().files.not_copied);
             }
             ChatMessage::OpenOutside(id) => {
                 let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
@@ -2448,7 +2453,7 @@ impl App {
             ChatMessage::Saved(done) => {
                 let t = &self.t().files;
                 let text = if done { t.kept.to_owned() } else { (t.unwritable)("") };
-                self.news = Some((text, Instant::now()));
+                self.news = Topic::done(done).tell(text);
             }
         }
         Task::none()
@@ -2471,7 +2476,7 @@ impl App {
                 self.talk.chat.recorder = Some(recorder);
             }
             Err(_) => {
-                self.news = Some((self.t().files.record_none.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().files.record_none);
             }
         }
     }
@@ -2584,7 +2589,7 @@ impl App {
             Some((_, path, Ok(Start::Film(_)))) => nekoyobu_window::open_file(&path),
             Some((_, _, Err(error))) => {
                 let text = (self.t().files.unreadable)(&error);
-                self.news = Some((text, Instant::now()));
+                self.news = Topic::Trouble.tell(text);
             }
             None => {}
         }
@@ -2645,7 +2650,7 @@ impl App {
             return;
         };
         let Some(key) = person.identity else {
-            self.news = Some((self.t().safety.block_old.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(self.t().safety.block_old);
             return;
         };
         let name = person.name.clone();
@@ -2684,7 +2689,7 @@ impl App {
                 });
             }
             SafetyMessage::Prepared(None, _) => {
-                self.news = Some((self.t().safety.report_empty.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().safety.report_empty);
             }
             SafetyMessage::Prepared(Some(log), about) => {
                 let others = log.others();
@@ -2730,10 +2735,10 @@ impl App {
             // Desistiu de escolher onde salvar.
             SafetyMessage::Saved(None) => {}
             SafetyMessage::Saved(Some(false)) => {
-                self.news = Some((self.t().safety.report_failed.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().safety.report_failed);
             }
             SafetyMessage::Saved(Some(true)) => {
-                self.news = Some((self.t().safety.report_saved.to_owned(), Instant::now()));
+                self.news = Topic::Done.tell(self.t().safety.report_saved);
                 if let Some(ReportDraft { about, blocks: true, .. }) = self.report.take()
                     && let Some(key) = about.key
                 {
@@ -2815,7 +2820,7 @@ impl App {
             let in_call = matches!(self.stage, Stage::Call(_));
             if self.talking.is_some() && in_call && !is_quiet && !self.is_busy() {
                 let text = (self.t().friends.wrote)(&name, &shorten(words, 60));
-                self.news = Some((text, Instant::now()));
+                self.news = Topic::Message.tell(text);
             }
             let is_private = private && self.talking.is_none();
             let who = if is_private { (self.t().chat.private_from)(&name) } else { name };
@@ -3447,7 +3452,7 @@ impl App {
             }
             PhotoMessage::Opened(None) | PhotoMessage::Made(None) => {
                 self.bad_photo = true;
-                self.news = Some((self.t().settings.photo_bad.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().settings.photo_bad);
             }
             PhotoMessage::Made(Some(made)) => match self.image_for {
                 ImageFor::Server(key) => return self.send_image(key, None, made),
@@ -3816,6 +3821,8 @@ impl App {
         self.talk.journal.stamp(false);
         self.circle.lives.values().for_each(|live| live.talk.journal.stamp(false));
         self.follow_portraits();
+        self.portraits.follow_focus(Instant::now());
+        self.rest_stickers();
         self.follow_profile();
         self.remember_room(false);
         self.refresh_tiles();
@@ -3881,7 +3888,7 @@ impl App {
         if self.copied.is_some_and(|at| at.elapsed() > COPIED) {
             self.copied = None;
         }
-        if self.news.as_ref().is_some_and(|(_, at)| at.elapsed() > NEWS) {
+        if self.news.as_ref().is_some_and(|(_, since)| since.at.elapsed() > NEWS) {
             self.news = None;
         }
         let has_pip = self.pip().is_some();
@@ -3912,7 +3919,7 @@ impl App {
         for person in people.iter().filter(|person| person.unproven) {
             if self.unproven.insert(person.id) {
                 let text = (self.language.texts().room.unproven)(&person.name);
-                self.news = Some((text, Instant::now()));
+                self.news = Topic::Trouble.tell(text);
             }
         }
         for person in people {
@@ -3928,7 +3935,7 @@ impl App {
             if meeting == Some(Meeting::SameName) {
                 self.doubted.insert(person.id);
                 let text = (self.language.texts().room.doubt)(&person.name);
-                self.news = Some((text, Instant::now()));
+                self.news = Topic::Trouble.tell(text);
             }
         }
         let mut unheard = HashSet::new();
@@ -3961,13 +3968,13 @@ impl App {
                 Trouble::Failed(reason) => (t.failed)(reason),
                 Trouble::Silent(reason) => (t.sound_failed)(reason),
             };
-            self.news = Some((text, Instant::now()));
+            self.news = Topic::Trouble.tell(text);
             if !matches!(trouble, Trouble::Silent(_)) {
                 self.play(Cue::ScreenStopSelf);
             }
         }
         if let Some(trouble) = camera_trouble {
-            self.news = Some((explain(self.t(), &trouble), Instant::now()));
+            self.news = Topic::Trouble.tell(explain(self.t(), &trouble));
             self.play(Cue::CameraOffSelf);
         }
         for event in events {
@@ -4027,7 +4034,7 @@ impl App {
                 Event::HostChanged(_) if self.voice.is_some() => {}
                 Event::HostChanged(id) => {
                     self.play(Cue::MessageGroup);
-                    self.news = self.new_host(id).map(|text| (text, Instant::now()));
+                    self.news = self.new_host(id).and_then(|text| Topic::Room.tell(text));
                 }
                 event => self.hear(event),
             }

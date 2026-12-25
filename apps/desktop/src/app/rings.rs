@@ -6,6 +6,7 @@ use iced::{Task, window};
 use nekoyobu_network::{Invite, Mood, PublicKey};
 use nekoyobu_storage::{Bond, Friend, SavedServer};
 
+use super::alerts::Topic;
 use super::{App, CallPlace, Goal, Message, Stage, now};
 use crate::bootstrap::ring_settings;
 use crate::ui::ring;
@@ -128,7 +129,7 @@ impl App {
             if let Some((Some(line), _)) = self.circle.line(key) {
                 line.decline();
             }
-            self.news = Some(((self.t().friends.missed)(&self.name_of(key)), Instant::now()));
+            self.news = Topic::Call.tell((self.t().friends.missed)(&self.name_of(key)));
             return;
         }
         self.is_calling |= !self.focused;
@@ -142,7 +143,7 @@ impl App {
         self.rings.called.retain(|called| called.key != key);
         if self.rings.called.len() < before {
             let words = (self.t().friends.missed)(&self.name_of(key));
-            self.news = Some((words, Instant::now()));
+            self.news = Topic::Call.tell(words);
         }
     }
 
@@ -152,7 +153,7 @@ impl App {
         self.rings.calling.retain(|(called, _)| *called != key);
         if self.rings.calling.len() < before {
             self.rings.waiting.push(key);
-            self.news = Some(((self.t().friends.invite_sent)(&self.name_of(key)), Instant::now()));
+            self.news = Topic::Call.tell((self.t().friends.invite_sent)(&self.name_of(key)));
         }
     }
 
@@ -165,7 +166,7 @@ impl App {
             } else {
                 self.t().friends.declined
             };
-            self.news = Some((words(&self.name_of(key)), Instant::now()));
+            self.news = Topic::Call.tell(words(&self.name_of(key)));
         }
     }
 
@@ -179,7 +180,7 @@ impl App {
         if let Some(at) = self.rings.calling.iter().position(|(_, at)| at.elapsed() > ANSWERS) {
             let (key, _) = self.rings.calling.remove(at);
             let words = (self.t().friends.too_old)(&self.name_of(key));
-            self.news = Some((words, Instant::now()));
+            self.news = Topic::Trouble.tell(words);
         }
         if let Stage::Call(call) = &self.stage {
             let people = &call.snapshot.people;

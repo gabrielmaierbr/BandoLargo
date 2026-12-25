@@ -9,6 +9,7 @@ use nekoyobu_network::{PublicKey, clean_file_name, code};
 use nekoyobu_server::backup::{self, Backups, Plan, Status};
 use nekoyobu_storage::{SavedBackup, SavedServer};
 
+use super::alerts::Topic;
 use super::hosting::prepare;
 use super::hubs::{HubDialog, HubMessage, HubPage, Live};
 use super::{App, Message, dialog, in_background};
@@ -220,14 +221,14 @@ impl App {
         self.hubs.restoring.is_busy = false;
         let t = &self.t().hub;
         let Some((setup, folder, missing)) = done else {
-            self.news = Some((t.restore_failed.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(t.restore_failed);
             return Task::none();
         };
         let words = match missing {
             0 => t.restored.to_owned(),
             missing => (t.restored_without)(&missing.to_string()),
         };
-        self.news = Some((words, Instant::now()));
+        self.news = Topic::Done.tell(words);
         let key = setup.key().map(|key| key.public()).unwrap_or(PublicKey([0; 32]));
         let from = self.hubs.restoring.folder.take();
         // Continua a fazer cópias no mesmo lugar.

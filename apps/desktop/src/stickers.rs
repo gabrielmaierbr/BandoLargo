@@ -66,7 +66,7 @@ fn paths(data: &Path) -> Vec<PathBuf> {
 
 /// Abre a coleção inteira. Demora um pouco: chame fora da janela.
 pub fn all(data: &Path) -> Vec<Sticker> {
-    let open = |path: PathBuf| Some(Sticker { picture: pictures::load_light(&path)?, path });
+    let open = |path: PathBuf| Some(Sticker { picture: pictures::load_tiny(&path)?, path });
     paths(data).into_iter().filter_map(open).collect()
 }
 

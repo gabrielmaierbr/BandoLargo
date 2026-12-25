@@ -78,15 +78,25 @@ impl Picture {
 /// Uma imagem animada, que se repete sem fim.
 #[derive(Debug)]
 pub struct Film {
-    /// Cada quadro, e quando ele termina.
-    frames: Vec<(Handle, Duration)>,
+    /// Cada quadro, e quando ele termina. A mesma imagem em dois lugares usa os mesmos.
+    frames: Arc<Reel>,
     size: (u32, u32),
     since: Instant,
 }
 
+pub type Reel = Vec<(Handle, Duration)>;
+
 impl Film {
-    pub fn new(frames: Vec<(Handle, Duration)>, size: (u32, u32)) -> Option<Self> {
+    pub fn new(frames: Arc<Reel>, size: (u32, u32)) -> Option<Self> {
         (!frames.is_empty()).then(|| Self { frames, size, since: Instant::now() })
+    }
+
+    pub const fn frames(&self) -> &Arc<Reel> {
+        &self.frames
+    }
+
+    pub const fn size(&self) -> (u32, u32) {
+        self.size
     }
 
     /// O quadro de agora.
@@ -243,10 +253,10 @@ fn film(frames: Frames<'_>, side: u32, most: usize) -> Result<Film, Film> {
         used += pixels.len();
         shown.push((Handle::from_rgba(size.0, size.1, pixels.into_raw()), end));
         if used > most {
-            return Err(Film { frames: shown, size, since: Instant::now() });
+            return Err(Film { frames: shown.into(), size, since: Instant::now() });
         }
     }
-    Ok(Film { frames: shown, size, since: Instant::now() })
+    Ok(Film { frames: shown.into(), size, since: Instant::now() })
 }
 
 fn reduced((width, height): (u32, u32), side: u32) -> (u32, u32) {
@@ -290,6 +300,12 @@ pub fn load(path: &Path) -> Option<Picture> {
 /// O mesmo, mais leve.
 pub fn load_light(path: &Path) -> Option<Picture> {
     load_within(path, LIGHT, &LIGHT_SIDES, LIGHT_MEMORY)
+}
+
+/// Para uma grade de muitas.
+pub fn load_tiny(path: &Path) -> Option<Picture> {
+    const MOST: usize = 4 * 1024 * 1024;
+    load_within(path, 192, &[160, 120], MOST)
 }
 
 fn load_within(path: &Path, side: u32, sides: &[u32], most: usize) -> Option<Picture> {

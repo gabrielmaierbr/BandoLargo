@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 
 use iced::widget::image::Handle;
 use iced::widget::{Id, operation};
@@ -14,6 +13,7 @@ use nekoyobu_storage::profiles::{self, Profile};
 use nekoyobu_storage::{Interface, Settings, Store, place};
 
 use super::alerts::Told;
+use super::alerts::Topic;
 use super::carry::{self, Luggage};
 use super::{App, Message, Stage};
 use crate::pictures::Film;
@@ -436,7 +436,7 @@ impl App {
         match done {
             Ok(()) => {
                 self.pin_form = None;
-                self.news = Some((words.to_owned(), Instant::now()));
+                self.news = Topic::Done.tell(words);
             }
             Err(trouble) => {
                 if let Some(form) = &mut self.pin_form {

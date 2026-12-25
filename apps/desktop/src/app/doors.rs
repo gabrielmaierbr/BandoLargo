@@ -1,12 +1,11 @@
 //! O PIN de um canal, e os canais que só algumas pessoas veem.
 
-use std::time::Instant;
-
 use iced::Task;
 use iced::widget::{Id, operation};
 use nekoyobu_hub::{Ask, Sign};
 use nekoyobu_network::PublicKey;
 
+use super::alerts::Topic;
 use super::{App, HubDialog, HubMessage, Message};
 use crate::ui::doors::PIN;
 
@@ -55,7 +54,7 @@ impl App {
                 let pin = Some(std::mem::take(&mut self.hubs.pin));
                 ask(self, Ask::Lock { of, pin });
                 self.hubs.editing = None;
-                self.news = Some((self.t().profiles.pin_saved.to_owned(), Instant::now()));
+                self.news = Topic::Done.tell(self.t().profiles.pin_saved);
             }
             DoorMessage::Unlocked(of) => ask(self, Ask::Lock { of, pin: None }),
             DoorMessage::Choose(of) => {

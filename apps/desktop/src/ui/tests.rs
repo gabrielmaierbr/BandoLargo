@@ -38,6 +38,7 @@ use super::stage::{Heard, Owner, StageMessage, Tile};
 use super::theme::{Kind, Tone};
 use super::toast::{self, Toast};
 use super::{fonts, theme};
+use crate::app::alerts::Topic;
 use crate::app::{
     CallPlace, Carry, CarryMessage, DeviceChoice, HubDialog, HubLive, HubMessage, HubPage, Hubs,
     Message, MoreMessage, ProfileMessage, Question,
@@ -3572,15 +3573,52 @@ fn photos() {
     // Avisos por cima da tela, e uma sala com gente.
     let toasts = || {
         vec![
-            Toast::new(|c| c.info, (pt.room.wants_in)("Leo"))
+            Topic::Room
+                .toast((pt.room.wants_in)("Leo"))
                 .action(pt.room.refuse, Kind::Secondary, Message::DismissNotice)
                 .action(pt.room.accept, Kind::Primary, Message::DismissNotice),
-            Toast::new(|c| c.warning, pt.end.no_path).close(Message::DismissNotice),
-            Toast::new(|c| c.info, (pt.update.ready)("0.11.0"))
+            Topic::Trouble.toast(pt.end.no_path).close(Message::DismissNotice),
+            Topic::Update
+                .toast((pt.update.ready)("0.11.0"))
                 .action(pt.update.install, Kind::Primary, Message::InstallUpdate)
                 .close(Message::DismissNotice),
         ]
     };
+    // Cada assunto, com a sua cor.
+    let h = &pt.hub;
+    for (name, dark, topics) in [
+        (
+            "avisos-pessoas",
+            true,
+            [
+                Topic::Friend.toast((pt.friends.asked_you)("Marina")).press(Message::Tick),
+                Topic::Room.toast((pt.room.wants_in)("Leo")),
+                Topic::Server.toast((h.knocked)("Duda", "Toca dos gatos")),
+            ],
+        ),
+        (
+            "avisos-conversa",
+            false,
+            [
+                Topic::Call.toast((pt.friends.missed)("Bia")),
+                Topic::Message.toast((h.marked)("Ana", "#jogos")),
+                Topic::Reminder.toast((pt.chat.reminded)("Ana: sábado às nove")),
+            ],
+        ),
+        (
+            "avisos-programa",
+            true,
+            [
+                Topic::Update.toast((pt.update.ready)("0.22.0")),
+                Topic::Done.toast(h.invite_copied),
+                Topic::Fault.toast(pt.room.missing_title),
+            ],
+        ),
+    ] {
+        let topics = topics.map(|toast| toast.close(Message::DismissNotice)).into();
+        let back = Home { dark, ..home(pt) }.view();
+        photo(name, dark, USUAL, iced::widget::stack![back].push(toast::view(topics, &[])).into());
+    }
     let mut rooms = saved.clone();
     rooms[1].key = "aberta".into();
     let open_too = HashSet::from(["aberta".to_owned()]);
@@ -4252,7 +4290,7 @@ fn photos() {
     };
     photo("perfis", true, USUAL, super::gate::view(pt, true, &gate));
     for (name, t, size) in [("perfis-versao", pt, USUAL), ("perfis-versao-min-es", es, SMALLEST)] {
-        let toast = super::toast::Toast::new(|c| c.info, (t.update.ready)("0.21.0"));
+        let toast = Topic::Update.toast((t.update.ready)("0.21.0"));
         let toast = toast.icon(super::icons::Icon::Refresh).close(Message::DismissNotice);
         let toast =
             toast.action(t.update.install, super::theme::Kind::Primary, Message::InstallUpdate);

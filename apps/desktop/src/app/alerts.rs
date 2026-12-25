@@ -1,5 +1,7 @@
 //! O que o programa avisa: o que aconteceu, o que falta e quem está chamando.
 
+use std::time::Instant;
+
 use nekoyobu_network::{Phase, code};
 use nekoyobu_storage::Settings;
 use nekoyobu_window::Firewall;
@@ -8,10 +10,86 @@ use super::{App, HubMessage, Message, MoreMessage, Stage, Strange};
 use crate::people::is_namesake;
 use crate::ui::friends::FriendsMessage;
 use crate::ui::icons::Icon;
-use crate::ui::theme::Kind;
+use crate::ui::theme::{Kind, Pick};
 use crate::ui::toast::Toast;
 use crate::ui::widgets::shorten;
 use crate::update::Status;
+
+/// Sobre o que é um aviso. Cada assunto tem a sua cor e o seu desenho, para se reconhecer sem ler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    /// Pedido de amizade, amizade aceita, amigo que chegou.
+    Friend,
+    /// Quem quer entrar na sala, e quem manda nela.
+    Room,
+    /// O que acontece em um servidor: pedido para entrar, denúncia, canal.
+    Server,
+    /// Chamadas, perdidas e feitas, e o que se faz nelas.
+    Call,
+    /// Alguém escreveu.
+    Message,
+    Reminder,
+    /// Uma versão nova.
+    Update,
+    /// Salvo, copiado, enviado.
+    Done,
+    /// Não deu, ou pede atenção.
+    Trouble,
+    /// O programa ou um aparelho falhou.
+    Fault,
+}
+
+/// Desde quando um aviso está à vista, e sobre o que é.
+#[derive(Debug, Clone, Copy)]
+pub struct Since {
+    pub at: Instant,
+    pub topic: Topic,
+}
+
+impl Topic {
+    /// Conforme deu certo ou não.
+    pub const fn done(is_done: bool) -> Self {
+        if is_done { Self::Done } else { Self::Trouble }
+    }
+
+    /// Um aviso que some sozinho.
+    pub fn tell(self, words: impl Into<String>) -> Option<(String, Since)> {
+        Some((words.into(), Since { at: Instant::now(), topic: self }))
+    }
+
+    pub const fn color(self) -> Pick {
+        match self {
+            Self::Friend => |c| c.accent,
+            Self::Room => |c| c.info,
+            Self::Server => |c| c.hushed,
+            Self::Call => |c| c.success,
+            Self::Message => |c| c.avatars[1].1,
+            Self::Reminder => |c| c.avatars[2].1,
+            Self::Update => |c| c.fresh,
+            Self::Done => |c| c.secondary,
+            Self::Trouble => |c| c.warning,
+            Self::Fault => |c| c.danger,
+        }
+    }
+
+    const fn icon(self) -> Icon {
+        match self {
+            Self::Friend => Icon::Friend,
+            Self::Room => Icon::Enter,
+            Self::Server => Icon::People,
+            Self::Call => Icon::Headphones,
+            Self::Message => Icon::Chat,
+            Self::Reminder => Icon::Clock,
+            Self::Update => Icon::Refresh,
+            Self::Done => Icon::Check,
+            Self::Trouble | Self::Fault => Icon::Warning,
+        }
+    }
+
+    pub fn toast<'a>(self, words: impl Into<String>) -> Toast<'a> {
+        Toast::new(self.color(), words).icon(self.icon())
+    }
+}
 
 /// Avisos que continuam valendo, e que a pessoa já fechou.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,8 +110,8 @@ impl App {
             let (code, name) = (friend.code.clone(), shorten(&friend.name, 26));
             let send = Message::Friends;
             all.push(
-                Toast::new(|c| c.accent, (t.friends.asked_you)(&name))
-                    .icon(Icon::Friend)
+                Topic::Friend
+                    .toast((t.friends.asked_you)(&name))
                     .press(send(FriendsMessage::Consider(code.clone())))
                     .close(send(FriendsMessage::Later(code))),
             );
@@ -53,11 +131,8 @@ impl App {
                 .chain([is_doubtful.then(|| t.room.namesake.to_owned())])
                 .flatten();
             let words = words.collect::<Vec<_>>().join(" ");
-            let toast = if is_doubtful {
-                Toast::new(|c| c.warning, words)
-            } else {
-                Toast::new(|c| c.info, words)
-            };
+            let toast =
+                if is_doubtful { Topic::Trouble.toast(words) } else { Topic::Room.toast(words) };
             all.push(
                 toast
                     .icon(Icon::Enter)
@@ -68,7 +143,8 @@ impl App {
         if let Some(Strange { name, key, .. }) = &self.strange {
             let words = (t.room.strange_host)(name, &code(*key));
             all.push(
-                Toast::new(|c| c.warning, words)
+                Topic::Trouble
+                    .toast(words)
                     .icon(Icon::Shield)
                     .action(t.room.stay_out, Kind::Secondary, Message::Stranger(false))
                     .action(t.room.enter_anyway, Kind::Primary, Message::Stranger(true)),
@@ -76,14 +152,16 @@ impl App {
         }
         if crate::crash::has_news() {
             all.push(
-                Toast::new(|c| c.danger, t.crash.minor)
+                Topic::Fault
+                    .toast(t.crash.minor)
                     .action(t.crash.see, Kind::Secondary, Message::Fault(true))
                     .close(Message::Fault(false)),
             );
         }
         if self.clip.is_some() {
             all.push(
-                Toast::new(|c| c.success, t.share.clip_saved)
+                Topic::Done
+                    .toast(t.share.clip_saved)
                     .icon(Icon::Moment)
                     .action(t.files.show, Kind::Secondary, Message::ShowClip(true))
                     .close(Message::ShowClip(false)),
@@ -93,23 +171,24 @@ impl App {
             let more = |message| Message::Hub(HubMessage::More(message));
             let words = format!("{}: {}", shorten(&reminder.name, 24), shorten(&reminder.text, 90));
             all.push(
-                Toast::new(|c| c.info, (t.chat.reminded)(&words))
-                    .icon(Icon::Clock)
+                Topic::Reminder
+                    .toast((t.chat.reminded)(&words))
                     .press(more(MoreMessage::Remember(at)))
                     .close(more(MoreMessage::Forget(at))),
             );
         }
         if let Some(notice) = &self.notice {
-            all.push(Toast::new(|c| c.warning, notice).close(Message::DismissNotice));
+            all.push(Topic::Trouble.toast(notice).close(Message::DismissNotice));
         }
-        if let Some((news, _)) = &self.news {
-            all.push(Toast::new(|c| c.info, news).icon(Icon::Chat).close(Message::DismissNotice));
+        if let Some((news, since)) = &self.news {
+            all.push(since.topic.toast(news).close(Message::DismissNotice));
         }
         let other = self.other_account.as_ref();
         if let Some(name) = other.filter(|_| matches!(self.stage, Stage::Home)) {
             let words = (t.settings.other_account)(&shorten(name, 24));
             all.push(
-                Toast::new(|c| c.info, words)
+                Topic::Done
+                    .toast(words)
                     .icon(Icon::Person)
                     .action(t.settings.keep_this, Kind::Secondary, Message::OtherAccount(false))
                     .action(t.settings.use_other, Kind::Primary, Message::OtherAccount(true)),
@@ -132,15 +211,15 @@ impl App {
         let other = || (t.choose_other, Kind::Secondary, Message::OpenVoice);
         if call.snapshot.phase == Phase::Reconnecting {
             let words = words(t.reconnecting_title, t.reconnecting_text);
-            all.push((None, Toast::new(|c| c.warning, words).busy()));
+            all.push((None, Topic::Trouble.toast(words).busy()));
         }
         if !call.engine().has_microphone() {
-            let mut toast = Toast::new(|c| c.danger, words(t.missing_title, t.missing_text));
+            let mut toast = Topic::Fault.toast(words(t.missing_title, t.missing_text));
             toast.actions.push(other());
             all.push((Some(Told::Microphone), toast));
         }
         if !call.engine().has_output() {
-            let mut toast = Toast::new(|c| c.danger, words(t.silent_title, t.silent_text));
+            let mut toast = Topic::Fault.toast(words(t.silent_title, t.silent_text));
             toast.actions.push(other());
             all.push((Some(Told::Output), toast));
         }
@@ -155,10 +234,10 @@ impl App {
             match self.firewall {
                 Firewall::Open => {}
                 Firewall::Unasked => {
-                    all.push((Some(Told::Firewall), Toast::new(|c| c.info, s.firewall_ask)));
+                    all.push((Some(Told::Firewall), Topic::Trouble.toast(s.firewall_ask)));
                 }
                 Firewall::Blocked => {
-                    let toast = Toast::new(|c| c.warning, s.firewall_blocked);
+                    let toast = Topic::Trouble.toast(s.firewall_blocked);
                     let toast =
                         toast.action(s.firewall_open, Kind::Secondary, Message::AllowFirewall);
                     all.push((Some(Told::Firewall), toast));
@@ -166,7 +245,7 @@ impl App {
             }
         }
         if self.not_saved {
-            let toast = Toast::new(|c| c.warning, t.settings.not_saved);
+            let toast = Topic::Trouble.toast(t.settings.not_saved);
             all.push((Some(Told::NotSaved), toast));
         }
         if matches!(self.stage, Stage::Home) && self.tab.is_none() {
@@ -184,7 +263,7 @@ impl App {
             }
             _ => return None,
         };
-        let toast = Toast::new(|c| c.info, words).icon(Icon::Refresh);
+        let toast = Topic::Update.toast(words);
         Some((Told::Update(version.clone()), toast.action(label, Kind::Primary, message)))
     }
 

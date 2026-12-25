@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use nekoyobu_network::{MAX_PHRASE, Mood, Playing, Standing, clean_phrase};
 
+use super::alerts::Topic;
 use super::{App, Message, Stage, in_background, now};
 use crate::ui::menu::{Item, Menu, Target};
 
@@ -97,7 +98,7 @@ impl App {
         self.follow_presence();
         // Um servidor antigo não sabe esconder ninguém: melhor dizer do que parecer que deu certo.
         if mood == Mood::Invisible && self.home().hub().shows_everyone() {
-            self.news = Some((self.t().moods.old_server.to_owned(), Instant::now()));
+            self.news = Topic::Trouble.tell(self.t().moods.old_server);
         }
     }
 

@@ -1,12 +1,12 @@
 //! Os computadores que podem usar a minha conta, e as listas das contas dos outros.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use iced::Task;
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
 
+use super::alerts::Topic;
 use super::{App, Message, now};
 
 /// Contas de que se guarda a lista. As mais antigas saem.
@@ -246,7 +246,7 @@ impl App {
         let is_done = links.is_some_and(|links| self.set_links(Some(links)));
         let t = &self.t().settings;
         let words = if is_done { t.unlink_done } else { t.carry_failed };
-        self.news = Some((words.to_owned(), Instant::now()));
+        self.news = Topic::done(is_done).tell(words);
     }
 }
 
@@ -289,7 +289,8 @@ mod tests {
 
     /// Faz tempo que entrou aqui.
     fn settle(app: &mut App) {
-        app.entered = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap();
+        app.entered =
+            std::time::Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap();
     }
 
     fn gave_place(app: &App) -> bool {

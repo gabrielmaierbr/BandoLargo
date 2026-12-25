@@ -1,13 +1,14 @@
 //! Escolher emojis e stickers, e fazer um sticker novo.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use iced::widget::image::Handle;
 use iced::{Element, Point, Task};
 use nekoyobu_hub::Ask;
 use nekoyobu_storage::Store;
 
+use super::alerts::Topic;
 use super::{App, HubMessage, ImageFor, Message, PhotoMessage, in_background};
 use crate::chat::ChatMessage;
 use crate::friends::Other;
@@ -63,6 +64,9 @@ pub struct Making {
     is_stale: bool,
 }
 
+/// Quanto a coleção espera na memória depois de fechada.
+const KEPT: Duration = Duration::from_secs(30);
+
 impl App {
     pub(super) fn open_picker(&mut self, wish: Wish, at: Option<Point>) -> Task<Message> {
         self.menu = None;
@@ -72,12 +76,23 @@ impl App {
         self.load_stickers()
     }
 
-    /// Abre a coleção, se ainda não está na memória.
+    /// Abre a coleção, se ela está à vista e ainda não está na memória.
     pub(super) fn load_stickers(&self) -> Task<Message> {
+        let wants = self.picker.as_ref().is_some_and(|picker| picker.page == Page::Stickers);
         let data = self.store.as_ref().and_then(Store::folder);
-        let Some(data) = data.filter(|_| self.stickers.is_none()) else { return Task::none() };
+        let data = data.filter(|_| wants && self.stickers.is_none());
+        let Some(data) = data else { return Task::none() };
         in_background(move || stickers::all(&data))
             .map(|all| Message::Picker(PickerMessage::Loaded(all.unwrap_or_default())))
+    }
+
+    /// Fechada há um tempo, a coleção sai da memória. São muitas imagens, e abrir de novo é rápido.
+    pub(super) fn rest_stickers(&mut self) {
+        if self.picker.is_some() || self.stickers.is_none() {
+            self.stickers_closed = None;
+        } else if self.stickers_closed.get_or_insert_with(Instant::now).elapsed() > KEPT {
+            self.stickers = None;
+        }
     }
 
     pub(super) fn pick(&mut self, message: PickerMessage) -> Task<Message> {
@@ -89,6 +104,7 @@ impl App {
                 if let Some(picker) = &mut self.picker {
                     picker.page = page;
                 }
+                return self.load_stickers();
             }
             PickerMessage::Type(typed) => {
                 if let Some(picker) = &mut self.picker {
@@ -220,7 +236,7 @@ impl App {
     pub(super) fn stuck(&mut self, path: Option<&Path>) -> Task<Message> {
         let t = &self.t().picker;
         let words = if path.is_some() { t.kept } else { t.failed };
-        self.news = Some((words.to_owned(), Instant::now()));
+        self.news = Topic::done(path.is_some()).tell(words);
         self.stickers = None;
         self.load_stickers()
     }
@@ -279,6 +295,7 @@ mod tests {
         let file = crate::stickers::png(&image::RgbaImage::new(60, 60)).unwrap();
         stickers::keep(&data, &file, "png").unwrap();
         ana.stickers = Some(stickers::all(&data));
+        let ana_data = data;
         let _ = ana.update(Message::Chat(ChatMessage::Draft("olha".into())));
         let target = Target::Emoji(Wish::Room);
         let _ = ana.update(Message::Menu(Some(Menu { target, at: None })));
@@ -305,6 +322,16 @@ mod tests {
         // Na próxima vez, ela abre onde ficou.
         let _ = ana.update(Message::Menu(Some(Menu { target, at: None })));
         assert_eq!(ana.picker.as_ref().unwrap().page, Page::Stickers);
+        // Aberta, a coleção não sai da memória. Fechada há um tempo, sim.
+        ana.rest_stickers();
+        assert!(ana.stickers.is_some() && ana.stickers_closed.is_none());
+        let open = ana.picker.take();
+        ana.rest_stickers();
+        assert!(ana.stickers.is_some());
+        ana.stickers_closed = Instant::now().checked_sub(KEPT * 2);
+        ana.rest_stickers();
+        assert!(ana.stickers.is_none());
+        (ana.picker, ana.stickers) = (open, Some(stickers::all(&ana_data)));
         let _ = ana.update(Message::Picker(PickerMessage::Drop(0)));
         assert!(ana.stickers.as_ref().unwrap().is_empty());
         let _ = ana.update(Message::Leave);

@@ -16,6 +16,7 @@ use nekoyobu_storage::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::alerts::Topic;
 use super::looks::{self, Looks};
 use super::{App, Message, Stage, blocked, dialog, in_background};
 use crate::portraits::Made;
@@ -178,7 +179,7 @@ impl App {
             }
             CarryMessage::Link if self.computers.is_full() => {
                 let words = (self.t().settings.link_full)(&Roster::MOST.to_string());
-                self.news = Some((words, Instant::now()));
+                self.news = Topic::Trouble.tell(words);
             }
             CarryMessage::Link => self.carrying = Carry::Naming(String::new()),
             CarryMessage::Name(typed) => {
@@ -210,7 +211,7 @@ impl App {
                 self.carrying = Carry::Saved { code, copied: None, links: is_link };
             }
             CarryMessage::Saved(None) | CarryMessage::Read(None) => {
-                self.news = Some((self.t().settings.carry_failed.to_owned(), Instant::now()));
+                self.news = Topic::Trouble.tell(self.t().settings.carry_failed);
             }
             CarryMessage::Copy => {
                 if let Carry::Saved { code, copied, .. } = &mut self.carrying {
@@ -343,7 +344,7 @@ impl App {
             (true, true) => t.link_done,
             (true, false) => t.carry_done,
         };
-        self.news = Some((words.to_owned(), Instant::now()));
+        self.news = Topic::done(done).tell(words);
     }
 
     /// Aparece como no arquivo, no que ele não for mais velho que o daqui.

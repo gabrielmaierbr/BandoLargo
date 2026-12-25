@@ -46,6 +46,13 @@ pub fn harden() {
     let _ = unsafe { SetProcessMitigationPolicy(POLICY, (&raw const policy).cast(), size) };
 }
 
+/// Prepara a thread da janela, antes de tudo. Ao voltar para uma chamada, o som é aberto antes da
+/// janela e deixaria a thread em um modo em que o Windows não a aceita: o programa fecharia.
+pub fn claim_thread() {
+    // SAFETY: sem parâmetros. Vale até o programa fechar, e a janela só soma mais um pedido igual.
+    let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
+}
+
 /// Hora e minuto no relógio da pessoa.
 pub fn local_time() -> Option<(u16, u16)> {
     // SAFETY: sem parâmetros. Devolve uma cópia.
