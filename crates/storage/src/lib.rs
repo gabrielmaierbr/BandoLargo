@@ -61,6 +61,8 @@ pub struct Interface {
     pub only_friends: bool,
     /// Desfoca as conversas recentes até o mouse chegar.
     pub blur_talks: bool,
+    /// Os últimos emojis usados, o mais novo primeiro.
+    pub emojis: Vec<String>,
     /// Como apareço para os outros, e até quando, em segundos desde 1970.
     pub mood: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,6 +126,7 @@ impl Default for Interface {
             approval: true,
             only_friends: false,
             blur_talks: false,
+            emojis: Vec::new(),
             mood: String::new(),
             mood_until: None,
             overlay: false,
@@ -1091,6 +1094,7 @@ mod tests {
                 approval: false,
                 only_friends: true,
                 blur_talks: true,
+                emojis: vec!["🔥".into()],
                 mood: "ocupado".into(),
                 mood_until: Some(1_800_000_000),
                 overlay: true,

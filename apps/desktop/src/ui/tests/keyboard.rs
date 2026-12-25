@@ -145,9 +145,9 @@ fn every_screen_works_without_a_mouse() {
     let (saved, some, one) = (saved_rooms(), room(4), room(1));
     for size in [SMALLEST, USUAL] {
         let walk = |element| Keyboard::new(element, size).walk();
+        reaches!(walk(Home { invite: "", ..home(t) }.view()), Message::PrepareRoom, Message::Paste);
         reaches!(
             walk(Home { rooms: &saved, ..home(t) }.view()),
-            Message::PrepareRoom,
             Message::PrepareJoin,
             Message::OpenSettings,
             Message::Menu(Some(crate::ui::menu::Menu { target: crate::ui::menu::Target::Me, .. })),

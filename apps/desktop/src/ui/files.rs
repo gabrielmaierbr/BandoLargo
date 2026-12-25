@@ -22,10 +22,14 @@ use crate::app::{HUB, Message};
 use crate::chat::{Chat, ChatMessage, FileCard};
 use crate::film::{Showing, clock, length_in};
 use crate::pictures::Picture;
+use crate::stickers::is_sticker;
 
 /// Espaço do cartão, e o máximo que uma imagem ocupa da conversa.
 pub const WIDTH: f32 = 246.0;
 pub const TALLEST: f32 = 280.0;
+
+/// Lado de um sticker na conversa.
+const STICKER: f32 = 148.0;
 
 /// Entre as imagens de um grupo.
 const CELL_GAP: f32 = 4.0;
@@ -178,6 +182,11 @@ impl<'a> Files<'a> {
             icons::icon(Icon::File, 22.0, |c| c.secondary),
             column![name.wrapping(text::Wrapping::WordOrGlyph), caption(detail)].width(Fill)
         ];
+        if is_sticker(&file.name)
+            && let Some((handle, _)) = file.picture.as_ref().and_then(Picture::now)
+        {
+            return self.sticker(file, handle);
+        }
         if let Some((handle, size)) = file.picture.as_ref().and_then(Picture::now) {
             return self.picture(file, handle, size);
         }
@@ -224,6 +233,9 @@ impl<'a> Files<'a> {
         let here = file.here(self.snapshot);
         let state = file.arrival(self.snapshot).map(|transfer| &transfer.state);
         let mut items = Vec::new();
+        if here.is_some() && is_sticker(&file.name) {
+            items.push(action(f.sticker_keep, ChatMessage::KeepSticker(id)));
+        }
         let plays = (file.is_film() && PLAYS_FILMS) || file.is_audio();
         if plays {
             let volume = self.chat.volume.0;
@@ -293,6 +305,15 @@ impl<'a> Files<'a> {
             cover(image, open.clone()).corner(Icon::Download, send(ChatMessage::Accept(file.id)));
         let name = caption(widgets::shorten(&file.name, 34)).wrapping(text::Wrapping::None);
         column![toggle(image, open), self.below(file, name.into())].spacing(6).into()
+    }
+
+    /// Pequeno e sem moldura. Clicar mostra o que dá para fazer com ele.
+    fn sticker(self, file: &'a FileCard, handle: &Handle) -> Element<'a, Message> {
+        let image = image::Image::new(handle.clone()).width(STICKER).height(STICKER);
+        let image = image.content_fit(ContentFit::Contain);
+        let image = mouse_area(image).interaction(mouse::Interaction::Pointer);
+        let image = menu::opener(image, Target::File(file.id));
+        self.below(file, image)
     }
 
     /// Embaixo do que eu mandei, quem ainda não recebeu.

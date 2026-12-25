@@ -400,6 +400,7 @@ impl<'a> CallView<'a> {
             | Target::Channel(..)
             | Target::Post(_)
             | Target::Category(..)
+            | Target::Emoji(_)
             | Target::Folder(_)
             | Target::Filing(_)
             | Target::Member(..)
@@ -957,6 +958,7 @@ impl<'a> CallView<'a> {
                     chat,
                     snapshot,
                     showing,
+                    wish: super::menu::Wish::Room,
                     friend: None,
                     later: None,
                     width: super::files::WIDTH,

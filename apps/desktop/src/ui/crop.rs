@@ -11,13 +11,18 @@ use super::dialog;
 use super::fonts;
 use super::icons::{Icon, icon};
 use super::theme::{self, Kind};
-use super::widgets::{action, card, footer, measured, shorten, slide};
+use super::widgets::{action, card, footer, measured, segmented, shorten, slide};
+use crate::app::picker::Making;
 use crate::app::{Message, PhotoMessage};
 use crate::portraits::{Cut, Draft, Shape};
+use crate::stickers::{Form, Look};
 
 /// Lado da foto na janela, quando há altura, e largura da imagem larga.
 const SIDE: f32 = 300.0;
 const WIDE: f32 = 460.0;
+const STICKER: f32 = 220.0;
+/// Lado da amostra de um sticker.
+const MADE: f32 = 132.0;
 /// Título, barra, botões e espaços em volta dela.
 const REST: f32 = 232.0;
 /// E a prévia, em um canal: como ele fica na lista.
@@ -25,9 +30,8 @@ const SAMPLE: Size = Size::new(192.0, 50.0);
 
 pub fn view<'a>(
     t: &'a Texts,
-    draft: &'a Draft,
-    cut: Cut,
-    channel: Option<Channel>,
+    (draft, cut): (&'a Draft, Cut),
+    (channel, making): (Option<Channel>, Option<&'a Making>),
     frost: Option<&'a Handle>,
 ) -> Element<'a, Message> {
     let send = Message::Photo;
@@ -35,9 +39,14 @@ pub fn view<'a>(
         let (most, title, use_it) = match cut.shape {
             Shape::Square => (SIDE, t.settings.photo_crop, t.settings.photo_use),
             Shape::Wide | Shape::Strip => (WIDE, t.settings.banner_crop, t.settings.banner_use),
+            Shape::Sticker => (STICKER, t.picker.make, t.picker.use_it),
         };
         let ratio = cut.shape.ratio();
-        let rest = if channel.is_some() { REST + SAMPLE.height + 20.0 } else { REST };
+        let rest = match cut.shape {
+            Shape::Sticker => REST + 90.0,
+            _ if channel.is_some() => REST + SAMPLE.height + 20.0,
+            _ => REST,
+        };
         let width = most.min((space.height - rest) * ratio).max(120.0);
         let height = width / ratio;
         let cropper = |is_sample| Cropper { draft, cut, is_sample };
@@ -48,7 +57,18 @@ pub fn view<'a>(
         let round = theme::RADIUS * height / 96.0;
         let corners = canvas::Canvas::new(Corners(round)).width(width).height(height);
         let picture = stack![container(picture).clip(true)].push(name).push(corners).push(guides);
-        let picture = container(picture.width(width).height(height)).center_x(Fill);
+        let picture = picture.width(width).height(height);
+        let picture = match making {
+            // Ao lado, como ele fica.
+            Some(making) => {
+                let made = making.sample.as_ref().map(|made| {
+                    iced::widget::image::Image::new(made.clone()).width(MADE).height(MADE)
+                });
+                let made = container(column![].push(made)).center_x(Fill).center_y(height);
+                container(row![picture, made].spacing(16))
+            }
+            None => container(picture).center_x(Fill),
+        };
         let sample = channel.as_ref().map(|it| {
             let Size { width, height } = SAMPLE;
             let picture = canvas::Canvas::new(cropper(true)).width(width).height(height);
@@ -56,6 +76,20 @@ pub fn view<'a>(
             let corners = corners.width(width).height(height);
             let picture = stack![container(picture).clip(true), it.over(1.0), corners];
             container(picture.width(width).height(height)).center_x(Fill)
+        });
+        let look = making.map(|making| {
+            let look = making.look;
+            let forms = [
+                (Form::Whole, t.picker.form_whole),
+                (Form::Rounded, t.picker.form_rounded),
+                (Form::Circle, t.picker.form_circle),
+            ];
+            let set = move |look| send(PhotoMessage::Look(look));
+            let forms = segmented(forms, &look.form, move |form| set(Look { form, ..look }));
+            let outline = super::extra::check(t.picker.outline, look.outline, move |outline| {
+                set(Look { outline, ..look })
+            });
+            column![forms, outline].spacing(12)
         });
         let near = move |zoom| send(PhotoMessage::Cut(Cut { zoom, ..cut }.inside(draft.size)));
         let zoom = slide(Cut::zooms(cut.shape), cut.zoom, 5, near);
@@ -66,8 +100,9 @@ pub fn view<'a>(
             action(use_it, Kind::Primary, theme::MEDIUM).on_press(send(PhotoMessage::Use)),
         );
         let title = text(title).size(18).font(fonts::BOLD);
-        let content = column![title, picture].push(sample).push(zoom).push(buttons);
-        let card = card(content.spacing(16)).width(most + 80.0);
+        let content = column![title, picture].push(sample).push(look).push(zoom).push(buttons);
+        let beside = if making.is_some() { MADE + 40.0 } else { 0.0 };
+        let card = card(content.spacing(16)).width(most + 80.0 + beside);
         dialog::over(frost, card, Some(send(PhotoMessage::Cancel)))
     });
     opaque(dialog)
@@ -156,7 +191,8 @@ impl canvas::Program<Message> for Cropper<'_> {
         _: Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        if self.cut.zoom < 100 {
+        // Em volta de um sticker não há nada.
+        if self.cut.zoom < 100 && self.cut.shape != Shape::Sticker {
             let whole = Rectangle::with_size(bounds.size());
             frame.draw_image(whole, &self.draft.backdrop);
         }

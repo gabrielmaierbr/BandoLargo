@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use bandolargo_audio::jingle;
-use bandolargo_hub::{Ask, Key, Poll, Post, Report, Sound, fetch, upload_bytes};
+use bandolargo_hub::{Ask, Key, Mode, Poll, Post, Report, Sound, fetch, upload_bytes};
 use bandolargo_network::{PublicKey, clean_name};
 use iced::Task;
 use iced::widget::operation::focus;
@@ -27,6 +27,8 @@ pub enum ExtraMessage {
     /// A próxima que eu escrever responde a esta.
     Reply(i64),
     StopReply,
+    /// Em um canal de atendimento, com quem falo. `None` é com todos.
+    To(Option<PublicKey>),
     Pin(i64, bool),
     Question(String),
     Choice(usize, String),
@@ -143,6 +145,16 @@ impl Live {
         self.replying.as_ref().filter(|it| Some(it.channel) == self.channel)
     }
 
+    /// Com quem falo no canal de atendimento à vista.
+    pub fn only(&self) -> Option<PublicKey> {
+        self.channel.and_then(|channel| self.to_in(channel))
+    }
+
+    pub(super) fn to_in(&self, channel: i64) -> Option<PublicKey> {
+        let is_desk = self.state.channel(channel)?.mode == Some(Mode::Tickets);
+        self.to.filter(|(of, _)| is_desk && *of == channel).map(|(_, to)| to)
+    }
+
     /// Prende à mensagem a que ela responde.
     pub(super) fn bind(&mut self, me: &Key, server: PublicKey, post: Post) -> Post {
         match self.replying.take_if(|it| it.channel == post.channel) {
@@ -183,7 +195,19 @@ impl App {
         };
         let Some(index) = self.shown() else { return Task::none() };
         let live = &mut self.hubs.lives[index];
+        // Enquanto os arquivos sobem, a quem eles vão não muda.
+        let is_to = matches!(
+            message,
+            ExtraMessage::Reply(_) | ExtraMessage::StopReply | ExtraMessage::To(_)
+        );
+        if is_to && live.sending.is_some() {
+            return Task::none();
+        }
         match message {
+            ExtraMessage::To(to) => {
+                live.to = live.channel.zip(to);
+                return focus(FIELD);
+            }
             ExtraMessage::Reply(id) => {
                 if live.reply_to(id) {
                     return focus(FIELD);

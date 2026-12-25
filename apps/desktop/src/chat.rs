@@ -238,6 +238,10 @@ pub enum ChatMessage {
     Recorded(bool),
     /// O arquivo dela, pronto para ir.
     Spoken(Vec<Attachment>),
+    /// Manda este sticker, sem o que está escrito.
+    Sticker(PathBuf),
+    /// Põe na minha coleção um que recebi.
+    KeepSticker(FileId),
 }
 
 impl Chat {

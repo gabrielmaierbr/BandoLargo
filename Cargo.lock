@@ -426,6 +426,7 @@ dependencies = [
  "bandolargo-updater",
  "bandolargo-video",
  "bandolargo-window",
+ "base64 0.22.1",
  "iced",
  "iced_test",
  "image",

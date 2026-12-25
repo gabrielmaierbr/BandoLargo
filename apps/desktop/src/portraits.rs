@@ -32,13 +32,14 @@ pub enum Shape {
     Wide,
     /// A que fica atrás do nome de um canal.
     Strip,
+    Sticker,
 }
 
 impl Shape {
     /// Largura para cada ponto de altura.
     pub const fn ratio(self) -> f32 {
         match self {
-            Self::Square => 1.0,
+            Self::Square | Self::Sticker => 1.0,
             Self::Wide => 2.5,
             // O lugar que ela tem na lista, sem a borda: 192 por 50.
             Self::Strip => 3.84,
@@ -49,7 +50,7 @@ impl Shape {
     /// que aparece, em uma tela com escala.
     const fn stills(self) -> [u32; 3] {
         match self {
-            Self::Square => [224, 160, 128],
+            Self::Square | Self::Sticker => [224, 160, 128],
             Self::Wide | Self::Strip => [480, 360, 240],
         }
     }
@@ -57,7 +58,7 @@ impl Shape {
     /// Larguras de uma animada, da preferida ao último recurso.
     const fn motions(self) -> [u32; 3] {
         match self {
-            Self::Square => [160, 128, 96],
+            Self::Square | Self::Sticker => [160, 128, 96],
             Self::Wide | Self::Strip => [400, 280, 160],
         }
     }
@@ -327,13 +328,19 @@ impl Cut {
     /// Em 100, a imagem cobre o lugar todo. Em uma faixa dá para afastar mais, até ela caber inteira.
     pub const fn zooms(shape: Shape) -> RangeInclusive<u16> {
         match shape {
-            Shape::Strip => 25..=400,
+            Shape::Strip | Shape::Sticker => 25..=400,
             Shape::Square | Shape::Wide => 100..=400,
         }
     }
 
     pub fn new(shape: Shape) -> Self {
         Self { shape, ..Self::default() }
+    }
+
+    /// Afastado até a imagem caber inteira em um quadrado.
+    pub fn whole(self, (width, height): (u32, u32)) -> Self {
+        let part = width.min(height) * 100 / width.max(height).max(1);
+        Self { zoom: u16::try_from(part).unwrap_or(100), ..self }.inside((width, height))
     }
 
     /// Largura e altura da parte, em pontos da imagem.
@@ -372,6 +379,11 @@ impl Cut {
         let (x, y) = (shown / 2.0 - self.x * width, tall / 2.0 - self.y * height);
         Rectangle { x, y, width, height }
     }
+}
+
+/// A parte escolhida, com `shown` pontos de largura e a transparência que tiver.
+pub fn cut_out(draft: &Draft, cut: Cut, shown: u32) -> RgbaImage {
+    part_of(&draft.whole, cut, shown)
 }
 
 /// O recorte, pequeno, em JPEG, e os quadros dele, se a imagem for animada. Demora um pouco: chame
@@ -426,7 +438,11 @@ fn part_of(whole: &RgbaImage, cut: Cut, shown: u32) -> RgbaImage {
         let side = |it: f32| (it.round() as u32).max(1);
         let small =
             imageops::resize(whole, side(place.width), side(place.height), FilterType::Lanczos3);
-        let mut all = backdrop_of(whole, shown);
+        let mut all = match cut.shape {
+            // Em volta de um sticker não há nada.
+            Shape::Sticker => RgbaImage::new(shown, high),
+            _ => backdrop_of(whole, shown),
+        };
         imageops::overlay(&mut all, &small, place.x.round() as i64, place.y.round() as i64);
         return all;
     }

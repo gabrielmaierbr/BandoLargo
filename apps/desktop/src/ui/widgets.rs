@@ -13,7 +13,7 @@ use super::switch::switch;
 use super::theme::{self, Kind, Pick, Voice};
 
 /// Deixa os campos com a mesma altura dos botões.
-const FIELD: [f32; 2] = [9.9, 12.0];
+pub const FIELD: [f32; 2] = [9.9, 12.0];
 
 /// Botão de texto. Sem `on_press` ele aparece apagado.
 pub fn action<'a, Message: 'a>(label: &'a str, kind: Kind, width: f32) -> Button<'a, Message> {

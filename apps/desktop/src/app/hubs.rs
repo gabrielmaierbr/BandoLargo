@@ -75,6 +75,8 @@ pub enum HubMessage {
     Channel(i64),
     /// Da conversa, neste servidor.
     Chat(PublicKey, ChatMessage),
+    /// Põe esta reação, ou tira a minha.
+    React(i64, String),
     /// Uma imagem ficou à vista.
     Seen(PublicKey, FileId),
     /// O que foi escrito com arquivos, pronto para ir. `None` se algum não foi.
@@ -218,6 +220,8 @@ pub enum Editing {
     Member(PublicKey),
     /// O modo lento deste canal.
     Slow(i64),
+    /// Que tipo de canal é este.
+    Mode(i64),
     /// Os canais desta categoria.
     Category(i64),
     /// Pergunta antes de desligar a verificação de alguém.
@@ -285,6 +289,8 @@ pub struct Live {
     pub rewriting: Option<Rewrite>,
     /// E a que estou respondendo.
     pub replying: Option<Replying>,
+    /// Com quem falo em um canal de atendimento.
+    pub to: Option<(i64, PublicKey)>,
     /// Quanto dos arquivos já foi, de 0 a 100.
     pub sending: Option<Arc<AtomicU32>>,
     /// Canais de que já pedi as mensagens. A ligação os mantém em dia.
@@ -768,6 +774,7 @@ impl App {
             Some(poll) => post.asking(&me, key, poll),
             None => live.bind(&me, key, post),
         };
+        let post = Post { to: live.to_in(channel), ..post };
         let of = post.signature.clone();
         live.spoke.insert(channel, Instant::now());
         live.ask(Ask::Say { ticket, post });
@@ -1123,6 +1130,7 @@ impl App {
                 self.hubs.dropping = None;
                 ask(self, Ask::DropChannel { id });
             }
+            HubMessage::React(id, emoji) => self.react(id, &emoji),
             HubMessage::Keep(channel) => ask(self, Ask::ChangeChannel(channel)),
             HubMessage::EnterVoice(id) => {
                 if let Some(index) = shown {
@@ -2063,6 +2071,67 @@ mod tests {
         press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
         until([&mut ana, &mut leo], "voltar ao de texto", |_, leo| {
             leo.hubs.lives[0].channel == Some(text)
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Leo abre um atendimento, Ana responde só a ele, e Bia não vê nada disso.
+    #[test]
+    fn a_ticket_stays_between_two_people() {
+        use bandolargo_hub::Mode;
+        let (mut ana, mut leo, server, folder) = toca("atendimento");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let write = |app: &mut App, text: &str| {
+            for it in [ChatMessage::Draft(text.into()), ChatMessage::Send] {
+                press(app, HubMessage::Chat(key, it));
+            }
+        };
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        let channel = ana.hubs.lives[0].state.channels[0].clone();
+        press(&mut ana, HubMessage::Keep(Channel { mode: Some(Mode::Tickets), ..channel }));
+        until([&mut ana, &mut leo], "virar atendimento", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let live = &app.hubs.lives[0];
+                live.state.channels[0].mode == Some(Mode::Tickets)
+                    && live
+                        .channel
+                        .and_then(|id| live.state.pages.get(&id))
+                        .is_some_and(|it| it.ready)
+            })
+        });
+        let last = |app: &App| app.hubs.lives[0].visible().last().cloned();
+        let him = leo.identity.as_ref().unwrap().key();
+        write(&mut leo, "me banem sem motivo");
+        until([&mut ana, &mut leo], "chegar", |ana, _| last(ana).is_some());
+        let ticket = last(&ana).unwrap();
+        assert_eq!(ticket.whose, Some(him));
+        // Ana escolhe Leo e escreve sem responder a nada.
+        press(&mut ana, HubMessage::Extra(ExtraMessage::To(Some(him))));
+        assert_eq!(ana.hubs.lives[0].only(), Some(him));
+        write(&mut ana, "vou ver");
+        until([&mut ana, &mut leo], "a resposta", |_, leo| {
+            last(leo).is_some_and(|it| it.text() == "vou ver" && it.whose == Some(him))
+        });
+        // Enquanto algo sobe, não se troca para todos.
+        ana.hubs.lives[0].sending = Some(Arc::default());
+        press(&mut ana, HubMessage::Extra(ExtraMessage::To(None)));
+        assert_eq!(ana.hubs.lives[0].only(), Some(him));
+        ana.hubs.lives[0].sending = None;
+        press(&mut leo, HubMessage::React(ticket.id, "🫡".into()));
+        let count = |app: &App| {
+            let said = app.hubs.lives[0].said(ticket.id).unwrap();
+            said.reactions.iter().map(|it| it.who.len()).sum::<usize>()
+        };
+        until([&mut ana, &mut leo], "reagir", |ana, leo| (count(ana), count(leo)) == (1, 1));
+        press(&mut leo, HubMessage::React(ticket.id, "🫡".into()));
+        until([&mut ana, &mut leo], "tirar", |ana, leo| (count(ana), count(leo)) == (0, 0));
+        press(&mut ana, HubMessage::Extra(ExtraMessage::To(None)));
+        write(&mut ana, "aviso geral");
+        until([&mut ana, &mut leo], "para todos", |_, leo| {
+            last(leo).is_some_and(|it| it.text() == "aviso geral" && it.whose.is_none())
         });
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();

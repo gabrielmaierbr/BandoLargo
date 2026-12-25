@@ -20,8 +20,6 @@ use crate::portraits::Portraits;
 pub const SLOW: Duration = Duration::from_millis(500);
 /// Com uma conversa aberta.
 pub const QUICK: Duration = Duration::from_millis(100);
-/// Quanto tempo o botão mostra “Copiado”.
-
 /// Dono dos arquivos de uma ligação que já acabou. Nenhuma pessoa tem este número.
 pub const PAST: PeerId = PeerId(0);
 

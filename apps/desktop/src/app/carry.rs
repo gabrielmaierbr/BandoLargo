@@ -5,17 +5,24 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bandolargo_network::{Identity, PublicKey, Roster, clean_name, code, pack, unpack};
-use bandolargo_storage::{Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings};
+use bandolargo_storage::{
+    Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Store,
+};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use iced::{Task, clipboard};
 use serde::{Deserialize, Serialize};
 
 use super::{App, Message, Stage, blocked, dialog, in_background};
 use crate::portraits::Made;
+use crate::stickers;
 
 const FILE: &str = "perfil.bandolargo";
 const KIND: &str = "bandolargo";
 /// Muito acima de qualquer perfil, com a foto animada.
 const MOST: u64 = 32 * 1024 * 1024;
+/// Quanto vai da coleção de stickers.
+const STICKERS: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub enum CarryMessage {
@@ -75,6 +82,10 @@ pub struct Luggage {
     servers: Vec<SavedServer>,
     /// Os computadores da conta. As versões até a 0.16.1 a ignoram.
     links: Option<Links>,
+    /// Em que pasta fica cada amigo já vai com ele.
+    folders: Vec<Folder>,
+    /// O nome e o conteúdo, em base64.
+    stickers: Vec<(String, String)>,
 }
 
 impl Luggage {
@@ -117,6 +128,8 @@ fn unpack_into(settings: &mut Settings, luggage: &mut Luggage) {
     }
     merge(&mut settings.friends, std::mem::take(&mut luggage.friends), |it| it.code.clone());
     settings.friends.truncate(Friend::MOST);
+    merge(&mut settings.folders, std::mem::take(&mut luggage.folders), |it| it.name.clone());
+    settings.folders.truncate(Folder::MOST);
     merge(&mut settings.people, std::mem::take(&mut luggage.people), |it| it.key.clone());
     merge(&mut settings.rooms, std::mem::take(&mut luggage.rooms), |it| it.key.clone());
     settings.sort_rooms();
@@ -239,6 +252,8 @@ impl App {
     pub(super) fn luggage_with(&self, links: Option<Links>) -> Option<(Vec<u8>, String)> {
         let store = self.store.as_ref()?;
         let (banner, moving_banner) = store.banner();
+        let stickers = store.folder().map(|data| stickers::pack(&data, STICKERS));
+        let stickers = stickers.unwrap_or_default().into_iter();
         let luggage = Luggage {
             secret: store.secret()?,
             nickname: self.settings.interface.nickname.clone(),
@@ -253,6 +268,8 @@ impl App {
             // O que fica aqui continua aqui. De lá, chega-se pelo código.
             servers: self.settings.servers.iter().cloned().map(away).collect(),
             links,
+            folders: self.settings.folders.clone(),
+            stickers: stickers.map(|(name, it)| (name, STANDARD.encode(it))).collect(),
         };
         pack(&serde_json::to_vec(&luggage).ok()?).ok()
     }
@@ -287,6 +304,12 @@ impl App {
         }
         if let Some(photo) = luggage.banner {
             self.change_banner(Some(Made { photo, motion: luggage.moving_banner }));
+        }
+        if let Some(data) = self.store.as_ref().and_then(Store::folder) {
+            let open = |(name, it): (String, String)| Some((name, STANDARD.decode(it).ok()?));
+            let all: Vec<_> = luggage.stickers.into_iter().filter_map(open).collect();
+            stickers::unpack(&data, &all);
+            self.stickers = None;
         }
         self.persist();
         true

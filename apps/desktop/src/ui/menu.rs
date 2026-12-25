@@ -30,6 +30,23 @@ const PADDING: f32 = 8.0;
 /// Distância mínima até a borda da janela.
 const MARGIN: f32 = 8.0;
 
+/// Para que se escolhe um emoji ou um sticker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wish {
+    /// Reagir a esta mensagem do servidor à vista.
+    React(i64),
+    /// Escrever na conversa da sala, com um amigo ou em um servidor.
+    Room,
+    Friend(PublicKey),
+    Hub(PublicKey),
+}
+
+impl Wish {
+    pub const fn writes(self) -> bool {
+        !matches!(self, Self::React(_))
+    }
+}
+
 /// De que são as opções.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -68,6 +85,8 @@ pub enum Target {
     Member(usize, PublicKey),
     /// Para que canal de voz levar esta pessoa.
     Carry(usize, PublicKey),
+    /// A janela de emojis, em vez de opções.
+    Emoji(Wish),
     /// O jogo aberto.
     Game,
     /// A minha transmissão, na chamada minimizada.

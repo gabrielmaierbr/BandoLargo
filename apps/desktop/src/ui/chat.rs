@@ -17,7 +17,7 @@ use super::cover::cover;
 use super::files::Files;
 use super::hint::{self, hint};
 use super::icons::Icon;
-use super::menu::{self, Target};
+use super::menu::{self, Target, Wish};
 use super::theme::{self, Kind};
 use super::widgets::{caption, input, quiet, select, title};
 use super::{files, fonts, widgets};
@@ -39,6 +39,8 @@ pub struct ChatView<'a> {
     pub chat: &'a Chat,
     pub snapshot: &'a Snapshot,
     pub showing: Option<&'a Showing>,
+    /// De que conversa é, para os emojis e stickers voltarem a ela.
+    pub wish: Wish,
     /// Entre dois amigos, o nome do outro: não há a quem mais escrever.
     pub friend: Option<&'a str>,
     /// Com o outro fora, a mensagem espera por ele. O que dizer sobre isso.
@@ -154,6 +156,9 @@ impl<'a> ChatView<'a> {
 
     /// O texto, com os links sublinhados, e a prévia do primeiro.
     pub fn words(self, index: usize, line: &'a Line) -> Element<'a, Message> {
+        if let Some(all) = crate::emoji::only(&line.text) {
+            return super::picker::large(&all);
+        }
         let links = find(&line.text);
         let marks = mention::find(&line.text, self.members);
         if links.is_empty() && marks.is_empty() {
@@ -277,6 +282,7 @@ impl<'a> ChatView<'a> {
             .height(theme::CONTROL)
             .on_press(send(ChatMessage::Attach));
         let clip = hinted(clip, self.t.files.attach);
+        let field = super::picker::beside(field, self.t, self.wish);
         let warning = match self.chat.lost_recipient(self.snapshot) {
             _ if self.friend.is_some() => None,
             Some(name) => Some((t.recipient_left)(name)),

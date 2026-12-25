@@ -495,6 +495,7 @@ impl<'a> FriendsView<'a> {
             chat: &live.talk.chat,
             snapshot: &live.snapshot,
             showing: live.talk.showing.as_ref(),
+            wish: super::menu::Wish::Friend(key),
             friend: Some(name),
             later: Some(later),
             width: super::files::WIDTH,

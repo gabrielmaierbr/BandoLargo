@@ -1,7 +1,8 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
 use bandolargo_hub::{
-    Access, Channel, Grade, Member, Mood, Phase, Power, Refusal, Role, Said, Sign, VoiceChannel,
+    Access, Channel, Grade, Member, Mode, Mood, Phase, Power, Refusal, Role, Said, Sign,
+    VoiceChannel,
 };
 use bandolargo_i18n::Texts;
 use bandolargo_network::{FileId, PublicKey, Way, code};
@@ -21,7 +22,7 @@ use super::friends::FriendsMessage;
 use super::home::Home;
 use super::icons::Icon;
 use super::loader::loader;
-use super::menu::{self, Item, Target};
+use super::menu::{self, Item, Target, Wish};
 use super::motion::{enter, glide};
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
@@ -183,6 +184,29 @@ fn grades_of<'a>(live: &'a HubLive, member: &'a Member) -> impl Iterator<Item = 
     live.state.grades.iter().filter(|grade| member.grades.contains(&grade.id))
 }
 
+/// Quem cuida, cada cargo que pediu um lugar só dele, os outros, e por fim quem está fora. Cada
+/// pessoa aparece uma vez, com o lugar dela na lista do servidor.
+pub fn grouped<'a>(
+    t: &'a Texts,
+    members: &'a [Member],
+    grades: &'a [Grade],
+) -> Vec<(&'a str, Vec<(usize, &'a Member)>)> {
+    let mut all: Vec<_> = members.iter().enumerate().collect();
+    all.sort_by_key(|(_, member)| (std::cmp::Reverse(member.role), member.name.to_lowercase()));
+    let (mut here, away): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, it)| it.online);
+    let mut take = |is_in: &dyn Fn(&Member) -> bool| -> Vec<_> {
+        here.extract_if(.., |(_, member)| is_in(member)).collect()
+    };
+    let mut groups = vec![(t.hub.staff, take(&|member| member.role >= Role::Admin))];
+    for grade in grades.iter().filter(|grade| grade.apart == Some(true)) {
+        groups.push((&grade.name, take(&|member| member.grades.contains(&grade.id))));
+    }
+    groups.push((t.moods.online, take(&|_| true)));
+    groups.push((t.friends.offline, away));
+    groups.retain(|(_, all)| !all.is_empty());
+    groups
+}
+
 /// Põe ou tira.
 fn toggled(all: &[i64], id: i64) -> Vec<i64> {
     let mut next: Vec<_> = all.iter().copied().filter(|it| *it != id).collect();
@@ -204,6 +228,16 @@ pub fn chips<'a, T: AsRef<str>>(
             .into()
     });
     row(all).spacing(6).wrap().vertical_spacing(6).into()
+}
+
+/// Um canal de atendimento ou de avisos.
+pub fn mode_mark<'a>(mode: Option<Mode>, size: f32) -> Option<Element<'a, Message>> {
+    let icon = match mode? {
+        Mode::Tickets => Icon::Inbox,
+        Mode::Notices => Icon::Megaphone,
+        Mode::Open | Mode::Other => return None,
+    };
+    Some(super::icons::icon(icon, size, |c| c.secondary).into())
 }
 
 /// Só alguns veem este canal.
@@ -315,13 +349,14 @@ pub fn text_room<'a>(
     let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
     let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
     let lock = lock(channel.access.as_ref());
+    let mode = mode_mark(channel.mode, 12.0);
     let dot = (is_new && marks == 0)
         .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
     let marks = (marks > 0).then(|| marked(marks));
     let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
     let line = row![].push(grip(is_free));
     let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
-    let line = line.push(lock).push(hushed).push(dot).push(marks).spacing(6);
+    let line = line.push(mode).push(lock).push(hushed).push(dot).push(marks).spacing(6);
     let of = Sign::Text(channel.id);
     let row = view.entry(live, of, line.align_y(Center), is_shown);
     let row = row.on_press(send(HubMessage::OpenChannel(index, channel.id)));
@@ -625,7 +660,9 @@ impl<'a> HubView<'a> {
                 hint::hint(pace, self.t.hub.slow, hint::Side::Below)
             });
             let pins = self.pins_button(live);
-            let name = row![].push(sound).push(name).push(slow).push(space::horizontal());
+            let mode = mode_mark(channel.mode, 14.0);
+            let name =
+                row![].push(sound).push(name).push(mode).push(slow).push(space::horizontal());
             let name = name.push(pins).spacing(8).align_y(Center).height(42);
             let name = container(name).padding(Padding::from([0, 10]).left(16));
             column![name, line()]
@@ -1122,7 +1159,11 @@ impl<'a> HubView<'a> {
             let older = small(t.older, Kind::Secondary, theme::MEDIUM);
             container(older.on_press(send(HubMessage::Older))).center_x(Fill)
         });
-        let rows = all.iter().enumerate().map(|(at, said)| self.said(live, (at, said), None));
+        // Quem atende e escolheu uma pessoa só vê a conversa com ela.
+        let only = live.only();
+        let is_in = |said: &Said| only.is_none() || said.whose.is_none() || said.whose == only;
+        let rows = all.iter().enumerate().filter(|(_, said)| is_in(said));
+        let rows = rows.map(|(at, said)| self.said(live, (at, said), None));
         let list = column![].push(older).extend(rows).extend(unsent).spacing(8);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
         let list = scrollable(container(list).padding(16));
@@ -1181,7 +1222,10 @@ impl<'a> HubView<'a> {
             Element::from(content).map(move |message| to_other(Other::Hub(key), message))
         });
         let quoted = self.quoted(live, said);
-        let content = column![].push(quoted).push(head).push(inside).push(poll);
+        let whose = self.whose(live, said);
+        let reactions = self.reactions(live, said);
+        let content = column![].push(quoted).push(head).push(whose).push(inside).push(poll);
+        let content = content.push(reactions);
         let content = content.spacing(4).width(Fill);
         let face = self.face(index.unwrap_or(0), said.author, name, FACE);
         let line = row![known_by(face, said.author), content].spacing(10);
@@ -1202,6 +1246,7 @@ impl<'a> HubView<'a> {
             chat: &live.talk.chat,
             snapshot: &live.shelf.snapshot,
             showing: live.talk.showing.as_ref(),
+            wish: live.state.key.map_or(Wish::Room, Wish::Hub),
             friend: Some(""),
             later: None,
             width: WIDE,
@@ -1242,6 +1287,10 @@ impl<'a> HubView<'a> {
     }
 
     fn compose(self, live: &'a HubLive) -> Element<'a, Message> {
+        if self.is_mute_here(live) {
+            let words = quiet(self.t.hub.notices_note);
+            return container(words).center_x(Fill).padding([20, 12]).into();
+        }
         let chat = &live.talk.chat;
         let send = Message::Chat;
         let rewriting = live.rewriting.as_ref();
@@ -1276,6 +1325,7 @@ impl<'a> HubView<'a> {
             input(self.t.chat.hint, &chat.draft, move |text| send(ChatMessage::Draft(text)))
                 .id(super::chat::FIELD)
                 .on_submit_maybe(first.or_else(|| ready.clone()));
+        let field = super::picker::beside(field, self.t, self.chat(live).wish);
         let wide = |icon, kind| tool(icon, kind).width(theme::CONTROL).height(theme::CONTROL);
         let go = wide(Icon::Send, Kind::Primary).on_press_maybe(ready).into();
         let can_speak = live.sending.is_none() && live.channel.is_some();
@@ -1297,7 +1347,8 @@ impl<'a> HubView<'a> {
             None => message,
         });
         let answering = self.answering(live).filter(|_| is_new);
-        column![].push(answering).push(content).spacing(8).padding(12).into()
+        let desk = self.desk(live).filter(|_| is_new);
+        column![].push(desk).push(answering).push(content).spacing(8).padding(12).into()
     }
 
     /// Algum servidor em que estou é antigo, e mostra a todos que estou aqui.
@@ -1306,16 +1357,18 @@ impl<'a> HubView<'a> {
         open.any(|live| version(&live.state.running) < MOODS)
     }
 
-    /// Os que estão com o programa aberto primeiro.
+    /// Quem está com o programa aberto, por cargo, e no fim quem não está.
     fn people(self, live: &'a HubLive) -> Element<'a, Message> {
-        let mut all: Vec<_> = live.state.members.iter().enumerate().collect();
-        all.sort_by_key(|(_, member)| (!member.online, member.name.to_lowercase()));
-        let rows = all.into_iter().map(|(index, member)| self.member(index, live, member));
-        let head = text(self.t.hub.members).size(12).font(fonts::BOLD);
-        let head = container(head.style(theme::tinted(|c| c.secondary)));
-        let head = head.padding(Padding::from([0, 8]).bottom(4));
-        let list = column![head].extend(rows).spacing(2);
-        let list = column![].push(self.knocking(live)).push(list).spacing(10);
+        let groups = grouped(self.t, &live.state.members, &live.state.grades);
+        let groups = groups.into_iter().map(|(name, all)| {
+            let head = format!("{} — {}", shorten(name, 24), all.len());
+            let head = text(head).size(12).font(fonts::BOLD);
+            let head = container(head.style(theme::tinted(|c| c.secondary)));
+            let head = head.padding(Padding::from([0, 8]).bottom(4));
+            let rows = all.into_iter().map(|(index, member)| self.member(index, live, member));
+            column![head].extend(rows).spacing(2).into()
+        });
+        let list = column![].push(self.knocking(live)).extend(groups).spacing(12);
         container(scroll(container(list).padding([12, 8])))
             .width(PEOPLE)
             .height(Fill)
@@ -1596,8 +1649,9 @@ impl<'a> HubView<'a> {
                 });
             let sign = self.sign_tools(live, Sign::Text(channel.id));
             let (slow, paces) = self.pace(channel);
-            let choices = paces.or(choices);
-            let line = row![name].push(sign).push(slow).push(gate).push(keep).push(drop);
+            let (mode, modes) = self.mode(live, channel);
+            let choices = modes.or(paces).or(choices);
+            let line = row![name].push(mode).push(sign).push(slow).push(gate).push(keep).push(drop);
             let line = line.spacing(8).align_y(Center);
             column![line].push(choices).spacing(8).into()
         });
@@ -1902,7 +1956,14 @@ impl<'a> HubView<'a> {
                 send(HubMessage::ChangeGrade(Grade { powers, ..grade.clone() }))
             })
         });
-        let content = column![name, row(colors).spacing(4)].extend(powers).spacing(12);
+        // Um servidor antigo não sabe disto.
+        let apart = grade.apart.map(|apart| {
+            super::widgets::option(t.grade_apart, "", apart, move |on| {
+                send(HubMessage::ChangeGrade(Grade { apart: Some(on), ..grade.clone() }))
+            })
+        });
+        let content = column![name, row(colors).spacing(4)].extend(powers).push(apart);
+        let content = content.spacing(12);
         container(content).padding(12).width(Fill).style(theme::inset).into()
     }
 

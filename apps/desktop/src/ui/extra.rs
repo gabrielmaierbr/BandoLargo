@@ -1,7 +1,8 @@
 //! O que se faz com uma mensagem de um servidor além de ler: responder, fixar, votar e denunciar.
 //! E os sons do grupo.
 
-use bandolargo_hub::{Phase, Poll, Power, Report, Role, Said, Sound, Tally};
+use bandolargo_hub::{Channel, Mode, Phase, Poll, Power, Report, Role, Said, Sound, Tally};
+use bandolargo_network::PublicKey;
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 
@@ -9,13 +10,14 @@ use super::button::{button, mark};
 use super::hint;
 use super::hubs::{HubView, send, tool, version, when};
 use super::icons::{self, Icon};
-use super::menu::{self, Item, Target};
+use super::menu::{self, Item, Target, Wish};
+use super::picker;
 use super::shell::line;
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, card, footer, input, quiet, scroll, shorten, small, title};
 use super::{call::Side, fonts};
 use crate::app::extra::ExtraMessage;
-use crate::app::{HubDialog, HubLive, HubMessage, Message};
+use crate::app::{Editing, HubDialog, HubLive, HubMessage, Message};
 
 /// A partir desta, o servidor aceita respostas, fixadas, enquetes, sons e denúncias.
 const TALKS: [u32; 3] = [0, 18, 0];
@@ -85,6 +87,7 @@ impl<'a> HubView<'a> {
         let is_poll = said.post.poll.is_some();
         let mut items = Vec::new();
         if is_open && is_new && is_here {
+            items.push(Item::More(t.react, Target::Emoji(Wish::React(id))));
             items.push(Item::Action(t.reply, extra(ExtraMessage::Reply(id))));
         }
         if is_open && is_mine && is_here && !is_poll {
@@ -140,9 +143,153 @@ impl<'a> HubView<'a> {
         let more =
             act(Icon::More, 15.0).on_press(Message::Menu(Some(menu::Menu { target, at: None })));
         let more = hint::hint(menu::opener(more, target), t.more, hint::Side::Above);
-        let acts = container(row![].push(reply).push(more)).padding(1).style(theme::panel);
+        let react = can_reply.then(|| {
+            let target = Target::Emoji(Wish::React(id));
+            let open = Message::Menu(Some(menu::Menu { target, at: None }));
+            let react = act(Icon::Smile, 14.0).on_press(open);
+            hint::hint(menu::opener(react, target), t.react, hint::Side::Above)
+        });
+        let acts =
+            container(row![].push(react).push(reply).push(more)).padding(1).style(theme::panel);
         let acts = container(acts).align_right(Fill);
         menu::spot(iced::widget::hover(content, acts), target)
+    }
+
+    /// Embaixo da mensagem, cada emoji com quantos o puseram. Clicar põe o meu, ou tira.
+    pub fn reactions(self, live: &'a HubLive, said: &'a Said) -> Option<Element<'a, Message>> {
+        if said.reactions.is_empty() {
+            return None;
+        }
+        let can = live.state.phase == Phase::Open;
+        let all = said.reactions.iter().map(|it| {
+            let is_mine = self.me.is_some_and(|me| it.who.contains(&me));
+            let names = it.who.iter().filter_map(|key| {
+                if Some(*key) == self.me {
+                    return Some(self.t.chat.you.to_owned());
+                }
+                let member = live.state.members.iter().find(|it| it.key == *key)?;
+                Some(shorten(&member.name, 20))
+            });
+            let names = names.take(12).collect::<Vec<_>>().join(", ");
+            let count = text(it.who.len().to_string()).size(12).font(fonts::SEMIBOLD);
+            let inside = row![picker::art(&it.emoji, 16.0), count].spacing(6).align_y(Center);
+            let press = send(HubMessage::React(said.id, it.emoji.clone()));
+            let chip = button(container(inside).center_y(Fill))
+                .kind(if is_mine { Kind::Selected } else { Kind::Secondary })
+                .padding([0, 8])
+                .height(26)
+                .on_press_maybe(can.then_some(press));
+            hint::hint(chip, names, hint::Side::Above)
+        });
+        Some(row(all).spacing(6).wrap().vertical_spacing(6).into())
+    }
+
+    /// Em um canal de atendimento, quem mais vê esta mensagem.
+    pub fn whose(self, live: &'a HubLive, said: &'a Said) -> Option<Element<'a, Message>> {
+        let whose = said.whose?;
+        let t = &self.t.hub;
+        let words = if Some(whose) == self.me {
+            t.only_you.to_owned()
+        } else {
+            (t.only_them)(&self.name_in(live, whose))
+        };
+        let icon = icons::icon(Icon::Lock, 10.0, |c| c.info);
+        let words = caption(words).style(theme::tinted(|c| c.info));
+        Some(row![icon, words].spacing(6).align_y(Center).into())
+    }
+
+    fn name_in(self, live: &HubLive, key: PublicKey) -> String {
+        let member = live.state.members.iter().find(|it| it.key == key);
+        let said = || live.visible().iter().find(|it| it.author == key).map(|it| &it.name);
+        member.map(|it| &it.name).or_else(said).map_or_else(|| "…".to_owned(), |it| shorten(it, 24))
+    }
+
+    /// Neste canal só quem cuida dele escreve, e não sou eu.
+    pub fn is_mute_here(self, live: &HubLive) -> bool {
+        let mode = live.channel.and_then(|id| live.state.channel(id)?.mode);
+        let is_closed = matches!(mode, Some(Mode::Notices | Mode::Other));
+        is_closed && !live.state.can(self.me, Power::Messages)
+    }
+
+    /// Em cima do campo de um canal de atendimento: quem vai ler. Quem atende escolhe com quem fala.
+    pub fn desk(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        /// Pessoas que cabem sem tomar a conversa.
+        const MOST: usize = 8;
+        let channel = live.state.channel(live.channel?)?;
+        if channel.mode != Some(Mode::Tickets) {
+            return None;
+        }
+        let t = &self.t.hub;
+        if !live.state.can(self.me, Power::Messages) {
+            let icon = icons::icon(Icon::Lock, 11.0, |c| c.secondary);
+            return Some(row![icon, caption(t.ticket_note)].spacing(6).align_y(Center).into());
+        }
+        let only = live.only();
+        let mut people: Vec<PublicKey> = Vec::new();
+        // Quem falou por último primeiro.
+        let all = live.state.pages.get(&channel.id).map_or(&[][..], |pages| &pages.all);
+        for key in only.into_iter().chain(all.iter().rev().filter_map(|said| said.whose)) {
+            if !people.contains(&key) && people.len() < MOST {
+                people.push(key);
+            }
+        }
+        if people.is_empty() {
+            return Some(caption(t.ticket_staff).into());
+        }
+        let to = |key| HubMessage::Extra(ExtraMessage::To(key));
+        let first = (t.ticket_all.to_owned(), only.is_none(), to(None));
+        let people = people
+            .into_iter()
+            .map(|key| (self.name_in(live, key), only == Some(key), to(Some(key))));
+        let chips = super::hubs::chips(std::iter::once(first).chain(people));
+        // Sem ninguém escolhido, uma resposta também vai só a quem ela responde.
+        let is_loud = only.is_none() && live.answering().is_none();
+        let words = is_loud.then(|| caption(t.ticket_staff).style(theme::tinted(|c| c.warning)));
+        Some(column![chips].push(words).spacing(6).into())
+    }
+
+    /// Em Gerenciar, o tipo de um canal: o botão que abre a escolha e, aberta, as opções.
+    pub fn mode(
+        self,
+        live: &HubLive,
+        channel: &'a Channel,
+    ) -> (Option<Element<'a, Message>>, Option<Element<'a, Message>>) {
+        let Some(now) = channel.mode.filter(|_| talks(&live.state.running)) else {
+            return (None, None);
+        };
+        let t = &self.t.hub;
+        let editing = Editing::Mode(channel.id);
+        let is_open = self.hubs.editing == Some(editing);
+        let kind = match (is_open, now) {
+            (true, _) => Kind::Selected,
+            (false, Mode::Open) => Kind::Quiet,
+            (false, _) => Kind::Secondary,
+        };
+        let icon = match now {
+            Mode::Tickets => Icon::Inbox,
+            Mode::Notices => Icon::Megaphone,
+            Mode::Open | Mode::Other => Icon::Chat,
+        };
+        let next = (!is_open).then_some(editing);
+        let tool = tool(icon, kind).on_press(send(HubMessage::Edit(next)));
+        let choices = is_open.then(|| {
+            let all = [
+                (t.mode_open, Mode::Open),
+                (t.mode_tickets, Mode::Tickets),
+                (t.mode_notices, Mode::Notices),
+            ];
+            let all = all.map(|(label, mode)| {
+                let change = Channel { mode: Some(mode), ..channel.clone() };
+                (label, mode == now, HubMessage::Keep(change))
+            });
+            let words = match now {
+                Mode::Open => t.mode_open_hint,
+                Mode::Tickets => t.mode_tickets_hint,
+                Mode::Notices | Mode::Other => t.mode_notices_hint,
+            };
+            column![super::hubs::chips(all), caption(words)].spacing(8).into()
+        });
+        (Some(hint::hint(tool, t.mode, hint::Side::Above)), choices)
     }
 
     /// A mensagem a que esta responde, em cima dela.

@@ -29,6 +29,7 @@ pub mod mosaic;
 pub mod motion;
 pub mod order;
 pub mod overlay;
+pub mod picker;
 pub mod pip;
 pub mod preferences;
 pub mod profile;

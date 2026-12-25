@@ -183,6 +183,11 @@ fn lively_hub() -> (Vec<SavedServer>, Hubs) {
     asked.post.poll = Some(poll);
     let votes = vec![(me, vec![1]), (leo, vec![1]), (bia, vec![0])];
     asked.tally = Some(Tally { votes, closed: false });
+    let reaction = |emoji: &str, who: &[PublicKey]| bandolargo_hub::Reaction {
+        emoji: emoji.into(),
+        who: who.to_vec(),
+    };
+    pages.all[1].reactions = vec![reaction("👍", &[me, leo, bia]), reaction("🔥", &[leo])];
     pages.all.push(asked);
     live.state.pins.insert(1, vec![first]);
     let sound = |id, name: &str| Sound { id, name: name.into(), sha256: String::new() };
@@ -204,6 +209,137 @@ fn lively_hub() -> (Vec<SavedServer>, Hubs) {
     live.arrange(Some(me));
     live.reply_for_photo(1);
     (servers, hubs)
+}
+
+/// Um canal de atendimento com a conversa de duas pessoas, e um de avisos.
+fn desk_hub() -> (Vec<SavedServer>, Hubs) {
+    use bandolargo_hub::{Mode, Reaction};
+    let (servers, mut hubs) = lively_hub();
+    let live = &mut hubs.lives[0];
+    let [me, leo, bia] = [1, 2, 3].map(|key| PublicKey([key; 32]));
+    live.state.role = bandolargo_hub::Role::Owner;
+    live.state.channels[0].name = "abrir-ticket".into();
+    live.state.channels[0].mode = Some(Mode::Tickets);
+    live.state.channels[1].name = "novidades".into();
+    live.state.channels[1].mode = Some(Mode::Notices);
+    let pages = live.state.pages.get_mut(&1).unwrap();
+    pages.all.truncate(3);
+    for (said, whose) in pages.all.iter_mut().zip([leo, leo, bia]) {
+        said.whose = Some(whose);
+        said.pinned = false;
+    }
+    pages.all[0].reactions = vec![
+        Reaction { emoji: "👍".into(), who: vec![me, leo] },
+        Reaction { emoji: "❤️‍🔥".into(), who: vec![leo] },
+    ];
+    live.to = Some((1, leo));
+    live.replying = None;
+    live.state.version += 1;
+    live.arrange(Some(me));
+    hubs.page = Some(HubPage::Talk(0));
+    (servers, hubs)
+}
+
+/// Alguns stickers feitos do mesmo desenho.
+fn stickers() -> Vec<crate::stickers::Sticker> {
+    use crate::stickers::{Form, Look, Sticker, make};
+    let draft = draft();
+    let cut = crate::portraits::Cut::new(crate::portraits::Shape::Sticker);
+    let looks = [(Form::Whole, false), (Form::Rounded, true), (Form::Circle, true)];
+    let all = looks.map(|(form, outline)| {
+        let made = make(&draft, cut, Look { form, outline }, 160);
+        let handle = Handle::from_rgba(160, 160, made.into_raw());
+        Sticker { path: "sticker-1.png".into(), picture: Picture::Ready(handle, (160, 160)) }
+    });
+    all.iter().cycle().take(6).cloned().collect()
+}
+
+/// Quem cuida vem primeiro, depois cada cargo que pediu o seu lugar, e no fim quem está fora.
+#[test]
+fn members_are_grouped_by_grade() {
+    use bandolargo_hub::{Grade, Role};
+    let (servers, mut hubs) = hub(Role::Owner);
+    let state = &mut hubs.lives[0].state;
+    let named = |key: u8, name: &str, grades: &[i64], online| {
+        let mut member = state.members[2].clone();
+        (member.key, member.name) = (PublicKey([key; 32]), name.into());
+        (member.grades, member.online) = (grades.to_vec(), online);
+        member
+    };
+    let new = [
+        named(10, "Robô", &[1, 2], true),
+        named(11, "Duda", &[2], true),
+        named(12, "Caio", &[2], false),
+        named(13, "Zeca", &[], true),
+    ];
+    state.members.extend(new);
+    let grade = |id, name: &str, apart| Grade {
+        id,
+        name: name.into(),
+        color: 0,
+        powers: Vec::new(),
+        apart: Some(apart),
+    };
+    state.grades = vec![grade(1, "BOTs", true), grade(2, "Moderadores", true)];
+    let t = Language::PortugueseBrazil.texts();
+    let names = |hubs: &Hubs| {
+        let state = &hubs.lives[0].state;
+        let groups = super::hubs::grouped(t, &state.members, &state.grades);
+        let names = |all: Vec<(usize, &bandolargo_hub::Member)>| {
+            all.into_iter().map(|(_, it)| it.name.clone()).collect::<Vec<_>>().join(" ")
+        };
+        groups.into_iter().map(|(name, all)| format!("{name}: {}", names(all))).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&hubs),
+        [
+            "Administração: Gabriel Leo",
+            "BOTs: Robô",
+            "Moderadores: Duda",
+            "Online: Zeca",
+            "Offline: Bia Fernandes Caio"
+        ]
+    );
+    hubs.lives[0].state.grades[1].apart = Some(false);
+    assert_eq!(names(&hubs)[2], "Online: Duda Zeca");
+    hubs.page = Some(HubPage::Talk(0));
+    let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+    assert!(simulate(page, USUAL).find("BOTs — 1").is_ok());
+}
+
+/// Quem atende vê só a conversa com quem escolheu, e quem não cuida não escreve nos avisos.
+#[test]
+fn a_desk_shows_one_talk_at_a_time() {
+    use crate::app::extra::ExtraMessage;
+    let (servers, mut hubs) = desk_hub();
+    let leo = PublicKey([2; 32]);
+    for language in Language::ALL {
+        let t = language.texts();
+        let staff = hub_view(t, &servers, &hubs);
+        let page = |view: HubView<'_>, words: &str| {
+            simulate(view.view(HubPage::Talk(0)), USUAL).find(words).is_ok()
+        };
+        assert!(page(staff, &(t.hub.only_them)("Leo")));
+        assert!(!page(staff, &(t.hub.only_them)("Bia Fernandes")), "a outra conversa espera");
+        let sent = click(staff.view(HubPage::Talk(0)), USUAL, t.hub.ticket_all);
+        let is_all =
+            |it: &Message| matches!(it, Message::Hub(HubMessage::Extra(ExtraMessage::To(None))));
+        assert!(sent.iter().any(is_all), "{sent:?}");
+        let sent = click(staff.view(HubPage::Talk(0)), USUAL, "2");
+        let is_mine =
+            |it: &Message| matches!(it, Message::Hub(HubMessage::React(1, emoji)) if emoji == "👍");
+        assert!(sent.iter().any(is_mine), "{sent:?}");
+    }
+    let t = Language::PortugueseBrazil.texts();
+    hubs.lives[0].state.role = bandolargo_hub::Role::Member;
+    let member = |hubs: &Hubs, words: &str| {
+        let view = HubView { me: Some(leo), ..hub_view(t, &servers, hubs) };
+        simulate(view.view(HubPage::Talk(0)), USUAL).find(words).is_ok()
+    };
+    assert!(member(&hubs, t.hub.ticket_note) && !member(&hubs, t.hub.ticket_all));
+    assert!(member(&hubs, t.hub.only_you));
+    hubs.lives[0].channel = Some(2);
+    assert!(member(&hubs, t.hub.notices_note));
 }
 
 /// A lista com três categorias: uma aberta, uma fechada com alguém falando e uma vazia.
@@ -300,7 +436,10 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
             signature: String::new(),
             reply: None,
             poll: None,
+            to: None,
         },
+        whose: None,
+        reactions: Vec::new(),
         preview: None,
         edit: None,
         quoted: None,
@@ -332,6 +471,7 @@ fn hub(role: bandolargo_hub::Role) -> (Vec<SavedServer>, Hubs) {
         last,
         access: None,
         slow: None,
+        mode: Some(bandolargo_hub::Mode::Open),
     };
     let voice = |id, name: &str, people: &[u8]| VoiceChannel {
         id,
@@ -934,6 +1074,34 @@ fn with_friends<'a>(t: &'static Texts, circle: &'a Circle) -> Element<'a, Messag
     Home { friends: friends(t, circle), ..home(t) }.view()
 }
 
+/// Gerenciar os perfis nunca prende ninguém, nem com um perfil só e com PIN.
+#[test]
+fn managing_profiles_always_has_a_way_out() {
+    use crate::app::{Gate, GateMessage, Shown};
+    let shown = |id: &str, name: &str| Shown {
+        profile: bandolargo_storage::profiles::Profile {
+            id: id.into(),
+            name: name.into(),
+            photo: None,
+            motion: None,
+            has_pin: true,
+        },
+        photo: None,
+        film: None,
+    };
+    for language in Language::ALL {
+        let t = language.texts();
+        for all in [vec![shown("", "Ana")], vec![shown("", "Ana"), shown("2", "Leo")]] {
+            let gate = Gate { all, managing: true, ..Gate::default() };
+            let view = || super::gate::view(t, true, &gate);
+            let sent = click(view(), SMALLEST, t.profiles.done);
+            assert!(matches!(sent[..], [Message::Gate(GateMessage::Manage)]), "{sent:?}");
+            let sent = click(view(), SMALLEST, "Ana");
+            assert!(matches!(&sent[..], [Message::Gate(GateMessage::Pick(_))]), "{sent:?}");
+        }
+    }
+}
+
 /// A lista de amigos inteira se usa na menor janela, nos três idiomas.
 #[test]
 fn friends_are_reachable() {
@@ -945,8 +1113,12 @@ fn friends_are_reachable() {
         for size in [SMALLEST, USUAL] {
             let tall = Size::new(size.width, 900.0);
             let mut all = circle();
-            let sent = click(with_friends(t, &all), size, f.copy);
-            assert!(matches!(sent[..], [Message::Friends(Said::CopyId)]), "{sent:?}");
+            // O caminho do teclado, mais lento, basta uma vez.
+            if (language, size) == (Language::Spanish, SMALLEST) {
+                let sent = keyboard::sent_by(with_friends(t, &all), size);
+                let copies = |it: &Message| matches!(it, Message::Friends(Said::CopyId));
+                assert!(sent.iter().any(copies), "{sent:?}");
+            }
             let nameless = Home { nickname: "", ..home(t) }.view();
             let sent = click(nameless, size, t.settings.configure);
             assert!(matches!(sent[..], [Message::OpenProfile]), "{sent:?}");
@@ -1667,7 +1839,9 @@ fn friends_open_beside_a_server() {
             hubs.friends = false;
             let view = |hubs: &Hubs| {
                 let mut screen = simulate(hub_view(t, &servers, hubs).view(HubPage::Talk(0)), size);
-                [t.friends.your_id, t.hub.members].map(|it| screen.find(it).is_ok())
+                let id = format!("{}:", t.friends.your_id);
+                let staff = format!("{} — 2", t.hub.staff);
+                [id, staff].map(|it| screen.find(it.as_str()).is_ok())
             };
             assert_eq!(view(&hubs), [false, size == USUAL]);
             let sent = keyboard::sent_by(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), size);
@@ -2591,7 +2765,7 @@ fn photo_is_cropped_with_the_mouse() {
     let (draft, cut) = (draft(), Cut { zoom: 200, ..Cut::default() });
     let middle = iced::Point::new(640.0, 340.0);
     let play = |steps: &[(iced::Point, iced::mouse::Event)]| {
-        let mut screen = simulate(super::crop::view(t, &draft, cut, None, None), USUAL);
+        let mut screen = simulate(super::crop::view(t, (&draft, cut), (None, None), None), USUAL);
         for (at, event) in steps {
             screen.point_at(*at);
             let _ = screen.simulate([iced::Event::Mouse(*event)]);
@@ -2607,7 +2781,7 @@ fn photo_is_cropped_with_the_mouse() {
     let sent = play(&[(middle, WheelScrolled { delta })]);
     assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Cut(Cut { zoom: 210, .. }))]));
     for size in [USUAL, SMALLEST] {
-        let view = || super::crop::view(t, &draft, cut, None, None);
+        let view = || super::crop::view(t, (&draft, cut), (None, None), None);
         let sent = click(view(), size, t.settings.photo_use);
         assert!(matches!(sent[..], [Message::Photo(PhotoMessage::Use)]), "{sent:?}");
         let sent = click(view(), size, t.actions.cancel);
@@ -2818,8 +2992,8 @@ fn main_buttons_are_reachable(language: Language) {
     let (alone, full) = (room(0), room(14));
     let t = language.texts();
     for size in [SMALLEST, USUAL] {
-        let sent = click(home(t).view(), size, t.home.create);
-        assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
+        // Um botão só: com um convite no campo, ele entra.
+        assert!(simulate(home(t).view(), size).find(t.home.create).is_err());
         let sent = click(home(t).view(), size, t.home.join_room);
         assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
         let saved = saved_rooms();
@@ -2840,7 +3014,7 @@ fn main_buttons_are_reachable(language: Language) {
         assert!(matches!(sent[..], [Message::Forget(0)]), "{sent:?}");
         // Sem convite, só dá para criar.
         let uninvited = || Home { invite: "", ..home(t) }.view();
-        assert!(click(uninvited(), size, t.home.join_room).is_empty());
+        assert!(simulate(uninvited(), size).find(t.home.join_room).is_err());
         assert!(matches!(click(uninvited(), size, t.home.create)[..], [Message::PrepareRoom]));
         for snapshot in [&alone, &full] {
             let view = || call(t, snapshot, &[]).view();
@@ -2928,7 +3102,7 @@ fn main_buttons_are_reachable_in_spanish() {
 #[test]
 fn without_a_nickname_the_program_asks_and_locked_is_locked() {
     let t = Language::PortugueseBrazil.texts();
-    let nameless = Home { nickname: "  ", ..home(t) };
+    let nameless = Home { nickname: "  ", invite: "", ..home(t) };
     // Os botões atendem, e o programa pergunta o nome antes: ver `app::guide`.
     let sent = click(nameless.view(), USUAL, t.home.create);
     assert!(matches!(sent[..], [Message::PrepareRoom]), "{sent:?}");
@@ -3259,6 +3433,38 @@ fn photos() {
             photo(&name, dark, size, layers.into());
         }
     }
+    let (deskers, desk) = desk_hub();
+    for (name, me) in [("atendimento", 1), ("atendimento-membro", 2)] {
+        let view = hub_view(pt, &deskers, &desk);
+        let view = HubView { me: Some(PublicKey([me; 32])), ..view };
+        photo(name, true, USUAL, view.view(HubPage::Talk(0)));
+    }
+    let view = hub_view(es, &deskers, &desk);
+    photo("atendimento-min-es", false, SMALLEST, view.view(HubPage::Talk(0)));
+    let mut kinds = desk_hub().1;
+    kinds.editing = Some(crate::app::Editing::Mode(1));
+    let view = hub_view(pt, &deskers, &kinds).view(HubPage::Manage(0));
+    photo("atendimento-tipo", true, Size::new(1264.0, 1500.0), view);
+    use crate::app::picker;
+    let recent = ["🔥", "💀", "🫡"].map(str::to_owned);
+    let all = stickers();
+    for (name, page, group, typed) in [
+        ("emojis", picker::Page::Emojis, None, ""),
+        ("emojis-gestos", picker::Page::Emojis, Some(1), ""),
+        ("emojis-busca", picker::Page::Emojis, None, "coraç"),
+        ("stickers", picker::Page::Stickers, None, ""),
+    ] {
+        for (name, t, dark, size) in
+            [(name.to_owned(), pt, true, USUAL), (format!("{name}-min-es"), es, false, SMALLEST)]
+        {
+            let (wish, typed) = (super::menu::Wish::Room, typed.to_owned());
+            let at = Some(iced::Point::new(size.width - 90.0, size.height - 30.0));
+            let picker = picker::Picker { wish, at, page, typed, group };
+            let view = super::picker::view(t, &picker, &recent, Some(&all), size);
+            let below = shown(t, dark, &lively).view(HubPage::Talk(0));
+            photo(&name, dark, size, iced::widget::stack![below, view].into());
+        }
+    }
     let tall = Size::new(1264.0, 1500.0);
     photo("conversa-gerenciar", true, tall, shown(pt, true, &lively).view(HubPage::Manage(0)));
     let (sorted, mut grouped) = sorted_hub();
@@ -3330,6 +3536,18 @@ fn photos() {
     let view = call(pt, &talking, &[]);
     let view = CallView { side: Some(Side::Chat), chat: &spoken, showing, ..view };
     photo("voz-no-chat", true, USUAL, view.view());
+    let mut glued = Chat::default();
+    glued.lines.clone_from(&spoken.lines);
+    glued.lines[0].files.clear();
+    glued.lines[0].text = "bora hoje 🔥 às nove 😂".into();
+    glued.lines[1].files.clear();
+    glued.lines[1].text = "💀🫡".into();
+    glued.lines[2].text.clear();
+    glued.lines[2].files[0].name = "sticker-1.png".into();
+    glued.lines[2].files[0].picture = Some(stickers()[1].picture.clone());
+    let view = call(pt, &talking, &[]);
+    let view = CallView { side: Some(Side::Chat), chat: &glued, showing: None, ..view };
+    photo("figura-no-chat", true, USUAL, view.view());
     let recorder = bandolargo_audio::note::Recorder::start(None, |_| {}).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1200));
     spoken.recorder = Some(recorder);
@@ -3380,7 +3598,10 @@ fn photos() {
         use bandolargo_hub::{Access, Grade, Power};
         let state = &mut graded.lives[0].state;
         state.running = env!("CARGO_PKG_VERSION").into();
-        let grade = |id, name: &str, color, powers| Grade { id, name: name.into(), color, powers };
+        let grade = |id, name: &str, color, powers| {
+            let apart = Some(id == 1);
+            Grade { id, name: name.into(), color, powers, apart }
+        };
         state.grades = vec![
             grade(1, "Mesa de RPG", 0, Vec::new()),
             grade(2, "Moderação", 5, vec![Power::Messages, Power::People]),
@@ -3443,6 +3664,7 @@ fn photos() {
         last: 9,
         access: None,
         slow: None,
+        mode: None,
     };
     live.state.voices[0].talk = Some(talk.clone());
     live.state.voices[1].talk =
@@ -3944,20 +4166,42 @@ fn photos() {
     }
     let draft = draft();
     let cut = crate::portraits::Cut { x: 0.62, y: 0.4, zoom: 160, ..Default::default() };
-    photo("recorte", true, USUAL, super::crop::view(pt, &draft, cut, None, None));
+    photo("recorte", true, USUAL, super::crop::view(pt, (&draft, cut), (None, None), None));
     let wide = crate::portraits::Cut::new(crate::portraits::Shape::Wide);
-    photo("recorte-banner", true, USUAL, super::crop::view(pt, &draft, wide, None, None));
+    photo("recorte-banner", true, USUAL, super::crop::view(pt, (&draft, wide), (None, None), None));
     let channel = |is_voice| Some(super::crop::Channel { name: "Counter-Strike".into(), is_voice });
     let strip = crate::portraits::Cut::new(crate::portraits::Shape::Strip);
-    photo("recorte-canal", true, USUAL, super::crop::view(pt, &draft, strip, channel(true), None));
+    photo(
+        "recorte-canal",
+        true,
+        USUAL,
+        super::crop::view(pt, (&draft, strip), (channel(true), None), None),
+    );
+    let glued = crate::portraits::Cut::new(crate::portraits::Shape::Sticker);
+    let look = crate::stickers::Look { form: crate::stickers::Form::Rounded, outline: true };
+    let sample = crate::stickers::make(&draft, glued, look, 180);
+    let sample = Some(Handle::from_rgba(180, 180, sample.into_raw()));
+    let mut making = picker::Making::default();
+    (making.look, making.sample) = (look, sample);
+    for (name, t, dark, size) in
+        [("sticker", pt, true, USUAL), ("sticker-min-es", es, false, SMALLEST)]
+    {
+        let view = super::crop::view(t, (&draft, glued), (None, Some(&making)), None);
+        photo(name, dark, size, view);
+    }
     let away = crate::portraits::Cut { zoom: 30, x: 0.0, ..strip }.inside(draft.size);
     photo(
         "recorte-canal-longe-min-es",
         false,
         SMALLEST,
-        super::crop::view(es, &draft, away, channel(false), None),
+        super::crop::view(es, (&draft, away), (channel(false), None), None),
     );
-    photo("recorte-min-es", false, SMALLEST, super::crop::view(es, &draft, cut, None, None));
+    photo(
+        "recorte-min-es",
+        false,
+        SMALLEST,
+        super::crop::view(es, (&draft, cut), (None, None), None),
+    );
     photo(
         "inicio-min-es",
         false,

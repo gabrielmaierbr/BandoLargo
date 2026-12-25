@@ -12,6 +12,7 @@ name = "BandoLargo"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 bandolargo-audio = { path = "../../crates/audio" }
 bandolargo-hotkeys = { path = "../../crates/hotkeys" }
 bandolargo-hub = { path = "../../crates/hub" }

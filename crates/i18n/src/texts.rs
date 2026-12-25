@@ -22,6 +22,7 @@ pub struct Texts {
     pub friends: FriendTexts,
     pub hub: HubTexts,
     pub deeds: DeedTexts,
+    pub picker: PickerTexts,
     pub moods: MoodTexts,
     pub crash: CrashTexts,
     pub safety: SafetyTexts,
@@ -732,6 +733,22 @@ pub struct HubTexts {
     pub category_move: &'static str,
     pub category_none: &'static str,
     pub category_up: &'static str,
+    pub react: &'static str,
+    pub only_you: &'static str,
+    pub only_them: fn(&str) -> String,
+    pub ticket_note: &'static str,
+    pub ticket_staff: &'static str,
+    pub ticket_all: &'static str,
+    pub notices_note: &'static str,
+    pub mode: &'static str,
+    pub mode_open: &'static str,
+    pub mode_tickets: &'static str,
+    pub mode_notices: &'static str,
+    pub mode_open_hint: &'static str,
+    pub mode_tickets_hint: &'static str,
+    pub mode_notices_hint: &'static str,
+    pub grade_apart: &'static str,
+    pub staff: &'static str,
     pub quiet_channel: &'static str,
     pub unquiet_channel: &'static str,
     pub marked: fn(&str, &str) -> String,
@@ -951,6 +968,28 @@ pub struct DeedTexts {
     pub unknown: &'static str,
 }
 
+/// Emojis e stickers.
+#[derive(Debug)]
+pub struct PickerTexts {
+    pub open: &'static str,
+    pub emojis: &'static str,
+    pub stickers: &'static str,
+    pub search: &'static str,
+    pub nothing: &'static str,
+    pub make: &'static str,
+    pub drop: &'static str,
+    pub none: &'static str,
+    pub form: &'static str,
+    pub form_whole: &'static str,
+    pub form_rounded: &'static str,
+    pub form_circle: &'static str,
+    pub outline: &'static str,
+    pub use_it: &'static str,
+    pub kept: &'static str,
+    pub not_now: &'static str,
+    pub failed: &'static str,
+}
+
 /// Como a pessoa aparece para os outros.
 #[derive(Debug)]
 pub struct MoodTexts {
@@ -1068,6 +1107,7 @@ pub struct FileTexts {
     pub copy_film: &'static str,
     pub copy_file: &'static str,
     pub not_copied: &'static str,
+    pub sticker_keep: &'static str,
     pub audio: &'static str,
     pub record: &'static str,
     pub recording: &'static str,

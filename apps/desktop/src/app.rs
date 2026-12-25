@@ -53,6 +53,7 @@ use crate::preview;
 use crate::report;
 use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
+use crate::stickers::{self, Sticker};
 use crate::tray;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
@@ -63,7 +64,7 @@ use crate::ui::frame::{self, FrameMessage};
 use crate::ui::friends::FriendsMessage;
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
-use crate::ui::menu::Menu;
+use crate::ui::menu::{Menu, Target};
 use crate::ui::mosaic::SIZES;
 use crate::ui::pip::Spot;
 use crate::ui::preferences::{NatTest, Preferences, ServersTest, Tab};
@@ -102,6 +103,7 @@ mod hosting;
 mod hubs;
 mod mood;
 mod overlay;
+pub mod picker;
 mod places;
 mod profile;
 mod rings;
@@ -122,6 +124,7 @@ pub use hubs::Guarding;
 pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use mood::{mood_name, my_menu};
 pub use overlay::OverlayMessage;
+use picker::{Making, Picker, PickerMessage};
 pub use profile::ProfileMessage;
 pub use rings::Called;
 pub use shelf::HUB;
@@ -226,6 +229,8 @@ pub enum Message {
     NatChecked(Nat),
     Carry(CarryMessage),
     Hub(HubMessage),
+    /// Emojis e stickers.
+    Picker(PickerMessage),
     Profile(ProfileMessage),
     /// A foto da tela já desfocada, com o número do pedido.
     Frosted(u32, Option<Handle>),
@@ -400,6 +405,11 @@ pub enum PhotoMessage {
     Use,
     /// Pronta para mandar, ou não deu.
     Made(Option<Made>),
+    /// O formato e o contorno do sticker, e a amostra dele.
+    Look(stickers::Look),
+    Sample(Option<Handle>),
+    /// O sticker está na coleção, ou não deu.
+    Stuck(Option<PathBuf>),
     Remove,
     RemoveBanner,
 }
@@ -413,6 +423,7 @@ enum ImageFor {
     Server(PublicKey),
     /// Uma larga, de um servidor ou de um canal dele.
     Sign(PublicKey, Sign),
+    Sticker,
 }
 
 #[derive(Clone)]
@@ -517,6 +528,12 @@ pub struct App {
     frosts: u32,
     /// Para que é a imagem sendo escolhida.
     image_for: ImageFor,
+    /// A janela de emojis e stickers, e em que parte ela ficou da última vez.
+    picker: Option<Picker>,
+    last_page: picker::Page,
+    /// A coleção, depois de aberta.
+    stickers: Option<Vec<Sticker>>,
+    making: Making,
     /// Os outros vão poder abrir a sala que estou criando ou abrindo.
     guests_open: bool,
     /// Um arquivo está sendo arrastado sobre a janela.
@@ -790,6 +807,10 @@ impl App {
             blocked: people_blocked,
             cropping: None,
             image_for: ImageFor::Me,
+            picker: None,
+            last_page: picker::Page::default(),
+            stickers: None,
+            making: Making::default(),
             profile: None,
             frost: None,
             is_frosting: false,
@@ -1173,7 +1194,11 @@ impl App {
                     call.set_voice_volume(id, volume);
                 }
             }
+            Message::Menu(Some(Menu { target: Target::Emoji(wish), at })) => {
+                return self.open_picker(wish, at);
+            }
             Message::Menu(menu) => self.menu = menu,
+            Message::Picker(message) => return self.pick(message),
             Message::Chosen(message) => {
                 self.menu = None;
                 return self.update(*message);
@@ -2118,6 +2143,7 @@ impl App {
                 let is_busy = self.tab.is_some()
                     || self.page.is_some()
                     || self.cropping.is_some()
+                    || self.picker.is_some()
                     || is_covered;
                 let has_chat = self.talking.is_some() || matches!(self.stage, Stage::Call(_));
                 if is_busy || !has_chat {
@@ -2267,6 +2293,31 @@ impl App {
                     path.and_then(attachment).into_iter().collect()
                 })
                 .and_then(|files| Task::done(Message::Chat(ChatMessage::Spoken(files))));
+            }
+            // Vai sozinho: o que está escrito e anexado espera.
+            ChatMessage::Sticker(path) => {
+                let files = self.that_fit(attachment(path).into_iter().collect());
+                if files.is_empty() {
+                    return Task::none();
+                }
+                let draft = std::mem::take(&mut self.talk.chat.draft);
+                let kept = std::mem::replace(&mut self.talk.chat.files, files);
+                let sent = self.write(ChatMessage::Send);
+                let is_left = !self.talk.chat.files.is_empty();
+                (self.talk.chat.draft, self.talk.chat.files) = (draft, kept);
+                if is_left && self.news.is_none() {
+                    let words = self.t().picker.not_now.to_owned();
+                    self.news = Some((words, Instant::now()));
+                }
+                return sent;
+            }
+            ChatMessage::KeepSticker(id) => {
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
+                let Some((_, snapshot)) = line else { return Task::none() };
+                let path = self.talk.chat.file(id).and_then(|card| card.here(snapshot));
+                if let Some(path) = path.map(Path::to_owned) {
+                    return self.keep_sticker(path);
+                }
             }
             // Se não der para mandar agora, fica como um anexo.
             ChatMessage::Spoken(files) => {
@@ -2882,8 +2933,7 @@ impl App {
         if self.recording.is_some() || !self.focused {
             return Task::none();
         }
-        if self.menu.is_some() {
-            self.menu = None;
+        if self.menu.take().is_some() || self.picker.take().is_some() {
             return Task::none();
         }
         if self.report.take().is_some()
@@ -3232,6 +3282,18 @@ impl App {
                     Task::done(Message::Photo(PhotoMessage::Picked(path)))
                 });
             }
+            // Uma animada vai como está: recortar perderia os quadros.
+            PhotoMessage::Picked(path) if self.image_for == ImageFor::Sticker => {
+                let data = self.store.as_ref().and_then(Store::folder);
+                return in_background(move || {
+                    if stickers::is_moving(&path) {
+                        let kept = data.and_then(|data| stickers::keep_file(&data, &path).ok());
+                        return PhotoMessage::Stuck(kept);
+                    }
+                    PhotoMessage::Opened(portraits::open(&path).map(Arc::new))
+                })
+                .map(|done| Message::Photo(done.unwrap_or(PhotoMessage::Opened(None))));
+            }
             PhotoMessage::Picked(path) => {
                 return in_background(move || portraits::open(&path).map(Arc::new))
                     .map(|draft| Message::Photo(PhotoMessage::Opened(draft.flatten())));
@@ -3242,12 +3304,37 @@ impl App {
                     ImageFor::Me | ImageFor::Server(_) => Shape::Square,
                     ImageFor::Banner => Shape::Wide,
                     ImageFor::Sign(_, of) => shape_of(of),
+                    ImageFor::Sticker => Shape::Sticker,
                 };
-                self.cropping = Some((draft, Cut::new(shape)));
+                let cut = Cut::new(shape);
+                let is_whole = shape == Shape::Sticker;
+                let cut = if is_whole { cut.whole(draft.size) } else { cut };
+                self.cropping = Some((draft, cut));
+                return self.sample_sticker();
             }
             PhotoMessage::Cut(cut) => {
                 if let Some((_, now)) = &mut self.cropping {
                     *now = cut;
+                }
+                return self.sample_sticker();
+            }
+            PhotoMessage::Look(look) => {
+                let old = std::mem::replace(&mut self.making.look, look);
+                if let Some((draft, cut)) = &mut self.cropping
+                    && old.form != look.form
+                {
+                    // Em um formato, a imagem o preenche; senão, aparece inteira.
+                    let start = Cut::new(cut.shape);
+                    let is_whole = look.form == stickers::Form::Whole;
+                    *cut = if is_whole { start.whole(draft.size) } else { start };
+                }
+                return self.sample_sticker();
+            }
+            PhotoMessage::Sample(sample) => return self.sampled(sample),
+            PhotoMessage::Stuck(path) => return self.stuck(path.as_deref()),
+            PhotoMessage::Use if self.image_for == ImageFor::Sticker => {
+                if let Some((draft, cut)) = self.cropping.take() {
+                    return self.make_sticker(draft, cut);
                 }
             }
             PhotoMessage::Cancel => self.cropping = None,
@@ -3263,7 +3350,7 @@ impl App {
             PhotoMessage::Made(Some(made)) => match self.image_for {
                 ImageFor::Server(key) => return self.send_image(key, None, made),
                 ImageFor::Sign(key, of) => return self.send_image(key, Some(of), made),
-                ImageFor::Me => self.change_photo(Some(made)),
+                ImageFor::Me | ImageFor::Sticker => self.change_photo(Some(made)),
                 ImageFor::Banner => self.change_banner(Some(made)),
             },
             PhotoMessage::Remove => self.change_photo(None),
@@ -4023,7 +4110,10 @@ impl App {
         let has_chat = self.side == Some(Side::Chat) || self.talk.chat.enlarged.is_some();
         let other = self.visible_other().and_then(|other| self.talk_of(other));
         let mut chats = has_chat.then_some(&self.talk).into_iter().chain(other);
-        if chats.any(Talk::is_moving) {
+        let is_picking = self.picker.as_ref().is_some_and(|it| it.page == picker::Page::Stickers);
+        let collection = self.stickers.as_ref().filter(|_| is_picking);
+        let is_moving = collection.is_some_and(|all| crate::ui::picker::is_moving(all));
+        if is_moving || chats.any(Talk::is_moving) {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
         } else if self.is_gate_moving()
             || self.portraits.is_moving(!self.is_call_large())
@@ -4148,7 +4238,8 @@ impl App {
         } else {
             let channel = || self.cropped_channel();
             let crop = self.cropping.as_ref();
-            crop.map(|(draft, cut)| crop::view(self.t(), draft, *cut, channel(), frost))
+            let making = (self.image_for == ImageFor::Sticker).then_some(&self.making);
+            crop.map(|(draft, cut)| crop::view(self.t(), (draft, *cut), (channel(), making), frost))
         };
         let above = above.filter(|_| needs_terms || self.is_dialog_ready());
         // Em tela cheia, nada tapa o que se assiste.
@@ -4156,6 +4247,7 @@ impl App {
         let toasts = toasts.filter(|_| above.is_none());
         let ring = self.ringing().filter(|_| self.rings.window.is_none() && !needs_terms);
         let screen = iced::widget::stack![behind(above.is_some(), self.with_friend_overlay())]
+            .push(self.picker_view())
             .push(toasts)
             .push(above)
             .push(ring.map(Ring::over))
