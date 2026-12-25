@@ -95,9 +95,23 @@ fn parse(file: &[u8]) -> Option<Vec<f32>> {
 /// Sons tocando ao mesmo tempo. O mais antigo cede a vez.
 const VOICES: usize = 4;
 
+/// O que se pede para tocar.
+enum Request {
+    Cue(Cue),
+    /// Um som do grupo, que tem o volume dele. Quem pede fica com outra cópia: a última nunca acaba
+    /// aqui, onde liberar memória atrasaria o som.
+    Jingle(Arc<[f32]>),
+}
+
+/// Algo tocando.
+enum Playing {
+    Cue(&'static [f32]),
+    Jingle(Arc<[f32]>),
+}
+
 struct Mixer {
-    requests: Consumer<Cue>,
-    playing: [Option<(&'static [f32], usize)>; VOICES],
+    requests: Consumer<Request>,
+    playing: [Option<(Playing, usize)>; VOICES],
     next: usize,
     /// O toque de chamada, que se repete até alguém responder.
     ringing: Arc<AtomicBool>,
@@ -111,8 +125,8 @@ const REST: usize = 38_400;
 const FADE: f32 = 1.0 / 4_800.0;
 
 impl Mixer {
-    fn new(requests: Consumer<Cue>, ringing: Arc<AtomicBool>) -> Self {
-        let playing = [None; VOICES];
+    fn new(requests: Consumer<Request>, ringing: Arc<AtomicBool>) -> Self {
+        let playing = [const { None }; VOICES];
         Self { requests, playing, next: 0, ringing, ring: None, ring_volume: 0.0 }
     }
 
@@ -130,34 +144,44 @@ impl Mixer {
         sample
     }
 
-    fn fill(&mut self, output: &mut [f32], channels: usize, volume: f32) {
+    /// `volume` é o dos avisos, e `jingles`, o dos sons do grupo.
+    fn fill(&mut self, output: &mut [f32], channels: usize, volume: f32, jingles: f32) {
         if self.ringing.load(Ordering::Relaxed) && self.ring.is_none() {
             (self.ring, self.ring_volume) = (Some(0), 1.0);
         }
-        while let Ok(cue) = self.requests.pop() {
-            self.playing[self.next] = Some((cue.samples(), 0));
+        while let Ok(request) = self.requests.pop() {
+            let new = match request {
+                Request::Cue(cue) => Playing::Cue(cue.samples()),
+                Request::Jingle(samples) => Playing::Jingle(samples),
+            };
+            self.playing[self.next] = Some((new, 0));
             self.next = (self.next + 1) % VOICES;
         }
         for frame in output.chunks_exact_mut(channels) {
-            let mut sum = self.ring();
+            let mut sum = self.ring() * volume;
             for slot in &mut self.playing {
-                let Some((samples, position)) = slot else { continue };
+                let Some((playing, position)) = slot else { continue };
+                let (samples, volume) = match playing {
+                    Playing::Cue(samples) => (*samples, volume),
+                    Playing::Jingle(samples) => (&**samples, jingles),
+                };
                 if let Some(sample) = samples.get(*position) {
-                    sum += sample;
+                    sum += sample * volume;
                     *position += 1;
                 } else {
                     *slot = None;
                 }
             }
-            frame.fill((sum * volume).clamp(-1.0, 1.0));
+            frame.fill(sum.clamp(-1.0, 1.0));
         }
     }
 }
 
 /// Saída própria dos sons, que continua depois que a chamada fecha.
 pub struct Cues {
-    requests: Producer<Cue>,
+    requests: Producer<Request>,
     volume: Arc<AtomicU8>,
+    jingles: Arc<AtomicU8>,
     ringing: Arc<AtomicBool>,
     output: Keeper,
 }
@@ -172,25 +196,37 @@ impl Cues {
         let mixer = Mixer::new(received, ringing.clone());
         let mixer = Arc::new(Mutex::new(mixer));
         let volume = Arc::new(AtomicU8::new(volume));
-        let loudness = volume.clone();
+        let jingles = Arc::new(AtomicU8::new(100));
+        let loudness = (volume.clone(), jingles.clone());
         let output = Keeper::start(Flow::Output, device, move |device| {
             let (mixer, loudness) = (mixer.clone(), loudness.clone());
             platform::play(
                 device,
                 2,
                 Box::new(move |data, channels, _| {
-                    let volume = f32::from(loudness.load(Ordering::Relaxed)) / 100.0;
+                    let read = |it: &AtomicU8| f32::from(it.load(Ordering::Relaxed)) / 100.0;
+                    let (volume, jingles) = (read(&loudness.0), read(&loudness.1));
                     let mut mixer = mixer.lock().unwrap_or_else(PoisonError::into_inner);
-                    mixer.fill(data, channels, volume);
+                    mixer.fill(data, channels, volume, jingles);
                 }),
             )
         });
-        Self { requests, volume, ringing, output }
+        Self { requests, volume, jingles, ringing, output }
     }
 
     pub fn play(&mut self, cue: Cue) {
         // Fila cheia: melhor perder um aviso que acumular.
-        let _ = self.requests.push(cue);
+        let _ = self.requests.push(Request::Cue(cue));
+    }
+
+    /// Um som do grupo. Quem chama precisa guardar uma cópia enquanto ele toca.
+    pub fn play_jingle(&mut self, samples: &Arc<[f32]>) {
+        let _ = self.requests.push(Request::Jingle(samples.clone()));
+    }
+
+    /// O volume dos sons do grupo, de 0 a 100.
+    pub fn set_jingles(&self, volume: u8) {
+        self.jingles.store(volume.min(100), Ordering::Relaxed);
     }
 
     /// O toque de chamada, até ser desligado.
@@ -252,11 +288,11 @@ mod tests {
         let mut mixer = Mixer::new(received, ringing.clone());
         let turn = Cue::FriendCall.samples().len() + REST;
         let mut output = vec![0.0; turn * 2];
-        mixer.fill(&mut output, 1, 1.0);
+        mixer.fill(&mut output, 1, 1.0, 1.0);
         assert!(output[..turn] == output[turn..] && output[..turn] != vec![0.0; turn]);
         ringing.store(false, Ordering::Relaxed);
         let mut output = vec![0.0; 9_600];
-        mixer.fill(&mut output, 1, 1.0);
+        mixer.fill(&mut output, 1, 1.0, 1.0);
         assert!(mixer.ring.is_none() && output[4_900..].iter().all(|it| *it == 0.0));
     }
 
@@ -264,16 +300,29 @@ mod tests {
     fn mixes_overlapping_sounds_then_goes_silent() {
         let (mut requests, received) = RingBuffer::new(16);
         let mut mixer = Mixer::new(received, Arc::default());
-        requests.push(Cue::MicOn).unwrap();
-        requests.push(Cue::MicOff).unwrap();
+        requests.push(Request::Cue(Cue::MicOn)).unwrap();
+        requests.push(Request::Cue(Cue::MicOff)).unwrap();
         let mut output = vec![0.0; 960];
-        mixer.fill(&mut output, 2, 0.5);
+        mixer.fill(&mut output, 2, 0.5, 1.0);
         let expected = (Cue::MicOn.samples()[300] + Cue::MicOff.samples()[300]) * 0.5;
         assert!((output[600] - expected).abs() < 1e-6 && (output[601] - expected).abs() < 1e-6);
         for _ in 0..100 {
-            mixer.fill(&mut output, 2, 0.5);
+            mixer.fill(&mut output, 2, 0.5, 1.0);
         }
         assert_eq!(output, vec![0.0; 960]);
         assert!(mixer.playing.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_jingle_has_its_own_volume_and_ends() {
+        let (mut requests, received) = RingBuffer::new(16);
+        let mut mixer = Mixer::new(received, Arc::default());
+        let sound: Arc<[f32]> = vec![0.5; 100].into();
+        requests.push(Request::Jingle(sound.clone())).unwrap();
+        let mut output = vec![0.0; 200];
+        mixer.fill(&mut output, 1, 0.0, 0.5);
+        assert!(output[..100].iter().all(|it| (it - 0.25).abs() < 1e-6));
+        assert!(output[100..].iter().all(|it| *it == 0.0) && mixer.playing[0].is_none());
+        assert_eq!(Arc::strong_count(&sound), 1);
     }
 }

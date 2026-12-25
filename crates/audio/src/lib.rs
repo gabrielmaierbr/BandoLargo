@@ -10,6 +10,7 @@ pub mod codec;
 mod cues;
 mod engine;
 mod gate;
+pub mod jingle;
 mod keeper;
 mod level;
 mod microphone;
