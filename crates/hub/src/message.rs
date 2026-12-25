@@ -44,11 +44,11 @@ pub struct Hello {
     /// Que este computador é um dos que podem usar a conta. Desde a 0.17.1.
     #[serde(default)]
     pub badge: Option<Badge>,
-    /// De quando é o meu perfil neste computador. Ver [`Likeness::at`]. Desde a 0.18.1.
+    /// De quando é o meu perfil neste computador. Ver [`Likeness::at`]. Desde a 0.19.0.
     #[serde(default)]
     pub look: u64,
     /// Sorteada cada vez que alguém entra em um perfil. A conta fica ativa em um computador por vez.
-    /// Desde a 0.18.1.
+    /// Desde a 0.19.0.
     #[serde(default)]
     pub session: String,
 }
@@ -67,7 +67,7 @@ impl Likeness {
 }
 
 impl Hello {
-    /// 4: o perfil igual em todos os computadores da conta. Desde a 0.18.1.
+    /// 4: o perfil igual em todos os computadores da conta. Desde a 0.19.0.
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
@@ -124,7 +124,7 @@ pub struct Member {
     /// Usa a segunda verificação. Só para quem cuida das pessoas.
     #[serde(default)]
     pub guarded: bool,
-    /// Quem cuida das pessoas disse que isto é um bot. Desde a 0.18.1.
+    /// Quem cuida das pessoas disse que isto é um bot. Desde a 0.19.0.
     #[serde(default)]
     pub bot: bool,
 }
@@ -242,7 +242,7 @@ pub struct VoiceChannel {
     pub people: Vec<PublicKey>,
     #[serde(default)]
     pub access: Option<Access>,
-    /// Só estas pessoas o veem, seja qual for o cargo. Desde a 0.18.1, como o de baixo.
+    /// Só estas pessoas o veem, seja qual for o cargo. Desde a 0.19.0, como o de baixo.
     #[serde(default)]
     pub circle: Option<Vec<PublicKey>>,
     /// `None`: não tem PIN. Verdadeiro: falta eu digitá-lo, e nada do que há dentro vem.
@@ -295,7 +295,7 @@ pub struct Channel {
     /// Quem escreve e quem lê. `None` em um pedido deixa como está. Desde a 0.18.0.
     #[serde(default)]
     pub mode: Option<Mode>,
-    /// Só estas pessoas o veem, seja qual for o cargo. Desde a 0.18.1, como o de baixo.
+    /// Só estas pessoas o veem, seja qual for o cargo. Desde a 0.19.0, como o de baixo.
     #[serde(default)]
     pub circle: Option<Vec<PublicKey>>,
     /// `None`: não tem PIN. Verdadeiro: falta eu digitá-lo, e nada do que há dentro vem.
@@ -1163,4 +1163,34 @@ pub enum Trouble {
     WrongCode,
     /// O PIN deste canal é outro.
     WrongPin,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Com outra palavra aqui, o que já foi escrito nos servidores deixaria de valer.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        let server = PublicKey([1; 32]);
+        let post = Post {
+            channel: 1,
+            at: 2,
+            text: "oi".into(),
+            files: Vec::new(),
+            signature: String::new(),
+            reply: None,
+            poll: None,
+            to: None,
+        };
+        let edit = Edit { at: 1, text: "oi".into(), signature: String::new() };
+        let preview = LinkPreview {
+            link: "a".into(),
+            title: "b".into(),
+            picture: None,
+            signature: String::new(),
+        };
+        let all = [post.signed(server), edit.signed(server, "x"), preview.signed(server, "x")];
+        assert_eq!(brand::print(&all.each_ref().map(Vec::as_slice)), 0xeb26_b590_93f5_18b3);
+    }
 }

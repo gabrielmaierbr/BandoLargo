@@ -464,6 +464,12 @@ mod tests {
 
     use super::*;
 
+    /// Com outra palavra aqui, as fotos animadas já escolhidas não abririam.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(brand::print(&[MARK]), 0xc80d_a174_7c54_2603);
+    }
+
     /// A imagem tem quatro cores, uma em cada canto.
     #[test]
     fn the_chosen_part_is_what_goes() {

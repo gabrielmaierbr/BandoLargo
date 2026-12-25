@@ -86,6 +86,7 @@ mod tests {
             "",
             "bando",
             "BANDO-K7QW",
+            "NEKO-K7QW",
             "a..b",
             "a.b:porta",
             "a.b:0",

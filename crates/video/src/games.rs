@@ -48,7 +48,7 @@ const NOT_GAMES: &[&str] = &[
     "gamebarftserver", "minecraftlauncher", "prismlauncher", "multimc", "curseforge", "modrinth app",
     "overwolf", "wallpaper32", "wallpaper64", "wallpaperservice32", "ui32", "ui64",
     // Conversa e transmissão.
-    "discord", "discordcanary", "discordptb", "bandolargo", "ts3client_win64", "teamspeak", "slack",
+    "discord", "discordcanary", "discordptb", "bandolargo", "nekoyobu", "ts3client_win64", "teamspeak", "slack",
     "ms-teams", "teams", "zoom", "skype", "telegram", "whatsapp", "signal", "obs64", "obs32",
     "streamlabs obs", "xsplit.core", "medal", "outplayed", "parsecd", "anydesk", "teamviewer",
     "rustdesk", "mstsc",

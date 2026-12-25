@@ -34,8 +34,11 @@ fn join(room: &str, host: Option<(&str, u64)>) -> Result<Socket, u16> {
     let address = format!("ws://{}/v1/room/{room}", server());
     let mut request = address.into_client_request().unwrap();
     if let Some((owner, epoch)) = host {
-        request.headers_mut().insert("X-Bando-Owner", owner.repeat(64).parse().unwrap());
-        request.headers_mut().insert("X-Bando-Epoch", epoch.into());
+        // Com um nome e com o outro, na mesma sala.
+        let names = [["X-Bando-Owner", "X-Bando-Epoch"], ["X-Neko-Owner", "X-Neko-Epoch"]];
+        let [first, second] = names[usize::from(epoch % 2 == 0)];
+        request.headers_mut().insert(first, owner.repeat(64).parse().unwrap());
+        request.headers_mut().insert(second, epoch.into());
     }
     match connect(request) {
         Ok((socket, _)) => {
@@ -150,7 +153,8 @@ fn everyone_online_is_counted_and_nobody_is_named() {
 fn write(room: &str, letter: &str, data: &[u8]) -> u16 {
     let address = format!("ws://{}/v1/room/{room}", server());
     let mut request = address.into_client_request().unwrap();
-    request.headers_mut().insert("X-Bando-Letter", letter.repeat(64).parse().unwrap());
+    let name = if letter == "b" { "X-Neko-Letter" } else { "X-Bando-Letter" };
+    request.headers_mut().insert(name, letter.repeat(64).parse().unwrap());
     let (mut socket, _) = connect(request).unwrap();
     socket.send(Message::binary(data.to_vec())).unwrap();
     close_code(&mut socket)

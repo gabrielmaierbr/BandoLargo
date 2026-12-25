@@ -208,7 +208,7 @@ impl Node {
 
     pub(super) fn share_invite(&mut self) {
         if let Some(invite) = self.hosting.as_ref().and_then(Hosting::ready_invite) {
-            let message = Control::Invite(invite.to_string());
+            let message = Control::Invite(invite.in_old_words());
             self.broadcast(&message);
         }
     }

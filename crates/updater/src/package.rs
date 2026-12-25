@@ -29,14 +29,19 @@ pub fn pack(folder: &str, program: &Path, others: &[&Path], package: &Path) -> R
     Ok(())
 }
 
+/// Onde o que se baixa espera a hora de entrar, ao lado do programa.
+pub fn folder(brand: &brand::Brand) -> String {
+    format!("{}-atualizacao", brand.name)
+}
+
 /// Caminho dentro da pasta do programa. `None` para o que sairia dela, ou mexeria nos dados.
 fn inside(folder: &str, path: &Path) -> Option<PathBuf> {
     let path = path.strip_prefix(folder).ok()?;
     let is_plain = path.components().all(|part| matches!(part, Component::Normal(_)));
     let first = path.components().next()?.as_os_str();
-    let is_data = ["Data", "dados", "BandoLargo-atualizacao"]
-        .iter()
-        .any(|name| first.eq_ignore_ascii_case(name));
+    let mut kept = ["Data", "dados"].map(str::to_owned).into_iter();
+    let is_data = kept.any(|name| first.eq_ignore_ascii_case(name))
+        || brand::ALL.iter().any(|brand| first.eq_ignore_ascii_case(self::folder(brand)));
     (is_plain && !is_data).then(|| path.to_owned())
 }
 

@@ -19,6 +19,7 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::handshake::client::{
     ClientHandshake, Request as HttpRequest, Response as HttpResponse,
 };
+use tungstenite::http::HeaderMap;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
@@ -114,6 +115,13 @@ enum As<'a> {
     Writer(&'a str),
 }
 
+/// O que o servidor disse neste cabeçalho, com qualquer dos nomes.
+fn header<'a>(all: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut names = brand::ALL.iter().map(|brand| format!("{}{name}", brand.header));
+    names.find_map(|name| all.get(name)?.to_str().ok())
+}
+
+/// Vai sempre com o primeiro nome: é o que todos os servidores entendem.
 fn connect(server: &str, room: &str, who: As<'_>) -> io::Result<Socket> {
     let address = address(server, &format!("room/{room}"));
     let mut request = address.into_client_request().map_err(failed)?;
@@ -136,7 +144,7 @@ fn connect(server: &str, room: &str, who: As<'_>) -> io::Result<Socket> {
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
             Err(match answer.status().as_u16() {
                 // Outros sites também respondem 404. O nosso se identifica.
-                404 if answer.headers().contains_key("X-Bando") => ErrorKind::NotFound,
+                404 if header(answer.headers(), "").is_some() => ErrorKind::NotFound,
                 409 => ErrorKind::AlreadyExists,
                 _ => ErrorKind::ConnectionRefused,
             }
@@ -602,8 +610,8 @@ pub fn stamp(server: &str, hash: &str) -> Option<(u64, String)> {
     else {
         return None;
     };
-    let header = |name| answer.headers().get(name)?.to_str().ok().map(str::to_owned);
-    Some((header("X-Bando-Time")?.parse().ok()?, header("X-Bando-Signature")?))
+    let header = |name| header(answer.headers(), name);
+    Some((header("-Time")?.parse().ok()?, header("-Signature")?.to_owned()))
 }
 
 /// Confere se o servidor existe e é um ponto de encontro. Demora até alguns segundos.

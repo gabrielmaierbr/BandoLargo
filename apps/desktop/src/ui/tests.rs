@@ -80,7 +80,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         dark: true,
         nickname: "Gabriel",
         portraits: portraits(),
-        invite: "BANDO-K7QWMRT4XH2PZN8CASWAVABKXLRHTKY",
+        invite: "NEKO-K7QWMRT4XH2PZN8CASWAVABKXLRHTKY",
         bad_invite: false,
         pasted: None,
         rooms: &[],

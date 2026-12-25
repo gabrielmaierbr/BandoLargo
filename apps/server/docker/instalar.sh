@@ -5,6 +5,9 @@
 command -v systemctl > /dev/null || { echo "Este sistema não usa systemd."; exit 1; }
 cd "$(dirname "$0")" || exit 1
 place=$(pwd)
+# O programa pode vir a trocar de nome: vale o arquivo que estiver aqui.
+program=bandolargo-servidor
+[ -f "$program" ] || program=nekoyobu-servidor
 unit=/etc/systemd/system/bandolargo.service
 if [ "$1" = remover ]; then
     systemctl disable --now bandolargo
@@ -12,10 +15,10 @@ if [ "$1" = remover ]; then
     echo "Pronto. O chat e os arquivos continuam em $place/dados."
     exit 0
 fi
-[ -f bandolargo-servidor ] || { echo "Falta o bandolargo-servidor nesta pasta."; exit 1; }
+[ -f "$program" ] || { echo "Falta o bandolargo-servidor nesta pasta."; exit 1; }
 # Com a conta de quem é dona da pasta, e nunca com a de administrador, se houver outra.
 owner=${SUDO_USER:-$(stat -c %U .)}
-chmod +x bandolargo-servidor
+chmod +x "$program"
 mkdir -p dados && chown -R "$owner" dados
 cat > "$unit" <<UNIT
 [Unit]
@@ -26,7 +29,7 @@ Wants=network-online.target
 [Service]
 User=$owner
 WorkingDirectory=$place
-ExecStart="$place/bandolargo-servidor" dados
+ExecStart="$place/$program" dados
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
@@ -38,4 +41,4 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload && systemctl enable --now bandolargo || exit 1
 sleep 2
-./bandolargo-servidor saude && echo "Ligado. Mensagens e código do dono: journalctl -u bandolargo"
+"./$program" saude && echo "Ligado. Mensagens e código do dono: journalctl -u bandolargo"

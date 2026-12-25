@@ -15,31 +15,55 @@ fn program() -> Option<PathBuf> {
 
 /// Falso também quando quem abre sozinho é outra cópia do programa, em outra pasta.
 pub fn starts_with_system() -> bool {
-    program().is_some_and(|program| system::read(NAME) == Some(line(&program)))
+    program().is_some_and(|program| {
+        let line = line(&program);
+        brand::ALL.iter().any(|brand| system::read(brand.name).as_ref() == Some(&line))
+    })
 }
 
 /// Liga ou desliga.
 pub fn start_with_system(on: bool) -> io::Result<()> {
     if on {
         let program = program().ok_or(io::ErrorKind::NotFound)?;
-        system::write(NAME, &line(&program))
+        system::write(NAME, &line(&program))?;
     } else {
-        system::remove(NAME)
+        system::remove(NAME)?;
+    }
+    forget_other();
+    Ok(())
+}
+
+/// A linha com o outro nome não pode abrir este programa uma segunda vez, nem depois de desligado.
+fn forget_other() {
+    let ours = program().map(|program| line(&program));
+    if ours.is_some() && system::read(brand::OTHER.name) == ours {
+        let _ = system::remove(brand::OTHER.name);
     }
 }
 
 /// A pasta mudou de lugar: a linha passa a apontar para cá. Se a de lá ainda existe, é outra cópia, e
 /// fica como está.
+///
+/// Vale também para a linha com o outro nome, que passa a ter o de hoje.
 pub fn follow_folder() {
-    let Some(old) = system::read(NAME) else { return };
-    let is_gone = old.strip_prefix('"').and_then(|rest| rest.split_once('"'));
-    let is_gone = is_gone.is_some_and(|(path, _)| !Path::new(path).exists());
-    if is_gone && let Some(program) = program() {
-        let _ = system::write(NAME, &line(&program));
+    let Some(ours) = program().map(|program| line(&program)) else { return };
+    let is_gone = |old: &str| {
+        let path = old.strip_prefix('"').and_then(|rest| rest.split_once('"'));
+        path.is_some_and(|(path, _)| !Path::new(path).exists())
+    };
+    if system::read(NAME).is_some_and(|old| is_gone(&old)) {
+        let _ = system::write(NAME, &ours);
+    }
+    let other = system::read(brand::OTHER.name);
+    if other.is_some_and(|old| old == ours || is_gone(&old)) {
+        let is_done = system::read(NAME).is_some() || system::write(NAME, &ours).is_ok();
+        if is_done {
+            let _ = system::remove(brand::OTHER.name);
+        }
     }
 }
 
-const NAME: &str = "BandoLargo";
+const NAME: &str = brand::NOW.name;
 
 fn line(program: &Path) -> String {
     format!("\"{}\" {HIDDEN}", program.display())
@@ -132,7 +156,7 @@ mod system {
         }
         let line = line.replace('%', "%%");
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName=BandoLargo\nExec={line}\nTerminal=false\n"
+            "[Desktop Entry]\nType=Application\nName={NAME}\nExec={line}\nTerminal=false\n"
         );
         fs::write(file, text)
     }

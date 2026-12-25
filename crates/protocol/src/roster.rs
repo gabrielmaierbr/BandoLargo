@@ -177,6 +177,12 @@ pub fn judge(
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, os computadores vinculados deixariam de valer.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(brand::print(&[LIST, PROOF]), 0xa493_806f_d5a9_30a2);
+    }
+
     fn pairs<const N: usize>() -> [Pair; N] {
         [(); N].map(|()| Pair::random().unwrap())
     }

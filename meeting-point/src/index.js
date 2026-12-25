@@ -69,8 +69,16 @@ export default {
   },
 };
 
+/** O que o programa mandou neste cabeçalho. Ele pode vir a trocar de nome: os dois valem. */
+function said(request, name) {
+  return request.headers.get(`X-Bando-${name}`) ?? request.headers.get(`X-Neko-${name}`);
+}
+
+/** Diz que é este servidor, com os dois nomes. */
+const HERE = { "X-Bando": "1", "X-Neko": "1" };
+
 async function stamp(env, hash) {
-  const headers = { "X-Bando": "1", "Cache-Control": "no-store" };
+  const headers = { ...HERE, "Cache-Control": "no-store" };
   if (env.STAMP_KEY) {
     const now = String(Date.now());
     const key = await crypto.subtle.importKey(
@@ -82,10 +90,11 @@ async function stamp(env, hash) {
     );
     const signed = new TextEncoder().encode(`BandoLargo carimbo 1\0${now}\0${hash}`);
     const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, signed));
-    headers["X-Bando-Time"] = now;
-    headers["X-Bando-Signature"] = [...signature]
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
+    const proof = [...signature].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    for (const name of Object.keys(HERE)) {
+      headers[`${name}-Time`] = now;
+      headers[`${name}-Signature`] = proof;
+    }
   }
   return new Response(null, { status: 404, headers });
 }
@@ -161,9 +170,9 @@ export class Room extends DurableObject {
   }
 
   async fetch(request) {
-    const owner = request.headers.get("X-Bando-Owner");
+    const owner = said(request, "Owner");
     if (owner !== null) return this.receiveHost(owner, request);
-    const letter = request.headers.get("X-Bando-Letter");
+    const letter = said(request, "Letter");
     if (letter === null || !LETTER.test(letter)) return this.receiveGuest();
     // Só para desistir do pedido, ou para quem não está.
     return this.host() ? this.receiveGuest(letter) : this.accept("writer", { letter });
@@ -182,7 +191,7 @@ export class Room extends DurableObject {
   }
 
   async receiveHost(owner, request) {
-    const epoch = Number(request.headers.get("X-Bando-Epoch"));
+    const epoch = Number(said(request, "Epoch"));
     if (!OWNER.test(owner) || !Number.isSafeInteger(epoch) || epoch < 0) {
       return new Response(null, { status: 400 });
     }
@@ -227,7 +236,7 @@ export class Room extends DurableObject {
   }
 
   async receiveGuest(letter) {
-    if (!this.host()) return new Response(null, { status: 404, headers: { "X-Bando": "1" } });
+    if (!this.host()) return new Response(null, { status: 404, headers: HERE });
     const isOpen = (socket) => socket.readyState === WebSocket.OPEN;
     if (this.ctx.getWebSockets("guest").filter(isOpen).length >= MAX_GUESTS) {
       return new Response(null, { status: 503 });

@@ -120,7 +120,7 @@ fn without_private(words: &str) -> String {
         // “::” sozinho é de um nome do Rust.
         if is_address && bare.contains(|it: char| it.is_ascii_hexdigit()) {
             clean.push_str("[IP]");
-        } else if word.starts_with("BANDO-") {
+        } else if brand::bare_invite(word).is_some() {
             clean.push_str("[convite]");
         } else {
             clean.push_str(word);
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn the_report_has_nothing_private() {
-        let words = "erro em 200.1.2.3:4000 e [2804:14c::7]:47800, \"10.0.0.2\" do convite BANDO-K7QWMRT4 \
+        let words = "erro em 200.1.2.3:4000 e [2804:14c::7]:47800, \"10.0.0.2\" do convite NEKO-K7QWMRT4 \
                      em std::fmt::write, versão 0.16.0, app.rs:12:5";
         let clean = without_private(words);
         for private in ["200.1", "2804", "10.0.0.2", "K7QW"] {

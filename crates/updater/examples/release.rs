@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-use bandolargo_updater::{KEY, MANIFEST, Manifest, Release, SIGNATURE, System, hex, pack};
+use bandolargo_updater::{KEY, Manifest, Release, System, hex, pack};
 
 /// O que vai com o servidor, além do programa.
 const KIT: &str = "apps/server/docker";
@@ -29,7 +29,12 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         }
         ["docker", package, compose, ref others @ ..] => {
             let others: Vec<_> = others.iter().map(Path::new).collect();
-            pack(System::Server.folder(), Path::new(compose), &others, Path::new(package))?;
+            pack(
+                &System::Server.folder(&brand::NOW),
+                Path::new(compose),
+                &others,
+                Path::new(package),
+            )?;
             println!("{package}");
         }
         ["sign", key, version, folder, windows, linux, server, linux_server, ref others @ ..] => {
@@ -39,25 +44,26 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             }
             let folder = Path::new(folder);
             let others: Vec<_> = others.iter().map(Path::new).collect();
-            let build = |system: System,
-                         program: &str|
-             -> Result<_, Box<dyn Error + Send + Sync>> {
-                let (program, package) = (Path::new(program), folder.join(system.package(version)));
-                if program.file_name() != Some(system.program().as_ref()) {
-                    return Err(format!("o programa precisa se chamar {}", system.program()).into());
-                }
-                let kit: &[&str] = match system {
-                    System::Server => &["LEIA-ME.txt", "atualizar.bat"],
-                    System::LinuxServer => &["LEIA-ME.txt", "instalar.sh", "atualizar.sh"],
-                    System::Windows | System::Linux => &[],
+            let build =
+                |system: System, program: &str| -> Result<_, Box<dyn Error + Send + Sync>> {
+                    let (program, package) =
+                        (Path::new(program), folder.join(system.package(&brand::NOW, version)));
+                    let name = system.program(&brand::NOW);
+                    if program.file_name() != Some(name.as_ref()) {
+                        return Err(format!("o programa precisa se chamar {name}").into());
+                    }
+                    let kit: &[&str] = match system {
+                        System::Server => &["LEIA-ME.txt", "atualizar.bat"],
+                        System::LinuxServer => &["LEIA-ME.txt", "instalar.sh", "atualizar.sh"],
+                        System::Windows | System::Linux => &[],
+                    };
+                    let kit: Vec<_> = kit.iter().map(|name| Path::new(KIT).join(name)).collect();
+                    let mut others = others.clone();
+                    others.extend(kit.iter().map(std::path::PathBuf::as_path));
+                    pack(&system.folder(&brand::NOW), program, &others, &package)?;
+                    println!("{}", package.display());
+                    Ok(Release::of(program, &package)?)
                 };
-                let kit: Vec<_> = kit.iter().map(|name| Path::new(KIT).join(name)).collect();
-                let mut others = others.clone();
-                others.extend(kit.iter().map(std::path::PathBuf::as_path));
-                pack(system.folder(), program, &others, &package)?;
-                println!("{}", package.display());
-                Ok(Release::of(program, &package)?)
-            };
             let linux = build(System::Linux, linux)?;
             let (windows, server) =
                 (build(System::Windows, windows)?, build(System::Server, server)?);
@@ -65,8 +71,9 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             let manifest =
                 Manifest::new(version, windows, Some(linux), Some(server), Some(linux_server));
             let text = serde_json::to_vec_pretty(&manifest)?;
-            fs::write(folder.join(SIGNATURE), pair.sign(&text))?;
-            fs::write(folder.join(MANIFEST), text)?;
+            let name = brand::NOW.manifest;
+            fs::write(folder.join(format!("{name}.sig")), pair.sign(&text))?;
+            fs::write(folder.join(name), text)?;
         }
         _ => {
             return Err("uso: release key <chave> | \

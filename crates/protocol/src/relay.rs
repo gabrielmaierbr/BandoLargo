@@ -126,6 +126,13 @@ pub fn wrap_relayed(number: Number, data: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, um programa não entenderia o endereço que o outro mandou.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        let IpAddr::V6(ip) = address_of([9; 8]).ip() else { panic!() };
+        assert_eq!(brand::print(&[&ip.octets()]), 0x8ab7_eedf_1614_9879);
+    }
+
     #[test]
     fn numbers_look_like_addresses_and_back() {
         let ticket = Ticket::random().unwrap();

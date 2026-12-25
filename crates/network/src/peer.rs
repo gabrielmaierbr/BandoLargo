@@ -76,7 +76,7 @@ fn public(sdp: &str) -> Vec<SocketAddr> {
     let mut known = HashSet::new();
     all.retain(|address| known.insert(*address));
     // Os primeiros são os da placa principal. Só eles dizem como é a rede.
-    let count = sdp.lines().find_map(|line| line.trim().strip_prefix(MAIN)?.parse().ok());
+    let count = sdp.lines().find_map(|line| main_count(line.trim())?.parse().ok());
     all.truncate(count.unwrap_or(usize::MAX));
     all
 }
@@ -86,7 +86,7 @@ fn public(sdp: &str) -> Vec<SocketAddr> {
 fn relayed_only(sdp: &str) -> String {
     let is_kept = |line: &&str| {
         let Some(candidate) = line.trim().strip_prefix("a=candidate:") else {
-            return !line.starts_with(MAIN);
+            return main_count(line).is_none();
         };
         let ip = candidate.split_whitespace().nth(4).and_then(|ip| ip.parse().ok());
         ip.is_some_and(|ip| number_of(SocketAddr::new(ip, 0)).is_some())
@@ -111,6 +111,12 @@ fn offered(sdp: &str) -> String {
 
 /// Quantos dos caminhos vistos de fora são da placa principal.
 const MAIN: &str = "a=x-bando-principal:";
+/// O mesmo, dito por um programa com o outro nome.
+const OTHER_MAIN: &str = "a=x-neko-principal:";
+
+fn main_count(line: &str) -> Option<&str> {
+    line.strip_prefix(MAIN).or_else(|| line.strip_prefix(OTHER_MAIN))
+}
 
 fn with_count(sdp: String, sockets: &Sockets) -> String {
     format!("{sdp}{MAIN}{}\r\n", sockets.public().len())
@@ -820,6 +826,8 @@ mod tests {
         let other = "a=candidate:3 1 udp 1694498558 100.9.9.9:1 9 typ srflx raddr 0.0.0.0 rport 0";
         let other = other.replace("100.9.9.9:1 9", "100.9.9.9 900");
         assert_eq!(public(&format!("{sdp}{other}\r\n")).len(), 2);
-        assert_eq!(public(&format!("{sdp}{other}\r\n{MAIN}1\r\n")), [first]);
+        for main in [MAIN, OTHER_MAIN] {
+            assert_eq!(public(&format!("{sdp}{other}\r\n{main}1\r\n")), [first]);
+        }
     }
 }

@@ -39,7 +39,7 @@ pub use firewall::{Firewall, ask_firewall, firewall, open_firewall};
 mod idle;
 pub use idle::idle;
 mod instance;
-pub use instance::{Instance, ONLY};
+pub use instance::{Instance, only};
 mod overlay;
 pub use overlay::{Corner, hover, in_front, vanish};
 mod startup;

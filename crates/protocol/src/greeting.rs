@@ -11,6 +11,8 @@ use crate::who::PublicKey;
 
 /// Muda quando dois programas deixam de se entender.
 const VERSION: &str = "BandoLargo/4";
+/// O mesmo, dito por um programa com o outro nome.
+const OTHER_VERSION: &str = "Nekoyobu/4";
 /// Nenhum texto legítimo chega perto disto.
 const MAX_TEXT: u32 = 64 * 1024;
 /// Letras de um apelido ou nome de sala.
@@ -128,7 +130,7 @@ impl Request {
 
     /// `None` quando o outro programa é de outra versão.
     pub fn read(stream: &mut impl Read) -> io::Result<Option<Self>> {
-        if read_text(stream)? != VERSION {
+        if ![VERSION, OTHER_VERSION].contains(&&*read_text(stream)?) {
             return Ok(None);
         }
         let mut request: Self = read_json(stream)?;
@@ -242,6 +244,10 @@ mod tests {
         let mut data = Vec::new();
         write_text(&mut data, "OutroPrograma/9").unwrap();
         assert_eq!(Request::read(&mut data.as_slice()).unwrap(), None);
+        // Com o outro nome é o mesmo programa.
+        let mut data = Vec::new();
+        write_text(&mut data, OTHER_VERSION).unwrap();
+        assert!(Request::read(&mut data.as_slice()).is_err());
         let mut data = Vec::new();
         write_text(&mut data, VERSION).unwrap();
         write_text(&mut data, "{\"secret\":1}").unwrap();

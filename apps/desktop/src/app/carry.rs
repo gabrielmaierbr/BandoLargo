@@ -21,8 +21,8 @@ use super::{App, Message, Stage, blocked, dialog, in_background};
 use crate::portraits::Made;
 use crate::stickers;
 
-const FILE: &str = "perfil.bandolargo";
-const KIND: &str = "bandolargo";
+/// Como termina o nome do arquivo. O outro nome também abre.
+const KIND: &str = brand::NOW.file;
 /// Muito acima de qualquer perfil, com a foto animada.
 const MOST: u64 = 32 * 1024 * 1024;
 /// Quanto vai da coleção de stickers.
@@ -119,7 +119,9 @@ impl Luggage {
 
 /// Pergunta qual é o arquivo, e o lê. `None` se não deu. Desistir não responde nada.
 pub fn choose(main: Option<iced::window::Id>) -> Task<Option<Arc<Vec<u8>>>> {
-    let chosen = dialog(main, |dialog| dialog.add_filter("BandoLargo", &[KIND]).pick_file());
+    let chosen = dialog(main, |dialog| {
+        dialog.add_filter(brand::NOW.name, &brand::ALL.map(|it| it.file)).pick_file()
+    });
     chosen.and_then(|chosen| {
         let path = PathBuf::from(chosen.path());
         in_background(move || {
@@ -253,7 +255,10 @@ impl App {
         };
         let (file, code) = (Arc::new(file), Arc::new(code));
         let chosen = dialog(self.main, |dialog| {
-            dialog.set_file_name(FILE).add_filter("BandoLargo", &[KIND]).save_file()
+            dialog
+                .set_file_name(format!("perfil.{KIND}"))
+                .add_filter(brand::NOW.name, &[KIND])
+                .save_file()
         });
         chosen.and_then(move |chosen| {
             let (path, file) = (PathBuf::from(chosen.path()), file.clone());

@@ -23,7 +23,7 @@ use super::App;
 /// Diz de que servidor é a pasta, para o programa e para quem a encontrar.
 const MARK: &str = "codigo.txt";
 /// Pastas que já têm dono, ao lado do programa.
-const TAKEN: [&str; 3] = ["Data", "dados", "BandoLargo-atualizacao"];
+const TAKEN: [&str; 2] = ["Data", "dados"];
 
 fn has_data(folder: &Path) -> bool {
     folder.join(DATABASE).is_file()
@@ -47,7 +47,8 @@ fn folder_in(base: &Path, name: &str, code: &str) -> PathBuf {
         return base.to_owned();
     }
     let name = clean_file_name(name);
-    let is_taken = TAKEN.iter().any(|taken| taken.eq_ignore_ascii_case(&name));
+    let is_taken = TAKEN.iter().any(|taken| taken.eq_ignore_ascii_case(&name))
+        || brand::ALL.iter().any(|it| bandolargo_updater::folder(it).eq_ignore_ascii_case(&name));
     let name = if is_taken { format!("{name} (servidor)") } else { name };
     let is_free = |folder: &PathBuf| {
         let is_empty = || fs::read_dir(folder).is_ok_and(|mut all| all.next().is_none());
@@ -311,7 +312,7 @@ mod tests {
         let choose = |name| folder_in(&base, name, "ABCD-EFGH-JKLM");
         assert_eq!(choose("Somente os de verdade"), base.join("Somente os de verdade"));
         assert_eq!((choose("Vazia"), choose("Cheia")), (base.join("Vazia"), base.join("Cheia 2")));
-        for name in ["Data", "data", "BandoLargo-atualizacao"] {
+        for name in ["Data", "data", "BandoLargo-atualizacao", "nekoyobu-atualizacao"] {
             assert_eq!(choose(name), base.join(format!("{name} (servidor)")));
         }
         // Um nome que o sistema não aceita, ou que sairia dali.

@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use bandolargo_i18n::Texts;
 use bandolargo_session::MuteState;
 use bandolargo_storage::place;
-use bandolargo_window::{Instance, ONLY, Tray, TrayEvent, TrayMenu};
+use bandolargo_window::{Instance, Tray, TrayEvent, TrayMenu, only};
 use tokio::sync::Notify;
 
 static EVENTS: Mutex<Vec<TrayEvent>> = Mutex::new(Vec::new());
@@ -59,8 +59,10 @@ pub fn menu(t: &Texts, mute: Option<MuteState>) -> TrayMenu {
 /// aparece, e este deve fechar. `BANDO_OUTRO` separa as cópias de teste da que está em uso.
 pub fn claim() -> bool {
     let Some(data) = place::data() else { return true };
-    let only =
-        std::env::var("BANDO_OUTRO").map_or_else(|_| ONLY.to_owned(), |it| format!("{ONLY}-{it}"));
+    let only = only().map(|name| match std::env::var("BANDO_OUTRO") {
+        Ok(other) => format!("{name}-{other}"),
+        Err(_) => name,
+    });
     let instance = Instance::claim(&only, &data, || send(TrayEvent::Open));
     let is_first = instance.is_some();
     *lock(&HELD) = instance;

@@ -196,7 +196,7 @@ pub struct Key {
 
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}", self.invite, self.pass)
+        write!(f, "{} {}", self.invite.in_old_words(), self.pass)
     }
 }
 

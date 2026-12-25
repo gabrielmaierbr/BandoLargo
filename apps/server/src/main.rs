@@ -47,7 +47,7 @@ fn check(port: Option<u16>) -> Result<()> {
 
 /// Dentro do Docker, o programa não se troca: a pasta dele é só de leitura.
 fn updater() -> Option<bandolargo_updater::Updater> {
-    let is_docker = std::env::var_os("BANDO_DADOS").is_some();
+    let is_docker = brand::data_variable().is_some();
     if is_docker { None } else { bandolargo_updater::Updater::server(env!("CARGO_PKG_VERSION")) }
 }
 
@@ -80,7 +80,7 @@ fn look_for_updates() {
 }
 
 fn data(folder: Option<PathBuf>) -> PathBuf {
-    let folder = folder.or_else(|| std::env::var_os("BANDO_DADOS").map(PathBuf::from));
+    let folder = folder.or_else(brand::data_variable);
     folder.unwrap_or_else(|| PathBuf::from("dados"))
 }
 

@@ -166,6 +166,12 @@ fn level(samples: &mut Vec<f32>) -> Result<(), Trouble> {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, os sons já escolhidos não abririam.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(brand::print(&[MARK]), 0xce65_36c8_5f51_db5e);
+    }
+
     /// WAV de 16 bits com um tom, em quantos canais e na taxa que se quiser.
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
     fn wav(seconds: f32, rate: u32, channels: u16, strength: f32) -> Vec<u8> {

@@ -98,6 +98,15 @@ fn context(reply_to: Option<Mark>) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, um convite levaria a outra sala.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(
+            brand::print(&[Seal::new("K7QW").unwrap().room().unwrap().as_bytes()]),
+            0x1022_aaa7_d22a_a7a1
+        );
+    }
+
     #[test]
     fn only_the_same_secret_opens_and_answers_match_their_request() {
         let (ana, leo) = (Seal::new("K7QWMRT4").unwrap(), Seal::new("K7QWMRT4").unwrap());

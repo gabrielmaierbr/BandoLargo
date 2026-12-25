@@ -81,6 +81,12 @@ pub fn unpack(file: &[u8], code: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, nenhum perfil já exportado abriria.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(brand::print(&[MARK, OWN]), 0xa013_acfd_c897_464e);
+    }
+
     #[test]
     fn only_the_account_opens_its_own() {
         let sealed = seal_own(&[1; 32], b"frase").unwrap();

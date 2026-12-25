@@ -27,7 +27,6 @@ const TAG: usize = 16;
 /// Letras que não se confundem ao copiar à mão.
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE: usize = 25;
-const KIND: &str = ".bando";
 const FILES: &str = "arquivos";
 /// Está ao lado das cópias quando a pessoa escolhe não proteger a pasta.
 const CODE_FILE: &str = "codigo do backup.txt";
@@ -267,13 +266,14 @@ fn read_head(from: &mut impl Read) -> io::Result<Head> {
 }
 
 fn open(folder: &Path, at: u64, secret: &Secret) -> io::Result<(Head, impl Read + use<>)> {
-    let file = BufReader::new(File::open(folder.join(name_of(at)))?);
+    let file = BufReader::new(File::open(file_of(folder, at))?);
     let mut from = Opener::new(secret, file)?;
     Ok((read_head(&mut from)?, from))
 }
 
-fn name_of(at: u64) -> String {
-    format!("copia-{at}{KIND}")
+/// A cópia desta hora, com o nome que ela tiver.
+fn file_of(folder: &Path, at: u64) -> PathBuf {
+    brand::find(|brand| folder.join(format!("copia-{at}{}", brand.backup)))
 }
 
 fn now() -> u64 {
@@ -286,7 +286,8 @@ pub fn all(folder: &Path) -> Vec<u64> {
     let mut all: Vec<u64> = names
         .filter_map(|file| {
             let name = file.file_name().into_string().ok()?;
-            name.strip_prefix("copia-")?.strip_suffix(KIND)?.parse().ok()
+            let name = name.strip_prefix("copia-")?;
+            brand::ALL.iter().find_map(|brand| name.strip_suffix(brand.backup))?.parse().ok()
         })
         .collect();
     all.sort_unstable_by(|a, b| b.cmp(a));
@@ -404,7 +405,7 @@ fn write_copy(
     let head = Head { setup: setup.clone(), files: names };
     // Duas no mesmo segundo não podem ter o mesmo nome.
     let at = now().max(all(folder).first().map_or(0, |last| last + 1));
-    whole(&folder.join(name_of(at)), |out| {
+    whole(&file_of(folder, at), |out| {
         let mut out = Sealer::new(secret, out)?;
         write_head(&mut out, &head)?;
         io::copy(&mut BufReader::new(File::open(copy)?), &mut out)?;
@@ -418,7 +419,7 @@ fn trim(folder: &Path, plan: &Plan, secret: &Secret) {
     let all = all(folder);
     let keep = usize::try_from(plan.keep.max(1)).unwrap_or(usize::MAX).min(all.len());
     for old in &all[keep..] {
-        let _ = fs::remove_file(folder.join(name_of(*old)));
+        let _ = fs::remove_file(file_of(folder, *old));
     }
     let mut cited = HashSet::new();
     for at in &all[..keep] {
@@ -553,6 +554,13 @@ fn work(server: &Path, setup: &Setup, plan: &Plan, shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Com outra palavra aqui, nenhum backup já feito abriria.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        let secret = Secret::of(&"A".repeat(CODE)).unwrap();
+        assert_eq!(brand::print(&[MARK, &secret.derive("dados", b"sal")]), 0xc3b7_1db4_0a91_6b66);
+    }
 
     fn sealed(secret: &Secret, data: &[u8]) -> Vec<u8> {
         let mut out = Sealer::new(secret, Vec::new()).unwrap();

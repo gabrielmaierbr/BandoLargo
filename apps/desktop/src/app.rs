@@ -3442,7 +3442,10 @@ impl App {
         let was_asked = is_mine && self.created;
         let rooms = &mut self.settings.rooms;
         // O mesmo convite é a mesma sala, mesmo que a regra de quem a abre tenha mudado.
-        let invite = |key: &str| key.rsplit_once(' ').map(|(invite, _)| invite.to_owned());
+        let invite = |key: &str| {
+            let (invite, _) = key.rsplit_once(' ')?;
+            Some(brand::bare_invite(invite).unwrap_or(invite).to_owned())
+        };
         let known = |room: &SavedRoom| {
             invite(&room.key) == invite(&key) || self.saved_as.as_ref() == Some(&room.key)
         };

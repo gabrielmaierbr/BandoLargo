@@ -3,8 +3,11 @@
 
 use std::path::Path;
 
-/// O nome que vale para o computador inteiro.
-pub const ONLY: &str = "BandoLargo-unico";
+/// Os nomes que valem para o computador inteiro. São os dois, sempre nesta ordem: uma versão com um
+/// nome não abre junto de outra com o outro, já que as duas usariam a mesma conta.
+pub fn only() -> [String; 2] {
+    [brand::OLD, brand::NEW].map(|brand| format!("{}-unico", brand.name))
+}
 
 /// Nome curto para um caminho, igual em qualquer versão do programa (FNV-1a). Até a 0.13.2, só ele
 /// valia: segue reservado, para aquelas versões também não abrirem junto com esta.
@@ -27,13 +30,12 @@ impl Instance {
     ///
     /// Se o sistema não deixar conferir, vale abrir.
     pub fn claim(
-        only: &str,
+        only: &[String],
         data: &Path,
         on_call: impl Fn() + Send + Clone + 'static,
     ) -> Option<Self> {
-        let names = [only.to_owned(), name(data)];
-        names
-            .iter()
+        only.iter()
+            .chain([&name(data)])
             .map(|name| system::claim(name, on_call.clone()))
             .collect::<Option<_>>()
             .map(Self)
@@ -131,12 +133,19 @@ mod tests {
     fn second_copy_calls_the_first() {
         let path = std::env::temp_dir().join(format!("bando-{}.exe", std::process::id()));
         let (sender, calls) = channel();
-        let only = format!("bando-teste-{}", std::process::id());
+        let id = std::process::id();
+        let only = ["um", "dois"].map(|name| format!("bando-teste-{name}-{id}"));
+        // Outra versão, que só conhece o segundo nome.
+        let half = [only[1].clone()];
+        let strange = [format!("bando-antiga-{id}")];
         let first = Instance::claim(&only, &path, move || sender.send(()).unwrap()).unwrap();
         assert!(calls.try_recv().is_err());
         // De outra pasta também não abre, e a de uma versão antiga, que só conhece a pasta, também não.
-        for (only, path) in [(&*only, path.with_extension("outro")), ("bando-antiga", path.clone())]
-        {
+        for (only, path) in [
+            (&only[..], path.with_extension("outro")),
+            (&half, path.with_extension("outro")),
+            (&strange, path.clone()),
+        ] {
             assert!(Instance::claim(only, &path, || {}).is_none());
             calls.recv_timeout(Duration::from_secs(2)).expect("a primeira não foi chamada");
         }

@@ -1,5 +1,5 @@
 //! Quem passa da porta de um canal: um PIN, ou só algumas pessoas escolhidas, com o aval de toda a
-//! administração. Desde a 0.18.1.
+//! administração. Desde a 0.19.0.
 
 use serde::{Deserialize, Serialize};
 

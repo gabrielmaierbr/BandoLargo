@@ -73,9 +73,6 @@ pub fn same_secret(right: &str, given: &str) -> bool {
         && given.bytes().zip(right.bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
-/// Começo do código, para a pessoa reconhecer o que copiou.
-const PREFIX: &str = "BANDO-";
-
 /// Cinco bits por letra.
 fn letters(bytes: &[u8]) -> String {
     let (mut text, mut buffer, mut bits) = (String::new(), 0_u32, 0);
@@ -127,6 +124,24 @@ fn checksum(bytes: &[u8]) -> [u8; 2] {
 /// grupo, e não é criptografia: quem tem o convite precisa do endereço para chegar à sala.
 impl fmt::Display for Invite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(brand::INVITE, f)
+    }
+}
+
+impl Invite {
+    /// O mesmo código como as versões até a 0.18.0 o leem. É o que os programas mandam uns aos
+    /// outros, e o que fica nas salas salvas.
+    pub fn in_old_words(&self) -> String {
+        struct Old<'a>(&'a Invite);
+        impl fmt::Display for Old<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.write(brand::OLD.invite, f)
+            }
+        }
+        Old(self).to_string()
+    }
+
+    fn write(&self, prefix: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut content = Vec::new();
         if let Some(server) = &self.server {
             content.extend([1, u8::try_from(server.len()).map_err(|_| fmt::Error)?]);
@@ -151,7 +166,7 @@ impl fmt::Display for Invite {
             content.extend(address.port().to_be_bytes());
         }
         content.extend(checksum(&[&content, self.secret.as_bytes()].concat()));
-        write!(f, "{PREFIX}{}{}", self.secret, letters(&content))
+        write!(f, "{prefix}{}{}", self.secret, letters(&content))
     }
 }
 
@@ -200,7 +215,7 @@ impl FromStr for Invite {
     fn from_str(text: &str) -> Result<Self, ()> {
         // Aplicativos de conversa podem quebrar o código em linhas.
         let text: String = text.split_whitespace().collect::<String>().to_ascii_uppercase();
-        let code = text.strip_prefix(PREFIX).ok_or(())?;
+        let code = brand::bare_invite(&text).ok_or(())?;
         let (secret, rest) = code.split_at_checked(SECRET_LEN).ok_or(())?;
         let content = bytes(rest).filter(|_| bytes(secret).is_some()).ok_or(())?;
         let (content, sum) = content.split_last_chunk::<2>().ok_or(())?;
@@ -251,8 +266,13 @@ mod tests {
         assert!(!code.contains("200") && !code.contains('.') && code.len() < 45, "{code}");
         assert_eq!(code.to_lowercase().parse(), Ok(invite.clone()));
         let (start, end) = code.split_at(20);
-        assert_eq!(format!("{start}\n {end}").parse(), Ok(invite));
-        for index in PREFIX.len()..code.len() - 1 {
+        assert_eq!(format!("{start}\n {end}").parse(), Ok(invite.clone()));
+        // O começo diz o que é, e os dois nomes valem. O resto é o mesmo.
+        let old = invite.in_old_words();
+        assert!(code.starts_with("NEKO-") && old.starts_with("BANDO-"));
+        assert_eq!(brand::bare_invite(&old), brand::bare_invite(&code));
+        assert_eq!(old.parse(), Ok(invite.clone()));
+        for index in brand::INVITE.len()..code.len() - 1 {
             let mut wrong = code.clone().into_bytes();
             wrong[index] = if wrong[index] == b'A' { b'B' } else { b'A' };
             assert!(String::from_utf8(wrong).unwrap().parse::<Invite>().is_err(), "{index}");
@@ -275,7 +295,8 @@ mod tests {
 
     #[test]
     fn rejects_malformed_text() {
-        for text in ["", "BANDO-", "192.168.0.10:47800#AAAAAAAAAAAAAAAA", "BANDO-ÇÇÇÇÇÇÇÇÇÇÇ"]
+        for text in
+            ["", "BANDO-", "NEKO-", "192.168.0.10:47800#AAAAAAAAAAAAAAAA", "BANDO-ÇÇÇÇÇÇÇÇÇÇÇ"]
         {
             assert!(text.parse::<Invite>().is_err(), "{text}");
         }

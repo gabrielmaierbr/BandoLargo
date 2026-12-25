@@ -54,7 +54,7 @@ timeout 15 "$home/copia/$(basename "$real")" > /dev/null 2>&1 || fail "abriu a m
 
 echo "== outra pessoa entra na mesma sala"
 press 1210 26; invite=$(xclip -selection clipboard -o)
-[[ "$invite" == BANDO-* ]] || fail "não copiou o convite"
+[[ "$invite" == NEKO-* ]] || fail "não copiou o convite"
 other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"; touch "$other/portatil.txt"
 printf 'version = 2\nterms = 3\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
@@ -108,7 +108,7 @@ for _ in $(seq 40); do cmp -s "$call/Bando.AppImage" "$real" && break; sleep 0.5
 cmp "$call/Bando.AppImage" "$real" || fail "não trocou no meio da chamada"
 sleep 14; photo de-volta-na-sala
 printf nada | xclip -selection clipboard; press 1210 26
-[[ "$(xclip -selection clipboard -o)" == BANDO-* ]] || fail "não voltou à sala"
+[[ "$(xclip -selection clipboard -o)" == NEKO-* ]] || fail "não voltou à sala"
 grep -q resume "$call/Data/Settings/interface.toml" && fail "voltaria à sala para sempre"
 pkill -f "$call/Bando.AppImage" || true
 echo "tudo certo"

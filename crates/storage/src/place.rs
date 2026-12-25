@@ -2,6 +2,9 @@
 //!
 //! Até a 0.12.3 eles ficavam em `Data`, ao lado do programa. Na primeira vez, os de lá vêm para cá.
 //! Com um arquivo `portatil.txt` ao lado do programa, continuam ao lado dele.
+//!
+//! A pasta tem o nome do programa. Se ele mudar, a de quem já a tem continua sendo a mesma: nada é
+//! levado de lugar, e os caminhos salvos nas preferências continuam certos.
 
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
@@ -57,10 +60,10 @@ impl Surroundings {
         }
         let own = self.data_home.as_ref().map(PathBuf::from).filter(|path| path.is_absolute());
         let own = if self.is_windows {
-            own.map(|own| own.join("BandoLargo").join("Data"))
+            own.map(|own| brand::find(|brand| own.join(brand.name).join("Data")))
         } else {
             let own = own.or_else(|| Some(Path::new(self.home.as_ref()?).join(".local/share")));
-            own.map(|own| own.join("BandoLargo"))
+            own.map(|own| brand::find(|brand| own.join(brand.name)))
         };
         Some(Places { beside, own })
     }
@@ -254,7 +257,7 @@ mod tests {
 
     #[test]
     fn data_lives_with_the_person_and_not_with_the_program() {
-        let root = std::env::temp_dir();
+        let root = root("nomes");
         let at = |name: &str| root.join(name);
         let own = |around: &Surroundings| around.places(|_| false).unwrap().own;
         let linux = Surroundings {
@@ -263,12 +266,17 @@ mod tests {
             home: Some(at("ana").into()),
             ..Surroundings::default()
         };
-        assert_eq!(own(&linux), Some(at("ana/.local/share/BandoLargo")));
+        assert_eq!(own(&linux), Some(at("ana/.local/share").join(brand::NOW.name)));
         assert_eq!(linux.places(|_| false).unwrap().beside, at("jogos/Data"));
         let linux = Surroundings { data_home: Some(at("dados").into()), ..linux };
-        assert_eq!(own(&linux), Some(at("dados/BandoLargo")));
+        assert_eq!(own(&linux), Some(at("dados").join(brand::NOW.name)));
         let windows = Surroundings { is_windows: true, ..linux };
-        assert_eq!(own(&windows), Some(at("dados/BandoLargo/Data")));
+        assert_eq!(own(&windows), Some(at("dados").join(brand::NOW.name).join("Data")));
+        // Quem já tinha a do outro nome continua nela.
+        let old = at("dados").join(brand::OTHER.name).join("Data");
+        fs::create_dir_all(&old).unwrap();
+        assert_eq!(own(&windows), Some(old));
+        fs::remove_dir_all(&root).unwrap();
         // Ao lado do programa, quando a pessoa pede ou não há outro lugar.
         let portable = windows.places(|folder| folder == at("jogos")).unwrap();
         assert_eq!(portable.data(), at("jogos/Data"));

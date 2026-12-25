@@ -72,7 +72,7 @@ mod system {
         let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
         let config = variable("XDG_CONFIG_HOME").map(PathBuf::from).filter(|it| it.is_absolute());
         let config = config.or_else(|| Some(PathBuf::from(variable("HOME")?).join(".config")))?;
-        Some(config.join("BandoLargo").join("key"))
+        Some(brand::find(|brand| config.join(brand.name).join("key")))
     }
 
     /// A chave deste usuário. `create` faz uma, se ainda não houver.

@@ -179,6 +179,15 @@ pub fn code(key: PublicKey) -> String {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, a conta viraria outra, e nenhuma amizade se reconheceria.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(brand::print(&[PURPOSE, KNOCK, FRIENDSHIP]), 0xf45c_8e2f_5a30_4b90);
+        let me = Identity::from_seed(&[7; 32]).unwrap();
+        let mailbox = me.approach("alguem").mailbox;
+        assert_eq!(brand::print(&[&mailbox.0, me.door_pass().as_bytes()]), 0x8839_a4f1_7ea2_59e1);
+    }
+
     #[test]
     fn only_the_right_connection_proves_who_it_is() {
         let ana = Identity::from_seed(&Identity::new_seed().unwrap()).unwrap();

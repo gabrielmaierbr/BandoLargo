@@ -56,6 +56,12 @@ pub fn hash(data: &[u8]) -> [u8; 32] {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, os carimbos já feitos deixariam de valer.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(brand::print(&[PURPOSE.as_bytes()]), 0x4b79_3236_8054_e190);
+    }
+
     /// Assinado fora do programa, com a chave de verdade.
     #[test]
     fn a_stamp_proves_only_its_own_hash_and_time() {

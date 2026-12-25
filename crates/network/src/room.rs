@@ -294,7 +294,7 @@ impl Room {
     /// Chama para uma sala o amigo com quem é esta conversa. Se ele receber, volta um
     /// [`Event::Ringing`]. As versões até a 0.10.0 não entendem, e nada volta.
     pub fn call(&self, invite: &Invite, room: &str) {
-        self.command(Command::Call(invite.to_string(), room.to_owned()));
+        self.command(Command::Call(invite.in_old_words(), room.to_owned()));
     }
 
     /// Não vou à sala para a qual o amigo desta conversa me chamou.

@@ -195,6 +195,23 @@ impl Report {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, as respostas e enquetes já escritas deixariam de valer.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        let server = PublicKey([1; 32]);
+        let reply = Reply { to: 1, of: "a".into(), signature: String::new() };
+        let poll = Poll {
+            question: "q".into(),
+            options: vec!["a".into(), "b".into()],
+            many: false,
+            signature: String::new(),
+        };
+        assert_eq!(
+            brand::print(&[&reply.signed(server, "x"), &poll.signed(server, "x")]),
+            0xe9cc_9017_1cee_b4d1
+        );
+    }
+
     #[test]
     fn a_poll_is_cleaned_and_reads_as_text() {
         let options = ["  sexta ", "sábado", "", "sábado", "dom\ningo"].map(str::to_owned);

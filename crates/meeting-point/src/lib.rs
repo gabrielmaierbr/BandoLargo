@@ -167,15 +167,18 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
     if room.len() != 64 {
         return Err(StatusCode::UPGRADE_REQUIRED);
     }
-    let header = |name| request.headers().get(name).and_then(|value| value.to_str().ok());
+    let header = |name: &str| {
+        let mut names = brand::ALL.iter().map(|brand| format!("{}{name}", brand.header));
+        names.find_map(|name| request.headers().get(name)?.to_str().ok())
+    };
     let mut rooms = lock(rooms);
     let place = rooms.entry(room.to_owned()).or_default();
-    let is_host = header("X-Bando-Owner").is_some();
+    let is_host = header("-Owner").is_some();
     let is_name = |it: &&str| it.len() == 64 && it.bytes().all(|it| it.is_ascii_hexdigit());
-    let letter = header("X-Bando-Letter").filter(is_name).map(str::to_owned);
+    let letter = header("-Letter").filter(is_name).map(str::to_owned);
     let is_writer = !is_host && letter.is_some() && place.host.is_none();
-    if let Some(owner) = header("X-Bando-Owner") {
-        let epoch = header("X-Bando-Epoch").and_then(|epoch| epoch.parse().ok());
+    if let Some(owner) = header("-Owner") {
+        let epoch = header("-Epoch").and_then(|epoch| epoch.parse().ok());
         let epoch = epoch.filter(|_| owner.len() == 64).ok_or(StatusCode::BAD_REQUEST)?;
         let is_older = place.host.as_ref().is_some_and(|host| host.epoch > epoch);
         if place.owner.as_deref().is_some_and(|known| known != owner) || is_older {

@@ -118,6 +118,12 @@ impl Proof {
 mod tests {
     use super::*;
 
+    /// Com outra palavra aqui, o que já foi assinado deixaria de valer.
+    #[test]
+    fn words_inside_the_math_never_change() {
+        assert_eq!(brand::print(&[PURPOSE]), 0xb0a0_19ae_aea4_44ec);
+    }
+
     #[test]
     fn only_the_author_and_the_exact_words_pass() {
         let new = || Identity::from_seed(&Identity::new_seed().unwrap()).unwrap();

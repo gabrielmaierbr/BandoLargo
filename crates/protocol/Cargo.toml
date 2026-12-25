@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brand = { path = "../brand" }
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 getrandom = "0.4.4"
 serde = { version = "1", features = ["derive"] }
