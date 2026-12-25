@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(ana.news.take().unwrap().0, ana.t().share.clip_soon);
         let moment = {
             let Stage::Call(call) = &mut ana.stage else { panic!() };
-            call.pretend_watching(his, 5);
+            call.pretend_watching(his, 2);
             call.moment(his).unwrap()
         };
         let folder = ana.clips_folder().unwrap();

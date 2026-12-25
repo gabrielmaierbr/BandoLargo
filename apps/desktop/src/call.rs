@@ -248,7 +248,12 @@ impl Call {
     pub fn pretend_watching(&mut self, person: PeerId, seconds: u64) {
         self.screens.set_active(Feed::Screen, person, true);
         self.screens.set_away(true);
-        let start = bandolargo_clock::now().saturating_sub(seconds * 1_000_000_000);
+        // No Linux, o relógio conta desde que o programa abriu: antes disso não houve nada.
+        let length = seconds * 1_000_000_000;
+        while bandolargo_clock::now() < length {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let start = bandolargo_clock::now() - length;
         for step in 0..=seconds * 10 {
             let mut data = vec![0, 0, 1, 0x67, 0x64, 0, 40, 0xac, 0, 0, 1, 0x68, 0xee, 0x3c];
             data.extend([0, 0, 1, 0x65, 9, 9, 9]);
