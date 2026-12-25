@@ -1,7 +1,8 @@
 //! Servidor de um grupo: guarda o chat e os arquivos, e decide quem entra.
 //!
-//! Tudo fica em uma pasta só. Copiá-la, com o servidor parado, é o backup.
+//! Tudo fica em uma pasta só. Ver `backup.rs` para as cópias automáticas.
 
+pub mod backup;
 mod files;
 mod hub;
 mod rights;

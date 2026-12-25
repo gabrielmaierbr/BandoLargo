@@ -727,6 +727,86 @@ fn an_answer_carries_what_it_answers() {
     });
 }
 
+/// Com o servidor no ar, vai para outra pasta, e volta inteiro, com a mesma chave.
+#[test]
+fn a_backup_comes_back_whole() {
+    use bandolargo_server::backup::{self, Backups, Plan};
+    let (place, away, back) = (Place::new("backup"), Place::new("nuvem"), Place::new("volta"));
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let (server, [ana, bia, leo]) = three_in(&place, &setup);
+    let known = ana.with(|it| it.key.unwrap());
+    say(&ana, 1, 1, "antes do backup");
+    find(&leo, "antes do backup");
+    let send = |name: &str, data: &[u8]| {
+        let sha256 = upload_bytes((&address(&server), &key(1), known), data).unwrap();
+        let file = Attached { sha256, name: name.into(), size: data.len() as u64 };
+        let post = write(&ana, 1, 1, name, vec![file.clone()]);
+        ana.ask(Ask::Say { ticket: 7, post });
+        find(&leo, name);
+        file.sha256
+    };
+    let map = send("mapa", &vec![3; 200_000]);
+    let code = backup::new_code().unwrap();
+    let plan = Plan { folder: away.0.join("Toca"), keep: 2, code: code.clone(), ..Plan::default() };
+    // Um disco que não está ligado não vira uma pasta nova.
+    let lost = Plan { folder: away.0.join("disco").join("Toca"), ..plan.clone() };
+    assert!(backup::make(&place.0, &setup, &lost).is_err() && !away.0.join("disco").exists());
+    let first = backup::make(&place.0, &setup, &plan).unwrap();
+    assert_eq!(backup::code_in(&plan.folder), Some(code.replace('-', "")));
+    let kept = || std::fs::read_dir(plan.folder.join("arquivos")).unwrap().count();
+    assert_eq!(kept(), 1);
+    // Nada fica à vista na pasta, nem o nome do arquivo.
+    for file in std::fs::read_dir(plan.folder.join("arquivos")).unwrap().flatten() {
+        assert_ne!(file.file_name().to_string_lossy(), map);
+    }
+    let text = std::fs::read(plan.folder.join(format!("copia-{first}.bando"))).unwrap();
+    assert!(!text.windows(6).any(|it| it == b"backup" || it == b"SQLite"));
+
+    // Apagado do servidor, o arquivo só sai do backup quando nenhuma cópia o cita.
+    let id = find(&ana, "mapa").id;
+    ana.ask(Ask::Delete { id });
+    until(&leo, "apagar", |it| !texts(it, 1).iter().any(|it| it == "mapa"));
+    say(&bia, 2, 1, "depois do backup");
+    find(&leo, "depois do backup");
+    std::fs::remove_dir_all(place.0.join("arquivos").join(&map[..2])).unwrap();
+    let locked = Plan { locked: true, ..plan.clone() };
+    let second = backup::make(&place.0, &setup, &locked).unwrap();
+    assert!(second > first && backup::code_in(&plan.folder).is_none());
+    assert_eq!((backup::all(&plan.folder), kept()), (vec![second, first], 1));
+    let third = backup::make(&place.0, &setup, &locked).unwrap();
+    assert_eq!((backup::all(&plan.folder), kept()), (vec![third, second], 0));
+
+    // Na hora certa, sozinho.
+    let shelf = Plan { folder: away.0.join("Sozinho"), ..plan.clone() };
+    let backups = Backups::start(place.0.clone(), setup.clone(), shelf.clone());
+    let wait = |what: &str, count: usize| {
+        let start = Instant::now();
+        while backup::all(&shelf.folder).len() < count || backups.status().is_busy {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}: {:?}", backups.status());
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait("a primeira", 1);
+    backups.now();
+    wait("a pedida", 2);
+    assert!(backups.status().trouble.is_none() && backups.status().last.is_some());
+    drop((backups, ana, bia, leo, server));
+
+    // Em outro lugar, com o código: a chave é a mesma, e as assinaturas continuam valendo.
+    let wrong = backup::new_code().unwrap();
+    assert!(backup::restore(&plan.folder, third, &wrong, &back.0).is_err());
+    let (read, missing) = backup::restore(&plan.folder, third, &code, &back.0).unwrap();
+    assert_eq!((&read, missing), (&setup, 0));
+    assert!(backup::restore(&plan.folder, third, &code, &back.0).is_err(), "já há um ali");
+    let server = start(&back.0, &read).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "voltar", |it| it.phase == Phase::Open && it.members.len() == 3);
+    assert_eq!(ana.with(|it| it.key), Some(known));
+    ana.ask(Ask::History { channel: 1, before: None });
+    find(&ana, "antes do backup");
+    find(&ana, "depois do backup");
+}
+
 #[test]
 fn what_matters_stays_pinned() {
     let place = Place::new("fixar");
@@ -811,7 +891,7 @@ fn a_poll_counts_each_one_once() {
     // Nem se muda a pergunta depois dos votos.
     let of = bia
         .with(|it| it.pages[&1].all.iter().find(|it| it.id == id).unwrap().post.signature.clone());
-    let edit = Edit::write(&key(2), known, &of, now(), "Outra".into());
+    let edit = Edit::write(&key(2), (known, &of), now(), "Outra".into());
     bia.ask(Ask::Edit { id, edit });
     assert_eq!(trouble(&bia), Trouble::NotAllowed);
     // O texto precisa dizer o mesmo que a enquete: um programa antigo só vê o texto.

@@ -1,5 +1,6 @@
 //! Telas, componentes e tema. Só desenha o estado e devolve intenções.
 
+pub mod backup;
 pub mod button;
 pub mod call;
 pub mod camera;

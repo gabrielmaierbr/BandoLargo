@@ -11,9 +11,11 @@ services:
       # A voz, quando duas pessoas não se ligam direto.
       - "47800:47800/udp"
     volumes:
-      # O chat, os arquivos e a configuração. Copiar esta pasta é o backup.
+      # O chat, os arquivos e a configuração.
       - ./dados:/dados
-    # O programa só escreve em /dados, e não precisa de mais nada.
+      # O backup automático, se servidor.toml tiver backup = "/backup". À esquerda, onde ele fica.
+      - ./backup:/backup
+    # O programa só escreve nessas duas pastas, e não precisa de mais nada.
     read_only: true
     security_opt:
       - no-new-privileges:true

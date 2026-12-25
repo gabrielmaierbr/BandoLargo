@@ -35,7 +35,7 @@ fn open(dialog: HubDialog) -> Message {
     send(HubMessage::Open(Some(dialog)))
 }
 
-fn check<'a>(
+pub fn check<'a>(
     label: &'a str,
     on: bool,
     press: impl Fn(bool) -> Message + 'a,

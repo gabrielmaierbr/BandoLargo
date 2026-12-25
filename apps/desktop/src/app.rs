@@ -89,6 +89,7 @@ pub use guide::GuideMessage;
 pub use window_place::Seen;
 
 mod alerts;
+pub mod backup;
 mod carry;
 mod circle;
 mod computers;

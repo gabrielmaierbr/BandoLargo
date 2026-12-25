@@ -564,6 +564,7 @@ dependencies = [
  "bandolargo-updater",
  "rusqlite",
  "rustls",
+ "serde",
  "serde_json",
 ]
 

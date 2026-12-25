@@ -29,6 +29,12 @@ pub struct Setup {
     pub total_gb: u64,
     /// Repassa a voz entre duas redes que não se ligam direto. Gasta a internet daqui.
     pub relay: bool,
+    /// Onde fazer cópias sozinho, para quem hospeda fora do programa. Vazio, não faz.
+    pub backup: String,
+    pub backup_hours: u32,
+    pub backup_keep: u32,
+    /// Vinte e cinco letras. Vazio, o código fica na pasta das cópias.
+    pub backup_code: String,
 }
 
 impl Default for Setup {
@@ -42,6 +48,10 @@ impl Default for Setup {
             file_mb: 100,
             total_gb: 20,
             relay: true,
+            backup: String::new(),
+            backup_hours: 24,
+            backup_keep: 7,
+            backup_code: String::new(),
         }
     }
 }

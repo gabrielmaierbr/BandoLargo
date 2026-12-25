@@ -3123,6 +3123,39 @@ fn photos() {
     }
     let tall = Size::new(1264.0, 1500.0);
     photo("conversa-gerenciar", true, tall, shown(pt, true, &lively).view(HubPage::Manage(0)));
+    // Backup, já ligado, e trazer um de volta.
+    let (mut hosted, mut keeping) = hub(bandolargo_hub::Role::Owner);
+    hosted[0].here = true;
+    keeping.page = Some(HubPage::Manage(0));
+    keeping.backup = bandolargo_storage::SavedBackup {
+        folder: "C:/Users/Gabriel/OneDrive/Backup Toca do bando".into(),
+        code: "K7QWM-RT4XH-2PZN8-CWE3R-TY5UJ".into(),
+        locked: true,
+        ..Default::default()
+    };
+    keeping.backup_status = Some(bandolargo_server::backup::Status {
+        last: Some(1_790_000_000),
+        is_busy: false,
+        trouble: None,
+    });
+    keeping.restoring = crate::app::backup::Restoring {
+        folder: Some("D:/Backup Toca do bando".into()),
+        copies: vec![1_790_000_000, 1_789_900_000],
+        picked: Some(1_790_000_000),
+        ..Default::default()
+    };
+    for (name, dialog) in [("backup", HubDialog::Backup), ("backup-volta", HubDialog::Restore)] {
+        for (name, t, dark, size) in
+            [(name.to_owned(), pt, true, USUAL), (format!("{name}-min-es"), es, false, SMALLEST)]
+        {
+            let view = hub_view(t, &hosted, &keeping);
+            let layers =
+                iced::widget::stack![view.view(HubPage::Manage(0)), view.dialog(dialog, None)];
+            photo(&name, dark, size, layers.into());
+        }
+    }
+    let create = hub_view(pt, &hosted, &keeping).dialog(HubDialog::Create, None);
+    photo("backup-criar", true, USUAL, create);
     // Os sons do grupo, ao lado da chamada.
     let mut sounding = call(pt, &full, &speaking);
     sounding.home = Home { hubs: &lively, servers: &servers, ..sounding.home };

@@ -15,9 +15,10 @@ use bandolargo_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
     clean_text,
 };
-use bandolargo_storage::SavedServer;
+use bandolargo_storage::{SavedBackup, SavedServer};
 use iced::Task;
 
+use super::backup::{self, BackupMessage, Kept, Restoring};
 use super::extra::{self, Draft, ExtraMessage, Jingles, Replying};
 use super::hosting::{Broken, Hosted, Move, code_of, prepare, read_place};
 use super::shelf::Shelf;
@@ -89,6 +90,8 @@ pub enum HubMessage {
     Rewrite(i64),
     /// Responder, fixar, votar, denunciar e os sons do grupo.
     Extra(ExtraMessage),
+    /// Copiar um servidor que fica aqui, e trazer de volta.
+    Backup(BackupMessage),
     /// Marca esta pessoa no que está sendo escrito neste servidor.
     Mark(PublicKey, PublicKey),
     /// Silencia um canal de texto de um servidor da lista, ou o traz de volta.
@@ -229,6 +232,10 @@ pub enum HubDialog {
     Poll,
     /// Denunciar esta mensagem.
     Report(i64),
+    /// As cópias automáticas do servidor à vista, que fica aqui.
+    Backup,
+    /// Trazer um servidor de uma cópia.
+    Restore,
     /// Liga ou desliga a minha segunda verificação no servidor à vista.
     Guard,
     /// O que a administração do servidor à vista fez.
@@ -316,6 +323,12 @@ pub struct Hubs {
     pub poll: Draft,
     pub reason: String,
     pub jingles: Jingles,
+    /// As cópias automáticas em andamento, pela chave do servidor, e a que está sendo mudada.
+    pub backups: HashMap<String, Kept>,
+    pub backup: SavedBackup,
+    /// Como está o do servidor à vista.
+    pub backup_status: Option<bandolargo_server::backup::Status>,
+    pub restoring: Restoring,
     pub new_grade: String,
     pub grade_name: String,
     /// Quem talvez receba a posse do servidor.
@@ -511,6 +524,7 @@ impl App {
         let name = clean_name(&self.settings.interface.nickname);
         if !name.is_empty() {
             self.follow_hosting();
+            self.follow_backups();
         }
         for index in 0..count {
             let (saved, place) = (&self.settings.servers[index], self.place_of(index));
@@ -792,6 +806,7 @@ impl App {
                 }
                 (self.hubs.guarding, self.hubs.proof) = (None, String::new());
                 extra::open(self, dialog);
+                backup::open(self, dialog);
                 match dialog {
                     Some(HubDialog::Guard) => {
                         self.hubs.guarding = shown.and_then(|index| self.start_guard(index))
@@ -996,6 +1011,7 @@ impl App {
                 self.follow_hubs();
             }
             HubMessage::Extra(message) => return self.extra(message),
+            HubMessage::Backup(message) => return self.backup(message),
             HubMessage::Chat(key, message) => return self.write_to(Other::Hub(key), message),
             HubMessage::QuietChannel(index, channel, time) => {
                 self.quiet_channel(index, channel, time);
@@ -1673,6 +1689,70 @@ mod tests {
         });
         assert_eq!(leo.hubs.lives[0].unread(&leo.settings.servers[0]), 1);
         drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A pasta do servidor se perde, e ele volta da cópia que ia para a nuvem.
+    #[test]
+    fn a_lost_server_comes_back_from_the_cloud() {
+        let folder = std::env::temp_dir().join(format!("bando-copia-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        ana.store = Some(bandolargo_storage::Store::at(&folder.join("ana")));
+        press(&mut ana, HubMessage::Name("Toca".into()));
+        press(&mut ana, HubMessage::Create);
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Host)));
+        let plan = ana.plan_move(&ana.settings.servers[0]).unwrap();
+        press(&mut ana, HubMessage::Host);
+        prepare(&plan.folder, &plan.code, None).unwrap();
+        press(&mut ana, HubMessage::Settled(Box::new(plan.clone()), true));
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "ligar", |ana, _| ana.hubs.lives[0].channel.is_some());
+        say(&mut ana, "não me perca");
+        until([&mut ana, &mut leo], "salvar", |ana, _| texts(ana).len() == 1);
+
+        let backup = |app: &mut App, it| press(app, HubMessage::Backup(it));
+        let cloud = folder.join("OneDrive");
+        std::fs::create_dir_all(&cloud).unwrap();
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Backup)));
+        backup(&mut ana, BackupMessage::Save);
+        assert!(ana.settings.servers[0].backup.is_none(), "sem pasta não há o que ligar");
+        backup(&mut ana, BackupMessage::Chosen(cloud.clone()));
+        assert!(ana.hubs.backup.locked, "na nuvem, o código não vai junto");
+        backup(&mut ana, BackupMessage::Save);
+        until([&mut ana, &mut leo], "a primeira cópia", |ana, _| {
+            let status = ana.hubs.backup_status.clone().unwrap_or_default();
+            assert!(status.trouble.is_none(), "{status:?}");
+            status.last.is_some() && !status.is_busy
+        });
+        let saved = ana.settings.servers[0].backup.clone().unwrap();
+        assert_eq!(saved.folder, cloud.join("Backup Toca"));
+
+        ana.hubs.hosted.clear();
+        ana.hubs.lives.clear();
+        ana.settings.servers.clear();
+        std::fs::remove_dir_all(&plan.folder).unwrap();
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Restore)));
+        backup(&mut ana, BackupMessage::Found(saved.folder.clone()));
+        let found = ana.hubs.restoring.clone();
+        assert!(!found.is_open && found.copies.len() == 1 && found.code.is_empty());
+        let base = ana.store.as_ref().unwrap().folder().unwrap().join("Servers");
+        // Fora da janela não há quem rode a tarefa: ela é feita aqui.
+        let bring = |code: &str| {
+            super::super::backup::bring(&saved.folder, found.picked.unwrap(), code, &base)
+        };
+        assert!(bring("AAAAA-AAAAA-AAAAA-AAAAA-AAAAA").is_err());
+        assert!(std::fs::read_dir(&base).unwrap().next().is_none(), "nada ficou pela metade");
+        backup(&mut ana, BackupMessage::Code(saved.code.clone()));
+        let done = bring(&saved.code).unwrap();
+        backup(&mut ana, BackupMessage::Restored(Some(Box::new(done))));
+        assert_eq!(ana.settings.servers[0].name, "Toca");
+        assert_eq!(ana.settings.servers[0].backup.as_ref().unwrap().folder, saved.folder);
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "voltar", |ana, _| texts(ana) == ["não me perca"]);
+        assert_eq!(ana.hubs.lives[0].state.role, Role::Owner);
+        drop((ana, leo));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

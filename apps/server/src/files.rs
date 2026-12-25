@@ -22,6 +22,30 @@ pub fn is_hash(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Onde fica um arquivo inteiro, na pasta de um servidor.
+pub fn place_in(folder: &Path, sha256: &str) -> PathBuf {
+    folder.join(KEPT).join(&sha256[..2]).join(sha256)
+}
+
+/// Todos os arquivos inteiros, pelo resumo.
+pub fn all(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut all = Vec::new();
+    for drawer in fs::read_dir(folder.join(KEPT))? {
+        let drawer = drawer?.path();
+        if !drawer.is_dir() {
+            continue;
+        }
+        for file in fs::read_dir(drawer)? {
+            let file = file?;
+            let name = file.file_name().to_string_lossy().into_owned();
+            if is_hash(&name) {
+                all.push((name, file.path()));
+            }
+        }
+    }
+    Ok(all)
+}
+
 /// Os arquivos inteiros. O que estava chegando a pessoa manda de novo.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (from.join(KEPT), to.join(KEPT));

@@ -523,6 +523,29 @@ pub struct SavedServer {
     /// Os canais que não avisam, e até quando, em segundos desde 1970.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub quiet: BTreeMap<String, u64>,
+    /// As cópias automáticas de um que fica aqui.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<SavedBackup>,
+}
+
+/// Onde e quando copiar um servidor que fica neste computador.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedBackup {
+    pub folder: PathBuf,
+    pub hours: u32,
+    /// Quantas cópias manter.
+    pub keep: u32,
+    /// O que abre as cópias.
+    pub code: String,
+    /// O código não fica junto delas.
+    pub locked: bool,
+}
+
+impl Default for SavedBackup {
+    fn default() -> Self {
+        Self { folder: PathBuf::new(), hours: 24, keep: 7, code: String::new(), locked: false }
+    }
 }
 
 impl SavedServer {
@@ -1069,7 +1092,7 @@ mod tests {
                 boost: true,
                 people: BTreeMap::from([("Zé “Aspas”".into(), 240)]),
             },
-            sounds: Sounds { enabled: false, volume: 30 },
+            sounds: Sounds { enabled: false, volume: 30, group: 45 },
             video: Video {
                 height: 0,
                 fps: 15,
@@ -1120,6 +1143,7 @@ mod tests {
                 setup: "key = \"segredo\"\n".into(),
                 seen: [("1".into(), 9)].into(),
                 quiet: [("7".to_owned(), Friend::FOREVER)].into(),
+                backup: Some(SavedBackup { folder: "D:/copias".into(), ..SavedBackup::default() }),
             }],
             friends: vec![Friend {
                 code: "AAAA-BBBB-CCCC".into(),
@@ -1202,7 +1226,7 @@ mod tests {
         assert_eq!((loud.input_volume, loud.volume_of("Bia")), (200, 200));
         // Campo que falta usa o padrão, sem perder o resto.
         fs::write(store.path("audio", "toml"), "version = 1\n[alerts]\nvolume = 200").unwrap();
-        assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100 });
+        assert_eq!(store.load().sounds, Sounds { enabled: true, volume: 100, group: 60 });
         fs::write(
             store.path("video", "toml"),
             "version = 1\nheight = 7\nfps = 30\nupload = 0\ncamera_fps = 7",
@@ -1229,7 +1253,7 @@ mod tests {
         fs::write(store.path("audio", "toml"), "version = 1\njoin_muted = true").unwrap();
         fs::write(store.path("sons", "toml"), "version = 1\nenabled = false\nvolume = 20").unwrap();
         let settings = store.load();
-        assert_eq!(settings.sounds, Sounds { enabled: false, volume: 20 });
+        assert_eq!(settings.sounds, Sounds { enabled: false, volume: 20, group: 60 });
         assert!(settings.audio.join_muted);
         store.save(&settings).unwrap();
         assert!(!store.path("sons", "toml").exists());

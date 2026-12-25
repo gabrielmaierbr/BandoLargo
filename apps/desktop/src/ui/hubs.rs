@@ -192,7 +192,7 @@ fn toggled(all: &[i64], id: i64) -> Vec<i64> {
 }
 
 /// Escolhas lado a lado, que passam para a linha de baixo quando não cabem.
-fn chips<'a, T: AsRef<str>>(
+pub fn chips<'a, T: AsRef<str>>(
     all: impl IntoIterator<Item = (T, bool, HubMessage)>,
 ) -> Element<'a, Message> {
     let all = all.into_iter().map(|(label, is_on, message)| {
@@ -347,9 +347,14 @@ impl<'a> HubView<'a> {
             HubDialog::Log => self.log(),
             HubDialog::Pins => self.pins(),
             HubDialog::Poll => self.new_poll(),
+            HubDialog::Backup => self.backup(),
+            HubDialog::Restore => self.restore(),
             HubDialog::Report(id) => self.report(id),
         };
-        let is_wide = matches!(dialog, HubDialog::Log | HubDialog::Pins | HubDialog::Report(_));
+        let is_wide = matches!(
+            dialog,
+            HubDialog::Log | HubDialog::Pins | HubDialog::Report(_) | HubDialog::Backup
+        );
         let width = if is_wide { 620 } else { 480 };
         dialog::over(frost, card(content).max_width(width), Some(send(HubMessage::Open(None))))
     }
@@ -369,7 +374,9 @@ impl<'a> HubView<'a> {
         let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)))
             .on_submit_maybe(ready.clone());
         let create = action(t.create, Kind::Primary, theme::LARGE).on_press_maybe(ready);
-        column![title(t.create), field(t.name, name), footer(self.cancel(), create)]
+        let restore = small(t.restore, Kind::Secondary, 0.0).width(Fill);
+        let restore = restore.on_press(send(HubMessage::Open(Some(HubDialog::Restore))));
+        column![title(t.create), field(t.name, name), restore, footer(self.cancel(), create)]
             .spacing(20)
             .into()
     }
@@ -1095,6 +1102,7 @@ impl<'a> HubView<'a> {
         let stop = stop.on_press(send(HubMessage::StopHosting));
         let content = column![].push(head).push(copy).push(caption(t.host_note));
         let content = content.push(folder).push(folders).push(stop);
+        let content = content.push(self.backup_button());
         Some(content.spacing(8).into())
     }
 
