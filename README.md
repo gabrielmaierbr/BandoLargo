@@ -36,11 +36,19 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 
 ## Usar
 
-Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `Nekoyobu` onde quiser. Não precisa instalar. Ele se atualiza sozinho. A conta e as preferências ficam na sua pasta de usuário, então qualquer cópia do programa abre a mesma conta. Para tê-las ao lado do programa, como em um pen drive, crie ali um arquivo vazio chamado `portatil.txt`. Quem está no Windows e quem está no Linux conversam na mesma sala.
+Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `Nekoyobu` onde quiser. Não precisa instalar. Ele se atualiza sozinho. A conta e as preferências ficam na sua pasta de usuário, então qualquer cópia do programa abre a mesma conta. Para tê-las ao lado do programa, como em um pen drive, crie ali um arquivo vazio chamado `portatil.txt`. Quem está no Windows, no Linux e no Mac conversam na mesma sala.
 
 ### Windows
 
 Abra o `Nekoyobu.exe`. Precisa de Windows 10 ou 11 de 64 bits. O Windows pode avisar que não conhece o programa, porque ele ainda não tem certificado da Microsoft.
+
+Quem prefere instalar usa o `Nekoyobu_Setup.exe`, da mesma página: só para você, sem pedir administrador, ou para todas as contas do computador. A conta é a mesma do programa portátil.
+
+### Mac
+
+Arraste o `Nekoyobu.app` para Aplicativos e abra. Serve aos Macs com chip da Apple e aos com Intel, com o macOS 13 ou mais novo. Ainda não há assinatura da Apple, e por isso na primeira vez o sistema o barra: em Ajustes do Sistema, Privacidade e Segurança, clique em **Abrir Mesmo Assim**.
+
+Para compartilhar a tela ou o som, permita o Nekoyobu em Gravação da Tela, no mesmo lugar, e abra o programa de novo. No Mac, por enquanto, o vídeo é comprimido pelo processador, os vídeos do chat abrem no programa que você usa para vídeos, e o jogo aberto não é reconhecido.
 
 ### Linux
 
@@ -65,7 +73,7 @@ O que cada parte enxerga e salva está na [política de privacidade](PRIVACY.md)
 
 ## Compilar
 
-No Windows, com [Rust](https://rustup.rs) e as ferramentas de C++ do Visual Studio, com CMake. No Linux, os pacotes necessários estão em [linux.yml](.github/workflows/linux.yml), e `tools/appimage.sh` monta o AppImage.
+No Windows, com [Rust](https://rustup.rs) e as ferramentas de C++ do Visual Studio, com CMake. No Linux, os pacotes necessários estão em [linux.yml](.github/workflows/linux.yml), e `tools/appimage.sh` monta o AppImage. No Mac, `tools/mac-app.sh` monta o `Nekoyobu.app`, como em [mac.yml](.github/workflows/mac.yml).
 
 ```powershell
 cargo run --release -p nekoyobu
@@ -87,4 +95,4 @@ cargo test --workspace
 
 ---
 
-**English:** peer-to-peer voice and screen sharing for friends, with no account. Work in progress for Windows and Linux; the interface is available in Portuguese, English and Spanish.
+**English:** peer-to-peer voice and screen sharing for friends, with no account. Work in progress for Windows, Linux and Mac; the interface is available in Portuguese, English and Spanish.

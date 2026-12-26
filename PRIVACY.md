@@ -81,11 +81,11 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 
 ## O que fica no seu computador
 
-Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, e `~/.local/share/Nekoyobu` no Linux. Quem já usava o programa antes da 0.21.0 continua na pasta de sempre, `BandoLargo`, no mesmo lugar. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
+Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/share/Nekoyobu` no Linux, e `~/Library/Application Support/Nekoyobu` no Mac. Quem já usava o programa antes da 0.21.0 continua na pasta de sempre, `BandoLargo`, no mesmo lugar. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
 - **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
-- **O que toca no Spotify:** o programa pergunta ao Windows ou ao Linux o que o Spotify deste computador está tocando (título, artista, álbum, capa e em que ponto está) para mostrar a você e aos seus amigos. Só o Spotify, e só enquanto toca: outros programas não são olhados, e nada é pedido à internet nem à sua conta. Vai direto ao computador dos amigos, e não é salvo. Dá para desligar nas Preferências.
+- **O que toca no Spotify:** o programa pergunta ao sistema (no Mac, o próprio Spotify avisa) o que o Spotify deste computador está tocando (título, artista, álbum, capa e em que ponto está) para mostrar a você e aos seus amigos. Só o Spotify, e só enquanto toca: outros programas não são olhados, e nada é pedido à internet nem à sua conta. Vai direto ao computador dos amigos, e não é salvo. Dá para desligar nas Preferências.
 - **Preferências:** nome, status, frase do perfil, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
@@ -96,7 +96,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, e `~/.local
 - **Registro de falha:** se o programa cair, o motivo e os últimos comandos usados, em `falha.txt`. Sai sem mensagens, nomes, convites nem IP, e só vai a alguém se você o mandar.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
-No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux, é uma chave em `~/.config/Nekoyobu/key`, ou `~/.config/BandoLargo/key` para quem já usava, que só a sua conta lê.
+No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux e no Mac, é uma chave em `~/.config/Nekoyobu/key`, ou `~/.config/BandoLargo/key` para quem já usava, que só a sua conta lê.
 
 Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB que amigos e pessoas já conhecidas mandam no chat. Elas chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
 

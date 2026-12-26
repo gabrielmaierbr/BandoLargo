@@ -32,6 +32,8 @@ use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
 
 /// A partir destas larguras os cartões ficam lado a lado.
+/// O atalho comum de lá usa outra tecla.
+const IS_MAC: bool = cfg!(target_os = "macos");
 const TWO_COLUMNS: f32 = 1060.0;
 const THREE_COLUMNS: f32 = 1500.0;
 /// Largura da amostra da imagem larga.
@@ -586,8 +588,8 @@ impl<'a> Preferences<'a> {
         let mode = column![column![mode].push(missing).spacing(16), column(rows).spacing(12)];
         let left = card(mode.push(robbed).spacing(20)).into();
         let fixed = [
-            ("Ctrl + M", t.toggle_mic),
-            ("Ctrl + D", t.toggle_all),
+            (if IS_MAC { "Command + M" } else { "Ctrl + M" }, t.toggle_mic),
+            (if IS_MAC { "Command + D" } else { "Ctrl + D" }, t.toggle_all),
             ("Esc", t.window_escape),
             ("Tab", t.window_tab),
             (t.enter, t.window_enter),
