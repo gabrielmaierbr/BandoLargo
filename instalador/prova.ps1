@@ -45,3 +45,5 @@ foreach ($way in 'CURRENTUSER', 'ALLUSERS') {
     Assert-True (-not (netsh advfirewall firewall show rule name=Nekoyobu | Select-String 'Nekoyobu\s*$')) 'firewall limpo'
     Assert-True (Test-Path "$env:APPDATA\Nekoyobu\Data\Settings") 'a conta ficou'
 }
+# O último comando do sistema acaba com erro quando não acha a regra, que é o que se queria.
+exit 0

@@ -26,5 +26,7 @@ pub fn free(folder: &Path) -> Option<u64> {
         let mut about = std::mem::zeroed::<libc::statvfs>();
         (libc::statvfs(folder.as_ptr(), &raw mut about) == 0).then_some(about)
     }?;
-    Some(about.f_bavail * about.f_frsize)
+    // No Mac o primeiro número é menor.
+    #[allow(clippy::unnecessary_cast)]
+    Some(about.f_bavail as u64 * about.f_frsize as u64)
 }
