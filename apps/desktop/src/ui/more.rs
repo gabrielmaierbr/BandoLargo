@@ -259,7 +259,7 @@ impl<'a> HubView<'a> {
     /// O que um bot toca no canal de voz, em cima dos controles.
     pub fn music(
         self,
-        (name, title, at, lasts): (&'a str, &'a str, u64, u64),
+        (name, title, times): (&'a str, &'a str, Option<(u64, u64)>),
         can_stop: bool,
         volume: u8,
     ) -> Element<'a, Message> {
@@ -268,7 +268,11 @@ impl<'a> HubView<'a> {
         let title = title.wrapping(text::Wrapping::None);
         let time = |millis| clock(std::time::Duration::from_millis(millis));
         let by = (t.music_by)(&shorten(name, 20));
-        let below = caption(format!("{by} · {} / {}", time(at), time(lasts)));
+        let when = match times {
+            Some((at, lasts)) => format!("{} / {}", time(at), time(lasts)),
+            None => t.music_live.to_owned(),
+        };
+        let below = caption(format!("{by} · {when}"));
         let words = column![title, below.wrapping(text::Wrapping::None)].spacing(1);
         let slider = super::widgets::grip(volume.into(), 100, |percent| {
             more(MoreMessage::MusicVolume(u8::try_from(percent).unwrap_or(100)))

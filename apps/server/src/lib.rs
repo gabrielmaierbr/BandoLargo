@@ -6,6 +6,7 @@ pub mod backup;
 pub mod bot;
 mod files;
 mod hub;
+mod live;
 mod rights;
 mod store;
 mod visit;

@@ -30,7 +30,7 @@ pub use message::{
     Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
 };
 
-pub use more::{BotKey, Invitation, Music, Rest};
+pub use more::{BotKey, Invitation, Music, Piece, Rest, Stream};
 pub use nekoyobu_protocol::Mood;
 pub use setup::Setup;
 pub use switch::Switch;

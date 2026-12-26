@@ -13,9 +13,9 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard,
-    Invitation, Likeness, Limits, LinkPreview, Member, Mode, Music, Named, Poll, Post, Power,
-    Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said, Setup, Sign, Sound, Switch,
-    Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
+    Invitation, Likeness, Limits, LinkPreview, Member, Mode, Music, Named, Piece, Poll, Post,
+    Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said, Setup, Sign, Sound,
+    Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -1055,8 +1055,11 @@ impl Hub {
 
     /// Depois de apagar mensagens, some com os arquivos que só elas citavam.
     fn drop_loose(&self) {
-        let playing: Vec<_> =
-            lock(&self.musics).values().map(|(it, _)| (it.sha256.clone(), it.size)).collect();
+        let playing: Vec<_> = lock(&self.musics)
+            .values()
+            .filter(|(it, _)| !it.live)
+            .map(|(it, _)| (it.sha256.clone(), it.size))
+            .collect();
         let store = lock(&self.store);
         for (sha256, size) in playing {
             let _ = store.add_file(&sha256, size, now());
@@ -1605,6 +1608,10 @@ impl Hub {
                 sees(Kind::Voice, music.voice)?;
                 self.play(key, music)?;
             }
+            Ask::Sound { voice, piece } => {
+                sees(Kind::Voice, voice)?;
+                self.sound(key, voice, piece)?;
+            }
             Ask::Stop { voice } => {
                 sees(Kind::Voice, voice)?;
                 let by = lock(&self.musics).get(&voice).map(|(music, _)| music.by);
@@ -2085,8 +2092,15 @@ impl Hub {
         if members.iter().any(|it| it.key == key && it.is_hushed(music.voice)) {
             return Err(Trouble::NotAllowed);
         }
-        if !is_hash(&music.sha256)
-            || store.has_file(&music.sha256).map_err(broken)? != Some(music.size)
+        let music = if music.live {
+            // Sem arquivo e sem duração.
+            Music { sha256: String::new(), size: 0, lasts: 0, at: 0, ..music }
+        } else {
+            music
+        };
+        if !music.live
+            && (!is_hash(&music.sha256)
+                || store.has_file(&music.sha256).map_err(broken)? != Some(music.size))
         {
             return Err(Trouble::Gone);
         }
@@ -2103,6 +2117,32 @@ impl Hub {
         Ok(())
     }
 
+    /// Leva um pedaço de som ao vivo a quem está no canal. Só do bot que o anunciou.
+    fn sound(&self, key: PublicKey, voice: i64, piece: String) -> Answer {
+        let by = lock(&self.musics).get(&voice).filter(|(it, _)| it.live).map(|(it, _)| it.by);
+        if by.ok_or(Trouble::Gone)? != key {
+            return Err(Trouble::NotAllowed);
+        }
+        if piece.len() > Piece::BIGGEST {
+            return Err(Trouble::TooBig);
+        }
+        let members = lock(&self.store).members(false).map_err(broken)?;
+        if members.iter().any(|it| it.key == key && it.is_hushed(voice)) {
+            return Err(Trouble::NotAllowed);
+        }
+        let tell = Tell::Heard { voice, piece };
+        for seat in lock(&self.seats).values() {
+            // Quem não acompanha perde o pedaço, e não a ligação.
+            if seat.level > 6
+                && seat.voice == Some(voice)
+                && seat.out.try_send(tell.clone()).is_ok()
+            {
+                seat.bell.ring();
+            }
+        }
+        Ok(())
+    }
+
     /// Tira as músicas que `ends`, e as que já acabaram. Devolve se tirou alguma das primeiras.
     fn quiet_down(&self, ends: impl Fn(&Music) -> bool) -> bool {
         let mut all = lock(&self.musics);
@@ -2110,7 +2150,7 @@ impl Hub {
         all.retain(|_, (music, _)| !ends(music));
         let changed = all.len() != before;
         all.retain(|_, (music, since)| {
-            u128::from(music.lasts - music.at) > since.elapsed().as_millis()
+            music.live || u128::from(music.lasts - music.at) > since.elapsed().as_millis()
         });
         changed
     }

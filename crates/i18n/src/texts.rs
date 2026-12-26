@@ -1001,6 +1001,7 @@ pub struct HubTexts {
     pub bot_off: &'static str,
     pub music_by: fn(&str) -> String,
     pub music_stop: &'static str,
+    pub music_live: &'static str,
     pub music_volume: &'static str,
 }
 

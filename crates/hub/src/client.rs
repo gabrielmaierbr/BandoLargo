@@ -18,8 +18,9 @@ use crate::extra::Category;
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
-    Likeness, Limits, Line, Member, Music, Post, Power, Purpose, Record, Refusal, Report, Rest,
-    Result, Role, Rules, Said, Sign, Sound, Tell, Trouble, VERSION, VoiceChannel, connect, sha256,
+    Likeness, Limits, Line, Member, Music, Piece, Post, Power, Purpose, Record, Refusal, Report,
+    Rest, Result, Role, Rules, Said, Sign, Sound, Stream, Tell, Trouble, VERSION, VoiceChannel,
+    connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -32,6 +33,8 @@ const SILENCE: Duration = Duration::from_secs(50);
 const ANSWER: Duration = Duration::from_secs(20);
 /// Quem parou de escrever some depois disto. O programa dela avisa de novo a cada [`TYPING`] / 2.
 pub const TYPING: Duration = Duration::from_secs(6);
+/// Pacotes de som ao vivo à espera de quem os toque: oito segundos.
+const MOST_HEARD: usize = 800;
 /// Pedaço de um arquivo.
 const PIECE: usize = 256 * 1024;
 
@@ -133,6 +136,8 @@ pub struct State {
     pub rest: Option<Rest>,
     /// O que toca em cada canal de voz, e quando fiquei sabendo.
     pub musics: Vec<(Music, Instant)>,
+    /// O som que chega ao vivo em cada canal de voz.
+    pub streams: HashMap<i64, Stream>,
     /// Quem está escrevendo em cada canal, e desde quando não diz de novo.
     pub typing: Vec<(i64, PublicKey, Instant)>,
     /// O que escrevi e ainda não chegou.
@@ -186,7 +191,7 @@ impl State {
     pub fn music(&self, voice: i64) -> Option<(&Music, u64)> {
         let (music, since) = self.musics.iter().find(|(music, _)| music.voice == voice)?;
         let at = music.at + u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
-        (at < music.lasts).then_some((music, at))
+        (music.live || at < music.lasts).then_some((music, at))
     }
 
     /// Uma conversa que deixou de estar à vista não fica na memória.
@@ -451,6 +456,9 @@ impl Worker {
                 state.phase = if state.server.is_empty() { Phase::Connecting } else { Phase::Lost };
                 state.members.iter_mut().for_each(|member| member.online = false);
                 state.voices.iter_mut().for_each(|voice| voice.people.clear());
+                // Ao vivo, sem o servidor não chega mais nada.
+                state.musics.retain(|(music, _)| !music.live);
+                state.streams.clear();
             }
             let until = Instant::now() + Duration::from_secs(RETRY[tries.min(RETRY.len() - 1)]);
             while Instant::now() < until && !self.is_closed() {
@@ -537,6 +545,16 @@ impl Worker {
 
     fn hear(&mut self, tell: Tell, line: &mut Line) -> io::Result<()> {
         let mut state = lock(&self.state);
+        // Chega duas vezes por segundo e não muda a tela: ninguém precisa copiar tudo de novo.
+        if let Tell::Heard { voice, piece } = tell {
+            if let (Some(stream), Some(piece)) = (state.streams.get(&voice), Piece::read(&piece)) {
+                let mut stream = lock(stream);
+                stream.extend(piece.0);
+                let extra = stream.len().saturating_sub(MOST_HEARD);
+                stream.drain(..extra);
+            }
+            return Ok(());
+        }
         state.version += 1;
         match tell {
             Tell::Welcome { server, role, limits, channels, version } => {
@@ -657,6 +675,12 @@ impl Worker {
             Tell::Musics(all) => {
                 let now = Instant::now();
                 state.musics = all.into_iter().map(|music| (music, now)).collect();
+                let State { musics, streams, .. } = &mut *state;
+                let lives = |voice: i64| musics.iter().any(|(it, _)| it.live && it.voice == voice);
+                streams.retain(|voice, _| lives(*voice));
+                for (music, _) in musics.iter().filter(|(it, _)| it.live) {
+                    streams.entry(music.voice).or_default();
+                }
             }
             // De outro computador meu.
             Tell::Typing { who, .. } if who == self.me.public() => {}
@@ -749,7 +773,7 @@ impl Worker {
                     let _ = self.tells.send(Event::Trouble(why));
                 }
             }
-            Tell::Ready { .. } | Tell::Done | Tell::Pong => {}
+            Tell::Heard { .. } | Tell::Ready { .. } | Tell::Done | Tell::Pong => {}
         }
         Ok(())
     }

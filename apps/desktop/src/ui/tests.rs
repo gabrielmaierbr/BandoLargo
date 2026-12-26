@@ -4130,6 +4130,27 @@ fn photos() {
         };
         photo(name, size != SMALLEST, size, view.view());
     }
+    // Um bot tocando ao vivo, sem ninguém compartilhar a tela.
+    let song = |live, lasts| nekoyobu_hub::Music {
+        voice: 1,
+        by: PublicKey([2; 32]),
+        title: "Rádio Toca".into(),
+        sha256: String::new(),
+        size: 0,
+        lasts,
+        at: 0,
+        live,
+    };
+    let (radio, samba) = (song(true, 0), song(false, 214_000));
+    for (name, t, size, music) in [
+        ("voz-radio", pt, USUAL, (&radio, 0, true)),
+        ("voz-musica", pt, USUAL, (&samba, 61_000, false)),
+        ("voz-radio-min-es", es, SMALLEST, (&radio, 0, true)),
+    ] {
+        let home = Home { servers: &voiced.0, hubs: &voiced.1, ..home(t) };
+        let view = CallView { home, server: Some(0), music: Some(music), ..call(t, &people, &[]) };
+        photo(name, size != SMALLEST, size, view.view());
+    }
     voiced.1.page = Some(HubPage::Talk(0));
     let members = hub_view(pt, &voiced.0, &voiced.1);
     let items = members.member_options(0, PublicKey([2; 32]));

@@ -951,6 +951,7 @@ pub(crate) static TEXTS: Texts = Texts {
         bot_off: "desligado",
         music_by: |a0| format!("por {a0}"),
         music_stop: "Parar a música",
+        music_live: "ao vivo",
         music_volume: "Volume da música",
     },
     deeds: DeedTexts {

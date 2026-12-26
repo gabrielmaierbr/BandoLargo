@@ -8,9 +8,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_hub::{
     Access, Address, Ask, Attached, BotKey, Channel, Client, Deed, Doing, Edit, Event, Face, Grade,
-    Guard, Hello, Key, Likeness, LinkPreview, Mode, Mood, Music, Packet, Phase, Poll, Post, Power,
-    Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect,
-    download, fetch, upload, upload_bytes,
+    Guard, Hello, Key, Likeness, LinkPreview, Mode, Mood, Music, Packet, Phase, Piece, Poll, Post,
+    Power, Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION,
+    connect, download, fetch, upload, upload_bytes,
 };
 use nekoyobu_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use nekoyobu_server::Server;
@@ -2282,6 +2282,7 @@ fn a_bot_plays_for_everyone_in_a_voice_channel() {
         size: 10,
         lasts: 60_000,
         at: 5_000,
+        live: false,
     };
     ana.ask(Ask::Play(music.clone()));
     assert_eq!(trouble(&ana), Trouble::NotAllowed);
@@ -2309,6 +2310,216 @@ fn a_bot_plays_for_everyone_in_a_voice_channel() {
     until(&leo, "de novo", |it| it.musics.len() == 1);
     drop(robot);
     until(&leo, "o bot sair", |it| it.musics.is_empty());
+}
+
+/// Ao vivo, os pedaços só chegam a quem está no canal, e só do bot que o anunciou.
+#[test]
+fn live_sound_reaches_only_who_is_in_the_channel() {
+    let place = Place::new("ao-vivo");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "abrir", |it| it.is_newest && !it.voices.is_empty());
+    let voice = ana.with(|it| it.voices[0].id);
+    for (seed, name) in [(8, "Rádio"), (9, "Outro")] {
+        ana.ask(Ask::NewBot { key: key(seed).public(), name: name.into(), grades: Vec::new() });
+    }
+    until(&ana, "os bots", |it| it.members.iter().filter(|it| it.made).count() == 2);
+    let (radio, other) = (enter(&server, 8, "x", None), enter(&server, 9, "x", None));
+    until(&radio, "entrar", |it| it.is_newest);
+    until(&other, "entrar", |it| it.is_newest);
+    let leo = enter(&server, 2, "Leo", None);
+    until(&leo, "entrar", |it| it.is_newest && !it.voices.is_empty());
+    leo.ask(Ask::Voice { channel: Some(voice), ticket: String::new(), doing: Doing::default() });
+    until(&ana, "a voz", |it| it.voices[0].people.len() == 1);
+    let piece = |of: u8| Ask::Sound { voice, piece: Piece(vec![vec![of; 160]; 50]).write() };
+    radio.ask(piece(1));
+    assert_eq!(trouble(&radio), Trouble::Gone, "falta anunciar");
+    let by = key(3).public();
+    // Nada do que se diga sobre arquivo ou duração vale.
+    let (title, sha256) = ("Rádio".into(), "../x".into());
+    radio.ask(Ask::Play(Music { voice, by, title, sha256, size: 7, lasts: 9, at: 5, live: true }));
+    for it in [&ana, &leo] {
+        until(it, "anunciar", |it| it.music(voice).is_some());
+    }
+    let (music, _) = leo.with(|it| it.music(voice).map(|(it, at)| (it.clone(), at))).unwrap();
+    assert_eq!((music.sha256.as_str(), music.size, music.lasts), ("", 0, 0));
+    assert_eq!(music.by, key(8).public());
+    other.ask(piece(9));
+    assert_eq!(trouble(&other), Trouble::NotAllowed);
+    let heard = |it: &Client| -> Vec<Vec<u8>> {
+        it.with(|it| it.streams.get(&voice).map(|it| it.lock().unwrap().iter().cloned().collect()))
+            .unwrap_or_default()
+    };
+    let version = leo.with(|it| it.version);
+    radio.ask(piece(1));
+    radio.ask(piece(2));
+    until(&leo, "ouvir", |it| it.streams[&voice].lock().unwrap().len() == 100);
+    assert!(heard(&leo)[..50].iter().all(|it| *it == [1; 160]));
+    assert!(heard(&leo)[50..].iter().all(|it| *it == [2; 160]));
+    assert_eq!(leo.with(|it| it.version), version, "o som não redesenha a tela");
+    assert!(heard(&ana).is_empty(), "ela não está no canal");
+    let big = "A".repeat(Piece::BIGGEST + 4);
+    radio.ask(Ask::Sound { voice, piece: big });
+    assert_eq!(trouble(&radio), Trouble::TooBig);
+    ana.ask(Ask::Stop { voice });
+    until(&leo, "parar", |it| it.musics.is_empty() && it.streams.is_empty());
+}
+
+/// A ponte leva o som do ffmpeg de ponta a ponta, e sabe quando alguém o para.
+#[test]
+#[ignore = "precisa do ffmpeg instalado"]
+fn a_bot_shares_live_sound_through_the_bridge() {
+    use serde_json::{Value, json};
+    use std::sync::mpsc::channel;
+
+    let place = Place::new("ponte-ao-vivo");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "abrir", |it| it.is_newest && !it.voices.is_empty());
+    let voice = ana.with(|it| it.voices[0].id);
+    ana.ask(Ask::Voice { channel: Some(voice), ticket: String::new(), doing: Doing::default() });
+    let bot = BotKey {
+        address: address(&server).to_string(),
+        server: ana.with(|it| it.key).unwrap(),
+        seed: [9; 32],
+    };
+    ana.ask(Ask::NewBot {
+        key: bot.key().unwrap().public(),
+        name: "Rádio".into(),
+        grades: Vec::new(),
+    });
+    let ((orders, lines), (told, heard)) = (channel::<String>(), channel::<Value>());
+    thread::spawn(move || {
+        let _ = nekoyobu_server::bot::serve(bot, &lines, &mut |words| Ok(told.send(words)?));
+    });
+    let wait = |event: &str| loop {
+        let words = heard.recv_timeout(Duration::from_secs(15)).expect(event);
+        if words["event"] == event {
+            return words;
+        }
+    };
+    wait("ready");
+    let tone = |seconds: u32| {
+        let of = format!("sine=duration={seconds}");
+        json!({ "do": "play", "voice": "voz", "live": ["-f", "lavfi", "-i", of] }).to_string()
+    };
+    orders.send(tone(600)).unwrap();
+    until(&ana, "tocar", |it| it.musics.iter().any(|(it, _)| it.live && it.title == "Ao vivo"));
+    // Chega no passo do relógio, com a dianteira do começo, e não tudo de uma vez.
+    thread::sleep(Duration::from_secs(4));
+    let count = ana.with(|it| it.streams[&voice].lock().unwrap().len());
+    println!("em 4 s chegaram {count} pacotes de 10 ms");
+    assert!((400..=650).contains(&count), "{count}");
+    ana.ask(Ask::Stop { voice });
+    assert_eq!(wait("music_end")["voice"], json!(voice));
+    // Um curto acaba sozinho, e tira o aviso da tela.
+    orders.send(tone(2)).unwrap();
+    until(&ana, "tocar", |it| !it.musics.is_empty());
+    wait("music_end");
+    until(&ana, "acabar", |it| it.musics.is_empty());
+    // O programa do bot manda o que já toca, sem compressão e mais rápido do que se ouve.
+    let raw = "-f s16le -ar 48000 -ac 2 -i tcp://127.0.0.1:47993?listen";
+    let raw: Vec<_> = raw.split(' ').collect();
+    orders.send(json!({ "do": "play", "voice": "voz", "live": raw }).to_string()).unwrap();
+    let mut socket = loop {
+        if let Ok(socket) = std::net::TcpStream::connect("127.0.0.1:47993") {
+            break socket;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    let start = std::time::Instant::now();
+    thread::spawn(move || {
+        let _ = std::io::Write::write_all(&mut socket, &vec![7; 3 * 48_000 * 4]);
+    });
+    until(&ana, "tocar", |it| !it.musics.is_empty());
+    wait("music_end");
+    assert!((2..6).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
+    // O que não toca vira um aviso.
+    let wrong = json!({ "do": "play", "voice": "voz", "live": ["-i", "nao-existe.mp3"] });
+    orders.send(wrong.to_string()).unwrap();
+    assert!(wait("error")["why"].as_str().unwrap().contains("ffmpeg"));
+    let wrong = json!({ "do": "play", "voice": "voz", "live": "file:///etc/passwd" });
+    orders.send(wrong.to_string()).unwrap();
+    assert!(wait("error")["why"].as_str().unwrap().contains("http"));
+}
+
+/// O exemplo de música, como ele vai no repositório: alguém pede uma rádio, e ela toca.
+#[test]
+#[ignore = "precisa do ffmpeg e do Python instalados"]
+fn the_music_example_plays_a_radio() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    let place = Place::new("radio");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "abrir", |it| it.is_newest && !it.voices.is_empty());
+    let voice = ana.with(|it| it.voices[0].id);
+    // Uma rádio em MP3, que manda o som no ritmo dele e não acaba.
+    let song = place.0.join("tom.mp3");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=60", "-b:a", "128k"])
+        .arg(&song)
+        .status();
+    assert!(made.unwrap().success());
+    let radio = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = radio.local_addr().unwrap().port();
+    let sound = std::fs::read(&song).unwrap();
+    std::fs::remove_file(&song).unwrap();
+    thread::spawn(move || {
+        for mut socket in radio.incoming().map_while(Result::ok) {
+            let _ = socket.read(&mut [0; 2048]);
+            let _ = socket.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n");
+            for piece in sound.chunks(1600) {
+                if socket.write_all(piece).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(90));
+            }
+        }
+    });
+    std::fs::write(
+        place.0.join("radios.txt"),
+        format!("Rádio Toca = http://127.0.0.1:{port}/ao-vivo\n"),
+    )
+    .unwrap();
+    let bot = BotKey {
+        address: address(&server).to_string(),
+        server: ana.with(|it| it.key).unwrap(),
+        seed: [9; 32],
+    };
+    let theirs = bot.key().unwrap().public();
+    ana.ask(Ask::NewBot { key: theirs, name: "DJ".into(), grades: Vec::new() });
+    until(&ana, "criar", |it| it.members.iter().any(|it| it.made));
+    let example = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bots/musica.py");
+    let folder = place.0.to_str().unwrap().to_owned();
+    thread::spawn(move || {
+        let _ = nekoyobu_server::bot::run(&bot.to_string(), &["python", example, &folder]);
+    });
+    until(&ana, "o bot entrar", |it| it.members.iter().any(|it| it.made && it.online));
+    ana.ask(Ask::Voice { channel: Some(voice), ticket: String::new(), doing: Doing::default() });
+    until(&ana, "a voz", |it| it.voices[0].people.len() == 1);
+    thread::sleep(Duration::from_secs(1));
+    say(&ana, 1, 1, "!radio toca");
+    until(&ana, "tocar", |it| {
+        it.music(voice).is_some_and(|(it, _)| it.live && it.title == "Rádio Toca")
+    });
+    thread::sleep(Duration::from_secs(4));
+    let count = ana.with(|it| it.streams[&voice].lock().unwrap().len());
+    println!("da rádio chegaram {count} pacotes de 10 ms em 4 s");
+    assert!(count >= 250, "{count}");
+    // Parar duas vezes não derruba o bot.
+    for ticket in 2..4 {
+        say(&ana, 1, ticket, "!parar");
+        until(&ana, "parar", |it| it.musics.is_empty());
+    }
+    say(&ana, 1, 4, "!pular");
+    say(&ana, 1, 5, "!radio");
+    ana.ask(Ask::History { channel: 1, before: None });
+    until(&ana, "a lista", |it| texts(it, 1).iter().any(|it| it == "Rádio Toca"));
 }
 
 /// A ponte: o programa do bot só vê linhas, e com elas conversa, responde, reage, modera e toca.

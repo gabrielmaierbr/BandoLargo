@@ -69,13 +69,14 @@ impl Likeness {
 }
 
 impl Hello {
+    /// 7: o som ao vivo de um bot. Desde a 0.22.0.
     /// 6: em um servidor na casa de alguém, as pessoas se ligam direto. Desde a 0.21.0.
     /// 5: convites, apelidos, bots, música, canal de ausentes e quem está digitando. Desde a 0.20.0.
     /// 4: o perfil igual em todos os computadores da conta. Desde a 0.19.0.
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 6;
+    pub const LEVEL: u32 = 7;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1045,6 +1046,11 @@ pub enum Ask {
     Stop {
         voice: i64,
     },
+    /// O próximo pedaço do que o bot toca ao vivo neste canal. Ver [`crate::Piece::write`].
+    Sound {
+        voice: i64,
+        piece: String,
+    },
     Ping,
 }
 
@@ -1122,6 +1128,11 @@ pub enum Tell {
     Rest(Option<Rest>),
     /// O que toca em cada canal de voz que a pessoa vê.
     Musics(Vec<Music>),
+    /// O próximo pedaço do que toca ao vivo no canal de voz em que estou. Só para programas de nível 7.
+    Heard {
+        voice: i64,
+        piece: String,
+    },
     Members {
         members: Vec<Member>,
         waiting: Vec<Member>,

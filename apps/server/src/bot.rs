@@ -19,11 +19,23 @@ use ogg::Opus;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::live::{Live, Source, Step};
+
 const TURN: Duration = Duration::from_millis(40);
 /// Mensagens que o bot ainda pode responder.
 const RECENT: usize = 1000;
 /// Sem o servidor responder por este tempo ao ligar, avisa.
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Quanto o servidor leva para aceitar um som ao vivo.
+const ACCEPTS: Duration = Duration::from_secs(5);
+const LIVE_SINCE: [u32; 3] = [0, 22, 0];
+
+/// Se o servidor é de antes desta versão.
+fn older(running: &str, than: [u32; 3]) -> bool {
+    let mut parts = running.split('.').map(|it| it.parse().unwrap_or(0));
+    [(); 3].map(|()| parts.next().unwrap_or(0)) < than
+}
 
 /// Um canal, pelo número ou pelo nome.
 #[derive(Debug, Clone, Deserialize)]
@@ -93,7 +105,11 @@ enum Order {
     },
     Play {
         voice: Place,
-        file: PathBuf,
+        /// Um arquivo deste computador, ou o som ao vivo.
+        #[serde(default)]
+        file: Option<PathBuf>,
+        #[serde(default)]
+        live: Option<Source>,
         #[serde(default)]
         title: Option<String>,
     },
@@ -126,6 +142,8 @@ struct Bridge<'a> {
     waiting: HashSet<PublicKey>,
     /// Quando acaba o que pus para tocar em cada canal.
     playing: HashMap<i64, Instant>,
+    /// O que toca ao vivo em cada canal.
+    lives: HashMap<i64, Live>,
 }
 
 fn now() -> u64 {
@@ -335,7 +353,24 @@ impl Bridge<'_> {
                 });
                 return Ok(());
             }
-            Order::Play { voice, file, title } => {
+            Order::Play { voice, live: Some(source), title, .. } => {
+                let voice = self.voice(&voice).ok_or_else(no_channel)?;
+                if self.client.with(|it| older(&it.running, LIVE_SINCE)) {
+                    return Err(
+                        "o som ao vivo precisa de um servidor na 0.22.0 ou mais novo".into()
+                    );
+                }
+                let title = title.unwrap_or_else(|| source.title());
+                let (by, sha256) = (self.me.public(), String::new());
+                let music =
+                    Music { voice, by, title, sha256, size: 0, lasts: 0, at: 0, live: true };
+                let live = Live::start(&source, music)?;
+                self.playing.remove(&voice);
+                self.lives.insert(voice, live);
+                return Ok(());
+            }
+            Order::Play { file: None, .. } => return Err("falta o arquivo em `file`".into()),
+            Order::Play { voice, file: Some(file), title, .. } => {
                 let voice = self.voice(&voice).ok_or_else(no_channel)?;
                 let (address, me, server) = (self.address.clone(), me()?, self.key.server);
                 let by = self.me.public();
@@ -352,7 +387,16 @@ impl Bridge<'_> {
                         let stem = file.file_stem().map(|it| it.to_string_lossy().into_owned());
                         let title = title.or(stem).unwrap_or_default();
                         let Attached { sha256, size, .. } = sent;
-                        Ok::<_, String>(Music { voice, by, title, sha256, size, lasts, at: 0 })
+                        Ok::<_, String>(Music {
+                            voice,
+                            by,
+                            title,
+                            sha256,
+                            size,
+                            lasts,
+                            at: 0,
+                            live: false,
+                        })
                     })();
                     let _ = done.send(made.map_or_else(Done::Failed, Done::Play));
                 });
@@ -361,6 +405,7 @@ impl Bridge<'_> {
             Order::Stop { voice } => {
                 let voice = self.voice(&voice).ok_or_else(no_channel)?;
                 self.playing.remove(&voice);
+                self.lives.remove(&voice);
                 Ask::Stop { voice }
             }
             Order::Typing { channel } => {
@@ -400,6 +445,7 @@ impl Bridge<'_> {
                 Done::Play(music) => {
                     let end = Instant::now() + Duration::from_millis(music.lasts);
                     self.playing.insert(music.voice, end);
+                    self.lives.remove(&music.voice);
                     self.client.ask(Ask::Play(music));
                 }
                 Done::Failed(why) => self.error(&why)?,
@@ -413,6 +459,64 @@ impl Bridge<'_> {
             .collect();
         for voice in over {
             self.playing.remove(&voice);
+            (self.out)(json!({ "event": "music_end", "voice": voice }))?;
+        }
+        Ok(())
+    }
+}
+
+impl Bridge<'_> {
+    /// Manda o que já deu a hora de cada som ao vivo, e fecha os que acabaram.
+    fn follow_lives(&mut self) -> Result<()> {
+        let (me, now) = (self.me.public(), Instant::now());
+        let mut over = Vec::new();
+        for (voice, live) in &mut self.lives {
+            let (is_open, is_shown, is_hushed) = self.client.with(|it| {
+                let is_it = |it: &Music| it.live && it.voice == *voice && it.by == me;
+                let mine = it.members.iter().find(|it| it.key == me);
+                let is_shown = it.musics.iter().any(|(it, _)| is_it(it));
+                (it.phase == Phase::Open, is_shown, mine.is_some_and(|it| it.is_hushed(*voice)))
+            });
+            if !is_open {
+                // Ao voltar, conta de novo.
+                (live.told, live.is_seen) = (None, false);
+            } else if live.told.is_none() {
+                live.told = Some(now);
+                self.client.ask(Ask::Play(live.music.clone()));
+            }
+            live.is_seen |= is_shown;
+            if is_open && !live.is_seen {
+                // O som espera o servidor aceitar.
+                if live.told.is_some_and(|told| told.elapsed() > ACCEPTS) {
+                    over.push((*voice, Some("o servidor não deixou tocar aqui".into()), false));
+                }
+                continue;
+            }
+            if is_open && is_hushed {
+                over.push((*voice, Some("o bot foi calado neste canal".into()), true));
+                continue;
+            }
+            // Alguém parou, ou outro bot tomou o lugar.
+            if is_open && !is_shown {
+                over.push((*voice, None, false));
+                continue;
+            }
+            match live.step(now, is_open) {
+                Step::Send(piece) => {
+                    self.client.ask(Ask::Sound { voice: *voice, piece: piece.write() });
+                }
+                Step::Wait => {}
+                Step::Over(why) => over.push((*voice, why, is_open)),
+            }
+        }
+        for (voice, why, is_mine) in over {
+            self.lives.remove(&voice);
+            if is_mine {
+                self.client.ask(Ask::Stop { voice });
+            }
+            if let Some(why) = why {
+                self.error(&why)?;
+            }
             (self.out)(json!({ "event": "music_end", "voice": voice }))?;
         }
         Ok(())
@@ -444,6 +548,7 @@ pub fn serve(
         known: HashMap::new(),
         waiting: HashSet::new(),
         playing: HashMap::new(),
+        lives: HashMap::new(),
     };
     let (start, mut is_ready, mut warned) = (Instant::now(), false, false);
     loop {
@@ -483,6 +588,7 @@ pub fn serve(
             bridge.follow_people()?;
         }
         bridge.follow_done()?;
+        bridge.follow_lives()?;
         loop {
             let line = match lines.try_recv() {
                 Ok(line) => line,

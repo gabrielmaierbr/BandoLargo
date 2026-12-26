@@ -93,9 +93,77 @@ impl Opus {
     }
 }
 
+/// Separa os pacotes de um Ogg que ainda está chegando, como o de uma rádio.
+#[derive(Debug, Default)]
+pub struct Arriving {
+    waiting: Vec<u8>,
+    open: Vec<u8>,
+    /// Os dois primeiros pacotes descrevem o som, e não tocam.
+    heads: usize,
+}
+
+impl Arriving {
+    const HEADS: usize = 2;
+
+    /// Junta `data` e devolve os pacotes que ficaram inteiros. `None` se não for um Ogg.
+    pub fn push(&mut self, data: &[u8]) -> Option<Vec<Vec<u8>>> {
+        self.waiting.extend_from_slice(data);
+        let (mut packets, mut used) = (Vec::new(), 0);
+        while let Some((head, rest)) = self.waiting[used..].split_at_checked(27) {
+            if !head.starts_with(b"OggS") {
+                return None;
+            }
+            let Some((sizes, rest)) = rest.split_at_checked(usize::from(head[26])) else { break };
+            let whole: usize = sizes.iter().map(|size| usize::from(*size)).sum();
+            let Some(mut body) = rest.get(..whole) else { break };
+            for size in sizes {
+                let (piece, after) = body.split_at(usize::from(*size));
+                self.open.extend_from_slice(piece);
+                body = after;
+                if *size < 255 {
+                    let packet = std::mem::take(&mut self.open);
+                    if self.heads < Self::HEADS {
+                        self.heads += 1;
+                    } else if !packet.is_empty() {
+                        packets.push(packet);
+                    }
+                }
+            }
+            used += 27 + sizes.len() + whole;
+        }
+        self.waiting.drain(..used);
+        Some(packets)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Uma página com estes pacotes, todos menores que 255.
+    fn page(packets: &[&[u8]]) -> Vec<u8> {
+        let mut page = b"OggS".to_vec();
+        page.extend([0; 22]);
+        page.push(u8::try_from(packets.len()).unwrap());
+        page.extend(packets.iter().map(|it| u8::try_from(it.len()).unwrap()));
+        page.extend(packets.concat());
+        page
+    }
+
+    #[test]
+    fn what_arrives_in_pieces_becomes_whole_packets() {
+        let mut all = page(&[b"OpusHead"]);
+        all.extend(page(&[b"OpusTags"]));
+        all.extend(page(&[b"um", b"dois"]));
+        all.extend(page(&[b"tres"]));
+        for size in [1, 7, 30, all.len()] {
+            let mut arriving = Arriving::default();
+            let packets: Vec<_> =
+                all.chunks(size).flat_map(|it| arriving.push(it).unwrap()).collect();
+            assert_eq!(packets, [&b"um"[..], b"dois", b"tres"], "{size}");
+        }
+        assert!(Arriving::default().push(&[b'x'; 40]).is_none());
+    }
 
     #[test]
     fn a_moment_finds_its_packet() {

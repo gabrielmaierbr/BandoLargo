@@ -1,5 +1,6 @@
 //! Liga microfone e fone às vozes da sala.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -327,6 +328,62 @@ impl Speakers {
     }
 }
 
+/// Os pacotes de um som ao vivo, à espera da vez.
+pub type Stream = Arc<Mutex<VecDeque<Vec<u8>>>>;
+
+/// Pacotes de 10 ms juntados antes de começar ou recomeçar. Chegam de meio em meio segundo,
+/// e assim sobra um para a rede atrasar.
+const LIVE_START: usize = 150;
+/// Com mais que isto à espera, o som ficou para trás dos outros: pula para perto do fim.
+const LIVE_LATE: usize = 400;
+
+/// O próximo pacote a tocar, ou nada enquanto ainda junta.
+fn next_live(stream: &mut VecDeque<Vec<u8>>, is_playing: &mut bool) -> Option<Vec<u8>> {
+    let is_late = stream.len() > LIVE_LATE;
+    if is_late || (!*is_playing && stream.len() >= LIVE_START) {
+        stream.drain(..stream.len() - LIVE_START);
+        *is_playing = true;
+    }
+    if !*is_playing {
+        return None;
+    }
+    let packet = stream.pop_front();
+    *is_playing = packet.is_some();
+    packet
+}
+
+impl Speakers {
+    /// Toca o que for chegando, até descartar o que devolve. Sai no mesmo fone das vozes, como
+    /// [`Speakers::play_music`].
+    pub fn play_live(&self, stream: Stream, volume: Volume) -> Music {
+        /// Quantos esperam a vez depois de abertos.
+        const AHEAD: usize = 20;
+        let (mut ready, to_play) = RingBuffer::new(64);
+        let player = Player::new(to_play, Arc::default(), SCREEN_MARGIN).patient().stereo(volume);
+        lock(&self.0.mixer).add(player);
+        let music = Music { closed: Arc::default(), position: Arc::default() };
+        let closed = music.closed.clone();
+        thread::spawn(move || {
+            let Ok(mut decoder) = VoiceDecoder::new(2) else { return };
+            let mut is_playing = false;
+            while !closed.load(Ordering::Relaxed) {
+                let has_room = ready.buffer().capacity() - ready.slots() < AHEAD;
+                let packet =
+                    if has_room { next_live(&mut lock(&stream), &mut is_playing) } else { None };
+                let Some(packet) = packet else {
+                    thread::sleep(Duration::from_millis(if is_playing { 5 } else { 20 }));
+                    continue;
+                };
+                // Um pacote estragado vira silêncio, e o resto toca.
+                if let Ok(block) = decoder.decode(&packet, 0) {
+                    let _ = ready.push(block);
+                }
+            }
+        });
+        music
+    }
+}
+
 /// O que sobra depois de reduzir `cut` por cento.
 pub fn kept(cut: u8) -> f32 {
     f32::from(100 - cut.min(99)) / 100.0
@@ -383,4 +440,71 @@ fn encode(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// De um lado mais alto que do outro, para provar que é estéreo e sai como veio.
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn live_sound_plays_in_stereo_without_gaps() {
+        let mut encoder =
+            opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio).unwrap();
+        encoder.set_bitrate(opus::Bitrate::Bits(128_000)).unwrap();
+        let mut packets = (0..).map(|packet| {
+            let wave = |at: usize| ((packet * FRAME + at) as f32 * 0.0576).sin();
+            let pairs: Vec<f32> =
+                (0..FRAME).flat_map(|at| [wave(at) * 0.5, wave(at) * 0.1]).collect();
+            encoder.encode_vec_float(&pairs, 1275).unwrap()
+        });
+        let speakers = Speakers(Arc::default());
+        let stream = Stream::default();
+        let music = speakers.play_live(stream.clone(), Volume::default());
+        let mut output = [0.0; 2 * FRAME];
+        let (mut silent, mut loudest) = (0, [0.0_f32; 2]);
+        for turn in 0..300 {
+            if turn % 50 == 0 {
+                lock(&stream).extend(packets.by_ref().take(50));
+            }
+            thread::sleep(Duration::from_millis(5));
+            // Meio segundo para juntar, e um pouco para a outra thread acordar.
+            lock(&speakers.0.mixer).fill(&mut output, 2, 0, true);
+            if turn > 130 {
+                silent += u32::from(output.iter().all(|it| it.abs() < 0.001));
+                for pair in output.chunks(2) {
+                    loudest = [loudest[0].max(pair[0].abs()), loudest[1].max(pair[1].abs())];
+                }
+            }
+        }
+        assert_eq!(silent, 0);
+        assert!((0.4..0.6).contains(&loudest[0]) && (0.07..0.13).contains(&loudest[1]));
+        // Descartada, para e sai da mistura.
+        drop(music);
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(5));
+            lock(&speakers.0.mixer).fill(&mut output, 2, 0, true);
+        }
+        assert!(output.iter().all(|it| *it == 0.0));
+    }
+
+    #[test]
+    fn what_comes_live_waits_starts_and_catches_up() {
+        let mut stream: VecDeque<_> = (0..LIVE_START - 1).map(|it| vec![it as u8]).collect();
+        let mut is_playing = false;
+        assert_eq!(next_live(&mut stream, &mut is_playing), None);
+        stream.push_back(vec![255]);
+        for _ in 0..LIVE_START {
+            assert!(next_live(&mut stream, &mut is_playing).is_some());
+        }
+        // Acabou: junta de novo antes de continuar.
+        assert!(next_live(&mut stream, &mut is_playing).is_none() && !is_playing);
+        stream.push_back(vec![1]);
+        assert!(next_live(&mut stream, &mut is_playing).is_none());
+        // Ficou para trás: pula.
+        stream.extend((0..=LIVE_LATE).map(|_| vec![2]));
+        assert!(next_live(&mut stream, &mut is_playing).is_some());
+        assert_eq!(stream.len(), LIVE_START - 1);
+    }
 }

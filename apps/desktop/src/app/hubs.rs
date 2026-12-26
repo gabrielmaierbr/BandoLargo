@@ -3166,10 +3166,28 @@ mod tests {
             size: file.len() as u64,
             lasts: 4_000,
             at: 0,
+            live: false,
         }));
         until([&mut ana, &mut leo], "tocar", |_, leo| leo.is_music_playing());
         let (title, can_stop) = leo.my_music().map(|(it, _, can)| (it.title.clone(), can)).unwrap();
         assert!(title == "Samba" && !can_stop && ana.my_music().is_none());
+        // Ao vivo, sem arquivo: o som chega aos pedaços e o programa o vai gastando.
+        let (title, sha256) = ("Rádio".into(), String::new());
+        let by = key.server;
+        let radio =
+            nekoyobu_hub::Music { voice, by, title, sha256, size: 0, lasts: 0, at: 0, live: true };
+        bot.ask(Ask::Play(radio));
+        until([&mut ana, &mut leo], "trocar", |_, leo| {
+            leo.my_music().is_some_and(|(it, ..)| it.live) && leo.is_music_playing()
+        });
+        let packets = nekoyobu_audio::note::packets(&file);
+        for some in packets.chunks(nekoyobu_hub::Piece::PACKETS) {
+            bot.ask(Ask::Sound { voice, piece: nekoyobu_hub::Piece(some.to_vec()).write() });
+        }
+        let waiting = |leo: &App| leo.hubs.lives[0].state.streams[&voice].lock().unwrap().len();
+        until([&mut ana, &mut leo], "chegar", |_, leo| waiting(leo) > 100);
+        until([&mut ana, &mut leo], "gastar", |_, leo| waiting(leo) == 0);
+        assert!(ana.hubs.lives[0].state.streams[&voice].lock().unwrap().is_empty());
         // Acabou, ou o bot saiu: silêncio.
         drop(bot);
         until([&mut ana, &mut leo], "parar", |_, leo| !leo.is_music_playing());

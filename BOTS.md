@@ -23,7 +23,7 @@ O bot fica ligado enquanto essa janela estiver aberta, e volta sozinho se a inte
 
 Na pasta [bots](bots), em Python, sem instalar mais nada:
 
-- **`musica.py`** toca as músicas de uma pasta no canal de voz de quem pede. Precisa do [ffmpeg](https://ffmpeg.org).
+- **`musica.py`** toca as músicas de uma pasta, ou uma rádio, no canal de voz de quem pede. Precisa do [ffmpeg](https://ffmpeg.org).
 - **`moderacao.py`** apaga palavras proibidas e quem repete demais.
 - **`avisos.py`** dá as boas-vindas e manda um aviso por dia.
 
@@ -41,7 +41,7 @@ Cada linha é um objeto JSON. O programa **lê** o que acontece na entrada padr�
 | `waiting` | Alguém espera ser aceito | `member` |
 | `online`, `offline` | Alguém se ligou, ou saiu do ar | `member` |
 | `voice` | Alguém entrou, saiu ou mudou de canal de voz | `member`, com o canal de agora em `voice` |
-| `music_end` | A música que o bot pôs acabou | `voice` |
+| `music_end` | A música que o bot pôs acabou, ou alguém parou o som ao vivo | `voice` |
 | `error` | Um pedido não deu certo | `why` |
 
 Uma pessoa tem `key`, `name`, `role` (`member`, `admin` ou `owner`), `grades`, `bot`, `online` e `voice`.
@@ -55,7 +55,7 @@ Uma pessoa tem `key`, `name`, `role` (`member`, `admin` ou `owner`), `grades`, `
 | `react` | `message`, `emoji` e, para tirar, `on: false` |
 | `pin` | `message` e, para soltar, `on: false` |
 | `delete` | `message` |
-| `play` | `voice`, `file` e, se quiser, `title` |
+| `play` | `voice`, `file` ou `live` e, se quiser, `title` |
 | `stop` | `voice` |
 | `move` | `member`, `voice` |
 | `expel` | `member`: tira do canal de voz |
@@ -76,6 +76,25 @@ O texto aceita `**negrito**`, `*itálico*`, `` `código` `` e `||spoiler||`.
 ## Música
 
 Cada pessoa no canal baixa o arquivo e o toca no próprio programa, no mesmo ponto que as outras, com o volume que escolher. O arquivo tem até 64 MB e some do servidor depois. Toque só o que você tem direito de tocar.
+
+O bot não entra no canal de voz como uma pessoa nem compartilha a tela. O som é estéreo, a 128 kbps, e não passa pelo tratamento da voz.
+
+### Ao vivo
+
+Para o que não é um arquivo pronto, use `live` no lugar de `file`. Precisa do ffmpeg, e da 0.22.0 no servidor e no programa de quem ouve.
+
+```
+{"do":"play","voice":"voz","live":"https://radio.exemplo/ao-vivo","title":"Rádio"}
+{"do":"play","voice":"voz","live":["-f","pulse","-i","saida.monitor"],"title":"Som deste computador"}
+{"do":"play","voice":"voz","live":["-f","s16le","-ar","48000","-ac","2","-i","tcp://127.0.0.1:9000?listen"]}
+```
+
+- **Um endereço** `http://` ou `https://`: uma rádio, ou qualquer som que o ffmpeg abra pela internet.
+- **Uma lista:** a entrada do ffmpeg, do jeito que ele a pede. No Linux, o som de uma saída do computador. Ou o que o seu programa já toca, como no terceiro exemplo: ele se liga a essa porta e manda o som sem compressão, tão rápido quanto quiser. A ponte acerta o ritmo.
+
+A ponte manda o som 1,5 segundo adiantado, e cada programa junta isso antes de tocar. Uma internet que oscila, um servidor longe ou um computador que engasga não cortam a música. Até três canais ao mesmo tempo por bot.
+
+Não passe para `live` um endereço ou uma lista que alguém escreveu no chat: o computador do bot o abriria.
 
 ## Cuidados
 

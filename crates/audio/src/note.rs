@@ -163,6 +163,12 @@ pub fn pack(samples: &[f32]) -> Option<Vec<u8>> {
     Some(write(&packets.collect::<Option<Vec<_>>>()?, FRAME))
 }
 
+/// Os pacotes de um arquivo destes, um a um. Só os testes de quem usa isto precisam.
+#[doc(hidden)]
+pub fn packets(file: &[u8]) -> Vec<Vec<u8>> {
+    Opus::read(file).map(|it| it.packets).unwrap_or_default()
+}
+
 /// Uma mensagem de voz pronta para tocar.
 pub struct Sound(pub(crate) Opus);
 

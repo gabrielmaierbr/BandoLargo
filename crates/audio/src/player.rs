@@ -11,6 +11,14 @@ use crate::microphone::soften;
 /// Quadros acumulados além da folga antes de descartar os mais velhos.
 const MAX_EXCESS: usize = 3;
 
+/// Até onde a folga cresce em uma rede que oscila, em quadros.
+const MOST_MARGIN: usize = 12;
+/// Sem faltar som por este tempo, a folga diminui um quadro.
+const CALM: u64 = 20_000_000_000;
+/// Entre dois quadros captados, mais que isto é uma pausa de quem fala, e não atraso.
+const PAUSE: u64 = 60_000_000;
+const EACH: u64 = 10_000_000;
+
 /// Medidas da saída de voz.
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
@@ -57,8 +65,15 @@ pub(crate) struct Player {
     counters: Arc<Counters>,
     current: Block,
     position: usize,
-    /// Quadros esperados antes de começar ou recomeçar.
+    /// Quadros esperados antes de começar ou recomeçar. Cresce quando a rede atrasa mais do que eles
+    /// cobrem, e volta ao de sempre, `least`, quando ela sossega.
     margin: usize,
+    least: usize,
+    most: usize,
+    /// Quando faltou som, até chegar o próximo.
+    dry: Option<u64>,
+    /// A última vez em que a folga mudou, ou faltou som.
+    changed: u64,
     /// Quantos a mais podem esperar.
     excess: usize,
     playing: bool,
@@ -75,6 +90,10 @@ impl Player {
             current: Block::empty(),
             position: 0,
             margin,
+            least: margin,
+            most: MOST_MARGIN.max(margin),
+            dry: None,
+            changed: 0,
             excess: MAX_EXCESS,
             playing: false,
             channels: 1,
@@ -94,7 +113,7 @@ impl Player {
 
     /// Música: já está toda aqui, e quem a manda não passa do que cabe.
     pub fn patient(self) -> Self {
-        Self { excess: usize::MAX / 2, ..self }
+        Self { excess: usize::MAX / 2, most: self.margin, ..self }
     }
 
     /// A pessoa saiu e tudo que ela disse já tocou.
@@ -104,6 +123,7 @@ impl Player {
 
     /// Soma à saída. `plays_at` é o instante em que a primeira amostra sai no fone.
     fn mix(&mut self, output: &mut [f32], channels: usize, plays_at: u64, audible: bool) {
+        self.adapt(plays_at);
         while self.blocks.slots() > self.margin + self.excess {
             let _ = self.blocks.pop();
             self.counters.dropped.fetch_add(1, Ordering::Relaxed);
@@ -125,6 +145,26 @@ impl Player {
         }
     }
 
+    /// Acerta a folga pelo que a rede fez.
+    fn adapt(&mut self, now: u64) {
+        if let Some(since) = self.dry
+            && let Ok(block) = self.blocks.peek()
+        {
+            self.dry = None;
+            // O que chegou continua de onde parou: não foi uma pausa, foi a rede.
+            let is_late = block.captured_at.saturating_sub(self.current.captured_at) < PAUSE;
+            if is_late {
+                let missed = usize::try_from(now.saturating_sub(since) / EACH).unwrap_or(0) + 1;
+                self.margin = (self.margin + missed).min(self.most);
+                self.changed = now;
+            }
+        }
+        if self.margin > self.least && now.saturating_sub(self.changed) > CALM {
+            self.margin -= 1;
+            self.changed = now;
+        }
+    }
+
     fn next(&mut self, plays_at: u64) -> [f32; 2] {
         if self.position == self.current.len {
             if !self.playing && self.blocks.slots() <= self.margin {
@@ -132,6 +172,7 @@ impl Player {
             }
             let Ok(block) = self.blocks.pop() else {
                 self.playing = false;
+                self.dry = Some(plays_at);
                 self.counters.underruns.fetch_add(1, Ordering::Relaxed);
                 return [0.0; 2];
             };
@@ -211,6 +252,72 @@ mod tests {
         mixer.fill(&mut output, 2, 50_000_000, true);
         assert_eq!(output, [0.0; 960]);
         assert_eq!(counters.underruns.load(Ordering::Relaxed), 1);
+    }
+
+    /// Fala por `seconds`, com cada quadro chegando `late(quadro)` ms depois do normal, em ordem. Devolve
+    /// quantas vezes faltou som em cada segundo, e a folga em que terminou.
+    fn talk(seconds: usize, adapts: bool, late: impl Fn(usize) -> u64) -> (Vec<u32>, usize) {
+        let (blocks, consumer) = RingBuffer::new(64);
+        let (mut blocks, counters) = (blocks, Arc::new(Counters::default()));
+        let mut player = Player::new(consumer, counters.clone(), 2);
+        if !adapts {
+            player.most = player.margin;
+        }
+        let (mut sent, mut arrives, mut each) = (0, 0, Vec::new());
+        for turn in 0..seconds * 100 {
+            let now = turn as u64 * EACH;
+            loop {
+                let at = (sent as u64 * EACH + late(sent) * 1_000_000).max(arrives);
+                if at > now {
+                    break;
+                }
+                arrives = at;
+                let _ = blocks.push(block(sent as u64 * EACH));
+                sent += 1;
+            }
+            player.mix(&mut [0.0; 480], 1, now, true);
+            if turn % 100 == 99 {
+                let before: u32 = each.iter().sum();
+                each.push(counters.underruns.load(Ordering::Relaxed) - before);
+            }
+        }
+        (each, player.margin)
+    }
+
+    /// Picos de 43 a 84 ms, como os medidos entre a Europa e o Brasil.
+    #[test]
+    fn a_shaky_network_cuts_once_and_a_calm_one_costs_nothing() {
+        let shaky =
+            |frame: usize| if frame % 150 < 3 { 43 + (frame / 150 % 5) as u64 * 10 } else { 0 };
+        let cuts = |(each, _): &(Vec<u32>, usize)| each[10..].iter().sum::<u32>();
+        let (fixed, adapts) = (talk(60, false, shaky), talk(60, true, shaky));
+        println!("sem se adaptar, {} faltas; adaptando, {}", cuts(&fixed), cuts(&adapts));
+        assert!(cuts(&fixed) > 20 && cuts(&adapts) <= 2, "{fixed:?} {adapts:?}");
+        assert!((6..=MOST_MARGIN).contains(&adapts.1));
+        // Uma rede boa continua com o atraso de sempre.
+        assert_eq!(talk(30, true, |_| 0), (vec![0; 30], 2));
+        // Depois do pior, volta.
+        let once = |frame: usize| if (500..505).contains(&frame) { 80 } else { 0 };
+        assert!(talk(8, true, once).1 > 6);
+        assert_eq!(talk(400, true, once).1, 2);
+    }
+
+    #[test]
+    fn a_pause_in_speech_is_not_a_bad_network() {
+        let (mut blocks, _, mut player) = voice(2);
+        let mut now = 0;
+        for start in [0, 100, 200_u64] {
+            for frame in start..start + 10 {
+                blocks.push(block(frame * EACH)).unwrap();
+                player.mix(&mut [0.0; 480], 1, now, true);
+                now += EACH;
+            }
+            for _ in 0..90 {
+                player.mix(&mut [0.0; 480], 1, now, true);
+                now += EACH;
+            }
+        }
+        assert_eq!(player.margin, 2);
     }
 
     #[test]

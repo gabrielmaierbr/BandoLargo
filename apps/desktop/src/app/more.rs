@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 use nekoyobu_audio::{Music as Playing, Volume, note};
-use nekoyobu_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, fetch};
+use nekoyobu_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, Stream, fetch};
 use nekoyobu_network::{Mood, PublicKey, clean_name};
 use nekoyobu_storage::Reminder;
 
@@ -98,6 +98,8 @@ struct Jukebox {
     loading: Option<String>,
     arrived: Arrived,
     playing: Option<(String, Playing)>,
+    /// O que toca ao vivo, e de onde vem o som.
+    live: Option<(Stream, Playing)>,
     volume: Volume,
 }
 
@@ -243,23 +245,39 @@ impl App {
         let place = self.voice_place();
         let music = place.and_then(|(index, voice)| {
             let (music, at) = self.hubs.lives[index].state.music(voice)?;
-            Some((music.clone(), at))
+            let stream = self.hubs.lives[index].state.streams.get(&voice).cloned();
+            Some((music.clone(), at, stream.filter(|_| music.live)))
         });
         let volume = self.settings.sounds.music;
         let is_quiet = |by: PublicKey| self.blocked.iter().any(|(key, _)| *key == by);
-        let music = music.filter(|(music, _)| !is_quiet(music.by));
+        let music = music.filter(|(music, ..)| !is_quiet(music.by));
         let hub = place.and_then(|(index, _)| {
             self.hubs.lives[index].state.key.and_then(|key| Some((key, self.hub_place(key)?)))
         });
         let Stage::Call(call) = &self.stage else {
-            self.hubs.more.jukebox.playing = None;
+            let box_ = &mut self.hubs.more.jukebox;
+            (box_.playing, box_.live) = (None, None);
             return;
         };
         let box_ = &mut self.hubs.more.jukebox;
-        let Some((music, at)) = music else {
-            box_.playing = None;
+        let Some((music, at, stream)) = music else {
+            (box_.playing, box_.live) = (None, None);
             return;
         };
+        if music.live {
+            box_.playing = None;
+            let is_same = |stream: &Stream| {
+                box_.live.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, stream))
+            };
+            if let Some(stream) = stream.filter(|it| !is_same(it)) {
+                box_.volume.set_percent(volume.into());
+                let speakers = call.engine().speakers();
+                let playing = speakers.play_live(stream.clone(), box_.volume.clone());
+                box_.live = Some((stream, playing));
+            }
+            return;
+        }
+        box_.live = None;
         let arrived = box_.arrived.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some((sha256, Some(data))) = arrived {
             box_.kept = Some((sha256, data));
@@ -466,7 +484,8 @@ pub fn left(invite: &Invitation) -> Option<u64> {
 #[cfg(test)]
 impl App {
     pub(super) fn is_music_playing(&self) -> bool {
-        self.hubs.more.jukebox.playing.is_some()
+        let box_ = &self.hubs.more.jukebox;
+        box_.playing.is_some() || box_.live.is_some()
     }
 
     /// Como se eu não falasse há este tempo.

@@ -291,7 +291,8 @@ impl<'a> CallView<'a> {
         let live = self.server.and_then(|index| self.home.hubs.lives.get(index))?;
         let by = live.state.members.iter().find(|it| it.key == music.by);
         let by = by.map_or("", |it| it.name.as_str());
-        let shown = (by, music.title.as_str(), at, music.lasts);
+        let times = (!music.live).then_some((at, music.lasts));
+        let shown = (by, music.title.as_str(), times);
         Some(self.home.hub().music(shown, can_stop, self.home.music_volume))
     }
 
