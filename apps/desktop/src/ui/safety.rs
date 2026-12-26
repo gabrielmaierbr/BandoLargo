@@ -19,8 +19,8 @@ use crate::app::Message;
 use crate::journal::{CallLog, Who};
 
 /// Onde estão os textos completos.
-const TERMS: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/TERMS.md";
-pub const POLICY: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/PRIVACY.md";
+const TERMS: &str = "https://github.com/gabrielmaierbr/Nekoyobu/blob/main/TERMS.md";
+pub const POLICY: &str = "https://github.com/gabrielmaierbr/Nekoyobu/blob/main/PRIVACY.md";
 /// Conversas à mostra na página. As outras ficam em um quadro por cima.
 const MOST: usize = 3;
 

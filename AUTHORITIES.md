@@ -62,7 +62,7 @@ Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador
 
 O autor pode explicar o funcionamento do programa, apontar os trechos do código e ajudar a interpretar um registro ou uma denúncia. Ordens judiciais são cumpridas dentro do que for tecnicamente possível.
 
-Contato: a [página do projeto](https://github.com/gabrielmaierbr/BandoLargo/issues). **Ela é pública.** Não escreva nela nomes, números de processo nem detalhes de uma investigação: peça só um contato reservado, e o autor responde por outro meio.
+Contato: a [página do projeto](https://github.com/gabrielmaierbr/Nekoyobu/issues). **Ela é pública.** Não escreva nela nomes, números de processo nem detalhes de uma investigação: peça só um contato reservado, e o autor responde por outro meio.
 
 Para emergências com risco à vida, o autor não tem dados que ajudem a localizar alguém. Procure a operadora de internet, com o IP do arquivo de denúncia.
 

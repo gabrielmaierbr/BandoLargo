@@ -54,8 +54,15 @@ impl Home {
         }
     }
 
-    /// Os dois repositórios valem. O nome novo começa no de sempre, e um dia ele próprio muda.
+    /// Desde a 0.22.0, só o repositório com o nome novo. As versões antigas chegam a ele pelo endereço de
+    /// antes, que o GitHub continua atendendo.
     fn all() -> Vec<Self> {
+        vec![Self::of(brand::NEW.repository, brand::NEW.manifest)]
+    }
+
+    /// Onde a 0.20.0 e a 0.21.0 procuram.
+    #[cfg(test)]
+    fn before() -> Vec<Self> {
         let (old, new) = (&brand::OLD, &brand::NEW);
         vec![
             Self::of(old.repository, old.manifest),
@@ -1049,7 +1056,8 @@ mod tests {
     /// no repositório de sempre. O que pede uma versão no meio não aparece para quem não a tem.
     #[test]
     fn the_new_name_is_only_for_who_knows_the_way() {
-        let homes = Home::all();
+        let homes = Home::before();
+        assert_eq!(Home::all(), homes[2..]);
         let place = |home: &Home| format!("{}/{}", home.news, home.manifest);
         let (old, new) = (brand::OLD.repository, brand::NEW.repository);
         let raw = "https://raw.githubusercontent.com";
@@ -1243,7 +1251,7 @@ mod tests {
             let program = folder.join(system.program(&brand::NOW));
             fs::write(&program, b"programa velho").unwrap();
             let key = unhex(KEY).unwrap();
-            let places = Home::all();
+            let places = Home::before();
             let mut updater = Updater::at(places, key, "0.0.1", (system, program.clone())).unwrap();
             let mut way = Vec::new();
             // Uma versão no meio do caminho leva à seguinte.

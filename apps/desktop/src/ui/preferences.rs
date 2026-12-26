@@ -43,10 +43,10 @@ const ONE_COLUMN: f32 = 720.0;
 const WIDEST: f32 = 1760.0;
 
 const SITE: &str = "https://nekoyobu.gmaier.com.br/";
-const SOURCE: &str = "https://github.com/gabrielmaierbr/BandoLargo";
-const NEWS: &str = "https://github.com/gabrielmaierbr/BandoLargo/releases/latest";
-pub const BOTS: &str = "https://github.com/gabrielmaierbr/BandoLargo/blob/main/BOTS.md";
-pub const TROUBLE: &str = "https://github.com/gabrielmaierbr/BandoLargo/issues";
+const SOURCE: &str = "https://github.com/gabrielmaierbr/Nekoyobu";
+const NEWS: &str = "https://github.com/gabrielmaierbr/Nekoyobu/releases/latest";
+pub const BOTS: &str = "https://github.com/gabrielmaierbr/Nekoyobu/blob/main/BOTS.md";
+pub const TROUBLE: &str = "https://github.com/gabrielmaierbr/Nekoyobu/issues";
 
 /// Como a rede trata quem vem de fora, quando a pessoa pede para ver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

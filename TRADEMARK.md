@@ -28,7 +28,7 @@ A regra existe para ninguém confundir uma versão modificada, que pode ter tira
 
 ## Como saber se é a oficial
 
-- Ela só é publicada nos [lançamentos deste repositório](https://github.com/gabrielmaierbr/BandoLargo/releases).
+- Ela só é publicada nos [lançamentos deste repositório](https://github.com/gabrielmaierbr/Nekoyobu/releases).
 - As atualizações são assinadas com uma chave que só o autor tem, e o programa recusa qualquer outra.
 
-Dúvidas ou pedidos de autorização: pela [página do projeto](https://github.com/gabrielmaierbr/BandoLargo/issues).
+Dúvidas ou pedidos de autorização: pela [página do projeto](https://github.com/gabrielmaierbr/Nekoyobu/issues).

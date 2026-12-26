@@ -36,7 +36,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 
 ## Usar
 
-Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest) e extraia a pasta `Nekoyobu` onde quiser. Não precisa instalar. Ele se atualiza sozinho. A conta e as preferências ficam na sua pasta de usuário, então qualquer cópia do programa abre a mesma conta. Para tê-las ao lado do programa, como em um pen drive, crie ali um arquivo vazio chamado `portatil.txt`. Quem está no Windows, no Linux e no Mac conversam na mesma sala.
+Baixe o `.zip` do seu sistema nos [lançamentos](https://github.com/gabrielmaierbr/Nekoyobu/releases/latest) e extraia a pasta `Nekoyobu` onde quiser. Não precisa instalar. Ele se atualiza sozinho. A conta e as preferências ficam na sua pasta de usuário, então qualquer cópia do programa abre a mesma conta. Para tê-las ao lado do programa, como em um pen drive, crie ali um arquivo vazio chamado `portatil.txt`. Quem está no Windows, no Linux e no Mac conversam na mesma sala.
 
 ### Windows
 

@@ -36,6 +36,6 @@ O código é aberto: quem usa uma versão modificada por outra pessoa não tem a
 
 ## Contato
 
-Pela [página do projeto](https://github.com/gabrielmaierbr/BandoLargo/issues). Ela é pública: não escreva dados pessoais nem detalhes de uma denúncia. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
+Pela [página do projeto](https://github.com/gabrielmaierbr/Nekoyobu/issues). Ela é pública: não escreva dados pessoais nem detalhes de uma denúncia. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
 
 Autoridades podem usar o mesmo contato, e encontram o que precisam saber em [Para autoridades](AUTHORITIES.md). O autor não tem o conteúdo das conversas nem a lista de quem usa o programa: o registro existe só nos computadores de quem participou, e é neles que uma investigação o encontra.

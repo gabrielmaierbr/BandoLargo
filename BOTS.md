@@ -8,7 +8,7 @@ Precisa de um servidor na 0.20.0 ou mais novo.
 
 1. No servidor, em **Gerenciar**, **Bots**, escolha **Criar bot**. Dê um nome e os cargos.
 2. Copie a chave. Ela só aparece uma vez. Guarde em um arquivo, por exemplo `chave.txt`. Quem a tiver fala como o bot.
-3. Baixe o servidor de grupo na [página dos lançamentos](https://github.com/gabrielmaierbr/BandoLargo/releases/latest), para Windows ou Linux. Só o programa interessa: não precisa ligar um servidor.
+3. Baixe o servidor de grupo na [página dos lançamentos](https://github.com/gabrielmaierbr/Nekoyobu/releases/latest), para Windows ou Linux. Só o programa interessa: não precisa ligar um servidor.
 4. Abra a ponte, com o seu programa depois de `--`:
 
 ```

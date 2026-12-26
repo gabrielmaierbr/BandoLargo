@@ -6,7 +6,7 @@ Vale desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova do Nekoyob
 
 ## Quem é o responsável
 
-O autor do projeto, [@gabrielmaierbr](https://github.com/gabrielmaierbr), pessoa física, sem fins comerciais. O contato é a [página do projeto](https://github.com/gabrielmaierbr/BandoLargo/issues). Ela é pública: não escreva dados pessoais nela. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
+O autor do projeto, [@gabrielmaierbr](https://github.com/gabrielmaierbr), pessoa física, sem fins comerciais. O contato é a [página do projeto](https://github.com/gabrielmaierbr/Nekoyobu/issues). Ela é pública: não escreva dados pessoais nela. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
 
 ## O que passa pelos servidores do projeto
 
@@ -124,4 +124,4 @@ A chamada é cifrada entre os computadores, os convites passam lacrados pelos se
 
 ## Mudanças
 
-A história deste texto fica no [repositório](https://github.com/gabrielmaierbr/BandoLargo/commits/main/PRIVACY.md). Mudanças importantes aparecem no programa antes de você continuar usando.
+A história deste texto fica no [repositório](https://github.com/gabrielmaierbr/Nekoyobu/commits/main/PRIVACY.md). Mudanças importantes aparecem no programa antes de você continuar usando.
