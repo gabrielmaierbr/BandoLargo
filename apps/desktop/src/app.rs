@@ -128,7 +128,7 @@ use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
-pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
+pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Unread};
 pub use leaving::{Leaving, passing, slot};
 pub use mood::{mood_name, my_menu};
 pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
@@ -1659,13 +1659,12 @@ impl App {
         // Escolher fecha o menu, e pedir de novo o abre em outro lugar.
         let close = self.close_tray_menu();
         let then = match event {
-            TrayEvent::Open => {
-                Task::done(Message::Away(false)).chain(Task::done(self.main).and_then(|main| {
-                    window::set_mode(main, window::Mode::Windowed)
-                        .chain(window::minimize(main, false))
-                        .chain(window::gain_focus(main))
-                }))
+            TrayEvent::Open => self.come_forward(),
+            // A escolha de quem está usando aparece, para entrar em outro ou deixar trancado.
+            TrayEvent::LeaveProfile if self.gate.is_none() => {
+                Task::batch([self.leave_profile(), self.come_forward()])
             }
+            TrayEvent::LeaveProfile => Task::none(),
             TrayEvent::Menu(x, y) => {
                 self.follow_tray();
                 let size = ui_tray::size(&self.tray_menu);
@@ -1681,6 +1680,15 @@ impl App {
         Task::batch([close, then])
     }
 
+    /// Mostra a janela, venha ela da bandeja ou da barra de tarefas.
+    fn come_forward(&self) -> Task<Message> {
+        Task::done(Message::Away(false)).chain(Task::done(self.main).and_then(|main| {
+            window::set_mode(main, window::Mode::Windowed)
+                .chain(window::minimize(main, false))
+                .chain(window::gain_focus(main))
+        }))
+    }
+
     fn close_tray_menu(&mut self) -> Task<Message> {
         self.tray_window.take().map_or_else(Task::none, window::close)
     }
@@ -1691,7 +1699,7 @@ impl App {
             Stage::Call(call) => Some(call.mute()),
             _ => None,
         };
-        let menu = tray::menu(self.t(), mute);
+        let menu = tray::menu(self.t(), mute, self.gate.is_none());
         if menu != self.tray_menu {
             self.tray_menu.clone_from(&menu);
             if let Some(tray) = &self.tray {

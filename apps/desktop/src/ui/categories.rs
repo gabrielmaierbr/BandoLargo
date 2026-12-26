@@ -129,9 +129,9 @@ impl<'a> HubView<'a> {
     }
 
     fn stands_out(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> bool {
-        let is_quiet = saved.is_quiet(channel.id);
-        let is_new = channel.last > super::home::seen(saved, channel.id) && !is_quiet;
-        is_new || live.channel == Some(channel.id) || self.marks(saved, live, channel.id) > 0
+        self.unread_in(saved, live, channel).is_some()
+            || live.channel == Some(channel.id)
+            || self.marks(saved, live, channel.id) > 0
     }
 
     fn category_head(

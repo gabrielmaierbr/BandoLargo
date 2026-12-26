@@ -3065,6 +3065,36 @@ fn photo_is_cropped_with_the_mouse() {
     }
 }
 
+/// Em uma lista rolada, as opções abrem onde a pessoa clicou, e não onde aquilo estaria sem rolar.
+#[test]
+fn options_open_under_the_mouse_in_a_scrolled_list() {
+    use iced::mouse::{Button, Event::ButtonPressed, Event::CursorMoved, Event::WheelScrolled};
+    let position = iced::Point::new(60.0, 110.0);
+    let opened = |scrolls: usize| {
+        let row = |at| {
+            super::menu::spot(iced::widget::space().width(iced::Fill).height(40), Target::Room(at))
+        };
+        let list = iced::widget::scrollable(iced::widget::column((0..60).map(row)));
+        let mut screen = simulate(list.height(iced::Fill).into(), Size::new(300.0, 400.0));
+        screen.point_at(position);
+        let _ = screen.simulate([iced::Event::Mouse(CursorMoved { position })]);
+        for _ in 0..scrolls {
+            let delta = iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -200.0 };
+            let _ = screen.simulate([iced::Event::Mouse(WheelScrolled { delta })]);
+        }
+        let _ = screen.simulate([iced::Event::Mouse(ButtonPressed(Button::Right))]);
+        let sent: Vec<_> = screen.into_messages().collect();
+        let [Message::Menu(Some(Menu { target: Target::Room(at), at: Some(place) }))] = sent[..]
+        else {
+            panic!("{sent:?}")
+        };
+        (at, place)
+    };
+    assert_eq!(opened(0), (2, position));
+    let (row, place) = opened(3);
+    assert!(row > 10 && place == position, "{row} {place:?}");
+}
+
 /// Por cima de um vídeo do chat: o meio toca, o canto salva e o botão direito abre as opções.
 #[test]
 fn films_answer_to_the_mouse() {
@@ -4977,7 +5007,7 @@ fn photos() {
         ("bandeja-chamada", Some(MuteState::new(false)), true),
         ("bandeja-chamada-es", Some(MuteState::new(true)), false),
     ] {
-        let menu = crate::tray::menu(if is_dark { pt } else { es }, mute);
+        let menu = crate::tray::menu(if is_dark { pt } else { es }, mute, true);
         photo(name, is_dark, super::tray::size(&menu), super::tray::view(menu));
     }
     // Privacidade, denúncia e termos.

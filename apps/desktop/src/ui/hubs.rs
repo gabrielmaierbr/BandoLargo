@@ -36,7 +36,7 @@ use super::widgets::{
 use super::{fonts, hint};
 use crate::app::{
     Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, MoreMessage,
-    ProfileMessage, passing, read_place, to_other,
+    ProfileMessage, Unread, passing, read_place, to_other,
 };
 use crate::chat::ChatMessage;
 use crate::friends::Other;
@@ -357,21 +357,19 @@ pub fn text_room<'a>(
     let is_covered = view.home.mini.is_some_and(|mini| mini.is_large)
         || matches!(view.hubs.page, Some(HubPage::Manage(_)));
     let is_shown = live.channel == Some(channel.id) && live.state.found.is_none() && !is_covered;
-    let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
+    let waiting = if is_shown { Unread::default() } else { view.unread_in(saved, live, channel) };
     let is_quiet = saved.quiet.contains_key(&channel.id.to_string());
-    let is_new = channel.last > seen && !is_shown && !saved.is_quiet(channel.id);
     let marks = if is_shown { 0 } else { view.marks(saved, live, channel.id) };
-    let font = if is_new { fonts::BOLD } else { fonts::MEDIUM };
+    let font = if waiting.is_some() { fonts::BOLD } else { fonts::MEDIUM };
     let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
     let lock = lock(channel.access.as_ref(), channel.circle.as_ref(), channel.locked);
     let mode = mode_mark(channel.mode, 12.0);
-    let dot = (is_new && marks == 0)
-        .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
-    let marks = (marks > 0).then(|| marked(marks));
+    // Marcado, vale a marca: é o que mais importa saber.
+    let count = if marks > 0 { Some(marked(marks)) } else { super::home::badge(waiting) };
     let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
     let line = row![].push(grip(is_free));
     let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
-    let line = line.push(mode).push(lock).push(hushed).push(dot).push(marks).spacing(6);
+    let line = line.push(mode).push(lock).push(hushed).push(count).spacing(6);
     let of = Sign::Text(channel.id);
     let row = view.entry(live, of, line.align_y(Center), is_shown);
     let row = row.on_press(send(HubMessage::OpenChannel(index, channel.id)));
@@ -782,6 +780,10 @@ impl<'a> HubView<'a> {
         column![list].push(done).into()
     }
 
+    pub fn unread_in(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> Unread {
+        live.unread_in(saved, channel, (self.me, &self.home.friends.circle.quiet))
+    }
+
     /// Quantas vezes me marcaram neste canal desde que o li.
     pub fn marks(self, saved: &SavedServer, live: &HubLive, channel: i64) -> usize {
         live.marks(saved, channel, self.me, &self.home.friends.circle.quiet)
@@ -1036,16 +1038,15 @@ impl<'a> HubView<'a> {
         let lock = lock(voice.access.as_ref(), voice.circle.as_ref(), voice.locked);
         let line = line.push(lock);
         let talk = voice.talk.as_ref();
-        let is_new = talk.zip(self.servers.get(index)).is_some_and(|(talk, saved)| {
-            talk.last > super::home::seen(saved, talk.id) && !saved.is_quiet(talk.id)
+        let known = self.servers.get(index).zip(self.hubs.lives.get(index));
+        let count = talk.zip(known).and_then(|(talk, (saved, live))| {
+            super::home::badge(self.unread_in(saved, live, talk))
         });
-        let dot = is_new
-            .then(|| container(space()).width(8).height(8).style(theme::dot(Some(Mood::Online))));
         let of = Sign::Voice(voice.id);
         // Recolhido, a seta fica sempre ali: se só aparecesse com gente, contaria que há alguém.
         let is_shut = self.is_shut(index, voice.id);
         let has_arrow = !is_free && (is_shut || !voice.people.is_empty());
-        let line = line.push(dot).push(has_arrow.then(|| space().width(20))).align_y(Center);
+        let line = line.push(count).push(has_arrow.then(|| space().width(20))).align_y(Center);
         let enter = match self.hubs.lives.get(index).filter(|_| has_signs) {
             Some(live) => self.entry(live, of, line, is_mine),
             None => plain(line, is_mine),
@@ -1054,10 +1055,13 @@ impl<'a> HubView<'a> {
         let sign = self.hubs.lives.get(index).filter(|_| has_signs);
         let sign = sign.and_then(|live| self.portraits.sign(live.state.key?, of));
         let height = if sign.is_some() { STRIP } else { theme::CONTROL_SMALL };
+        // Sobre uma imagem, só o traço sumiria: a seta ganha o fundo de um botão.
+        let (kind, size) =
+            if sign.is_some() { (Kind::Secondary, 13.0) } else { (Kind::Quiet, 11.0) };
         let arrow = has_arrow.then(|| {
             let icon = if is_shut { Icon::Forward } else { Icon::ChevronDown };
-            let arrow = button(iced::widget::center(mark(icon, 11.0)))
-                .kind(Kind::Quiet)
+            let arrow = button(iced::widget::center(mark(icon, size)))
+                .kind(kind)
                 .padding(0)
                 .width(24)
                 .height(24)

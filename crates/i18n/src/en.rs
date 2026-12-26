@@ -368,6 +368,7 @@ pub(crate) static TEXTS: Texts = Texts {
         all_off: "Mute all audio",
         all_on: "Unmute all audio",
         leave: "Leave room",
+        leave_profile: "Leave profile",
         quit: "Quit Nekoyobu",
         stays: "Nekoyobu is still open",
         stays_hint: "Click the icon next to the clock to come back. To quit, right-click it.",

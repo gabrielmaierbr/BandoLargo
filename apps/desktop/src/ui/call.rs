@@ -678,13 +678,8 @@ impl<'a> CallView<'a> {
                 .on_press(Message::ToggleSide(side))
                 .into()
         };
-        let has_news = self.home.voice_talk().is_some_and(|(.., is_new)| is_new);
-        // Na conversa de um canal, o servidor só diz que há algo novo.
-        let unread = if has_news {
-            Some(widgets::tally("•".to_owned()))
-        } else {
-            widgets::count(self.chat.unread)
-        };
+        let talk = self.home.voice_talk().and_then(|(.., waiting)| super::home::badge(waiting));
+        let unread = talk.or_else(|| widgets::count(self.chat.unread));
         let (is_friends, open) =
             (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));
         let sounds = self

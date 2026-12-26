@@ -139,6 +139,8 @@ pub enum TrayEvent {
     ToggleAll,
     /// Sai da sala, e o programa continua.
     Leave,
+    /// Fecha o perfil, e volta à escolha de quem está usando.
+    LeaveProfile,
     Quit,
 }
 

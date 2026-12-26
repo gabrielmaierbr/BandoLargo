@@ -406,6 +406,7 @@ pub struct TrayTexts {
     pub all_off: &'static str,
     pub all_on: &'static str,
     pub leave: &'static str,
+    pub leave_profile: &'static str,
     pub quit: &'static str,
     pub stays: &'static str,
     pub stays_hint: &'static str,

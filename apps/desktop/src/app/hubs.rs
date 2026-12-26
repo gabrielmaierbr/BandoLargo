@@ -420,6 +420,30 @@ impl Hubs {
     }
 }
 
+/// Mensagens por ler.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unread {
+    pub count: usize,
+    /// Há outras, mais antigas do que as que já chegaram aqui.
+    pub more: bool,
+}
+
+impl Unread {
+    pub const fn is_some(self) -> bool {
+        self.count > 0
+    }
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.count {
+            100.. => f.write_str("99+"),
+            count if self.more => write!(f, "{count}+"),
+            count => write!(f, "{count}"),
+        }
+    }
+}
+
 impl Live {
     /// Conta ao servidor como apareço, se mudou.
     pub fn set_mood(&self, mood: Mood) {
@@ -508,18 +532,39 @@ impl Live {
         }
     }
 
-    /// Canais com algo por ler.
-    pub fn unread(&self, saved: &SavedServer) -> usize {
-        self.unread_channels(saved).count()
+    /// Quantas mensagens há por ler neste canal, sem as minhas e as de quem silenciei. Um canal
+    /// silenciado não conta.
+    pub fn unread_in(
+        &self,
+        saved: &SavedServer,
+        channel: &Channel,
+        (me, quiet): (Option<PublicKey>, &HashSet<PublicKey>),
+    ) -> Unread {
+        let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
+        if channel.last <= seen || saved.is_quiet(channel.id) {
+            return Unread::default();
+        }
+        // Ainda não chegaram: há pelo menos uma.
+        let Some(pages) = self.state.pages.get(&channel.id).filter(|it| it.ready) else {
+            return Unread { count: 1, more: true };
+        };
+        let new = pages.all.iter().filter(|said| said.id > seen);
+        let count = new.filter(|it| Some(it.author) != me && !quiet.contains(&it.author)).count();
+        let more = pages.more && pages.all.first().is_some_and(|it| it.id > seen);
+        Unread { count, more }
     }
 
-    pub fn unread_channels<'a>(
-        &'a self,
-        saved: &'a SavedServer,
-    ) -> impl Iterator<Item = &'a Channel> {
-        let seen = |id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
-        let is_new = move |it: &&Channel| it.last > seen(it.id) && !saved.is_quiet(it.id);
-        self.state.channels.iter().filter(is_new)
+    /// Em todos os canais de texto.
+    pub fn unread(
+        &self,
+        saved: &SavedServer,
+        who: (Option<PublicKey>, &HashSet<PublicKey>),
+    ) -> Unread {
+        let all = self.state.channels.iter().map(|it| self.unread_in(saved, it, who));
+        all.fold(Unread::default(), |sum, it| Unread {
+            count: sum.count + it.count,
+            more: sum.more || it.more,
+        })
     }
 
     /// O nome de um canal de texto, ou da conversa de um canal de voz.
@@ -737,7 +782,11 @@ impl App {
         // Do que falta ler, para saber se me marcaram enquanto eu estava fora.
         if live.state.phase == Phase::Open {
             let seen = |id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
-            let new = live.state.channels.iter().filter(|it| it.last > seen(it.id));
+            // E quantas são, também na conversa dos canais de voz.
+            let talks = live.state.voices.iter().filter_map(|voice| voice.talk.as_ref());
+            let talks = talks.filter(|it| it.locked != Some(true));
+            let all = live.state.channels.iter().chain(talks);
+            let new = all.filter(|it| it.last > seen(it.id));
             let new = new.map(|it| it.id).filter(|id| !live.opened.contains(id));
             for id in new.take(1).collect::<Vec<_>>() {
                 live.ask(Ask::History { channel: id, before: None });
@@ -1779,7 +1828,8 @@ mod tests {
             texts(ana) == ["cheguei <3"] && texts(leo) == ["cheguei <3"]
         });
         // Lida, porque está à vista. Fora dela, fica por ler.
-        assert_eq!(ana.hubs.lives[0].unread(&ana.settings.servers[0]), 0);
+        let unread = |app: &App| app.home().unread(0, &app.settings.servers[0]).count;
+        assert_eq!(unread(&ana), 0);
         // O botão de voltar do mouse também sai do servidor, e o de avançar volta a ele.
         let _ = ana.handle(Message::Go(false));
         assert_ne!(ana.hubs.page, Some(HubPage::Talk(0)));
@@ -1787,14 +1837,12 @@ mod tests {
         assert_eq!(ana.hubs.page, Some(HubPage::Talk(0)));
         hub(&mut ana, HubMessage::Go(None));
         say(&mut leo, "alguém?");
-        until([&mut ana, &mut leo], "por ler", |ana, _| {
-            ana.hubs.lives[0].unread(&ana.settings.servers[0]) == 1
-        });
+        until([&mut ana, &mut leo], "por ler", |ana, _| unread(ana) == 1);
         // Silenciado, o servidor inteiro deixa de contar e de avisar.
         let _ = ana.update(Message::Hub(HubMessage::QuietServer(0, Some(900))));
-        assert_eq!(ana.hubs.lives[0].unread(&ana.settings.servers[0]), 0);
+        assert_eq!(unread(&ana), 0);
         let _ = ana.update(Message::Hub(HubMessage::QuietServer(0, None)));
-        assert_eq!(ana.hubs.lives[0].unread(&ana.settings.servers[0]), 1);
+        assert_eq!(unread(&ana), 1);
         // A chave só fica com quem criou.
         assert!(leo.settings.servers[0].setup.is_empty());
         assert_eq!(leo.settings.servers[0].key, ana.settings.servers[0].key);
@@ -1863,13 +1911,13 @@ mod tests {
         assert!(tell(&mut ana, &mut leo, "@Leo!") && marks(&leo) == 3);
 
         // Canal silenciado: não avisa nem fica por ler, e a marca continua contada.
-        let unread = |leo: &App| leo.hubs.lives[0].unread(&leo.settings.servers[0]);
-        assert_eq!(unread(&leo), 1);
+        let unread = |leo: &App| leo.home().unread(0, &leo.settings.servers[0]).count;
+        assert_eq!(unread(&leo), 4, "cada mensagem conta, e não o canal");
         press(&mut leo, HubMessage::QuietChannel(0, channel, Some(3600)));
         assert!(!tell(&mut ana, &mut leo, "@Leo, cadê?") && marks(&leo) == 4);
         assert_eq!(unread(&leo), 0);
         press(&mut leo, HubMessage::QuietChannel(0, channel, None));
-        assert_eq!(unread(&leo), 1);
+        assert_eq!(unread(&leo), 5);
 
         // Ana silenciada, mesmo sem ser amiga: nada dela avisa nem conta.
         assert!(leo.settings.friends.is_empty());
@@ -2261,13 +2309,13 @@ mod tests {
         write(&mut leo, ChatMessage::Send);
         // Quem não está com ela aberta vê que há algo novo.
         until([&mut ana, &mut leo], "a novidade", |ana, _| {
-            ana.home().voice_talk().is_some_and(|(.., is_new)| is_new)
+            ana.home().voice_talk().is_some_and(|(.., it)| it.is_some())
         });
         let _ = ana.update(Message::ToggleSide(Side::Chat));
         until([&mut ana, &mut leo], "ler", |ana, _| {
             let live = &ana.hubs.lives[0];
             live.talk.chat.lines.iter().any(|line| line.text == "começou")
-                && ana.home().voice_talk().is_some_and(|(.., is_new)| !is_new)
+                && ana.home().voice_talk().is_some_and(|(.., it)| !it.is_some())
         });
         // Um canal de texto abre na página, e a chamada vai para o canto.
         let text = ana.hubs.lives[0].state.channels[0].id;

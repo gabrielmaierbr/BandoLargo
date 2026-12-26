@@ -1,5 +1,7 @@
 //! Opções de uma tela, câmera ou pessoa, no botão direito.
 
+use std::cell::Cell;
+
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Shell, overlay, renderer};
@@ -244,6 +246,12 @@ pub fn opener<'a>(button: impl Into<Element<'a, Message>>, target: Target) -> El
     Element::new(Spot { content: button.into(), target, by_left: true })
 }
 
+thread_local! {
+    /// Onde o mouse está na janela. Dentro de uma lista rolada, o lugar que se recebe conta desde o
+    /// começo dela, e o menu abriria longe do clique.
+    static POINTER: Cell<Option<Point>> = const { Cell::new(None) };
+}
+
 struct Spot<'a> {
     content: Element<'a, Message>,
     target: Target,
@@ -297,6 +305,10 @@ impl Widget<Message, Theme, Renderer> for Spot<'_> {
     ) {
         let Some(inner) = layout.children().next() else { return };
         let pressed = match event {
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                POINTER.set(Some(*position));
+                None
+            }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => Some(*button),
             _ => None,
         };
@@ -312,6 +324,7 @@ impl Widget<Message, Theme, Renderer> for Spot<'_> {
             && opens
             && let Some(at) = cursor.position_over(layout.bounds())
         {
+            let at = POINTER.get().unwrap_or(at);
             shell.publish(Message::Menu(Some(Menu { target: self.target, at: Some(at) })));
             shell.capture_event();
         }

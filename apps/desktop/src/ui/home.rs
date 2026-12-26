@@ -24,7 +24,9 @@ use super::theme::{self, Kind, Voice};
 use super::veil::{blurred, reveal};
 use super::widgets::{action, avatar, caption, card, faces, footer, input, shorten, title};
 use super::{dialog, fonts, hint, widgets};
-use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, my_menu};
+use crate::app::{
+    CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, Unread, my_menu,
+};
 use crate::chat::Author;
 use crate::portraits::Portraits;
 
@@ -132,18 +134,13 @@ const fn open(dialog: HubDialog) -> Message {
     Message::Hub(HubMessage::Open(Some(dialog)))
 }
 
-fn badge<'a>(count: usize) -> Element<'a, Message> {
-    let count = if count > 99 { "99+".to_owned() } else { count.to_string() };
-    super::widgets::tally(count)
+/// Quantas mensagens há por ler, em amarelo.
+pub fn badge<'a>(waiting: Unread) -> Option<Element<'a, Message>> {
+    waiting.is_some().then(|| widgets::tally(waiting.to_string()))
 }
 
 fn live_dot<'a>() -> Element<'a, Message> {
     container(space()).width(10).height(10).style(theme::dot(Some(Mood::Online))).into()
-}
-
-/// A última mensagem que vi neste canal.
-pub fn seen(saved: &SavedServer, channel: i64) -> i64 {
-    saved.seen.get(&channel.to_string()).copied().unwrap_or(0)
 }
 
 /// Os nomes que cabem, e quantos faltam.
@@ -202,8 +199,9 @@ impl<'a> Home<'a> {
         if saved.address.is_empty() { HubPage::Manage(index) } else { HubPage::Talk(index) }
     }
 
-    fn unread(self, index: usize, saved: &SavedServer) -> usize {
-        self.hubs.lives.get(index).map_or(0, |live| live.unread(saved))
+    pub fn unread(self, index: usize, saved: &SavedServer) -> Unread {
+        let who = (self.me, &self.friends.circle.quiet);
+        self.hubs.lives.get(index).map_or(Unread::default(), |live| live.unread(saved, who))
     }
 
     /// O canal de voz em que estou.
@@ -211,13 +209,14 @@ impl<'a> Home<'a> {
         self.mini?.place
     }
 
-    /// A conversa escrita do canal de voz em que estou: o servidor, o canal, e se há algo por ler.
-    pub fn voice_talk(self) -> Option<(usize, &'a Channel, bool)> {
+    /// A conversa escrita do canal de voz em que estou: o servidor, o canal, e quanto há por ler.
+    pub fn voice_talk(self) -> Option<(usize, &'a Channel, Unread)> {
         let (index, voice) = self.mini?.place?;
         let live = self.hubs.lives.get(index)?;
         let voice = live.state.voices.iter().find(|it| it.id == voice)?;
         let talk = voice.talk.as_ref()?;
-        Some((index, talk, talk.last > seen(self.servers.get(index)?, talk.id)))
+        let who = (self.me, &self.friends.circle.quiet);
+        Some((index, talk, live.unread_in(self.servers.get(index)?, talk, who)))
     }
 
     /// Quem está neste canal de voz, com o lugar de cada um entre os membros.
@@ -377,7 +376,7 @@ impl<'a> Home<'a> {
             }
         };
         let detail = detail.wrapping(text::Wrapping::None).into();
-        let unread = Some(self.unread(index, saved)).filter(|unread| *unread > 0).map(badge);
+        let unread = badge(self.unread(index, saved));
         let quiet = || icons::icon(Icon::BellOff, 14.0, |c| c.secondary).into();
         let end = unread.or_else(|| saved.is_all_quiet().then(quiet));
         let face = self.server_face(index, saved, SMALL);
@@ -425,10 +424,8 @@ impl<'a> Home<'a> {
             let face = self.server_face(index, saved, LARGE);
             let press = Some(go(Some(Self::page_of(index, saved))));
             let view = tile(face, shown == Some(index), shorten(&saved.name, 40), press);
-            let unread = self.unread(index, saved);
-            let badge = (unread > 0).then(|| {
-                container(badge(unread)).align_right(LARGE + 8.0).align_bottom(LARGE + 8.0)
-            });
+            let badge = badge(self.unread(index, saved))
+                .map(|badge| container(badge).align_right(LARGE + 8.0).align_bottom(LARGE + 8.0));
             let view = iced::widget::stack![view].push(badge);
             rows.push(center(menu::spot(view, Target::Server(index))));
         }

@@ -37,11 +37,12 @@ pub async fn next() -> TrayEvent {
 }
 
 pub fn open(t: &Texts) -> Option<Tray> {
-    Tray::open(menu(t, None), send)
+    Tray::open(menu(t, None, false), send)
 }
 
-/// O que o ícone oferece. `mute` só existe em uma chamada.
-pub fn menu(t: &Texts, mute: Option<MuteState>) -> TrayMenu {
+/// O que o ícone oferece. `mute` só existe em uma chamada, e `has_profile`, com um perfil aberto. Dele só
+/// se sai fora de uma chamada, como em Preferências.
+pub fn menu(t: &Texts, mute: Option<MuteState>, has_profile: bool) -> TrayMenu {
     let t = &t.tray;
     let mut all = vec![(t.open, TrayEvent::Open)];
     if let Some(mute) = mute {
@@ -50,6 +51,8 @@ pub fn menu(t: &Texts, mute: Option<MuteState>) -> TrayMenu {
         all.push((mic, TrayEvent::ToggleMic));
         all.push((sound, TrayEvent::ToggleAll));
         all.push((t.leave, TrayEvent::Leave));
+    } else if has_profile {
+        all.push((t.leave_profile, TrayEvent::LeaveProfile));
     }
     all.push((t.quit, TrayEvent::Quit));
     all.into_iter().map(|(label, event)| (label.to_owned(), event)).collect()

@@ -491,8 +491,8 @@ mod tests {
         let her_key = ana.identity.as_ref().unwrap().key();
         let (file, code) = ana.luggage().unwrap();
 
-        // Trocar leva à porta, e um perfil novo começa pelos termos e pelo nome.
-        say(&mut ana, Message::SwitchProfile);
+        // Trocar, também pelo ícone da bandeja, leva à porta. Um perfil novo começa pelos termos e pelo nome.
+        say(&mut ana, Message::Tray(nekoyobu_window::TrayEvent::LeaveProfile));
         assert!(ana.gate.is_some() && ana.store.is_none());
         say(&mut ana, Message::OpenProfile);
         assert!(ana.tab.is_none(), "nada passa com a porta fechada");
