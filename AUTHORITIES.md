@@ -27,7 +27,7 @@ O funcionamento pode ser conferido no [código dos servidores](meeting-point/src
 
 ## Onde estão as provas
 
-No computador de **cada participante** da conversa, em `%APPDATA%\Nekoyobu\Data\Record` no Windows e `~/.local/share/Nekoyobu/Record` no Linux. Até a versão 0.12.3, e em cópias com um arquivo `portatil.txt` ao lado do programa, fica em `Data/Record`, junto dele. Se um deles apagar a própria cópia, a dos outros continua.
+No computador de **cada participante** da conversa, em `%APPDATA%\Nekoyobu\Data\Record` no Windows `~/.local/share/Nekoyobu/Record` no Linux e `~/Library/Application Support/Nekoyobu/Record` no Mac. Até a versão 0.12.3, e em cópias com um arquivo `portatil.txt` ao lado do programa, fica em `Data/Record`, junto dele. Se um deles apagar a própria cópia, a dos outros continua.
 
 | | |
 |---|---|
@@ -56,7 +56,7 @@ Qualquer participante pode gerar, pelo programa, um arquivo HTML com a conversa,
 
 ## Servidores de grupo
 
-Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta que essa pessoa escolheu. Em geral, uma com o nome do servidor, em `%APPDATA%\Nekoyobu\Data\Servers` no Windows e `~/.local/share/Nekoyobu/Servers` no Linux, com os arquivos `servidor.db` e `codigo.txt`.
+Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta que essa pessoa escolheu. Em geral, uma com o nome do servidor, em `%APPDATA%\Nekoyobu\Data\Servers` no Windows `~/.local/share/Nekoyobu/Servers` no Linux e `~/Library/Application Support/Nekoyobu/Servers` no Mac, com os arquivos `servidor.db` e `codigo.txt`.
 
 ## Pedidos ao autor
 

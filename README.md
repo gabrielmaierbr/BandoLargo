@@ -9,7 +9,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 ## O que já faz
 
 - Chamada de voz de até 15 pessoas, com convite para colar
-- Compartilhamento de janela, monitor ou região, até 4K e 60 quadros por segundo, com o áudio só do programa escolhido e o tamanho ajustado à conexão
+- Compartilhamento de janela, monitor ou região, até 4K e 90 quadros por segundo, com o áudio só do programa escolhido e o tamanho ajustado à conexão
 - Janela flutuante, por cima do jogo, com a tela de alguém ou quem está falando
 - Salas com nome, fixadas na tela inicial, foto de perfil e um código para reconhecer cada pessoa
 - A sala continua quando quem a criou sai ou cai, e reabre outro dia com o mesmo convite. Quem a cria decide se os participantes também podem abri-la
@@ -23,7 +23,7 @@ Voz e tela entre amigos, direto entre os computadores. Sem conta, sem cadastro e
 - Lista de amigos pelo ID, que mostra quem está online, com conversa particular e chamada com toque
 - Vários perfis no mesmo computador, cada um com PIN se quiser
 - Nos servidores de grupo em uma VPS, só amigos se ligam direto: os outros não veem o seu IP. Com verificação em duas etapas e registro da administração
-- Perfil com nome e foto, também animada
+- Perfil com nome, foto, também animada, e um efeito em volta dela: alguns prontos, ou o que você criar
 - Registro das conversas só no computador de quem participou, por 6 meses, com botões para denunciar e bloquear
 - Envio de arquivos com pausa e retomada, que cede a vez à voz
 - Cancelamento de eco e redução de ruído, feitos no próprio computador
@@ -48,7 +48,7 @@ Quem prefere instalar usa o `Nekoyobu_Setup.exe`, da mesma página: só para voc
 
 Arraste o `Nekoyobu.app` para Aplicativos e abra. Serve aos Macs com chip da Apple e aos com Intel, com o macOS 13 ou mais novo. Ainda não há assinatura da Apple, e por isso na primeira vez o sistema o barra: em Ajustes do Sistema, Privacidade e Segurança, clique em **Abrir Mesmo Assim**.
 
-Para compartilhar a tela ou o som, permita o Nekoyobu em Gravação da Tela, no mesmo lugar, e abra o programa de novo. No Mac, por enquanto, o vídeo é comprimido pelo processador, os vídeos do chat abrem no programa que você usa para vídeos, e o jogo aberto não é reconhecido.
+Para compartilhar a tela ou o som, permita o Nekoyobu em Gravação da Tela, no mesmo lugar, e abra o programa de novo. No Mac, por enquanto, os vídeos do chat abrem no programa que você usa para vídeos, e o jogo aberto não é reconhecido.
 
 ### Linux
 
@@ -57,7 +57,7 @@ Abra o `Nekoyobu.AppImage`. Se nada acontecer, ele perdeu a permissão ao ser ex
 Precisa de um sistema de 64 bits de 2022 ou mais novo (Ubuntu 22.04, Fedora 36, Debian 12 ou equivalente), placa de vídeo com Vulkan e PipeWire. No Linux, por enquanto:
 
 - quem mostra a lista de janelas e monitores é o próprio sistema;
-- o vídeo é comprimido pelo processador, e não pela placa de vídeo;
+- a placa de vídeo comprime a sua tela, se for da NVIDIA, da AMD ou da Intel, com o driver instalado. Se ela falhar, o processador assume, e dá para escolhê-lo em Preferências, Transmissão;
 - o áudio compartilhado é o de um programa ou o do computador, sem a opção de só uma janela;
 - no Wayland, os atalhos podem não funcionar enquanto a janela da frente for de um programa próprio do Wayland;
 - os vídeos do chat abrem no programa que você usa para vídeos;
