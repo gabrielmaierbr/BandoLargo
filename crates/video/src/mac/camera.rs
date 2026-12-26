@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use nekoyobu_clock as clock;
-use nekoyobu_mac::{Lens, Trouble, eyes};
+use nekoyobu_mac::{Image, Lens, Trouble, eyes};
 
 use super::cast::raw;
 use super::picture::{Ring, Scaler};
@@ -95,7 +95,7 @@ fn run(
 ) -> Result<(), CameraTrouble> {
     let (mine, screen) = (shared.clone(), screen.clone());
     let (mut ring, mut scaler) = (Ring::new(), Scaler::default());
-    let on_image = move |image| {
+    let on_image = move |image: Image<'_>| {
         let (raw, captured_at) = (raw(image), clock::now());
         if !raw.is_whole() {
             return;

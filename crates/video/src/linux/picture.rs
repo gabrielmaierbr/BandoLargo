@@ -16,6 +16,8 @@ use crate::{Preview, Region, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
     Bgrx,
+    /// O Mac entrega sempre a outra.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Rgbx,
 }
 
