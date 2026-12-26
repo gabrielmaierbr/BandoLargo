@@ -11,7 +11,7 @@ use nekoyobu_storage::{Bond, Folder, Friend};
 
 use super::button::{button, mark};
 use super::call::hinted;
-use super::chat::ChatView;
+use super::chat::{ChatView, Pair};
 use super::fonts;
 use super::icons::Icon;
 use super::menu::{Item, Target, spot, with_menu};
@@ -28,6 +28,8 @@ use crate::portraits::Portraits;
 /// O mesmo dos painéis da chamada.
 pub const PANEL: f32 = 300.0;
 const FACE: f32 = 36.0;
+/// O máximo de uma imagem na conversa do meio da tela.
+const LARGE: f32 = 400.0;
 pub const FOLDER_FIELD: &str = "pasta";
 /// Aceitar e Recusar, lado a lado.
 pub const ANSWER: f32 = 126.0;
@@ -81,8 +83,10 @@ pub enum FriendsMessage {
     Consider(String),
     /// Responde depois, pela lista.
     Later(String),
-    /// Abre a conversa.
+    /// Abre a conversa, no lugar da lista.
     Open(PublicKey),
+    /// Abre a conversa no meio da tela inicial.
+    Expand(PublicKey),
     Close,
     /// Pergunta antes de algo sem volta, ou desiste.
     Ask(Option<(String, Doubt)>),
@@ -176,6 +180,11 @@ pub fn naming<'a>(
     super::dialog::over(frost, card(content).max_width(400), Some(close))
 }
 
+/// Para o movimento saber quando a conversa é outra.
+fn number(key: PublicKey) -> u64 {
+    key.0.iter().fold(2, |all, it| all * 31 % 1_000_003 + u64::from(*it))
+}
+
 impl<'a> FriendsView<'a> {
     /// Mensagens por ler e pedidos de amizade à espera.
     pub fn waiting(self) -> usize {
@@ -199,14 +208,34 @@ impl<'a> FriendsView<'a> {
         // Abrir e fechar uma conversa troca o que há no painel.
         let (number, content) = match open {
             _ if !self.is_on => (0, self.off()),
-            Some((key, live)) => (
-                key.0.iter().fold(2, |all, it| all * 31 % 1_000_003 + u64::from(*it)),
-                self.talk(key, live),
-            ),
+            Some((key, live)) => (number(key), self.talk(key, live, false)),
             None => (1, self.list()),
         };
         let content = super::motion::enter(number, content);
         container(content).width(PANEL).height(Fill).clip(true).style(theme::block).into()
+    }
+
+    /// A conversa no meio da tela, se houver uma.
+    pub fn large(self) -> Option<PublicKey> {
+        let open = self.circle.open.filter(|_| self.circle.is_large && self.is_on);
+        open.filter(|key| self.circle.lives.contains_key(key))
+    }
+
+    /// Na tela inicial: com uma conversa no meio, a lista continua aqui.
+    pub fn beside(self) -> Element<'a, Message> {
+        if self.large().is_none() {
+            return self.view();
+        }
+        let content = super::motion::enter(1_u64, self.list());
+        container(content).width(PANEL).height(Fill).clip(true).style(theme::block).into()
+    }
+
+    /// A conversa aberta, ocupando o meio da tela.
+    pub fn middle(self) -> Option<Element<'a, Message>> {
+        let key = self.circle.open.filter(|_| self.is_on)?;
+        let live = self.circle.lives.get(&key)?;
+        let talk = super::motion::enter(number(key), self.talk(key, live, true));
+        Some(container(talk).width(Fill).height(Fill).clip(true).style(theme::block).into())
     }
 
     fn off(self) -> Element<'a, Message> {
@@ -290,7 +319,7 @@ impl<'a> FriendsView<'a> {
         // Os de cada parte, quem está aberto primeiro e, entre iguais, pelo nome.
         let sorted = |wants: &dyn Fn(&Friend) -> bool| {
             let mut some: Vec<_> = with(Bond::Friends).filter(|(_, it)| wants(it)).collect();
-            some.sort_by_key(|(_, it)| (!is_online(it), it.name.to_lowercase()));
+            some.sort_by_key(|(_, it)| (!is_online(it), crate::emoji::flat(&it.name)));
             some
         };
         let shown = |some: Vec<(usize, &'a Friend)>| -> Vec<_> {
@@ -413,10 +442,15 @@ impl<'a> FriendsView<'a> {
         let quiet = key.filter(|key| self.circle.quiet.contains(key));
         let quiet = quiet.map(|_| super::icons::icon(Icon::BellOff, 14.0, |c| c.secondary));
         let content = row![face, words].push(quiet).push(unread).spacing(10).align_y(Center);
-        let open = key.map(|key| Message::Profile(ProfileMessage::Open(key)));
+        // O perfil fica no botão direito. De quem ainda não há conversa, só há o perfil.
+        let open = key.map(|key| match live {
+            Some(_) => send(FriendsMessage::Expand(key)),
+            None => Message::Profile(ProfileMessage::Open(key)),
+        });
         let talk = live.map(|(key, _)| self.talk_with(key));
+        let is_open = key.is_some() && key == self.large();
         let entry = button(container(content).center_y(Fill))
-            .kind(Kind::Quiet)
+            .kind(if is_open { Kind::Selected } else { Kind::Quiet })
             .padding([0, 8])
             .width(Fill)
             .height(52)
@@ -473,7 +507,8 @@ impl<'a> FriendsView<'a> {
         container(content).padding(8).width(Fill).style(theme::panel).into()
     }
 
-    fn talk(self, key: PublicKey, live: &'a Live) -> Element<'a, Message> {
+    /// `is_large`: no meio da tela, com espaço para a foto de cada um.
+    fn talk(self, key: PublicKey, live: &'a Live, is_large: bool) -> Element<'a, Message> {
         let t = &self.t.friends;
         let hex = key.to_string();
         let index = self.friends.iter().position(|friend| friend.key == hex).unwrap_or(0);
@@ -488,7 +523,10 @@ impl<'a> FriendsView<'a> {
         };
         let mood = live.mood().filter(|mood| mood.is_visible());
         let status = match live.playing() {
-            Some(playing) => playing_line(playing, self.portraits.icon(Some(key)), 118.0),
+            Some(playing) => {
+                let width = if is_large { 240.0 } else { 95.0 };
+                playing_line(playing, self.portraits.icon(Some(key)), width)
+            }
             None => {
                 let phrase = live.phrase().map(|it| phrase_line(it, 28));
                 phrase.unwrap_or_else(|| mood_line(self.t, mood, away))
@@ -507,7 +545,17 @@ impl<'a> FriendsView<'a> {
         let who = with_menu(who.spacing(10).align_y(Center), Target::Friend(key));
         let who = peek(who, Whom::Key(key));
         let invite = (is_online && self.can_invite).then(|| self.invite(key));
-        let head = row![back, who].push(invite).spacing(6).padding([10, 10]).align_y(Center);
+        let expand = (!is_large).then(|| {
+            let expand = button(iced::widget::center(mark(Icon::Expand, 15.0)))
+                .kind(Kind::Quiet)
+                .padding(0)
+                .width(theme::CONTROL_SMALL)
+                .height(theme::CONTROL_SMALL)
+                .on_press(send(FriendsMessage::Expand(key)));
+            hinted(expand, self.t.hub.open_chat)
+        });
+        let head = row![back, who].push(invite).push(expand).spacing(6);
+        let head = head.padding([10, 6]).align_y(Center);
         let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
         let chat = ChatView {
             t: self.t,
@@ -517,9 +565,13 @@ impl<'a> FriendsView<'a> {
             wish: super::menu::Wish::Friend(key),
             friend: Some(name),
             later: Some(later),
-            width: super::files::WIDTH,
+            width: if is_large { LARGE } else { super::files::WIDTH },
             members: &[],
             dark: true,
+            pair: is_large.then(|| Pair {
+                mine: (&self.circle.name, 0, self.portraits.of(None)),
+                theirs: (name, index + 1, self.photo(Some(key), Some(live))),
+            }),
         };
         let chat = chat.view().map(move |message| to_friend(key, message));
         column![head, edge, space().height(12), chat].into()

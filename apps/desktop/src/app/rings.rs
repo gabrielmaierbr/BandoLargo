@@ -6,7 +6,7 @@ use iced::{Task, window};
 use nekoyobu_network::{Invite, Mood, PublicKey};
 use nekoyobu_storage::{Bond, Friend, SavedServer};
 
-use super::alerts::Topic;
+use super::alerts::{Lead, Topic};
 use super::{App, CallPlace, Goal, Message, Stage, now};
 use crate::bootstrap::ring_settings;
 use crate::ui::ring;
@@ -129,7 +129,8 @@ impl App {
             if let Some((Some(line), _)) = self.circle.line(key) {
                 line.decline();
             }
-            self.news = Topic::Call.tell((self.t().friends.missed)(&self.name_of(key)));
+            let words = (self.t().friends.missed)(&self.name_of(key));
+            self.news = Topic::Call.lead(words, Lead::Friend(key));
             return;
         }
         self.is_calling |= !self.focused;
@@ -143,7 +144,7 @@ impl App {
         self.rings.called.retain(|called| called.key != key);
         if self.rings.called.len() < before {
             let words = (self.t().friends.missed)(&self.name_of(key));
-            self.news = Topic::Call.tell(words);
+            self.news = Topic::Call.lead(words, Lead::Friend(key));
         }
     }
 
@@ -153,7 +154,8 @@ impl App {
         self.rings.calling.retain(|(called, _)| *called != key);
         if self.rings.calling.len() < before {
             self.rings.waiting.push(key);
-            self.news = Topic::Call.tell((self.t().friends.invite_sent)(&self.name_of(key)));
+            self.news = Topic::Call
+                .lead((self.t().friends.invite_sent)(&self.name_of(key)), Lead::Friend(key));
         }
     }
 
@@ -166,7 +168,7 @@ impl App {
             } else {
                 self.t().friends.declined
             };
-            self.news = Topic::Call.tell(words(&self.name_of(key)));
+            self.news = Topic::Call.lead(words(&self.name_of(key)), Lead::Friend(key));
         }
     }
 
@@ -180,7 +182,7 @@ impl App {
         if let Some(at) = self.rings.calling.iter().position(|(_, at)| at.elapsed() > ANSWERS) {
             let (key, _) = self.rings.calling.remove(at);
             let words = (self.t().friends.too_old)(&self.name_of(key));
-            self.news = Topic::Trouble.tell(words);
+            self.news = Topic::Trouble.lead(words, Lead::Friend(key));
         }
         if let Stage::Call(call) = &self.stage {
             let people = &call.snapshot.people;

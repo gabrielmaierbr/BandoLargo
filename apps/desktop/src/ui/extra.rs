@@ -24,6 +24,8 @@ const TALKS: [u32; 3] = [0, 18, 0];
 /// Largura do painel de sons, ao lado da chamada.
 const SOUNDS: f32 = 252.0;
 const ACT: f32 = 26.0;
+/// Cabe em uma mensagem de uma linha.
+const ACT_HEIGHT: f32 = 23.0;
 
 pub fn talks(running: &str) -> bool {
     version(running) >= TALKS
@@ -140,7 +142,7 @@ impl<'a> HubView<'a> {
                 .kind(Kind::Quiet)
                 .padding(0)
                 .width(ACT)
-                .height(ACT)
+                .height(ACT_HEIGHT)
         };
         let can_reply = live.state.phase == Phase::Open && live.state.found.is_none();
         let is_new = talks(&live.state.running);

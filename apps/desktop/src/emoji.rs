@@ -44,8 +44,8 @@ pub fn art(text: &str) -> Option<Handle> {
     ART.get(&plain(text)).cloned()
 }
 
-/// Os que têm todas estas palavras, ou o começo delas.
-pub fn find(text: &str) -> Vec<&'static Emoji> {
+/// Em minúsculas e sem acentos: para procurar, e para a ordem alfabética.
+pub fn flat(text: &str) -> String {
     let flat = |letter: char| match letter {
         'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
         'é' | 'ê' | 'è' => 'e',
@@ -56,7 +56,12 @@ pub fn find(text: &str) -> Vec<&'static Emoji> {
         'ñ' => 'n',
         letter => letter,
     };
-    let text: String = text.to_lowercase().chars().map(flat).collect();
+    text.to_lowercase().chars().map(flat).collect()
+}
+
+/// Os que têm todas estas palavras, ou o começo delas.
+pub fn find(text: &str) -> Vec<&'static Emoji> {
+    let text = flat(text);
     let typed: Vec<_> = text.split_whitespace().collect();
     let has = |it: &&Emoji| {
         typed.iter().all(|typed| it.words.split(' ').any(|word| word.starts_with(typed)))

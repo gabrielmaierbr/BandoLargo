@@ -119,7 +119,7 @@ mod window_place;
 use voice::Seat;
 
 pub use alerts::Told;
-use alerts::Topic;
+use alerts::{Lead, Topic};
 pub use carry::{Carry, CarryMessage};
 pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
@@ -128,7 +128,7 @@ use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
-pub use hubs::{Editing, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Unread};
+pub use hubs::{Editing, Going, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Unread};
 pub use leaving::{Leaving, passing, slot};
 pub use mood::{mood_name, my_menu};
 pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
@@ -212,6 +212,8 @@ pub enum Message {
     /// O dono quer ser o anfitrião de novo.
     ClaimRoom,
     DismissNotice,
+    /// Clicou em um aviso: vai ao lugar de que ele fala.
+    Lead(Lead),
     /// Mostra o registro da parte que falhou, ou só fecha o aviso.
     Fault(bool),
     /// Um aviso que continua valendo: a pessoa já sabe.
@@ -1090,6 +1092,7 @@ impl App {
                 }
             }
             Message::ClaimRoom => self.with_room(nekoyobu_network::Room::claim),
+            Message::Lead(lead) => return self.follow_lead(lead),
             Message::DismissNotice => (self.notice, self.news) = (None, None),
             Message::Fault(see) => {
                 crash::seen();
@@ -2829,7 +2832,11 @@ impl App {
             let in_call = matches!(self.stage, Stage::Call(_));
             if self.talking.is_some() && in_call && !is_quiet && !self.is_busy() {
                 let text = (self.t().friends.wrote)(&name, &shorten(words, 60));
-                self.news = Topic::Message.tell(text);
+                let friend = match self.talking {
+                    Some(Other::Friend(key)) => Some(key),
+                    _ => None,
+                };
+                self.news = friend.and_then(|key| Topic::Message.lead(text, Lead::Friend(key)));
             }
             let is_private = private && self.talking.is_none();
             let who = if is_private { (self.t().chat.private_from)(&name) } else { name };
@@ -3201,7 +3208,9 @@ impl App {
         self.side = None;
         self.hubs.page = match (place, self.voice_place()) {
             (CallPlace::Large, _) => None,
-            (_, Some((index, _))) if self.hubs.page.is_none() => Some(HubPage::Talk(index)),
+            (_, Some((index, _))) if self.hubs.page.is_none() && !self.circle.is_large => {
+                Some(HubPage::Talk(index))
+            }
             _ => self.hubs.page,
         };
     }
@@ -3582,7 +3591,19 @@ impl App {
     }
 
     /// Vai à tela que confere o som e a câmera ou, para quem a dispensou, direto à sala.
+    /// Estando em uma chamada, pergunta antes de trocar.
     fn begin(&mut self, goal: Goal) {
+        if matches!(self.stage, Stage::Call(_)) {
+            let name = match &goal {
+                Goal::Reopen(_, about) => Some(about.name.clone()),
+                Goal::Create | Goal::Join(_) => None,
+            };
+            return self.ask_switch(name, hubs::Place::Room(Box::new(goal)));
+        }
+        self.go_to(goal);
+    }
+
+    fn go_to(&mut self, goal: Goal) {
         self.prepare(goal);
         if self.settings.interface.skip_lobby && matches!(self.stage, Stage::Lobby(_)) {
             self.enter();
@@ -4046,7 +4067,8 @@ impl App {
                 Event::HostChanged(_) if self.voice.is_some() => {}
                 Event::HostChanged(id) => {
                     self.play(Cue::MessageGroup);
-                    self.news = self.new_host(id).and_then(|text| Topic::Room.tell(text));
+                    self.news =
+                        self.new_host(id).and_then(|text| Topic::Room.lead(text, Lead::People));
                 }
                 event => self.hear(event),
             }
@@ -4433,18 +4455,27 @@ impl App {
         }
     }
 
-    /// Quantos estão com o programa aberto. O servidor de encontro só conhece quem está ligado a ele:
-    /// quem eu mesmo vejo online, em um servidor ou entre os amigos, também conta.
+    /// Quantas pessoas estão com o programa aberto. O servidor de encontro só conhece quem está ligado
+    /// a ele: quem eu mesmo vejo online, em um servidor ou entre os amigos, também conta. Ele não sabe
+    /// quem é bot. Um criado com chave não passa por lá, mas um marcado à mão é um programa como este.
     fn people_online(&self) -> Option<u32> {
-        let counted = self.online.as_ref()?.count().unwrap_or(0);
+        Some(self.people_among(self.online.as_ref()?.count().unwrap_or(0)))
+    }
+
+    /// `counted`: quantos o servidor de encontro contou.
+    fn people_among(&self, counted: u32) -> u32 {
         let me = self.identity.as_ref().map(|identity| identity.key());
+        let open = self.hubs.lives.iter().filter(|live| live.state.phase == HubPhase::Open);
+        let members: Vec<_> =
+            open.flat_map(|live| &live.state.members).filter(|it| it.online).collect();
+        let bots = members.iter().filter(|it| it.bot && Some(it.key) != me);
+        let bots: HashMap<_, _> = bots.map(|it| (it.key, it.made)).collect();
         let friends = self.circle.lives.iter().filter(|(_, live)| live.is_online());
-        let members = self.hubs.lives.iter().filter(|live| live.state.phase == HubPhase::Open);
-        let members =
-            members.flat_map(|live| &live.state.members).filter(|it| it.online && !it.bot);
-        let seen: HashSet<_> =
-            friends.map(|(key, _)| *key).chain(members.map(|it| it.key)).chain(me).collect();
-        Some(counted.max(u32::try_from(seen.len()).unwrap_or(u32::MAX)))
+        let seen = friends.map(|(key, _)| *key).chain(members.iter().map(|it| it.key));
+        let seen: HashSet<_> = seen.filter(|key| !bots.contains_key(key)).chain(me).collect();
+        let size = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+        let marked = bots.values().filter(|made| !**made).count();
+        counted.saturating_sub(size(marked)).max(size(seen.len()))
     }
 
     /// A tela do quadro pequeno, e se há outra para trocar. Só com a chamada minimizada.
@@ -5115,6 +5146,13 @@ pub mod tests {
         // Só abrir a conversa não manda nada, e fechá-la não deixa rastro.
         let _ = ana.talk_to(l);
         assert!(ana.circle.open == Some(l) && ana.settings.friends.is_empty());
+        // No meio da tela, a lista continua ao lado, e sair de lá a fecha.
+        let _ = ana.update(Message::Friends(Said::Expand(l)));
+        assert!(ana.circle.is_large && ana.visible_friend() == Some(l));
+        let _ = ana.update(Message::Hub(HubMessage::Go(None)));
+        assert!(ana.circle.open.is_none() && !ana.circle.is_large);
+        let _ = ana.update(Message::Lead(Lead::Friend(l)));
+        assert!(ana.circle.is_large);
         let _ = ana.update(Message::Friends(Said::Close));
         assert!(ana.circle.lives.is_empty() && ana.circle.stranger.is_none());
         let _ = ana.talk_to(l);

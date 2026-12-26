@@ -26,7 +26,7 @@ pub struct Toast<'a> {
     pub text: String,
     /// O que dá para fazer, do menos ao mais provável.
     pub actions: Vec<(&'a str, Kind, Message)>,
-    /// Clicar no próprio aviso.
+    /// Clicar no próprio aviso. Sem isto, com um botão só, é o mesmo que clicar nele.
     pub press: Option<Message>,
     /// Fechar sem fazer nada. Sem isto, o aviso fica enquanto valer.
     pub close: Option<Message>,
@@ -100,12 +100,19 @@ impl<'a> Toast<'a> {
         } else {
             icons::icon(self.icon, 16.0, self.color).into()
         };
-        let is_link = self.press.is_some();
+        let has_arrow = self.press.is_some() && self.actions.is_empty();
+        // Com um botão só, clicar no aviso é o mesmo que clicar nele.
+        let only = match &self.actions[..] {
+            [(_, _, message)] => Some(message.clone()),
+            _ => None,
+        };
+        let press = self.press.or(only);
+        let is_link = press.is_some();
         let words = row![icon, words]
-            .push(is_link.then(|| icons::icon(Icon::Forward, 14.0, |c| c.secondary)))
+            .push(has_arrow.then(|| icons::icon(Icon::Forward, 14.0, |c| c.secondary)))
             .spacing(10)
             .align_y(Center);
-        let words: Element<'_, _> = match self.press {
+        let words: Element<'_, _> = match press {
             Some(message) => {
                 let link = button(words).kind(Kind::Quiet).padding([8, 8]).width(Fill);
                 link.on_press(message).into()

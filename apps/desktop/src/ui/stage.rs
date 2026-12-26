@@ -408,10 +408,10 @@ impl<'a> Stage<'a> {
     /// As fotos de quem assiste a esta tela.
     fn watchers(self, tile: &Tile, most: usize) -> Option<Element<'a, Message>> {
         let known = |id: &Option<PeerId>| match id {
-            None => Some((self.t.room.you, 0, self.portraits.of(None))),
+            None => Some((self.t.room.you, 0, self.portraits.of(None), Voice::Quiet)),
             Some(_) => {
                 let name = self.person(*id)?.name.as_str();
-                Some((name, self.index(*id), self.portraits.of(*id)))
+                Some((name, self.index(*id), self.portraits.of(*id), Voice::Quiet))
             }
         };
         let all: Vec<_> = tile.watchers.iter().filter_map(known).collect();

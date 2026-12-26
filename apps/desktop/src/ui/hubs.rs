@@ -39,6 +39,7 @@ use crate::app::{
     ProfileMessage, Unread, passing, read_place, to_other,
 };
 use crate::chat::ChatMessage;
+use crate::emoji::flat;
 use crate::friends::Other;
 use crate::mention;
 use crate::people::is_silenced;
@@ -96,6 +97,13 @@ impl std::fmt::Display for Keep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.1)
     }
+}
+
+/// Continua o que `first` começou: a mesma pessoa, para os mesmos, logo depois.
+fn goes_with(said: &Said, first: &Said) -> bool {
+    let gap = said.post.at.saturating_sub(first.post.at) / 1000;
+    let is_same = (said.author, said.whose) == (first.author, first.whose);
+    is_same && said.post.reply.is_none() && gap <= crate::chat::TOGETHER
 }
 
 /// Data e hora, no fuso daqui.
@@ -182,7 +190,8 @@ fn grades_of<'a>(live: &'a HubLive, member: &'a Member) -> impl Iterator<Item = 
     live.state.grades.iter().filter(|grade| member.grades.contains(&grade.id))
 }
 
-/// Quem cuida, cada cargo que pediu um lugar só dele, os outros, e por fim quem está fora. Cada
+/// Quem cuida, cada cargo que pediu um lugar só dele, os outros, e por fim quem está fora, sempre em
+/// ordem alfabética. Cada
 /// pessoa aparece uma vez, com o lugar dela na lista do servidor.
 pub fn grouped<'a>(
     t: &'a Texts,
@@ -190,7 +199,7 @@ pub fn grouped<'a>(
     grades: &'a [Grade],
 ) -> Vec<(&'a str, Vec<(usize, &'a Member)>)> {
     let mut all: Vec<_> = members.iter().enumerate().collect();
-    all.sort_by_key(|(_, member)| (std::cmp::Reverse(member.role), member.name.to_lowercase()));
+    all.sort_by_cached_key(|(_, member)| flat(&member.name));
     let (mut here, away): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, it)| it.online);
     let mut take = |is_in: &dyn Fn(&Member) -> bool| -> Vec<_> {
         here.extract_if(.., |(_, member)| is_in(member)).collect()
@@ -434,6 +443,7 @@ impl<'a> HubView<'a> {
             HubDialog::Bot => self.bot_dialog(),
             HubDialog::Nick(index, key) => self.nick_dialog(index, key),
             HubDialog::Leave(index) => self.confirm_leave(index),
+            HubDialog::Switch => self.confirm_switch(),
         };
         let is_wide = matches!(
             dialog,
@@ -516,6 +526,21 @@ impl<'a> HubView<'a> {
         let leave = action(label, Kind::Danger, theme::LARGE);
         let leave = leave.on_press(send(HubMessage::LeaveFrom(index)));
         column![ask, footer(self.cancel(), leave)].spacing(20).into()
+    }
+
+    /// Uma chamada de cada vez.
+    fn confirm_switch(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let place = self.hubs.going.as_ref().and_then(|going| going.name.as_ref());
+        let ask =
+            place.map_or_else(|| t.switch_ask.to_owned(), |name| (t.switch_to)(&shorten(name, 28)));
+        let here = self.home.mini.map(|mini| (t.switch_text)(&shorten(mini.room, 28)));
+        let go = action(t.switch_yes, Kind::Primary, theme::LARGE);
+        let go = go.on_press(send(HubMessage::Switch));
+        let words = column![text(ask).size(18).font(fonts::BOLD)];
+        let words =
+            words.push(here.map(|it| text(it).size(14).style(theme::tinted(|c| c.secondary))));
+        column![words.spacing(6), footer(self.cancel(), go)].spacing(20).into()
     }
 
     /// No botão direito sobre um servidor da lista.
@@ -1253,7 +1278,7 @@ impl<'a> HubView<'a> {
             let count = (t.found)(&found.len().to_string());
             let rows = found.iter().enumerate().map(|(at, said)| {
                 let channel = live.state.channel(said.post.channel);
-                self.said(live, (at, said), channel.map(|channel| channel.name.as_str()))
+                self.said(live, (at, said), channel.map(|it| it.name.as_str()), false)
             });
             let list = column![caption(count)].extend(rows).spacing(8);
             return scroll(container(list).padding(16));
@@ -1284,8 +1309,23 @@ impl<'a> HubView<'a> {
         let only = live.only();
         let is_in = |said: &Said| only.is_none() || said.whose.is_none() || said.whose == only;
         let rows = all.iter().enumerate().filter(|(_, said)| is_in(said));
-        let rows = rows.map(|(at, said)| self.said(live, (at, said), None));
-        let list = column![].push(older).extend(rows).extend(unsent).spacing(8);
+        // O que alguém diz de uma vez fica junto, com o nome e a foto só no começo.
+        let mut groups: Vec<Vec<_>> = Vec::new();
+        let mut first: Option<&Said> = None;
+        for (at, said) in rows {
+            let calls_me = self.calls_me(live, said);
+            let follows = !calls_me && first.is_some_and(|first| goes_with(said, first));
+            let view = self.said(live, (at, said), None, follows);
+            match groups.last_mut().filter(|_| follows) {
+                Some(group) => group.push(view),
+                None => {
+                    first = (!calls_me).then_some(said);
+                    groups.push(vec![view]);
+                }
+            }
+        }
+        let groups = groups.into_iter().map(|group| column(group).into());
+        let list = column![].push(older).extend(groups).extend(unsent).spacing(12);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
         let list = scrollable(container(list).padding(16));
         glide(list.anchor_bottom().style(theme::scroll).width(Fill).height(Fill))
@@ -1296,6 +1336,7 @@ impl<'a> HubView<'a> {
         live: &'a HubLive,
         (at, said): (usize, &'a Said),
         channel: Option<&'a str>,
+        follows: bool,
     ) -> Element<'a, Message> {
         let index = live.state.members.iter().position(|it| it.key == said.author);
         let known = index.and_then(|index| live.state.members.get(index));
@@ -1310,9 +1351,13 @@ impl<'a> HubView<'a> {
         // A que a própria pessoa escolheu vale mais.
         let who = super::more::colored(who, known);
         let place = channel.map(|name| caption(format!("# {name}")));
-        let is_mine = Some(said.author) == self.me;
         let edited = said.edit.as_ref().map(|_| {
-            let words = caption(format!("({})", self.t.hub.edited));
+            // Sem o nome em cima, a marca vai para o lado.
+            let words: Element<'a, Message> = if follows {
+                super::icons::icon(Icon::Pencil, 11.0, |c| c.secondary).into()
+            } else {
+                caption(format!("({})", self.t.hub.edited)).into()
+            };
             let words = iced::widget::mouse_area(words)
                 .on_press(send(HubMessage::ShowEdits(said.id)))
                 .interaction(iced::mouse::Interaction::Pointer);
@@ -1322,11 +1367,19 @@ impl<'a> HubView<'a> {
         let line = line.filter(|line| i64::from(line.number) == said.id);
         let is_copied = line.is_some_and(|line| live.talk.chat.is_copied(line));
         let moment = if is_copied { self.t.room.copied.to_owned() } else { when(said.post.at) };
-        let who = known_by(who, said.author);
         let pinned = said.pinned.then(|| super::icons::icon(Icon::Pin, 11.0, |c| c.accent));
         let tag = bot_tag(self.t, known.is_some_and(|member| member.bot));
-        let head = row![who].push(tag).push(caption(moment)).push(edited).push(pinned).push(place);
-        let head = head.spacing(8).align_y(Center);
+        let (head, side) = if follows {
+            let copied = is_copied.then(|| super::icons::icon(Icon::Check, 11.0, |c| c.accent));
+            let marks = row![].push(copied).push(edited).push(pinned).spacing(3);
+            let side = container(marks.align_y(Center)).align_right(FACE);
+            (None, side.padding(Padding::ZERO.top(3)).into())
+        } else {
+            let head = row![known_by(who, said.author)].push(tag).push(caption(moment));
+            let head = head.push(edited).push(pinned).push(place).spacing(8).align_y(Center);
+            let face = self.face(index.unwrap_or(0), said.author, name, FACE);
+            (Some(head), known_by(face, said.author))
+        };
         let poll = said.post.poll.as_ref().map(|poll| self.poll(live, said, poll));
         let inside = line.zip(live.state.key).map(|(line, key)| {
             let view = self.chat(live);
@@ -1351,16 +1404,22 @@ impl<'a> HubView<'a> {
         let content = column![].push(quoted).push(head).push(whose).push(inside).push(poll);
         let content = content.push(reactions);
         let content = content.spacing(4).width(Fill);
-        let face = self.face(index.unwrap_or(0), said.author, name, FACE);
-        let line = row![known_by(face, said.author), content].spacing(10);
-        let members = &live.state.members;
-        let calls_me = !is_mine && self.me.is_some_and(|me| mention::is_for(said, members, me));
-        let line: Element<'a, Message> = if calls_me {
+        let line = row![side, content].spacing(10);
+        let line: Element<'a, Message> = if follows {
+            // Da altura das opções que aparecem com o mouse em cima.
+            container(line).padding([4, 0]).into()
+        } else if self.calls_me(live, said) {
             container(line).padding(8).style(theme::alert(|c| c.accent)).into()
         } else {
             line.into()
         };
         self.acted(line, live, said.id)
+    }
+
+    /// Alguém me marcou, ou respondeu a mim.
+    fn calls_me(self, live: &HubLive, said: &Said) -> bool {
+        let is_for = |me| said.author != me && mention::is_for(said, &live.state.members, me);
+        self.me.is_some_and(is_for)
     }
 
     /// As peças do chat da chamada, com a conversa deste servidor.
@@ -1376,6 +1435,7 @@ impl<'a> HubView<'a> {
             width: WIDE,
             members: &live.state.members,
             dark: self.home.dark,
+            pair: None,
         }
     }
 
@@ -1883,7 +1943,9 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         let role = live.state.role;
         let can_give = role == Role::Owner && version(&live.state.running) >= GIVES;
-        let rows = live.state.members.iter().enumerate().map(|(index, member)| {
+        let mut all: Vec<_> = live.state.members.iter().enumerate().collect();
+        all.sort_by_cached_key(|(_, member)| flat(&member.name));
+        let rows = all.into_iter().map(|(index, member)| {
             let key = member.key;
             if self.hubs.giving == Some(key) {
                 let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);

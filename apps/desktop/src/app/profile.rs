@@ -7,9 +7,9 @@ use iced::{Element, Task, clipboard, window};
 use nekoyobu_hub::Role;
 use nekoyobu_network::{Feed, Look, Mood, PeerId, PublicKey, code};
 
-use super::{App, HubMessage, Message, Stage, in_background};
+use super::{App, Message, Stage, in_background};
 use crate::pictures::frosted;
-use crate::ui::call::Side;
+use crate::ui::friends::FriendsMessage;
 use crate::ui::menu::Target;
 use crate::ui::motion::{LEAVE, enter};
 use crate::ui::peek::{Peek, Spot, Whom, float};
@@ -117,13 +117,7 @@ impl App {
                 let Some(key) = self.profile else { return Task::none() };
                 self.close_profile();
                 self.tab = None;
-                let page = if self.is_call_large() {
-                    self.side = Some(Side::Friends);
-                    Task::none()
-                } else {
-                    self.hub(HubMessage::Go(None))
-                };
-                return Task::batch([page, self.talk_to(key)]);
+                return self.friends(FriendsMessage::Expand(key));
             }
         }
         Task::none()
@@ -316,10 +310,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::HubDialog;
     use super::super::tests::app;
+    use super::super::{HubDialog, HubMessage};
     use super::*;
-    use crate::ui::friends::FriendsMessage;
     use crate::ui::menu::Menu;
     use crate::ui::preferences::Tab;
 

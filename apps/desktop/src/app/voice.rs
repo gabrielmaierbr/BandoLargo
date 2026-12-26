@@ -10,8 +10,9 @@ use nekoyobu_network::{
 };
 use nekoyobu_session::MuteState;
 
-use super::alerts::Topic;
-use super::{App, CallPlace, Goal, HubPage, Message, Stage, in_background};
+use super::alerts::{Lead, Topic};
+use super::hubs::Place;
+use super::{App, CallPlace, Goal, Going, HubDialog, HubPage, Message, Stage, in_background};
 use crate::call::Images;
 
 /// O canal em que estou.
@@ -76,6 +77,20 @@ impl App {
         let seat = self.voice.as_ref()?;
         let index = self.hubs.lives.iter().position(|it| it.state.key == Some(seat.server))?;
         Some((index, seat.channel))
+    }
+
+    /// Entrar neste canal me tiraria de uma chamada.
+    pub(super) fn leaves_call_for(&self, index: usize, channel: i64) -> bool {
+        let is_known = index < self.hubs.lives.len();
+        let is_there = self.voice_place() == Some((index, channel));
+        is_known && !is_there && matches!(self.stage, Stage::Call(_))
+    }
+
+    /// Uma chamada de cada vez: pergunta antes de trocar a de agora por outra.
+    pub(super) fn ask_switch(&mut self, name: Option<String>, to: Place) {
+        let name = name.filter(|name| !name.is_empty());
+        self.hubs.going = Some(Going { name, to });
+        self.hubs.dialog = Some(HubDialog::Switch);
     }
 
     /// Entra com um clique, e sai de onde estava.
@@ -148,7 +163,7 @@ impl App {
         if let Some(voice) = voices.iter().find(|voice| voice.id == channel) {
             let t = &self.t().hub;
             let words = if has_images { t.carried_live } else { t.carried };
-            self.news = Topic::Server.tell(words(by, &voice.name));
+            self.news = Topic::Server.lead(words(by, &voice.name), Lead::Call);
         }
     }
 
@@ -356,7 +371,7 @@ impl App {
         {
             let t = &self.t().room;
             let words = if is_hushed { t.hushed_hint } else { t.unhushed };
-            self.news = Topic::Server.tell(words);
+            self.news = Topic::Server.lead(words, Lead::Call);
         }
     }
 

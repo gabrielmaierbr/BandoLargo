@@ -185,6 +185,8 @@ pub struct Circle {
     pub lives: HashMap<PublicKey, Live>,
     /// A conversa aberta.
     pub open: Option<PublicKey>,
+    /// No meio da tela, e não no lugar da lista.
+    pub is_large: bool,
     /// O que se conversou antes de o programa abrir.
     pub past: HashMap<PublicKey, Past>,
     /// As conversas apagadas desde então.

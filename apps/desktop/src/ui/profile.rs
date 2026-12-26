@@ -314,7 +314,7 @@ impl<'a> Profile<'a> {
         // Uma ação principal só.
         let is_live = self.screen.is_some_and(|(_, on)| !on);
         let kind = if is_live { Kind::Secondary } else { Kind::Primary };
-        let talk = wide(f.message, kind, send(ProfileMessage::Talk));
+        let talk = wide(self.t.hub.open_chat, kind, send(ProfileMessage::Talk));
         let talk = (!self.is_blocked).then_some(talk);
         Some(column![].push(bond).push(talk).push(watch).spacing(8).into())
     }

@@ -148,7 +148,9 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         let Some(live) = self.shown() else { return iced::widget::space().into() };
         let some = &self.hubs.some;
-        let rows = live.state.members.iter().map(|member| {
+        let mut all: Vec<_> = live.state.members.iter().collect();
+        all.sort_by_cached_key(|member| crate::emoji::flat(&member.name));
+        let rows = all.into_iter().map(|member| {
             let key = member.key;
             check(&member.name, some.contains(&key), move |on| door(DoorMessage::Pick(key, on)))
         });

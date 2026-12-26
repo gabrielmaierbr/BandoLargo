@@ -1014,6 +1014,7 @@ impl<'a> CallView<'a> {
                     width: super::files::WIDTH,
                     members: &[],
                     dark: self.dark,
+                    pair: None,
                 }
                 .view()
             }

@@ -2,12 +2,14 @@
 
 use std::time::Instant;
 
-use nekoyobu_network::{Phase, code};
+use iced::Task;
+use nekoyobu_network::{Phase, PublicKey, code};
 use nekoyobu_storage::Settings;
 use nekoyobu_window::Firewall;
 
-use super::{App, HubMessage, Message, MoreMessage, Stage, Strange};
+use super::{App, CallPlace, HubMessage, HubPage, Message, MoreMessage, Stage, Strange};
 use crate::people::is_namesake;
+use crate::ui::call::Side;
 use crate::ui::friends::FriendsMessage;
 use crate::ui::icons::Icon;
 use crate::ui::theme::{Kind, Pick};
@@ -39,11 +41,27 @@ pub enum Topic {
     Fault,
 }
 
-/// Desde quando um aviso está à vista, e sobre o que é.
+/// Desde quando um aviso está à vista, sobre o que é, e aonde leva quem clica nele.
 #[derive(Debug, Clone, Copy)]
 pub struct Since {
     pub at: Instant,
     pub topic: Topic,
+    pub lead: Option<Lead>,
+}
+
+/// O lugar de que um aviso fala. Um servidor vai pela chave: a lista pode mudar enquanto isso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lead {
+    /// A conversa com este amigo.
+    Friend(PublicKey),
+    /// Um servidor e, nele, um canal.
+    Hub(PublicKey, Option<i64>),
+    /// Onde se cuida dele.
+    Manage(PublicKey),
+    /// A chamada em que estou.
+    Call,
+    /// Quem está nela.
+    People,
 }
 
 impl Topic {
@@ -54,7 +72,12 @@ impl Topic {
 
     /// Um aviso que some sozinho.
     pub fn tell(self, words: impl Into<String>) -> Option<(String, Since)> {
-        Some((words.into(), Since { at: Instant::now(), topic: self }))
+        Some((words.into(), Since { at: Instant::now(), topic: self, lead: None }))
+    }
+
+    /// O mesmo, que ao ser clicado leva ao lugar de que fala.
+    pub fn lead(self, words: impl Into<String>, to: Lead) -> Option<(String, Since)> {
+        Some((words.into(), Since { at: Instant::now(), topic: self, lead: Some(to) }))
     }
 
     pub const fn color(self) -> Pick {
@@ -136,6 +159,7 @@ impl App {
             all.push(
                 toast
                     .icon(Icon::Enter)
+                    .press(Message::Lead(Lead::People))
                     .action(t.room.refuse, Kind::Secondary, answer(false))
                     .action(t.room.accept, Kind::Primary, answer(true)),
             );
@@ -181,7 +205,11 @@ impl App {
             all.push(Topic::Trouble.toast(notice).close(Message::DismissNotice));
         }
         if let Some((news, since)) = &self.news {
-            all.push(since.topic.toast(news).close(Message::DismissNotice));
+            let toast = since.topic.toast(news).close(Message::DismissNotice);
+            all.push(match since.lead {
+                Some(lead) => toast.press(Message::Lead(lead)),
+                None => toast,
+            });
         }
         let other = self.other_account.as_ref();
         if let Some(name) = other.filter(|_| matches!(self.stage, Stage::Home)) {
@@ -202,6 +230,42 @@ impl App {
         all
     }
 
+    /// Leva ao lugar de que o aviso falava.
+    pub(super) fn follow_lead(&mut self, lead: Lead) -> Task<Message> {
+        self.news = self.news.take().filter(|(_, since)| since.lead != Some(lead));
+        if self.tab.is_some() {
+            self.close_settings();
+        }
+        (self.page, self.menu, self.hubs.dialog) = (None, None, None);
+        self.close_profile();
+        let full = self.set_full_screen(false);
+        let index = |app: &Self, key| app.hub_index(key);
+        let there = match lead {
+            Lead::Friend(key) => self.friends(FriendsMessage::Expand(key)),
+            Lead::Hub(key, channel) => match (index(self, key), channel) {
+                (Some(index), Some(id)) => self.hub(HubMessage::OpenChannel(index, id)),
+                (Some(index), None) => {
+                    // Quem pede algo aparece na lista de membros.
+                    self.hubs.friends = false;
+                    self.hub(HubMessage::Go(Some(HubPage::Talk(index))))
+                }
+                (None, _) => Task::none(),
+            },
+            Lead::Manage(key) => match index(self, key) {
+                Some(index) => self.hub(HubMessage::Go(Some(HubPage::Manage(index)))),
+                None => Task::none(),
+            },
+            Lead::Call | Lead::People => {
+                if matches!(self.stage, Stage::Call(_)) {
+                    self.place_call(CallPlace::Large);
+                    self.side = (lead == Lead::People).then_some(Side::People);
+                }
+                Task::none()
+            }
+        };
+        Task::batch([full, there])
+    }
+
     /// Da chamada. Sem um nome, o aviso não se fecha: ele some quando se resolver.
     fn call_alerts(&self) -> Vec<(Option<Told>, Toast<'_>)> {
         let t = &self.t().room;
@@ -211,7 +275,8 @@ impl App {
         let other = || (t.choose_other, Kind::Secondary, Message::OpenVoice);
         if call.snapshot.phase == Phase::Reconnecting {
             let words = words(t.reconnecting_title, t.reconnecting_text);
-            all.push((None, Topic::Trouble.toast(words).busy()));
+            let toast = Topic::Trouble.toast(words).busy();
+            all.push((None, toast.press(Message::Lead(Lead::Call))));
         }
         if !call.engine().has_microphone() {
             let mut toast = Topic::Fault.toast(words(t.missing_title, t.missing_text));

@@ -10,14 +10,13 @@ use nekoyobu_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, Stream, fet
 use nekoyobu_network::{Mood, PublicKey, clean_name};
 use nekoyobu_storage::Reminder;
 
-use super::alerts::Topic;
+use super::alerts::{Lead, Topic};
 use super::hosting::local_port;
 use super::hubs::{HubDialog, HubMessage, HubPage};
 use super::{App, Message, Stage};
 use crate::friends::Other;
 use crate::journal::now;
 use crate::marks;
-use crate::ui::friends::FriendsMessage;
 use crate::ui::widgets::shorten;
 
 /// Quanto a música pode estar fora do ponto certo antes de pular para ele.
@@ -356,7 +355,7 @@ impl App {
         {
             call.toggle_mic();
         }
-        self.news = Topic::Server.tell((self.t().hub.rested)(&name));
+        self.news = Topic::Server.lead((self.t().hub.rested)(&name), Lead::Call);
     }
 
     /// Anota que estou falando.
@@ -422,7 +421,7 @@ impl App {
         let reminder = self.settings.reminders.remove(at);
         self.persist();
         if let Ok(key) = reminder.friend.parse() {
-            return self.update(Message::Friends(FriendsMessage::Open(key)));
+            return self.follow_lead(Lead::Friend(key));
         }
         let index = self.settings.servers.iter().position(|it| it.key == reminder.server);
         let Some(index) = index else { return Task::none() };
@@ -450,7 +449,7 @@ impl App {
         if self.is_busy() {
             return;
         }
-        self.news = Topic::Friend.tell((self.t().friends.came_online)(&name));
+        self.news = Topic::Friend.lead((self.t().friends.came_online)(&name), Lead::Friend(key));
         self.is_calling |= !self.focused;
         self.play(nekoyobu_audio::Cue::FriendRequest);
     }

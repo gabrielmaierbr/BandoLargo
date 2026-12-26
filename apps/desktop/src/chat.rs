@@ -31,6 +31,9 @@ pub const MOST_FILES: usize = 10;
 /// Por quanto tempo uma mensagem ainda recebe o que faltava dela.
 const JOINS: Duration = Duration::from_secs(60);
 
+/// Mensagens seguidas da mesma pessoa ficam juntas, até este tempo depois da primeira, em segundos.
+pub const TOGETHER: u64 = 7 * 60;
+
 /// Letras e tempo da mensagem no aviso.
 const PREVIEW: usize = 80;
 const SHOWN: Duration = Duration::from_secs(6);
@@ -98,6 +101,25 @@ pub struct FileCard {
     pub mine: Option<PathBuf>,
     /// Veio para uma pasta que some ao sair, sem a pessoa escolher onde salvar.
     pub passing: bool,
+}
+
+impl Line {
+    /// Segundos desde 1970.
+    fn moment(&self) -> u64 {
+        let now = crate::journal::now() / 1000;
+        self.since.unwrap_or_else(|| now.saturating_sub(self.at.elapsed().as_secs()))
+    }
+
+    /// Continua o que `first` começou: a mesma pessoa, para os mesmos, logo depois.
+    pub fn goes_with(&self, first: &Self) -> bool {
+        let is_same = match (first.author, self.author) {
+            (Author::Me(_), Author::Me(_)) => true,
+            (Author::Peer(one), Author::Peer(two)) => one == two,
+            _ => false,
+        };
+        let gap = self.moment().saturating_sub(first.moment());
+        is_same && first.private == self.private && first.name == self.name && gap <= TOGETHER
+    }
 }
 
 impl FileCard {
@@ -453,6 +475,32 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Só o que a mesma pessoa diz logo em seguida, e para os mesmos.
+    #[test]
+    fn what_is_said_at_once_stays_together() {
+        let line = |author, since| Line {
+            author,
+            name: "Leo".into(),
+            private: false,
+            text: "oi".into(),
+            time: None,
+            since: Some(since),
+            at: Instant::now(),
+            files: Vec::new(),
+            number: 0,
+            preview: None,
+            waits_for: None,
+            seems_late: None,
+        };
+        let (me, leo) = (Author::Me(1), Author::Peer(PeerId(1)));
+        let first = line(me, 1000);
+        assert!(line(Author::Me(2), 1000 + TOGETHER).goes_with(&first));
+        assert!(!line(me, 1001 + TOGETHER).goes_with(&first) && !line(leo, 1001).goes_with(&first));
+        assert!(!line(Author::Peer(PeerId(2)), 1001).goes_with(&line(leo, 1000)));
+        assert!(!Line { private: true, ..line(me, 1001) }.goes_with(&first));
+        assert!(Line { since: None, ..line(me, 0) }.goes_with(&Line { since: None, ..first }));
+    }
 
     #[test]
     fn private_text_never_goes_to_everyone_by_mistake() {

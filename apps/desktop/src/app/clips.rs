@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use iced::Task;
 use nekoyobu_network::{PeerId, clean_file_name};
 
-use super::alerts::Topic;
+use super::alerts::{Lead, Topic};
 use super::{App, Message, Stage, in_background};
 use crate::call::Moment;
 use crate::journal::now;
@@ -80,7 +80,7 @@ impl App {
             // Quem está na sala e não é nenhum dos outros sou eu.
             None => (t.clipped_mine)(&by),
         };
-        self.news = Topic::Call.tell(words);
+        self.news = Topic::Call.lead(words, Lead::Call);
     }
 }
 

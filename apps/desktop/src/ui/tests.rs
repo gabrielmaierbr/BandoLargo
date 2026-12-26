@@ -318,6 +318,12 @@ fn members_are_grouped_by_grade() {
     );
     hubs.lives[0].state.grades[1].apart = Some(false);
     assert_eq!(names(&hubs)[2], "Online: Duda Zeca");
+    // O cargo não muda a ordem, nem os acentos.
+    let state = &mut hubs.lives[0].state;
+    state.members[0].name = "Élio".into();
+    assert_eq!(names(&hubs)[0], "Administração: Élio Leo");
+    hubs.lives[0].state.members[0].name = "Ótimo".into();
+    assert_eq!(names(&hubs)[0], "Administração: Leo Ótimo");
     hubs.page = Some(HubPage::Talk(0));
     let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
     assert!(simulate(page, USUAL).find("BOTs — 1").is_ok());
@@ -1271,7 +1277,7 @@ fn friends_are_reachable() {
             }
             for (name, key) in [("Leo", leo), ("Bia Fernandes", bia)] {
                 let sent = click(with_friends(t, &all), tall, name);
-                let is_it = |it: &Message| matches!(it, Message::Profile(ProfileMessage::Open(open)) if *open == key);
+                let is_it = |it: &Message| matches!(it, Message::Friends(Said::Expand(open)) if *open == key);
                 assert!(sent.iter().any(is_it), "{sent:?}");
             }
             for (doubt, label) in [
@@ -2232,16 +2238,17 @@ fn voices_show_only_who_the_person_wants() {
     assert!(!has(&hubs, true, ana, "Leo") && !has(&hubs, true, ana, "voz"));
 }
 
-/// Clicar em um amigo abre o perfil, e o ícone ao lado, a conversa. Com o teclado também.
+/// Clicar em um amigo abre a conversa no meio da tela, e o ícone ao lado, no lugar da lista. Com o
+/// teclado também.
 #[test]
-fn friends_open_a_profile_or_a_talk() {
+fn friends_open_a_talk_in_the_middle_or_beside() {
     let t = Language::PortugueseBrazil.texts();
     let circle = circle();
     let leo = PublicKey([1; 32]);
     let view = || Home { friends: friends(t, &circle), ..home(t) }.view();
     let sent = keyboard::sent_by(view(), USUAL);
     let opens =
-        |it: &Message| matches!(it, Message::Profile(ProfileMessage::Open(key)) if *key == leo);
+        |it: &Message| matches!(it, Message::Friends(FriendsMessage::Expand(key)) if *key == leo);
     let talks =
         |it: &Message| matches!(it, Message::Friends(FriendsMessage::Open(key)) if *key == leo);
     assert!(sent.iter().any(opens) && sent.iter().any(talks), "{sent:?}");
@@ -2295,11 +2302,11 @@ fn anyone_can_be_written_to_from_the_profile() {
         let t = language.texts();
         let profile = |bond, is_blocked| Profile { bond, is_blocked, ..stranger(t, false) };
         for bond in [None, Some(Bond::Friends), Some(Bond::Asked), Some(Bond::Wants)] {
-            let sent = click(profile(bond, false).view(), USUAL, t.friends.message);
+            let sent = click(profile(bond, false).view(), USUAL, t.hub.open_chat);
             assert!(matches!(sent[..], [Message::Profile(ProfileMessage::Talk)]), "{sent:?}");
         }
         let mut screen = simulate(profile(None, true).view(), USUAL);
-        assert!(screen.find(t.friends.message).is_err());
+        assert!(screen.find(t.hub.open_chat).is_err());
     }
 }
 
@@ -2420,7 +2427,7 @@ fn recent_chats_are_only_the_private_ones() {
         assert!(simulate(view(false), USUAL).find("Toca dos gatos · # geral").is_err());
         for blurs in [false, true] {
             let sent = click(view(blurs), USUAL, "Leo: Bora jogar hoje?");
-            let opens = matches!(sent[..], [Message::Friends(FriendsMessage::Open(_))]);
+            let opens = matches!(sent[..], [Message::Friends(FriendsMessage::Expand(_))]);
             assert!(opens, "{sent:?}");
         }
         assert!(simulate(home(t).view(), USUAL).find(t.home.talks).is_err(), "sem nada, some");
@@ -2451,7 +2458,7 @@ fn my_call_comes_first_among_what_is_happening() {
             let mini = Some(Mini { place, ..mini(false) });
             Home { mini, servers: &servers, hubs: &hubs, ..home(t) }.view()
         };
-        let sent = click(view(Some((0, 1))), USUAL, t.hub.open);
+        let sent = click(view(Some((0, 1))), USUAL, t.hub.back_to_call);
         assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Large)]), "{sent:?}");
         // Em uma sala, os canais de voz com gente continuam depois dela. No canal em que estou, só
         // a lista da esquerda o mostra de novo.
@@ -2466,7 +2473,7 @@ fn my_call_comes_first_among_what_is_happening() {
         };
         assert_eq!(order(view(None)), (2, true));
         assert_eq!(order(view(Some((0, 1)))).0, 1);
-        assert!(simulate(home(t).view(), USUAL).find(t.hub.open).is_err());
+        assert!(simulate(home(t).view(), USUAL).find(t.hub.back_to_call).is_err());
         assert!(simulate(view(Some((0, 1))), USUAL).find(t.home.quiet).is_err());
     }
 }
@@ -3764,6 +3771,24 @@ fn photos() {
         let view = HubView { home: Home { dark: true, ..view.home }, ..view };
         photo(name, true, USUAL, view.view(HubPage::Talk(0)));
     }
+    // O que alguém diz de uma vez fica junto: o nome só no começo, e as marcas ao lado.
+    let (_, mut quick) = lively_hub();
+    quick.page = Some(HubPage::Talk(0));
+    let live = &mut quick.lives[0];
+    let all = &mut live.state.pages.get_mut(&1).unwrap().all;
+    all.drain(..2);
+    let first = all[0].clone();
+    for (id, text) in (10..).zip(["Um", "Dois, com **força**", "Três", "Outra, bem depois"]) {
+        let mut next = first.clone();
+        (next.id, next.post.reply, next.quoted) = (id, None, None);
+        next.post.text = text.into();
+        next.post.at += if id == 13 { 600_000 } else { 1000 };
+        next.pinned = id == 11;
+        all.insert(usize::try_from(id - 9).unwrap(), next);
+    }
+    live.state.version += 1;
+    live.arrange(Some(PublicKey([1; 32])));
+    photo("conversa-seguidas", true, USUAL, shown(pt, true, &quick).view(HubPage::Talk(0)));
     let mut hovered = simulate(shown(pt, true, &lively).view(HubPage::Talk(0)), USUAL);
     hovered.point_at(iced::Point::new(500.0, 520.0));
     let shot = hovered.snapshot(&theme::new(Tone::Dark)).unwrap();
@@ -4198,6 +4223,17 @@ fn photos() {
     let live = members.dialog(HubDialog::CarryLive(0, PublicKey([2; 32]), 2), None);
     let page = members.view(HubPage::Talk(0));
     photo("servidor-mover-transmitindo", true, USUAL, iced::widget::stack![page, live].into());
+    // Em uma chamada, entrar em outra pergunta antes.
+    for (name, t, dark, size) in
+        [("trocar-chamada", pt, true, USUAL), ("trocar-chamada-min-es", es, false, SMALLEST)]
+    {
+        let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+        hubs.going = Some(crate::app::Going::named("Counter-Strike"));
+        let home =
+            Home { servers: &servers, hubs: &hubs, mini: Some(mini(false)), dark, ..home(t) };
+        let ask = home.hub().dialog(HubDialog::Switch, None);
+        photo(name, dark, size, iced::widget::stack![home.view(), ask].into());
+    }
     // Segurança: o que se liga, o código, as senhas de reserva e o registro.
     let mut staff = hub(nekoyobu_hub::Role::Owner);
     staff.1.page = Some(HubPage::Manage(0));
@@ -4986,7 +5022,15 @@ fn photos() {
     talk.chat.precede(&[old]);
     let late = said(Author::Me(0), "Leo", "Você está aí?");
     talk.chat.add(Line { waits_for: Some("Leo".into()), ..late });
+    for words in ["1", "2", "**3** e pronto"] {
+        talk.chat.add(said(Author::Me(0), "Leo", words));
+    }
     photo("amigos-conversa", true, USUAL, amid(&saved, &all).view());
+    all.is_large = true;
+    photo("amigos-chat", true, USUAL, amid(&saved, &all).view());
+    photo("amigos-chat-largo", true, WIDE, amid(&saved, &all).view());
+    photo("amigos-chat-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
+    all.is_large = false;
     let side = Some(Side::Friends);
     let beside = CallView { side, friends: friends(pt, &all), ..call(pt, &some, &speaking) };
     photo("chamada-amigos", true, USUAL, beside.view());

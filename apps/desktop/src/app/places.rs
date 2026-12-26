@@ -22,6 +22,8 @@ pub struct Place {
     tab: Option<Tab>,
     side: Option<Side>,
     friend: Option<PublicKey>,
+    /// Ela está no meio da tela.
+    large: bool,
     hub: Option<HubPage>,
     /// O canal aberto nele.
     channel: Option<i64>,
@@ -39,7 +41,7 @@ impl PartialEq for Place {
         same_lobby
             // O canal que se abre sozinho ao chegar não é um passo da pessoa.
             && (self.channel == other.channel || self.channel.is_none() || other.channel.is_none())
-            && (self.tab, self.side, self.friend, self.hub, self.friends, self.call)
+            && (self.tab, self.side, self.friend, self.hub, self.friends, self.call, self.large)
                 == (
                     other.tab,
                     other.side,
@@ -47,6 +49,7 @@ impl PartialEq for Place {
                     other.hub,
                     other.friends,
                     other.call,
+                    other.large,
                 )
     }
 }
@@ -68,6 +71,7 @@ impl App {
             tab: self.tab,
             side: self.side,
             friend: self.circle.open,
+            large: self.circle.is_large,
             hub: self.hubs.page,
             channel: match self.hubs.page {
                 Some(HubPage::Talk(index)) => {
@@ -241,6 +245,7 @@ impl App {
                 None => FriendsMessage::Close,
             }));
         }
+        self.circle.is_large = place.large && self.circle.open.is_some();
         Task::batch(tasks)
     }
 }

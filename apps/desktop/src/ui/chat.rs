@@ -54,7 +54,19 @@ pub struct ChatView<'a> {
     /// Quem pode ser marcado com @. Vazio fora dos servidores.
     pub members: &'a [Member],
     pub dark: bool,
+    /// Com espaço, cada um com a foto ao lado do que disse, sem os balões.
+    pub pair: Option<Pair<'a>>,
 }
+
+/// O nome, a cor das iniciais e a foto de cada um dos dois.
+#[derive(Clone, Copy)]
+pub struct Pair<'a> {
+    pub mine: (&'a str, usize, Option<&'a Handle>),
+    pub theirs: (&'a str, usize, Option<&'a Handle>),
+}
+
+/// De cada foto ao lado do que se disse.
+const FACE: f32 = 34.0;
 
 /// A hora, e o dia quando não foi hoje.
 fn when(line: &Line) -> String {
@@ -100,37 +112,78 @@ impl<'a> ChatView<'a> {
             let words = quiet(words).center();
             return container(words).padding(24).center(Fill).into();
         }
-        let lines = self.chat.lines.iter().enumerate();
-        let lines = column(lines.map(|(index, line)| self.line(index, line))).spacing(8);
+        let all = &self.chat.lines;
+        let (mut groups, mut at) = (Vec::new(), 0);
+        while let Some(first) = all.get(at) {
+            let rest = all[at + 1..].iter().take_while(|line| line.goes_with(first)).count();
+            groups.push(self.group(at, &all[at..=at + rest]));
+            at += rest + 1;
+        }
+        let lines = column(groups).spacing(if self.pair.is_some() { 14 } else { 8 });
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
-        let lines = scrollable(container(lines).padding(Padding::from([0, 16]).bottom(12)));
+        let top = if self.pair.is_some() { 12 } else { 0 };
+        let padding = Padding::from([0, 16]).top(top).bottom(12);
+        let lines = scrollable(container(lines).padding(padding));
         super::motion::glide(lines.anchor_bottom().style(theme::scroll).width(Fill).height(Fill))
     }
 
-    fn line(self, index: usize, line: &'a Line) -> Element<'a, Message> {
+    /// O que uma pessoa disse de uma vez, com o nome e a hora só no começo. `at` é o lugar da
+    /// primeira.
+    fn group(self, at: usize, lines: &'a [Line]) -> Element<'a, Message> {
+        let first = &lines[0];
+        let is_mine = matches!(first.author, Author::Me(_));
         let t = &self.t.chat;
-        let name = widgets::shorten(&line.name, 16);
-        let is_private = line.private && self.friend.is_none();
-        let who = match (line.author, is_private) {
-            (Author::Me(_), false) => t.you.to_owned(),
-            (Author::Me(_), true) => (t.private_to)(&name),
-            (Author::Peer(_), false) => name,
-            (Author::Peer(_), true) => (t.private_from)(&name),
+        let name = widgets::shorten(&first.name, 16);
+        let is_private = first.private && self.friend.is_none();
+        let who = match (is_mine, is_private) {
+            (true, false) => t.you.to_owned(),
+            (true, true) => (t.private_to)(&name),
+            (false, false) => name,
+            (false, true) => (t.private_from)(&name),
         };
-        let who = text(who).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None);
+        let size = if self.pair.is_some() { 13 } else { 12 };
+        let who = text(who).size(size).font(fonts::BOLD).wrapping(text::Wrapping::None);
         let who = if is_private { who.style(theme::tinted(|c| c.info)) } else { who };
-        let when =
-            if self.chat.is_copied(line) { self.t.room.copied.to_owned() } else { when(line) };
-        let head = row![who, space::horizontal(), caption(when)].align_y(Center);
+        let is_copied = lines.iter().any(|line| self.chat.is_copied(line));
+        let when = if is_copied { self.t.room.copied.to_owned() } else { when(first) };
+        let head = match self.pair {
+            Some(_) => row![who, caption(when)].spacing(8),
+            None => row![who, space::horizontal(), caption(when)],
+        };
+        let mut head = Some(head.align_y(Center).into());
+        let sides = if self.pair.is_some() { 0 } else { 10 };
+        let parts = lines.iter().zip(at..);
+        let parts = parts.map(|(line, index)| self.line(index, line, head.take(), sides));
+        let parts = column(parts).spacing(4).width(Fill);
+        let Some(pair) = self.pair else {
+            let style = move |theme: &iced::Theme| {
+                if is_private { theme::alert(|c| c.info)(theme) } else { theme::panel(theme) }
+            };
+            return container(parts).padding([8, 0]).width(Fill).style(style).into();
+        };
+        let (name, index, photo) = if is_mine { pair.mine } else { pair.theirs };
+        let face = widgets::avatar(name, index, FACE, theme::Voice::Quiet, photo);
+        row![face, parts].spacing(10).into()
+    }
+
+    fn line(
+        self,
+        index: usize,
+        line: &'a Line,
+        head: Option<Element<'a, Message>>,
+        sides: u16,
+    ) -> Element<'a, Message> {
         let missing = self.chat.missing(line, self.snapshot);
         let late = (!missing.is_empty()).then(|| {
-            caption((t.not_delivered)(&missing.join(", "))).style(theme::tinted(|c| c.warning))
+            let words = (self.t.chat.not_delivered)(&missing.join(", "));
+            caption(words).style(theme::tinted(|c| c.warning))
         });
         let has_files = !line.files.is_empty();
         let has_words = !line.text.is_empty() || !has_files;
         let copy = send(ChatMessage::Copy(index));
         let words = has_words.then(|| self.words(index, line));
         let files = has_files.then(|| self.files().cards(&line.files));
+        let files = files.map(|files| container(files).max_width(self.width));
         // Com arquivos junto, só o texto se copia ao clicar: o resto tem os próprios botões.
         let words = words.map(|words| {
             if has_files {
@@ -141,23 +194,18 @@ impl<'a> ChatView<'a> {
             }
         });
         let gap = if has_files { 8 } else { 3 };
-        let bubble =
-            container(column![head].push(words).push(files).push(late).spacing(gap))
-                .padding([8, 10])
-                .width(Fill)
-                .style(move |theme| {
-                    if is_private { theme::alert(|c| c.info)(theme) } else { theme::panel(theme) }
-                });
+        let content = column![].push(head).push(words).push(files).push(late).spacing(gap);
+        let content = container(content).padding([0, sides]).width(Fill);
         if has_files {
-            return bubble.into();
+            return content.into();
         }
-        let bubble = mouse_area(bubble).on_press(copy).interaction(mouse::Interaction::Pointer);
+        let content = mouse_area(content).on_press(copy).interaction(mouse::Interaction::Pointer);
         if let Wish::Friend(key) = self.wish {
-            return menu::spot(bubble, Target::Line(key, index));
+            return menu::spot(content, Target::Line(key, index));
         }
         match line.author {
-            Author::Peer(id) => menu::spot(bubble, Target::Said(id)),
-            Author::Me(_) => bubble.into(),
+            Author::Peer(id) => menu::spot(content, Target::Said(id)),
+            Author::Me(_) => content.into(),
         }
     }
 

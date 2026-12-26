@@ -11,7 +11,7 @@ use nekoyobu_network::{
 };
 use nekoyobu_storage::{Bond, Folder, Friend};
 
-use super::alerts::Topic;
+use super::alerts::{Lead, Topic};
 use super::leaving::{passing, slot};
 use super::{
     App, HubMessage, HubPage, Message, MoreMessage, ProfileMessage, Stage, TERMS, Which,
@@ -528,8 +528,8 @@ impl App {
     }
 
     /// Fecha a conversa. A de quem não está na lista acaba aqui.
-    fn close_talk(&mut self) {
-        self.circle.open = None;
+    pub(super) fn close_talk(&mut self) {
+        (self.circle.open, self.circle.is_large) = (None, false);
         if self.circle.stranger.take().is_some() {
             self.sync_friends();
         }
@@ -581,7 +581,8 @@ impl App {
             friend.mailbox = contact.mailbox.to_string();
             friend.name.clone_from(&contact.name);
             friend.bond = Bond::Friends;
-            self.news = Topic::Friend.tell((self.t().friends.now_friends)(&contact.name));
+            self.news = Topic::Friend
+                .lead((self.t().friends.now_friends)(&contact.name), Lead::Friend(contact.key));
             self.play(Cue::FriendRequest);
             self.persist();
         }
@@ -705,11 +706,25 @@ impl App {
                 if self.circle.stranger.as_ref().is_some_and(|(stranger, _)| *stranger != key) {
                     self.close_talk();
                 }
+                // Com uma no meio da tela, a outra toma o lugar dela.
+                self.circle.is_large &= self.circle.open.is_some();
                 self.circle.open = Some(key).filter(|key| self.circle.lives.contains_key(key));
                 if let Some(live) = self.circle.lives.get_mut(&key) {
                     live.talk.chat.read();
                 }
                 return operation::focus(TO_FRIEND);
+            }
+            FriendsMessage::Expand(key) => {
+                let home = if self.circle.is_large && self.is_home_seen() {
+                    Task::none()
+                } else {
+                    // Sem fechar a que está ao lado: ela só muda de lugar.
+                    self.circle.is_large = false;
+                    self.hub(HubMessage::Go(None))
+                };
+                let talk = self.talk_to(key);
+                self.circle.is_large = self.circle.open.is_some();
+                return Task::batch([home, talk]);
             }
             FriendsMessage::Pin(key, on) => {
                 if let Some(friend) = self.friend_mut(key) {
@@ -894,7 +909,7 @@ impl App {
                 let ask = |doubt| send(FriendsMessage::Ask(Some((friend.code.clone(), doubt))));
                 let has_lines =
                     self.circle.talk(key).is_some_and(|talk| !talk.chat.lines.is_empty());
-                let mut items = Vec::new();
+                let mut items = vec![Item::Profile(key)];
                 let live = self.circle.lives.get(&key);
                 let is_here = matches!(&self.stage, Stage::Call(call)
                     if call.snapshot.people.iter().any(|it| it.identity == Some(key)));

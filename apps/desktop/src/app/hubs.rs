@@ -18,14 +18,14 @@ use nekoyobu_network::{
 };
 use nekoyobu_storage::{SavedBackup, SavedServer};
 
-use super::alerts::Topic;
+use super::alerts::{Lead, Topic};
 use super::backup::{self, BackupMessage, Kept, Restoring};
 use super::doors::DoorMessage;
 use super::extra::{self, Draft, ExtraMessage, Jingles, Replying};
 use super::hosting::{Broken, Hosted, Move, code_of, prepare, read_place};
 use super::more::{self, More, MoreMessage};
 use super::shelf::Shelf;
-use super::{App, CallPlace, Message, dialog, in_background};
+use super::{App, CallPlace, Goal, Message, dialog, in_background};
 use crate::chat::{Attachment, ChatMessage};
 use crate::friends::{Other, Talk};
 use crate::preview;
@@ -164,6 +164,8 @@ pub enum HubMessage {
     Imaged(PublicKey, Option<Sign>, Option<Face>),
     /// Da tela inicial, entra em um canal de voz deste servidor da lista.
     JoinVoice(usize, i64),
+    /// Sai da chamada de agora e vai para onde eu tinha pedido.
+    Switch,
     /// Da tela inicial, abre um canal de texto.
     OpenChannel(usize, i64),
     Rename,
@@ -291,6 +293,28 @@ pub enum HubDialog {
     Nick(usize, PublicKey),
     /// Sair deste servidor da lista?
     Leave(usize),
+    /// Sair da chamada em que estou, para ir a [`Hubs::going`]?
+    Switch,
+}
+
+/// Para onde vou, se eu aceitar sair da chamada de agora.
+pub struct Going {
+    /// `None` quando só se saberá lá.
+    pub name: Option<String>,
+    pub(super) to: Place,
+}
+
+#[cfg(test)]
+impl Going {
+    pub fn named(name: &str) -> Self {
+        Self { name: Some(name.into()), to: Place::Voice(0, 1) }
+    }
+}
+
+pub(super) enum Place {
+    /// O servidor da lista e o canal.
+    Voice(usize, i64),
+    Room(Box<Goal>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +377,7 @@ pub struct Hubs {
     /// A lista de amigos no lugar da de membros.
     pub friends: bool,
     pub dialog: Option<HubDialog>,
+    pub going: Option<Going>,
     pub name: String,
     pub address: String,
     pub code: String,
@@ -807,6 +832,7 @@ impl App {
     fn hear_hub(&mut self, index: usize, event: &Event) {
         let t = &self.t().hub;
         let live = &self.hubs.lives[index];
+        let key = live.state.key.unwrap_or(PublicKey([0; 32]));
         match event {
             Event::Said(said) => {
                 let channel = said.post.channel;
@@ -827,7 +853,7 @@ impl App {
                 self.play(if calls_me { Cue::MessagePrivate } else { Cue::MessageGroup });
                 // Ocupado, nada aparece por cima: a marca fica contada ao lado do canal.
                 if let Some(words) = words.filter(|_| !self.is_busy()) {
-                    self.news = Topic::Message.tell(words);
+                    self.news = Topic::Message.lead(words, Lead::Hub(key, Some(channel)));
                 }
             }
             Event::Knocked(name) => {
@@ -835,14 +861,14 @@ impl App {
                     return;
                 }
                 let words = (t.knocked)(name, &live.state.server);
-                self.news = Topic::Server.tell(words);
+                self.news = Topic::Server.lead(words, Lead::Manage(key));
                 self.play(Cue::JoinRequest);
             }
             Event::Expelled(by) => {
                 let words = (t.expelled)(by);
                 if self.voice_place().is_some_and(|(at, _)| at == index) {
                     self.close_call(false);
-                    self.news = Topic::Server.tell(words);
+                    self.news = Topic::Server.lead(words, Lead::Hub(key, None));
                 }
             }
             Event::Played(id, by) => self.hear_sound(index, *id, *by),
@@ -850,13 +876,13 @@ impl App {
                 let me = self.identity.as_ref().map(|it| it.key());
                 if wish.waiting.iter().any(|it| Some(it.key) == me) {
                     let words = (t.some_told)(&shorten(&wish.by.name, 24), &wish.place);
-                    self.news = Topic::Server.tell(words);
+                    self.news = Topic::Server.lead(words, Lead::Hub(key, None));
                     self.play(Cue::JoinRequest);
                 }
             }
             Event::Reported(_) => {
                 let words = (t.reported)(&live.state.server);
-                self.news = Topic::Server.tell(words);
+                self.news = Topic::Server.lead(words, Lead::Manage(key));
                 self.play(Cue::JoinRequest);
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
@@ -985,6 +1011,9 @@ impl App {
                     self.call_place = CallPlace::Small;
                 }
                 self.hubs.page = page;
+                if self.circle.is_large {
+                    self.close_talk();
+                }
                 // A conversa do canal de voz é da chamada: na página, volta uma de texto.
                 for live in &mut self.hubs.lives {
                     let is_voice = |id: &i64| live.state.voice_of(*id).is_some();
@@ -1297,8 +1326,14 @@ impl App {
             HubMessage::Keep(channel) => ask(self, Ask::ChangeChannel(channel)),
             HubMessage::EnterVoice(id) => {
                 if let Some(index) = shown {
-                    self.enter_voice(index, id);
+                    return self.hub(HubMessage::JoinVoice(index, id));
                 }
+            }
+            HubMessage::JoinVoice(index, id) if self.leaves_call_for(index, id) => {
+                let voices = &self.hubs.lives[index].state.voices;
+                let voice = voices.iter().find(|voice| voice.id == id);
+                let name = voice.map(|voice| voice.name.clone());
+                self.ask_switch(name, Place::Voice(index, id));
             }
             HubMessage::NewVoice(name) => self.hubs.new_voice = name,
             HubMessage::AddVoice => {
@@ -1410,6 +1445,17 @@ impl App {
                 return self.ask_pin(index, id);
             }
             HubMessage::JoinVoice(index, id) => self.enter_voice(index, id),
+            HubMessage::Switch => {
+                self.hubs.dialog = None;
+                match self.hubs.going.take().map(|going| going.to) {
+                    Some(Place::Voice(index, id)) if self.is_voice_locked(index, id) => {
+                        return self.ask_pin(index, id);
+                    }
+                    Some(Place::Voice(index, id)) => self.enter_voice(index, id),
+                    Some(Place::Room(goal)) => self.go_to(*goal),
+                    None => {}
+                }
+            }
             HubMessage::OpenChannel(index, id) => {
                 let _ = self.hub(HubMessage::Go(Some(HubPage::Talk(index))));
                 return self.hub(HubMessage::Channel(id));
@@ -2583,6 +2629,51 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Em uma chamada, clicar em outra pergunta antes. Desistir não muda nada.
+    #[test]
+    fn another_call_asks_before_taking_the_place_of_this_one() {
+        let (mut ana, mut leo, server, folder) = toca("trocar");
+        press(&mut ana, HubMessage::NewVoice("dois".into()));
+        press(&mut ana, HubMessage::AddVoice);
+        until([&mut ana, &mut leo], "o canal", |_, leo| leo.hubs.lives[0].state.voices.len() == 2);
+        let voices = &leo.hubs.lives[0].state.voices;
+        let (first, second) = (voices[0].id, voices[1].id);
+        press(&mut leo, HubMessage::JoinVoice(0, first));
+        assert!(leo.voice_place() == Some((0, first)) && leo.hubs.dialog.is_none());
+        // O mesmo canal só amplia a chamada.
+        press(&mut leo, HubMessage::JoinVoice(0, first));
+        assert!(leo.hubs.dialog.is_none());
+        press(&mut leo, HubMessage::JoinVoice(0, second));
+        assert_eq!(
+            (leo.hubs.dialog, leo.voice_place()),
+            (Some(HubDialog::Switch), Some((0, first)))
+        );
+        assert_eq!(leo.hubs.going.as_ref().unwrap().name.as_deref(), Some("dois"));
+        press(&mut leo, HubMessage::Open(None));
+        assert_eq!(leo.voice_place(), Some((0, first)));
+        // Uma sala nova também pergunta.
+        let _ = leo.handle(Message::PrepareRoom);
+        assert_eq!(
+            (leo.hubs.dialog, leo.voice_place()),
+            (Some(HubDialog::Switch), Some((0, first)))
+        );
+        press(&mut leo, HubMessage::Open(None));
+        press(&mut leo, HubMessage::JoinVoice(0, second));
+        press(&mut leo, HubMessage::Switch);
+        assert_eq!((leo.hubs.dialog, leo.voice_place()), (None, Some((0, second))));
+        // Um aviso da chamada volta a ela, e o de um canal o abre.
+        press(&mut leo, HubMessage::Go(None));
+        let key = leo.hubs.lives[0].state.key.unwrap();
+        let talk = leo.hubs.lives[0].state.channels[0].id;
+        let _ = leo.handle(Message::Lead(Lead::Hub(key, Some(talk))));
+        assert!(leo.hubs.page == Some(HubPage::Talk(0)) && !leo.is_call_large());
+        assert_eq!(leo.hubs.lives[0].channel, Some(talk));
+        let _ = leo.handle(Message::Lead(Lead::Call));
+        assert!(leo.is_call_large());
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Calado pela administração, Leo não fala nem querendo, e o programa de Ana também o ignora.
     #[test]
     fn someone_hushed_is_heard_by_nobody() {
@@ -3103,6 +3194,11 @@ mod tests {
         };
         mark(&mut leo, ana_key, true);
         assert!(leo.people_online() == Some(1) && !leo.am_bot());
+        // O servidor de encontro conta o programa de um bot marcado à mão. Um com chave não passa lá.
+        assert_eq!(leo.people_among(4), 3);
+        let ana_there = &mut leo.hubs.lives[0].state.members;
+        ana_there.iter_mut().find(|it| it.key == ana_key).unwrap().made = true;
+        assert_eq!((leo.people_among(4), leo.people_among(0)), (4, 1));
         mark(&mut leo, leo_key, true);
         assert!(leo.am_bot());
         mark(&mut leo, leo_key, false);
