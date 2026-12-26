@@ -141,8 +141,9 @@ pub use shelf::HUB;
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
 const FIREWALL: Duration = Duration::from_secs(2);
 const PATIENCE: Duration = Duration::from_secs(120);
-/// Intervalo entre as olhadas nas salas salvas, e quantas. Cada uma é uma consulta ao servidor.
-const ROOMS: Duration = Duration::from_secs(60);
+/// Intervalo entre as olhadas nas salas salvas, e quantas. Cada uma é uma consulta ao
+/// ponto de encontro, que tem uma cota por dia para todos.
+const ROOMS: Duration = Duration::from_secs(5 * 60);
 const MOST_ROOMS: usize = 15;
 
 /// Com microfone aberto a tela acompanha a voz.

@@ -35,8 +35,8 @@ const PER_SECOND: f32 = 0.5;
 /// Consultas ao mesmo tempo.
 const MOST_ASKING: usize = 4;
 /// De quanto em quanto tempo procurar quem não respondeu. Quem chega avisa, então isto é só para
-/// o caso de um aviso se perder.
-const LOOK_AGAIN: Duration = Duration::from_secs(30 * 60);
+/// o caso de um aviso se perder. Cada olhada gasta a cota do ponto de encontro.
+const LOOK_AGAIN: Duration = Duration::from_secs(2 * 60 * 60);
 /// Um pedido que ainda não chegou à pessoa.
 const ASK_AGAIN: Duration = Duration::from_secs(3 * 60);
 /// Depois de quedas seguidas.
@@ -178,6 +178,24 @@ fn knock(servers: &[String], code: &str, approach: Approach, name: &str) -> io::
     meeting::knock(servers, code, &request, || {})
 }
 
+/// Olha de novo por quem não estava: pergunta a um servidor só, um de cada vez. Quem está com o programa
+/// aberto atende em todos, então basta um dizer que não. Os outros só se ele não souber responder.
+fn look_again(
+    servers: &[String],
+    turn: usize,
+    ask: impl Fn(&[String]) -> io::Result<Response>,
+) -> io::Result<Response> {
+    if servers.len() < 2 {
+        return ask(servers);
+    }
+    let mut others = servers.to_vec();
+    let one = others.remove(turn % servers.len());
+    match ask(&[one]) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => ask(&others),
+        answer => answer,
+    }
+}
+
 /// Confere um ID escrito ou colado, e o devolve como o programa o mostra.
 pub fn read_code(text: &str) -> Option<String> {
     let letters: String = text
@@ -231,6 +249,7 @@ impl Friends {
             doors: HashMap::new(),
             due: HashMap::new(),
             falls: HashMap::new(),
+            absent: HashMap::new(),
             links: HashMap::new(),
             last_link: 0,
             asking: 0,
@@ -310,6 +329,8 @@ struct Desk {
     due: HashMap<Target, Instant>,
     /// Quedas seguidas de cada conversa.
     falls: HashMap<PublicKey, usize>,
+    /// Quem não estava, e quantas vezes já o procurei desde que cheguei.
+    absent: HashMap<PublicKey, usize>,
     links: HashMap<PublicKey, Link>,
     last_link: u64,
     asking: usize,
@@ -408,6 +429,7 @@ impl Desk {
                     // Acabei de chegar, ou a internet voltou: os outros precisam saber.
                     Status::Online if is_fresh => {
                         self.swept = Some(now);
+                        self.absent.clear();
                         self.targets().into_iter().for_each(|target| {
                             self.due.insert(target, now);
                         });
@@ -420,6 +442,12 @@ impl Desk {
             Ask::Door(_) => {}
             Ask::Answered(target, outcome) => {
                 self.asking -= 1;
+                if let Target::Friend(key) = target {
+                    match outcome {
+                        Outcome::Absent => *self.absent.entry(key).or_default() += 1,
+                        _ => _ = self.absent.remove(&key),
+                    }
+                }
                 let wait = match (&target, outcome) {
                     (Target::Friend(key), Outcome::Noted) => {
                         self.start(*key);
@@ -532,11 +560,21 @@ impl Desk {
             Target::Friend(key) => self.doors.get(key).cloned(),
             Target::Asked(_) => None,
         };
+        let absent = match &target {
+            Target::Friend(key) => self.absent.get(key).copied(),
+            Target::Asked(_) => None,
+        };
         let (me, asks) = (self.me.clone(), self.asks.clone());
         thread::spawn(move || {
             let answer = match (&target, door) {
                 (Target::Asked(code), _) => knock(&servers, code, me.approach(code), &name),
-                (_, Some(door)) => door.knock(&servers, &empty(&door.code, &name)),
+                (_, Some(door)) => {
+                    let ask = |servers: &[String]| door.knock(servers, &empty(&door.code, &name));
+                    match absent {
+                        Some(turn) => look_again(&servers, turn, ask),
+                        None => ask(&servers),
+                    }
+                }
                 (_, None) => Err(io::ErrorKind::NotFound.into()),
             };
             let outcome = match (answer, &target) {
@@ -665,6 +703,29 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_was_away_is_looked_for_in_one_place_at_a_time() {
+        let servers = ["a".to_owned(), "b".to_owned()];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let look = |turn, kind: io::ErrorKind| {
+            let ask = |some: &[String]| {
+                asked.borrow_mut().push(some.concat());
+                Err(kind.into())
+            };
+            let _ = look_again(&servers, turn, ask);
+            std::mem::take(&mut *asked.borrow_mut())
+        };
+        assert_eq!(look(1, io::ErrorKind::NotFound), ["b"]);
+        assert_eq!(look(2, io::ErrorKind::NotFound), ["a"]);
+        // Fora do ar, ou com a cota do dia no fim: vale perguntar ao outro.
+        assert_eq!(look(1, io::ErrorKind::ConnectionRefused), ["b", "a"]);
+        let found = look_again(&servers, 0, |some| {
+            assert_eq!(some, ["a"]);
+            Ok(Response::Noted)
+        });
+        assert!(matches!(found, Ok(Response::Noted)));
+    }
 
     #[test]
     fn codes_are_read_however_they_are_written() {
