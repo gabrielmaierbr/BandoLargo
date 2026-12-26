@@ -13,6 +13,10 @@ use nekoyobu_network::{
     End, Event, Identity, Lent, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
 };
 
+/// Nos Macs emprestados do GitHub, uma espera de 10 ms dura 35: o relógio do computador virtual é
+/// grosso, e o ritmo destes testes vem de esperas curtas.
+const SLACK: u32 = if cfg!(target_os = "macos") { 3 } else { 1 };
+
 /// Os dois servidores que contam como somos vistos.
 const OUTSIDE: [&str; 2] = ["203.0.113.1:3478", "203.0.113.2:3478"];
 
@@ -268,7 +272,7 @@ fn talk_until(
 #[test]
 fn common_routers_connect_at_once() {
     let time = talk([Kind::Steady; 2], 7).unwrap();
-    assert!(time < Duration::from_secs(3), "{time:?}");
+    assert!(time < Duration::from_secs(3) * SLACK, "{time:?}");
 }
 
 /// Poucas portas para sortear: o teste não depende da sorte.
@@ -307,7 +311,7 @@ fn two_shifty_routers_say_why() {
 #[test]
 fn the_group_server_joins_two_shifty_routers() {
     let (first, _) = talk_until([Kind::Shifty(60_000); 2], 19, Some(Path::Relayed)).unwrap();
-    assert!(first < Duration::from_secs(4), "{first:?}");
+    assert!(first < Duration::from_secs(4) * SLACK, "{first:?}");
 }
 
 /// Escondidos, tudo passa pelo servidor, mesmo que desse para ir direto. Ninguém conta o próprio
@@ -339,7 +343,7 @@ fn hidden_people_never_touch_each_other() {
             Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn Sink>)
         };
         let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
-        let limit = Instant::now() + Duration::from_secs(20);
+        let limit = Instant::now() + Duration::from_secs(20) * SLACK;
         let invite = loop {
             assert!(Instant::now() < limit, "sem convite");
             match host.snapshot().invite {
@@ -433,7 +437,7 @@ fn only_two_who_chose_each_other_go_direct() {
         println!("{close:?} {kinds:?}: voz em {first:?}, direto em {direct:?}, {lost} sem chegar");
         guest.leave();
         host.close();
-        assert!(first.unwrap() < Duration::from_secs(4));
+        assert!(first.unwrap() < Duration::from_secs(4) * SLACK);
         assert_eq!(direct.is_some(), is_mutual);
         crossed
     };
@@ -454,7 +458,8 @@ fn a_direct_path_is_taken_as_soon_as_there_is_one() {
         thread::spawn(move || {
             let (first, direct) = talk_until(kinds, seed, Some(Path::Internet)).unwrap();
             println!("voz em {first:?}, direto em {direct:?}");
-            assert!(first < Duration::from_secs(4) && direct < Duration::from_secs(most));
+            assert!(first < Duration::from_secs(4) * SLACK);
+            assert!(direct < Duration::from_secs(most) * SLACK);
         })
     });
     runs.into_iter().for_each(|run| run.join().unwrap());

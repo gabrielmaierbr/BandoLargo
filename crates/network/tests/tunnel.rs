@@ -196,7 +196,12 @@ fn loose_packets_cross_beside_a_file() {
             thread::sleep(Duration::from_millis(5));
         }
     });
-    while start.elapsed() < Duration::from_secs(4) {
+    // Até o último ter tempo de voltar. O ritmo depende do relógio do sistema.
+    let mut done = None;
+    while done.is_none_or(|at: Instant| at.elapsed() < Duration::from_millis(400)) {
+        if done.is_none() && writer.is_finished() {
+            done = Some(Instant::now());
+        }
         let Ok(len) = reader.recv(&mut buffer) else { continue };
         if len == 170 {
             let sent = u64::from_le_bytes(buffer[..8].try_into().unwrap());

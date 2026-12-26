@@ -147,7 +147,7 @@ impl Friend {
 }
 
 fn until(all: &mut [&mut Friend], what: &str, done: impl Fn(&[&mut Friend]) -> bool) {
-    let limit = Instant::now() + Duration::from_secs(25);
+    let limit = Instant::now() + Duration::from_secs(60);
     loop {
         all.iter_mut().for_each(|friend| friend.follow());
         if done(all) {

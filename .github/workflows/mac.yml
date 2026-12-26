@@ -39,11 +39,10 @@ jobs:
           osascript -e 'tell application "TextEdit" to activate' -e 'tell application "TextEdit" to make new document' || true
           cargo test --locked -p nekoyobu-mac -- --ignored --nocapture --test-threads 1
           cargo test --locked --release -p nekoyobu-video the_screen -- --ignored --nocapture
-      # Medem tempo. O que roda aqui conta como segundo plano, e o Mac junta os relógios dele, em esperas
-      # de até 75 ms. `taskpolicy` pede o que o programa pede em uma chamada: ver `Keeper`.
+      # Medem tempo: um por vez, e com o programa otimizado.
       - name: Testes de rede
         if: success() || failure()
-        run: taskpolicy -l 0 -t 0 cargo test --locked --release --no-fail-fast -p nekoyobu-network -- --test-threads 1 --nocapture
+        run: cargo test --locked --release --no-fail-fast -p nekoyobu-network -- --test-threads 1 --nocapture
 
   programa:
     runs-on: macos-26

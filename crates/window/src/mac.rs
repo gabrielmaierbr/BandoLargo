@@ -32,8 +32,8 @@ unsafe extern "C" {
 
 /// Segura a tela acesa, ou só o computador. Descartar solta.
 ///
-/// Também avisa que o programa não pode esperar. Atrás de outro, como um jogo, o Mac junta os relógios
-/// dele para gastar menos energia, e uma espera de 10 ms vira 75: a voz sairia aos pedaços.
+/// Também avisa que o programa não pode esperar, como a Apple pede a quem leva voz: atrás de outro, como
+/// um jogo, o Mac pode juntar os relógios dele para gastar menos energia.
 #[derive(Debug)]
 pub struct Keeper {
     hold: u32,
@@ -182,5 +182,27 @@ mod tests {
         assert_eq!((track.title.as_str(), track.artist.as_str()), ("Chuva", "Gatos"));
         assert_eq!((track.at.as_millis(), track.length.as_secs()), (61_500, 222));
         assert_eq!(look(make("Paused")), None);
+    }
+
+    /// Quanto dura de verdade uma espera de 10 ms, sozinha e em chamada. Nos Macs do GitHub, 35 ms dos dois
+    /// jeitos. Falta medir em um computador de verdade.
+    #[test]
+    #[ignore = "mede"]
+    fn how_long_a_short_wait_is() {
+        let measure = |name: &str| {
+            let mut all: Vec<_> = (0..150)
+                .map(|_| {
+                    let start = Instant::now();
+                    std::thread::sleep(Duration::from_millis(10));
+                    start.elapsed()
+                })
+                .collect();
+            all.sort();
+            println!("{name}: metade em {:?}, 95% em {:?}, pior {:?}", all[75], all[142], all[149]);
+        };
+        measure("sem pedir nada");
+        let keeper = Keeper::new(Awake::Computer).unwrap();
+        measure("em chamada");
+        drop(keeper);
     }
 }

@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 use nekoyobu_meeting_point::Server;
 use nekoyobu_network::{Event, FileId, Network, Phase, Room, Sink, Sinks, Transfer, TransferState};
 
+/// Nos Macs emprestados do GitHub, uma espera de 10 ms dura 35: o relógio do computador virtual é
+/// grosso, e o ritmo destes testes vem de esperas curtas.
+const SLACK: u32 = if cfg!(target_os = "macos") { 3 } else { 1 };
+
 /// Quando cada pacote de voz chegou.
 type Heard = Arc<Mutex<Vec<Instant>>>;
 
@@ -245,5 +249,5 @@ fn voice_keeps_flowing_under_a_large_file() {
         heard.len()
     );
     assert!(heard.len() + sent / 100 >= sent, "{} de {sent}", heard.len());
-    assert!(typical < Duration::from_millis(40), "{typical:?}");
+    assert!(typical < Duration::from_millis(40) * SLACK, "{typical:?}");
 }
