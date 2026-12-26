@@ -17,7 +17,12 @@ pub fn pack(folder: &str, program: &Path, others: &[&Path], package: &Path) -> R
     let mut zip = ZipWriter::new(File::create(package)?);
     let options = SimpleFileOptions::default();
     zip.add_directory(format!("{folder}/"), options)?;
-    for file in std::iter::once(&program).chain(others) {
+    // No Mac o programa é uma pasta.
+    if program.is_dir() {
+        let name = program.file_name().and_then(|name| name.to_str()).ok_or("pasta sem nome")?;
+        add_folder(&mut zip, program, &format!("{folder}/{name}"))?;
+    }
+    for file in std::iter::once(&program).chain(others).filter(|file| !file.is_dir()) {
         // No Linux só abre o que tiver permissão, e ela vai no pacote.
         let mode = if *file == program { 0o755 } else { 0o644 };
         let options = options.unix_permissions(mode);
@@ -26,6 +31,24 @@ pub fn pack(folder: &str, program: &Path, others: &[&Path], package: &Path) -> R
         io::copy(&mut File::open(file)?, &mut zip)?;
     }
     zip.finish()?;
+    Ok(())
+}
+
+/// Uma pasta com tudo o que há nela. Os programas do Mac ficam em `MacOS`.
+fn add_folder(zip: &mut ZipWriter<File>, from: &Path, to: &str) -> Result<()> {
+    let mut all = fs::read_dir(from)?.collect::<io::Result<Vec<_>>>()?;
+    all.sort_by_key(fs::DirEntry::file_name);
+    for entry in all {
+        let name = entry.file_name().into_string().map_err(|_| "arquivo com nome estranho")?;
+        let (path, to) = (entry.path(), format!("{to}/{name}"));
+        if path.is_dir() {
+            add_folder(zip, &path, &to)?;
+        } else {
+            let mode = if from.ends_with("MacOS") { 0o755 } else { 0o644 };
+            zip.start_file(to, SimpleFileOptions::default().unix_permissions(mode))?;
+            io::copy(&mut File::open(path)?, zip)?;
+        }
+    }
     Ok(())
 }
 

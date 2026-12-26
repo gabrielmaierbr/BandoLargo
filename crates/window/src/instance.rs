@@ -105,7 +105,8 @@ mod system {
 
     pub fn claim(name: &str, on_call: impl Fn() + Send + 'static) -> Option<Held> {
         // Só desta pessoa, e limpa ao sair da sessão.
-        let Some(folder) = std::env::var_os("XDG_RUNTIME_DIR") else { return Some(Held(None)) };
+        let folder = if cfg!(target_os = "macos") { "TMPDIR" } else { "XDG_RUNTIME_DIR" };
+        let Some(folder) = std::env::var_os(folder) else { return Some(Held(None)) };
         let place = PathBuf::from(folder).join(format!("{name}.sock"));
         if UnixStream::connect(&place).is_ok() {
             return None;

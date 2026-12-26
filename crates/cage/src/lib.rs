@@ -9,7 +9,11 @@
 mod windows;
 #[cfg(windows)]
 pub use windows::{Cage, confine};
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod linux;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub use linux::{Cage, confine};
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::{Cage, confine};

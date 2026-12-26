@@ -7,8 +7,11 @@
 mod combo;
 #[cfg(windows)]
 mod keys;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 #[path = "x11.rs"]
+mod keys;
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
 mod keys;
 
 use std::sync::Arc;

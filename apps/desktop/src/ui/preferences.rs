@@ -98,7 +98,7 @@ impl Tab {
 
     /// Sem saber que jogo está aberto, não há o que mostrar por cima dele.
     pub fn shown() -> impl Iterator<Item = Self> {
-        let has_games = !nekoyobu_video::SYSTEM_PICKS;
+        let has_games = nekoyobu_video::KNOWS_GAMES;
         Self::ALL.into_iter().filter(move |tab| has_games || *tab != Self::Games)
     }
 }

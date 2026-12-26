@@ -125,8 +125,57 @@ mod system {
     }
 }
 
+/// O jeito do Mac: um arquivo que o sistema lê ao entrar na conta.
+#[cfg(target_os = "macos")]
+mod system {
+    use std::path::PathBuf;
+    use std::{env, fs, io};
+
+    fn file(name: &str) -> Option<PathBuf> {
+        let home = PathBuf::from(env::var_os("HOME")?);
+        Some(home.join("Library/LaunchAgents").join(format!("{name}.plist")))
+    }
+
+    pub fn read(name: &str) -> Option<String> {
+        let text = fs::read_to_string(file(name)?).ok()?;
+        let line = text.lines().find_map(|line| line.trim().strip_prefix("<!-- "))?;
+        Some(line.strip_suffix(" -->")?.to_owned())
+    }
+
+    pub fn write(name: &str, line: &str) -> io::Result<()> {
+        let file = file(name).ok_or(io::ErrorKind::NotFound)?;
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let words = line.strip_prefix('"').and_then(|rest| rest.split_once('"'));
+        let (program, words) = words.ok_or(io::ErrorKind::InvalidInput)?;
+        // Estes virariam outra instrução dentro do arquivo.
+        if line.contains(['<', '>', '&', '\n'])
+            || line.contains("--\u{20}")
+            || program.contains("--")
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let words = std::iter::once(program).chain(words.split_whitespace());
+        let words: String = words.map(|it| format!("<string>{it}</string>")).collect();
+        let text = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- {line} -->\n<plist version=\"1.0\"><dict>\
+             <key>Label</key><string>{name}</string><key>RunAtLoad</key><true/>\
+             <key>ProgramArguments</key><array>{words}</array></dict></plist>\n"
+        );
+        fs::write(file, text)
+    }
+
+    pub fn remove(name: &str) -> io::Result<()> {
+        match fs::remove_file(file(name).ok_or(io::ErrorKind::NotFound)?) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// O padrão dos ambientes do Linux: um arquivo na pasta `autostart`.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod system {
     use std::path::PathBuf;
     use std::{env, fs, io};

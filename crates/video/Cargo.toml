@@ -9,9 +9,16 @@ publish.workspace = true
 nekoyobu-protocol = { path = "../protocol" }
 fast_image_resize = "6"
 # A mesma que o Iced usa: as texturas passam de um para o outro.
-wgpu = { version = "27", default-features = false, features = ["dx12", "vulkan"] }
+wgpu = { version = "27", default-features = false, features = ["dx12", "metal", "vulkan"] }
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
+nekoyobu-clock = { path = "../clock" }
+nekoyobu-mac = { path = "../mac" }
+openh264 = "0.9"
+openh264-sys2 = "0.9"
+yuv = "0.8"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "screencast"] }
 nekoyobu-clock = { path = "../clock" }
 openh264 = "0.9"

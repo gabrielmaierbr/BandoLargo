@@ -1,0 +1,72 @@
+# Compila e testa no Mac. O programa sai daqui com a assinatura simples, sem conta da Apple; a do
+# lançamento, que os programas conferem ao se atualizar, é feita no computador do dono do projeto.
+name: Mac
+
+on:
+  push:
+    branches: [main, linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: '13.0'
+
+jobs:
+  testes:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - name: Exame do código
+        run: cargo clippy --locked --all-targets -p 'nekoyobu*' -p brand -p moment -p ogg -- -D warnings
+      - name: Testes
+        if: success() || failure()
+        run: cargo test --locked --no-fail-fast -p 'nekoyobu*' -p brand -p moment -p ogg
+
+  programa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install stable --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - run: brew install librsvg nasm
+      - name: Compila
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked --target $target -p nekoyobu
+          done
+      - name: Monta
+        run: |
+          tools/mac-app.sh target/aarch64-apple-darwin/release/Nekoyobu target/x86_64-apple-darwin/release/Nekoyobu saida
+          tar -C saida -cf Nekoyobu-mac.tar Nekoyobu.app
+      - name: Abre
+        run: |
+          mkdir -p fotos; own="$HOME/Library/Application Support/Nekoyobu/Settings"; mkdir -p "$own"
+          printf 'version = 2\nterms = 4\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' > "$own/interface.toml"
+          open -n saida/Nekoyobu.app; sleep 12; screencapture -x fotos/aberto.png || true
+          pgrep -x Nekoyobu || { ls ~/Library/Logs/DiagnosticReports; cat ~/Library/Logs/DiagnosticReports/Nekoyobu* 2>/dev/null | head -80; cat "$own/../falha.txt" 2>/dev/null; exit 1; }
+          ps -o rss,command -p "$(pgrep -x Nekoyobu | head -1)"; ls -la "$own"
+          open -n saida/Nekoyobu.app; sleep 4
+          [ "$(pgrep -fx '.*/Nekoyobu' | wc -l)" -eq 1 ] || { echo 'abriu duas cópias'; pgrep -fl Nekoyobu; exit 1; }
+          pkill -x Nekoyobu; sleep 2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: mac-${{ github.sha }}
+          path: |
+            Nekoyobu-mac.tar
+            fotos
+          retention-days: 7

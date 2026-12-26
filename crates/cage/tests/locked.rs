@@ -23,7 +23,7 @@ fn try_it(what: &str, place: &str, port: u16) -> bool {
         }
         "programa" => {
             let word =
-                if cfg!(windows) { "C:\\Windows\\System32\\whoami.exe" } else { "/bin/true" };
+                if cfg!(windows) { "C:\\Windows\\System32\\whoami.exe" } else { "/bin/echo" };
             Command::new(word).stdout(std::process::Stdio::null()).status().is_ok()
         }
         _ => {

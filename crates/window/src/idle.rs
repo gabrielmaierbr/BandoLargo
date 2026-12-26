@@ -1,5 +1,6 @@
 //! Há quanto tempo ninguém mexe no computador.
 
+#[cfg(not(target_os = "macos"))]
 use std::time::Duration;
 
 /// `None` onde o sistema não conta. Pode levar um instante: chamar fora da janela.
@@ -20,8 +21,11 @@ pub fn idle() -> Option<Duration> {
     Some(Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
 }
 
+#[cfg(target_os = "macos")]
+pub use crate::mac::idle;
+
 /// O GNOME responde. Nos outros ambientes, a pessoa escolhe o status à mão.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub fn idle() -> Option<Duration> {
     zbus::block_on(async {
         let connection = zbus::Connection::session().await.ok()?;

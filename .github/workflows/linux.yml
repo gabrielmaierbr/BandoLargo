@@ -133,7 +133,7 @@ jobs:
           tools/appimage.sh target/release/Nekoyobu prova/antigo.AppImage
           cargo run -q --release --locked -p nekoyobu-updater --example release -- \
             sign "$key" 9.9.9 prova/lancamento prova/Nekoyobu.exe saida/Nekoyobu.AppImage prova/nekoyobu-servidor.exe \
-            prova/nekoyobu-servidor LICENSE THIRD-PARTY-LICENSES.txt
+            prova/nekoyobu-servidor - LICENSE THIRD-PARTY-LICENSES.txt
           ls -la prova/lancamento; unzip -Z prova/lancamento/Nekoyobu-9*linux*.zip; unzip -Z prova/lancamento/*Servidor*linux*.zip
       - name: Prova do AppImage
         run: |

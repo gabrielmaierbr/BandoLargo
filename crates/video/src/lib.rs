@@ -71,7 +71,10 @@ pub use games::{Game, game, is_open};
 pub use playback::{Film, Playback, Sound};
 
 /// Quem mostra a lista do que compartilhar é o sistema, e não o programa.
-pub const SYSTEM_PICKS: bool = cfg!(not(windows));
+pub const SYSTEM_PICKS: bool = cfg!(target_os = "linux");
+
+/// Reconhece o jogo aberto.
+pub const KNOWS_GAMES: bool = cfg!(windows);
 
 /// Os vídeos do chat tocam aqui dentro. Onde não, abrem no programa que a pessoa usa.
 pub const PLAYS_FILMS: bool = cfg!(windows);

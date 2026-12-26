@@ -32,6 +32,7 @@ __pycache__/
 /tools/*
 !/tools/appimage.sh
 !/tools/appimage-test.sh
+!/tools/mac-app.sh
 !/tools/pipewire-headers.sh
 !/tools/release-server.py
 !/tools/ensaios/

@@ -30,6 +30,7 @@ struct Surroundings {
     data_home: Option<OsString>,
     home: Option<OsString>,
     is_windows: bool,
+    is_mac: bool,
 }
 
 /// Os lugares possíveis. Sem um da pessoa, vale o que está ao lado do programa.
@@ -48,11 +49,15 @@ impl Surroundings {
             data_home: variable(if cfg!(windows) { "APPDATA" } else { "XDG_DATA_HOME" }),
             home: variable("HOME"),
             is_windows: cfg!(windows),
+            is_mac: cfg!(target_os = "macos"),
         })
     }
 
     fn places(&self, is_portable: impl Fn(&Path) -> bool) -> Option<Places> {
         let program = self.appimage.as_ref().map_or(&*self.program, Path::new);
+        // No Mac o programa que a pessoa vê é a pasta `.app`, e ele fica dentro dela.
+        let bundle = program.ancestors().find(|it| it.extension().is_some_and(|it| it == "app"));
+        let program = bundle.filter(|_| self.is_mac).unwrap_or(program);
         let folder = program.parent()?;
         let beside = folder.join("Data");
         if is_portable(folder) {
@@ -61,6 +66,10 @@ impl Surroundings {
         let own = self.data_home.as_ref().map(PathBuf::from).filter(|path| path.is_absolute());
         let own = if self.is_windows {
             own.map(|own| brand::find(|brand| own.join(brand.name).join("Data")))
+        } else if self.is_mac {
+            let home =
+                self.home.as_ref().map(|it| Path::new(it).join("Library/Application Support"));
+            home.map(|home| home.join(brand::NOW.name))
         } else {
             let own = own.or_else(|| Some(Path::new(self.home.as_ref()?).join(".local/share")));
             own.map(|own| brand::find(|brand| own.join(brand.name)))
@@ -277,6 +286,14 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         assert_eq!(own(&windows), Some(old));
         fs::remove_dir_all(&root).unwrap();
+        let mac = Surroundings {
+            program: at("Aplicativos/Nekoyobu.app/Contents/MacOS/Nekoyobu"),
+            home: Some(at("ana").into()),
+            is_mac: true,
+            ..Surroundings::default()
+        };
+        assert_eq!(own(&mac), Some(at("ana/Library/Application Support").join(brand::NOW.name)));
+        assert_eq!(mac.places(|_| false).unwrap().beside, at("Aplicativos/Data"));
         // Ao lado do programa, quando a pessoa pede ou não há outro lugar.
         let portable = windows.places(|folder| folder == at("jogos")).unwrap();
         assert_eq!(portable.data(), at("jogos/Data"));

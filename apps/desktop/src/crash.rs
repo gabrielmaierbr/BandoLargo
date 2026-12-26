@@ -165,7 +165,11 @@ fn describe(what: &str, thread: &str) -> String {
 }
 
 fn system() -> String {
-    let name = if cfg!(windows) { "Windows" } else { "Linux" };
+    let name = match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "Mac",
+        _ => "Linux",
+    };
     format!("{name} {}", std::env::consts::ARCH)
 }
 

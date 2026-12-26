@@ -78,7 +78,12 @@ impl Combo {
             key @ 0x7C..=0x87 => format!("F{}", key - 0x6F),
             key => keys::name(key).unwrap_or_else(|| format!("{key:02X}")),
         };
-        let with = ["Ctrl", "Alt", "Shift", "Win"].into_iter().zip(self.with);
+        const NAMES: [&str; 4] = if cfg!(target_os = "macos") {
+            ["Control", "Option", "Shift", "Command"]
+        } else {
+            ["Ctrl", "Alt", "Shift", "Win"]
+        };
+        let with = NAMES.into_iter().zip(self.with);
         let mut parts: Vec<_> =
             with.filter(|(_, with)| *with).map(|(name, _)| name.to_owned()).collect();
         parts.push(key);
@@ -130,7 +135,13 @@ mod tests {
     #[test]
     fn game_keys_have_names() {
         let name = |text: &str| text.parse::<Combo>().unwrap().name(|_| String::new());
-        assert_eq!((name("7C"), name("ctrl+87")), ("F13".into(), "Ctrl + F24".into()));
+        assert_eq!(
+            (name("7C"), name("ctrl+87")),
+            (
+                "F13".into(),
+                format!("{} + F24", if cfg!(target_os = "macos") { "Control" } else { "Ctrl" })
+            )
+        );
     }
 
     #[test]

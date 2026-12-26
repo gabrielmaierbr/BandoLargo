@@ -9,9 +9,14 @@ pub use loopback::listen;
 #[cfg(windows)]
 pub use windows::{Stream, default_device, devices, exists, play, record};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::{Stream, default_device, devices, exists, listen, play, playing, record};
+
+#[cfg(target_os = "linux")]
 mod pulse;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub use pulse::{Stream, default_device, devices, exists, listen, play, playing, record};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

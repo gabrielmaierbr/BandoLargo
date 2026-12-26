@@ -24,6 +24,7 @@ impl Track {
 }
 
 /// Maior que qualquer capa de verdade.
+#[cfg(not(target_os = "macos"))]
 const MOST_COVER: usize = 4 * 1024 * 1024;
 
 /// Se é o Spotify, pelo nome que o programa dá ao sistema. Muda conforme veio da loja ou do site.
@@ -119,7 +120,19 @@ mod system {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod system {
+    use super::Track;
+
+    pub use crate::mac::track;
+
+    /// O Spotify só conta o endereço dela na internet, e ele não é visitado.
+    pub const fn cover(_: &Track) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
 mod system {
     use std::collections::HashMap;
     use std::time::Duration;
@@ -200,10 +213,10 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     struct Spotify(&'static str);
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
     impl Spotify {
         #[zbus(property)]
@@ -231,7 +244,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "precisa de um ambiente só dele: dbus-run-session"]
     fn a_player_on_linux_is_heard_only_while_it_plays() {

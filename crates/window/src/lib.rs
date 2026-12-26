@@ -9,10 +9,14 @@ use std::path::PathBuf;
 mod awake;
 #[cfg(windows)]
 pub use awake::Keeper;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod linux_awake;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub use linux_awake::Keeper;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::{Keeper, wants_animations, wants_contrast};
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
@@ -35,8 +39,10 @@ mod linux;
 #[cfg(not(windows))]
 pub use linux::{
     copy, downloads, hide_from_capture, local_moment, local_time, open_file, open_link, open_page,
-    paste, reveal, show_quietly, videos, wants_animations, wants_contrast,
+    paste, reveal, show_quietly, videos,
 };
+#[cfg(target_os = "linux")]
+pub use linux::{wants_animations, wants_contrast};
 mod crash;
 pub use crash::{fail, frames, watch};
 mod firewall;
@@ -50,12 +56,16 @@ mod overlay;
 pub use overlay::{Corner, hover, in_front, vanish};
 mod startup;
 pub use startup::{HIDDEN, follow_folder, start_with_system, starts_with_system};
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod linux_tray;
+#[cfg(target_os = "macos")]
+mod mac_tray;
 #[cfg(windows)]
 mod tray;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub use linux_tray::Tray;
+#[cfg(target_os = "macos")]
+pub use mac_tray::Tray;
 #[cfg(windows)]
 pub use tray::Tray;
 
@@ -136,7 +146,7 @@ pub enum TrayEvent {
 pub type TrayMenu = Vec<(String, TrayEvent)>;
 
 /// Nos testes, em qualquer sistema.
-#[cfg(any(not(windows), test))]
+#[cfg(any(target_os = "linux", test))]
 mod folders;
 
 /// Onde fica o endereço do Wayland quando o programa prefere o X11.

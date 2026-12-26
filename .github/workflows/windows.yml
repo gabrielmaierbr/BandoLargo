@@ -60,7 +60,7 @@ jobs:
           Copy-Item target\release\Nekoyobu.exe novo
           Add-Content novo\Nekoyobu.exe 'x' -NoNewline
           'nada' | Set-Content novo\Nekoyobu.AppImage; 'nada' | Set-Content novo\nekoyobu-servidor.exe; 'nada' | Set-Content novo\nekoyobu-servidor
-          cargo run -q --release --locked -p nekoyobu-updater --example release -- sign "$env:RUNNER_TEMP\teste.key" 9.9.9 lancamento novo\Nekoyobu.exe novo\Nekoyobu.AppImage novo\nekoyobu-servidor.exe novo\nekoyobu-servidor LICENSE THIRD-PARTY-LICENSES.txt
+          cargo run -q --release --locked -p nekoyobu-updater --example release -- sign "$env:RUNNER_TEMP\teste.key" 9.9.9 lancamento novo\Nekoyobu.exe novo\Nekoyobu.AppImage novo\nekoyobu-servidor.exe novo\nekoyobu-servidor - LICENSE THIRD-PARTY-LICENSES.txt
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item lancamento\neko.json "$env:RUNNER_TEMP\baixado\update.json"
           Copy-Item lancamento\neko.json.sig "$env:RUNNER_TEMP\baixado\update.json.sig"

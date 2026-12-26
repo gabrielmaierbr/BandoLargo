@@ -1,16 +1,19 @@
-//! Tela, webcam e vídeo no Linux.
+//! Tela, webcam e vídeo no Linux e no Mac.
 //!
 //! A imagem vem pela memória e o processador a codifica e decodifica em H.264, que todos os
-//! programas entendem. A janela a desenha com a placa, pelo Vulkan.
+//! programas entendem. A janela a desenha com a placa, pelo Vulkan ou pelo Metal.
 
+#[cfg_attr(target_os = "macos", path = "mac/camera.rs")]
 mod camera;
+#[cfg_attr(target_os = "macos", path = "mac/cast.rs")]
 mod cast;
 mod codec;
+#[cfg_attr(target_os = "macos", path = "mac/picks.rs")]
 mod picks;
 mod picture;
 mod player;
 mod publisher;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod source;
 mod viewer;
 
@@ -59,7 +62,7 @@ pub fn preview(source: &Source, limit: (u32, u32)) -> Option<Preview> {
 /// Aqui quem codifica é o processador, e sair no meio não prende nada.
 pub const fn settle(_: std::time::Duration) {}
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};

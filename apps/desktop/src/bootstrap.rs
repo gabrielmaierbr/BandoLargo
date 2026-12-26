@@ -186,6 +186,7 @@ fn placed(mut settings: window::Settings, last: Option<WindowPlace>) -> window::
         settings.maximized = last.maximized;
     }
     // Liga a janela ao ícone e ao nome do programa.
+    #[cfg(target_os = "linux")]
     "Nekoyobu".clone_into(&mut settings.platform_specific.application_id);
     settings
 }

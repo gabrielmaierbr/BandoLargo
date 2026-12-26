@@ -74,15 +74,23 @@ pub enum System {
     Server,
     /// O mesmo, em um Linux sem Docker. Com Docker, quem atualiza é ele.
     LinuxServer,
+    /// Uma pasta `.app`, com o programa dentro. Serve aos dois tipos de Mac.
+    Mac,
 }
 
 impl System {
-    pub const HERE: Self = if cfg!(windows) { Self::Windows } else { Self::Linux };
+    pub const HERE: Self = if cfg!(windows) {
+        Self::Windows
+    } else if cfg!(target_os = "macos") {
+        Self::Mac
+    } else {
+        Self::Linux
+    };
 
     /// Pasta dentro do pacote.
     pub fn folder(self, brand: &Brand) -> String {
         match self {
-            Self::Windows | Self::Linux => brand.name.to_owned(),
+            Self::Windows | Self::Linux | Self::Mac => brand.name.to_owned(),
             Self::Server | Self::LinuxServer => format!("{}-Servidor", brand.name),
         }
     }
@@ -94,16 +102,26 @@ impl System {
             Self::Linux => format!("{}.AppImage", brand.name),
             Self::Server => format!("{}.exe", brand.server),
             Self::LinuxServer => brand.server.to_owned(),
+            Self::Mac => format!("{}.app/Contents/MacOS/{}", brand.name, brand.name),
+        }
+    }
+
+    /// O que se troca: o próprio programa ou, no Mac, a pasta inteira dele.
+    fn swapped(self, brand: &Brand) -> String {
+        match self {
+            Self::Mac => format!("{}.app", brand.name),
+            _ => self.program(brand),
         }
     }
 
     /// Nome do pacote de uma versão.
     pub fn package(self, brand: &Brand, version: &str) -> String {
         let name = match self {
-            Self::Windows | Self::Server => "windows",
-            Self::Linux | Self::LinuxServer => "linux",
+            Self::Windows | Self::Server => "windows-x64",
+            Self::Linux | Self::LinuxServer => "linux-x64",
+            Self::Mac => "mac",
         };
-        format!("{}-{version}-{name}-x64.zip", self.folder(brand))
+        format!("{}-{version}-{name}.zip", self.folder(brand))
     }
 }
 /// Nomes dos dois arquivos que descrevem a versão mais nova.
@@ -197,6 +215,9 @@ pub struct Manifest {
     /// E para Linux sem Docker, a partir da 0.14.2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linux_server: Option<Release>,
+    /// E para Mac, a partir da 0.22.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<Release>,
 }
 
 /// O que um sistema baixa: o programa, e o pacote em que ele vai.
@@ -236,6 +257,7 @@ impl Manifest {
             linux,
             server,
             linux_server,
+            mac: None,
         }
     }
 
@@ -258,6 +280,7 @@ impl Manifest {
             System::Linux => self.linux.as_ref().map(|linux| (&linux.program, &linux.package)),
             System::Server => self.server.as_ref().map(|it| (&it.program, &it.package)),
             System::LinuxServer => self.linux_server.as_ref().map(|it| (&it.program, &it.package)),
+            System::Mac => self.mac.as_ref().map(|it| (&it.program, &it.package)),
         }
     }
 
@@ -323,6 +346,7 @@ impl Updater {
             // O arquivo que a pessoa abriu. Sem ele, o programa veio de outro jeito, e quem o
             // instalou é quem atualiza.
             System::Linux => PathBuf::from(std::env::var_os("APPIMAGE")?),
+            System::Mac => bundle()?,
             System::Server | System::LinuxServer => return None,
         };
         Self::here(current, System::HERE, program)
@@ -595,6 +619,7 @@ impl Updater {
         let makes_sense = {
             let others =
                 manifest.linux.iter().chain(&manifest.server).chain(&manifest.linux_server);
+            let others = others.chain(&manifest.mac);
             let others = others.flat_map(|it| [&it.program, &it.package]);
             let mut all = [&manifest.program].into_iter().chain(&manifest.package).chain(others);
             all.all(Contents::makes_sense)
@@ -649,7 +674,8 @@ impl Updater {
             return Err("o programa dentro do pacote não confere".into());
         }
         allow_running(&program)?;
-        let _ = fs::remove_file(&previous);
+        discard(&previous);
+        let program = unpacked.join(self.system.swapped(brand));
         // O Windows não deixa apagar um programa aberto, mas deixa mudar o nome dele.
         fs::rename(&self.program, &previous)?;
         if let Err(error) = fs::rename(&program, &self.program) {
@@ -658,7 +684,8 @@ impl Updater {
         }
         // As licenças acompanham o programa. Sem elas ele funciona, então uma falha não desfaz nada.
         let home = self.program.parent().unwrap_or(&self.folder);
-        for name in others.iter().filter(|other| *other != Path::new(&name)) {
+        let swapped = self.system.swapped(brand);
+        for name in others.iter().filter(|other| !other.starts_with(&swapped)) {
             let target = home.join(name);
             if let Some(folder) = target.parent() {
                 let _ = fs::create_dir_all(folder);
@@ -693,8 +720,28 @@ impl Updater {
     }
 }
 
+/// A pasta `.app` em que este programa está. `None` fora de uma, como ao desenvolver.
+pub fn bundle() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let folder = program.ancestors().find(|it| it.extension().is_some_and(|it| it == "app"));
+    folder.map(Path::to_owned)
+}
+
+/// Um arquivo, ou uma pasta inteira. O que está em uso fica para depois.
+fn discard(path: &Path) {
+    let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+}
+
 fn open(program: &Path, words: &[&str]) -> Result<()> {
-    let mut program = std::process::Command::new(program);
+    let is_bundle = program.extension().is_some_and(|it| it == "app");
+    let mut program = if is_bundle {
+        // `-n`: a que está fechando ainda conta como aberta.
+        let mut open = std::process::Command::new("open");
+        open.arg("-n").arg(program).arg("--args");
+        open
+    } else {
+        std::process::Command::new(program)
+    };
     // São do AppImage que está fechando. O novo descobre as dele.
     for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
         program.env_remove(name);
@@ -708,7 +755,7 @@ fn open(program: &Path, words: &[&str]) -> Result<()> {
 /// # Errors
 /// Quando o sistema não deixa.
 pub fn launch(words: &[&str]) -> Result<()> {
-    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(bundle);
     open(&image.map_or_else(std::env::current_exe, Ok)?, words)
 }
 
@@ -720,7 +767,8 @@ fn clean_up(folder: PathBuf) {
     thread::spawn(move || {
         for _ in 0..30 {
             thread::sleep(Duration::from_secs(1));
-            if fs::remove_file(&previous).is_ok() {
+            discard(&previous);
+            if !previous.exists() {
                 for name in [SIGNATURE, PACKAGE] {
                     let _ = fs::remove_file(folder.join(name));
                 }

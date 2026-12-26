@@ -1,10 +1,12 @@
-//! O que o programa pergunta ao ambiente gráfico do Linux.
+//! O que o programa pergunta ao ambiente gráfico do Linux, e o que o Mac responde do mesmo jeito.
 #![allow(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{Moment, Pasted, Pixels, folders};
+#[cfg(target_os = "linux")]
+use crate::folders;
+use crate::{Moment, Pasted, Pixels};
 
 /// Hora e minuto no relógio da pessoa.
 pub fn local_time() -> Option<(u16, u16)> {
@@ -48,9 +50,16 @@ pub fn downloads() -> Option<PathBuf> {
 
 /// E a de vídeos.
 pub fn videos() -> Option<PathBuf> {
-    folder("VIDEOS", "Videos")
+    folder("VIDEOS", if cfg!(target_os = "macos") { "Movies" } else { "Videos" })
 }
 
+/// O Mac tem sempre os mesmos nomes, e mostra a pessoa os do idioma dela.
+#[cfg(target_os = "macos")]
+fn folder(_: &str, usual: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join(usual))
+}
+
+#[cfg(target_os = "linux")]
 fn folder(kind: &str, usual: &str) -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let config =
@@ -61,6 +70,10 @@ fn folder(kind: &str, usual: &str) -> Option<PathBuf> {
 
 /// Abre a pasta do arquivo. Não há um jeito comum a todos os ambientes de já selecioná-lo.
 pub fn reveal(path: &Path) {
+    #[cfg(target_os = "macos")]
+    if Command::new("open").arg("-R").arg(path).status().is_ok_and(|it| it.success()) {
+        return;
+    }
     if let Some(folder) = path.parent() {
         open(folder.as_os_str());
     }
@@ -127,7 +140,7 @@ pub fn open_page(address: &'static str) {
 }
 
 fn open(what: &std::ffi::OsStr) {
-    let mut open = Command::new("xdg-open");
+    let mut open = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
     if let Some(display) = std::env::var_os(crate::KEPT_WAYLAND) {
         open.env("WAYLAND_DISPLAY", display);
     }
@@ -138,10 +151,12 @@ fn open(what: &std::ffi::OsStr) {
 }
 
 /// O Iced já segue o tema do sistema. Animação e contraste ainda não têm uma resposta comum.
+#[cfg(target_os = "linux")]
 pub const fn wants_animations() -> bool {
     true
 }
 
+#[cfg(target_os = "linux")]
 pub const fn wants_contrast() -> bool {
     false
 }
