@@ -27,6 +27,10 @@ jobs:
     timeout-minutes: 60
     env:
       RUSTFLAGS: -Ctarget-feature=+crt-static
+      # O que se prova aqui é o instalador: o programa não precisa sair no capricho.
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: NASM
