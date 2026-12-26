@@ -488,3 +488,59 @@ impl Listening {
         Ok(Self(stop))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    /// Precisa da permissão de gravar a tela, que os computadores do GitHub dão ao terminal.
+    #[test]
+    #[ignore = "usa a tela deste computador"]
+    fn a_screen_and_a_window_are_seen() {
+        let all = shown();
+        for one in &all {
+            println!("{one:?}");
+        }
+        let screen = all.iter().find(|one| one.is_primary).expect("nenhuma tela");
+        assert!(screen.size.0 >= 640 && matches!(screen.target, Target::Display(_)));
+        let window = all.iter().find(|one| matches!(one.target, Target::Window(_)));
+        for one in [Some(screen), window].into_iter().flatten() {
+            let (count, size) = (Arc::new(AtomicU32::new(0)), Arc::new(Mutex::new((0, 0))));
+            let (seen, last) = (count.clone(), size.clone());
+            let capture = Capture::start(one.target, 30, move |image| {
+                assert!(image.data.len() >= image.pitch * (image.size.1 as usize - 1));
+                seen.fetch_add(1, Ordering::Relaxed);
+                *lock(&last) = image.size;
+            });
+            thread::sleep(Duration::from_secs(3));
+            println!(
+                "{:?}: {} imagens de {:?}",
+                one.target,
+                count.load(Ordering::Relaxed),
+                lock(&size)
+            );
+            assert!(count.load(Ordering::Relaxed) > 0, "nenhuma imagem");
+            assert_eq!(*lock(&size), one.size);
+            drop(capture);
+        }
+    }
+
+    #[test]
+    #[ignore = "usa o som deste computador"]
+    fn the_sound_of_programs_arrives() {
+        let count = Arc::new(AtomicU32::new(0));
+        let heard = count.clone();
+        let listening = Listening::start(None, move |samples| {
+            heard.fetch_add(u32::try_from(samples.len() / 2).unwrap_or(0), Ordering::Relaxed);
+        });
+        let listening = listening.unwrap();
+        thread::sleep(Duration::from_secs(3));
+        drop(listening);
+        println!("{} amostras em 3 s", count.load(Ordering::Relaxed));
+        // Sem nada tocando, o sistema manda silêncio no mesmo ritmo.
+        assert!(count.load(Ordering::Relaxed) > 90_000);
+    }
+}

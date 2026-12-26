@@ -154,3 +154,51 @@ mod tests {
         assert!(matches!(publisher.ended(), Some(Some(_))));
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::sync::Arc;
+    use std::thread::sleep;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::{Broadcast, Device, Packet, Quality, Screen};
+
+    /// A tela é captada, codificada, decodificada e publicada, como em uma chamada.
+    #[test]
+    #[ignore = "usa a tela deste computador"]
+    fn the_screen_reaches_the_window() {
+        let source = list().into_iter().find(|it| it.is_primary).expect("nenhuma tela");
+        assert_eq!(measure(source.id), Some(source.size));
+        let picture = preview(&source, (480, 270)).expect("nenhuma imagem");
+        assert!(picture.pixels.len() == (picture.size.0 * picture.size.1 * 4) as usize);
+        let screen = Arc::new(Screen::default());
+        let viewer = Viewer::start(screen.clone(), || {});
+        let keep = viewer.clone();
+        let wanted = Broadcast {
+            source,
+            region: None,
+            quality: Quality { height: Some(720), fps: 30 },
+            codecs: vec![Codec::H264],
+            bitrate: 4_000_000,
+            device: Device::Automatic,
+            mirror: None,
+        };
+        let size = wanted.output();
+        let mut is_first = true;
+        let publisher = Publisher::start(wanted, move |encoded| {
+            viewer.push(Packet {
+                codec: encoded.codec,
+                data: encoded.data,
+                is_keyframe: std::mem::take(&mut is_first),
+                contiguous: true,
+                captured_at: encoded.captured_at,
+            });
+        });
+        sleep(Duration::from_secs(5));
+        println!("{size:?}: envio {:?}, recepção {:?}", publisher.stats(), screen.stats());
+        assert_eq!((publisher.ended(), screen.failure()), (None, None));
+        assert_eq!(screen.latest().expect("nada apareceu").size, size);
+        drop((publisher, keep));
+    }
+}

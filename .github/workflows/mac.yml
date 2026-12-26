@@ -32,6 +32,13 @@ jobs:
       - name: Testes
         if: success() || failure()
         run: cargo test --locked --no-fail-fast --workspace --exclude nekoyobu-network --exclude ensaios
+      - name: Tela e som
+        if: success() || failure()
+        run: |
+          # Algo precisa mudar na tela para haver imagens novas.
+          osascript -e 'tell application "TextEdit" to activate' -e 'tell application "TextEdit" to make new document' || true
+          cargo test --locked -p nekoyobu-mac -- --ignored --nocapture --test-threads 1
+          cargo test --locked --release -p nekoyobu-video the_screen -- --ignored --nocapture
       # Medem tempo, e o computador emprestado é lento: um por vez, e com o programa otimizado.
       - name: Testes de rede
         if: success() || failure()
@@ -66,6 +73,29 @@ jobs:
           open -n saida/Nekoyobu.app; sleep 4
           [ "$(pgrep -fx '.*/Nekoyobu' | wc -l)" -eq 1 ] || { echo 'abriu duas cópias'; pgrep -fl Nekoyobu; exit 1; }
           pkill -x Nekoyobu; sleep 2
+      - name: Troca a si mesmo
+        run: |
+          mkdir -p prova/lancamento velho/Data/Settings; key=$RUNNER_TEMP/teste.key
+          echo nada | tee prova/Nekoyobu.exe prova/Nekoyobu.AppImage prova/nekoyobu-servidor > prova/nekoyobu-servidor.exe
+          export NEKO_TEST_KEY=$(cargo run -q --release --locked -p nekoyobu-updater --example release -- key "$key")
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/desktop/Cargo.toml | head -1)
+          cargo run -q --release --locked -p nekoyobu-updater --example release -- sign "$key" "$version" prova/lancamento \
+            prova/Nekoyobu.exe prova/Nekoyobu.AppImage prova/nekoyobu-servidor.exe prova/nekoyobu-servidor saida/Nekoyobu.app LICENSE THIRD-PARTY-LICENSES.txt
+          # Esta diz ser a 0.0.1 e procura a nova aqui mesmo.
+          NEKO_TEST_VERSION=0.20.0 NEKO_TEST_RELEASES=http://127.0.0.1:8799 cargo build --release --locked --target aarch64-apple-darwin -p nekoyobu
+          new=target/aarch64-apple-darwin/release/Nekoyobu
+          tools/mac-app.sh $new target/x86_64-apple-darwin/release/Nekoyobu velho
+          touch velho/portatil.txt; printf 'version = 2\nterms = 4\nnickname = "Fica"\n' > velho/Data/Settings/interface.toml
+          python3 tools/release-server.py prova/lancamento "$version" & server=$!; sleep 1
+          open -n velho/Nekoyobu.app
+          for _ in $(seq 60); do [ -e velho/Nekoyobu-atualizacao/update.json ] && break; sleep 1; done
+          [ -e velho/Nekoyobu-atualizacao/update.json ] || { echo 'não baixou'; ls -la velho velho/*; exit 1; }
+          pkill -x Nekoyobu; sleep 2; open -n velho/Nekoyobu.app; sleep 12; screencapture -x fotos/atualizado.png || true
+          cmp velho/Nekoyobu.app/Contents/MacOS/Nekoyobu saida/Nekoyobu.app/Contents/MacOS/Nekoyobu || { ls -la velho velho/*; exit 1; }
+          codesign --verify --strict velho/Nekoyobu.app
+          pgrep -x Nekoyobu || { echo 'a nova não abriu'; exit 1; }
+          grep -q Fica velho/Data/Settings/interface.toml
+          pkill -x Nekoyobu; kill $server
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
