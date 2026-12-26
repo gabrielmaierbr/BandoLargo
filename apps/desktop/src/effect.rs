@@ -77,6 +77,21 @@ impl Ready {
         Some(Made { photo: sample(&self.frame(0))?, motion: Some(self.file()) })
     }
 
+    /// Todos, divididos entre os núcleos: quem chama é a janela, e ela não pode esperar.
+    fn frames(self) -> Vec<RgbaImage> {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from).min(8);
+        let all: Vec<_> = (0..FRAMES).collect();
+        std::thread::scope(|scope| {
+            let parts = all.chunks(all.len().div_ceil(cores));
+            let parts = parts.map(|part| {
+                let draw = move || part.iter().map(|index| self.frame(*index)).collect::<Vec<_>>();
+                scope.spawn(draw)
+            });
+            let parts: Vec<_> = parts.collect();
+            parts.into_iter().flat_map(|part| part.join().unwrap_or_default()).collect()
+        })
+    }
+
     fn frame(self, index: u16) -> RgbaImage {
         let now = f32::from(index) / f32::from(FRAMES);
         let mut air = Air::new();
@@ -95,9 +110,9 @@ impl Ready {
 pub fn open(file: &[u8]) -> Option<Film> {
     let mut end = Duration::ZERO;
     if let Some(ready) = Ready::of(file) {
-        let frames = (0..FRAMES).map(|index| {
+        let frames = ready.frames().into_iter().map(|frame| {
             end += PACE;
-            (Handle::from_rgba(SIDE, SIDE, ready.frame(index).into_raw()), end)
+            (Handle::from_rgba(SIDE, SIDE, frame.into_raw()), end)
         });
         return Film::new(frames.collect::<Vec<_>>().into(), (SIDE, SIDE));
     }
@@ -459,6 +474,17 @@ mod tests {
             assert_eq!(ready.frame(0).as_raw().len(), ready.frame(FRAMES).as_raw().len());
         }
         assert!(Ready::of(b"NEKOFX00").is_none() && Ready::of(b"NEKOFX00\xFF").is_none());
+    }
+
+    /// `cargo test --release -p nekoyobu how_long -- --ignored --nocapture`
+    #[test]
+    #[ignore = "mede a velocidade deste computador"]
+    fn how_long_each_one_takes_to_open() {
+        for ready in Ready::ALL {
+            let start = std::time::Instant::now();
+            let film = open(&ready.file()).unwrap();
+            println!("{ready:?}: {} quadros em {:?}", film.frames().len(), start.elapsed());
+        }
     }
 
     /// Um GIF feito sobre o modelo chega ao outro lado com a transparência, no lugar certo.

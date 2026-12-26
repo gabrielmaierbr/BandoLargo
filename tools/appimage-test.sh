@@ -102,7 +102,7 @@ printf 'version = 2\nterms = 4\nnickname = "Volta"\n' > "$call/Data/Settings/int
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/Nekoyobu-atualizacao/update.json" ] && break; sleep 0.5; done
 [ -e "$call/Nekoyobu-atualizacao/update.json" ] || fail "não baixou"
-sleep 4; press 841 176; sleep 2; join; sleep 8; press 269 759; press 112 462; sleep 1; photo atualizar-na-chamada
+sleep 4; press 869 128; sleep 2; join; sleep 8; press 269 759; press 112 462; sleep 1; photo atualizar-na-chamada
 press 905 132
 for _ in $(seq 40); do cmp -s "$call/Neko.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Neko.AppImage" "$real" || fail "não trocou no meio da chamada"
