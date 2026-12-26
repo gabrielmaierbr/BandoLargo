@@ -31,7 +31,11 @@ jobs:
         run: cargo clippy --locked --all-targets -p 'nekoyobu*' -p brand -p moment -p ogg -- -D warnings
       - name: Testes
         if: success() || failure()
-        run: cargo test --locked --no-fail-fast -p 'nekoyobu*' -p brand -p moment -p ogg
+        run: cargo test --locked --no-fail-fast --workspace --exclude nekoyobu-network --exclude ensaios
+      # Medem tempo, e o computador emprestado é lento: um por vez, e com o programa otimizado.
+      - name: Testes de rede
+        if: success() || failure()
+        run: cargo test --locked --release --no-fail-fast -p nekoyobu-network -- --test-threads 1 --nocapture
 
   programa:
     runs-on: macos-26
