@@ -85,6 +85,9 @@ CREATE TABLE IF NOT EXISTS faces (
 CREATE TABLE IF NOT EXISTS banners (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
+CREATE TABLE IF NOT EXISTS effects (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
+    still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256)) STRICT;
 CREATE TABLE IF NOT EXISTS bots (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE) STRICT;
 CREATE TABLE IF NOT EXISTS locks (
@@ -359,8 +362,9 @@ impl Store {
         }
         let query = "SELECT key, members.name, role, faces.still, faces.motion, banners.still, \
             banners.motion, key IN (SELECT key FROM bots), key IN (SELECT key FROM made), \
-            nicks.name, nicks.color FROM members \
+            nicks.name, nicks.color, effects.still, effects.motion FROM members \
             LEFT JOIN faces USING (key) LEFT JOIN banners USING (key) LEFT JOIN nicks USING (key) \
+            LEFT JOIN effects USING (key) \
             WHERE state = ? ORDER BY since, key";
         let mut query = self.0.prepare_cached(query)?;
         let rows = query.query_map([state], |row| {
@@ -380,6 +384,7 @@ impl Store {
                 Ok(still.map(|still| Face { still, motion }))
             };
             let (face, banner, bot): (_, _, bool) = (picture(3)?, picture(5)?, row.get(7)?);
+            let effect = picture(11)?;
             Ok(key.map(|key| Member {
                 key,
                 name,
@@ -389,6 +394,7 @@ impl Store {
                 phrase: String::new(),
                 face,
                 banner,
+                effect,
                 grades,
                 hushed,
                 guarded: false,
@@ -635,6 +641,7 @@ impl Store {
     pub fn is_face(&self, sha256: &str) -> Answer<bool> {
         let query = "SELECT EXISTS (SELECT 1 FROM faces WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM banners WHERE still = ?1 OR motion = ?1 \
+            UNION SELECT 1 FROM effects WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM signs WHERE still = ?1 OR motion = ?1 \
             UNION SELECT 1 FROM sounds WHERE sha256 = ?1 \
             UNION SELECT 1 FROM facts WHERE name IN ('imagem', 'imagem-animada') AND value = ?1)";
@@ -647,6 +654,10 @@ impl Store {
 
     pub fn set_banner(&self, key: PublicKey, banner: Option<&Face>) -> Answer<()> {
         self.set_picture("banners", key, banner)
+    }
+
+    pub fn set_effect(&self, key: PublicKey, effect: Option<&Face>) -> Answer<()> {
+        self.set_picture("effects", key, effect)
     }
 
     /// Como esta conta aparece, fechado: só os computadores dela abrem.
@@ -1581,6 +1592,8 @@ impl Store {
             UNION SELECT motion FROM faces WHERE motion IS NOT NULL \
             UNION SELECT still FROM banners \
             UNION SELECT motion FROM banners WHERE motion IS NOT NULL \
+            UNION SELECT still FROM effects \
+            UNION SELECT motion FROM effects WHERE motion IS NOT NULL \
             UNION SELECT still FROM signs \
             UNION SELECT motion FROM signs WHERE motion IS NOT NULL \
             UNION SELECT picture FROM previews WHERE picture IS NOT NULL \

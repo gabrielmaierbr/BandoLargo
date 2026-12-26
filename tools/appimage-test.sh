@@ -60,7 +60,7 @@ printf 'version = 2\nterms = 4\nnickname = "Amiga"\nauto_update = false\nlanguag
     > "$other/Data/Settings/interface.toml"
 # É outra pessoa, que na vida real estaria em outro computador.
 NEKO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
-sleep 6; press 921 126; press 841 176; sleep 2; photo amiga-antes; join
+sleep 6; press 771 128; press 869 128; sleep 2; photo amiga-antes; join
 for _ in $(seq 30); do [ -s "$own/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
 grep -q Amiga "$own/Settings/people.toml" || fail "a primeira não viu a segunda"

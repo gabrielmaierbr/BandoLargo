@@ -538,6 +538,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
         phrase: String::new(),
         face: None,
         banner: None,
+        effect: None,
         grades: Vec::new(),
         hushed: Vec::new(),
         guarded: false,
@@ -897,6 +898,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         unproven: false,
         photo: None,
         motion: None,
+        effect: Default::default(),
         banner: Look::default(),
     }
 }
@@ -2281,6 +2283,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         index: 2,
         photo: None,
         banner: None,
+        effect: None,
         is_me: false,
         is_bot,
         screen: None,
@@ -4624,6 +4627,7 @@ fn photos() {
         index: 2,
         photo: portraits().of(None),
         banner,
+        effect: None,
         is_me: false,
         is_bot: false,
         screen: None,
@@ -5028,6 +5032,45 @@ fn photos() {
     photo("amigos-conversa", true, USUAL, amid(&saved, &all).view());
     all.is_large = true;
     photo("amigos-chat", true, USUAL, amid(&saved, &all).view());
+    // Os efeitos em volta da foto: na chamada, no perfil e onde se escolhe.
+    let mut around = Portraits::default();
+    for (index, ready) in (0..).zip(crate::effect::Ready::ALL) {
+        let made = ready.made().unwrap();
+        let look = nekoyobu_network::Look {
+            still: Some(made.photo.into()),
+            motion: made.motion.map(Into::into),
+        };
+        around.set_effect((index > 0).then(|| PeerId(index - 1)), look);
+    }
+    let around: &Portraits = Box::leak(Box::new(around));
+    let there = room(4);
+    let usual = tiles().remove(1);
+    let names = [None, Some(0), Some(1), Some(2), Some(3)];
+    let present: Vec<_> = names
+        .map(|id| Tile {
+            owner: Owner::Person(id.map(PeerId)),
+            name: "Leo".into(),
+            ..usual.clone()
+        })
+        .into();
+    let worn = CallView { portraits: around, tiles: &present, ..call(pt, &there, &[]) };
+    photo("efeitos-chamada", true, USUAL, worn.view());
+    for (index, name) in (0..).zip(["fogo", "neve", "petalas"]) {
+        let effect = around.effect((index > 0).then(|| PeerId(index - 1)));
+        let who = || Profile { effect, banner: Some(&wide), ..stranger(pt, false) };
+        let corner = super::peek::Spot::At(Some((20.0, 20.0).into()));
+        let small = super::peek::float(who().small(None), corner);
+        let card = super::dialog::over(None, who().view(), Some(Message::Never));
+        let both = iced::widget::stack![card, small];
+        photo(&format!("efeitos-perfil-{name}"), true, USUAL, both.into());
+    }
+    for (name, t, dark, size) in
+        [("efeitos-escolher", pt, true, USUAL), ("efeitos-escolher-min-es", es, false, SMALLEST)]
+    {
+        let page = preferences(t, Tab::Profile, &sounds, &devices);
+        let page = Preferences { portraits: around, dark, ..page };
+        photo(name, dark, size, page.view());
+    }
     photo("amigos-chat-largo", true, WIDE, amid(&saved, &all).view());
     photo("amigos-chat-min-es", false, SMALLEST, Home { dark: false, ..amid_es(&all) }.view());
     all.is_large = false;

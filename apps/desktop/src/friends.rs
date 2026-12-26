@@ -246,12 +246,14 @@ impl Circle {
     pub fn set_me(&mut self, name: &str, portraits: &Portraits) {
         name.clone_into(&mut self.name);
         let ((still, motion), banner) = (portraits.mine(), portraits.my_banner());
+        let effect = portraits.my_effect();
         for (_, room) in self.lives.values().filter_map(|live| live.link.as_ref()) {
             room.set_photo(still.clone(), motion.clone());
             room.set_banner(banner.clone());
+            room.set_effect(effect.clone());
         }
         if let Some(desk) = &self.desk {
-            desk.set_me(name, Look { still, motion }, banner);
+            desk.set_me(name, Look { still, motion }, banner, effect);
         }
     }
 

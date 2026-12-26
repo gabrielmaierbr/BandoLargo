@@ -82,6 +82,7 @@ pub enum Command {
     /// A minha foto, e a versão animada dela.
     Photo(Photo, Photo),
     Banner(Look),
+    Effect(Look),
     /// Quem não entra nas salas que eu abrir.
     Block(Vec<PublicKey>),
     /// Quem eu conheço agora.
@@ -423,8 +424,11 @@ impl Node {
         let parts = photo::parts(&self.network.motion);
         let has_banner = self.network.banner.still.is_some();
         let banner = has_banner.then(|| photo::banner(&self.network.banner));
+        let has_effect = self.network.effect.still.is_some();
+        let effect = has_effect.then(|| photo::effect(&self.network.effect));
+        let rest = effect.into_iter().chain(banner).flatten();
         if let Some(peer) = self.peer(id) {
-            peer.leaving = parts.into_iter().chain(banner.into_iter().flatten()).collect();
+            peer.leaving = parts.into_iter().chain(rest).collect();
         }
         self.prove_myself(id);
         self.introduce_video(id);
@@ -594,6 +598,18 @@ impl Node {
                     && let Some(motion) = peer.arriving_banner.take(part, of, &data)
                 {
                     peer.banner.motion = Some(motion);
+                }
+            }
+            Control::Effect(text) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.effect = Look { still: photo::read(&text, MOST_PHOTO), motion: None };
+                }
+            }
+            Control::MovingEffect { part, of, data } => {
+                if let Some(peer) = self.peer(from)
+                    && let Some(motion) = peer.arriving_effect.take(part, of, &data)
+                {
+                    peer.effect.motion = Some(motion);
                 }
             }
             Control::Watchers(mut all) => {
@@ -861,16 +877,23 @@ impl Node {
                 self.broadcast(&photo::message(&photo));
                 let parts = photo::parts(&motion);
                 for peer in &mut self.peers {
-                    peer.leave_later(parts.clone(), false);
+                    peer.leave_later(parts.clone(), photo::Kind::Photo);
                 }
                 (self.network.photo, self.network.motion) = (photo, motion);
             }
             Command::Banner(banner) => {
                 let parts = photo::banner(&banner);
                 for peer in &mut self.peers {
-                    peer.leave_later(parts.clone(), true);
+                    peer.leave_later(parts.clone(), photo::Kind::Banner);
                 }
                 self.network.banner = banner;
+            }
+            Command::Effect(effect) => {
+                let parts = photo::effect(&effect);
+                for peer in &mut self.peers {
+                    peer.leave_later(parts.clone(), photo::Kind::Effect);
+                }
+                self.network.effect = effect;
             }
             Command::Block(blocked) => {
                 self.network.blocked = blocked;
@@ -1004,6 +1027,7 @@ impl Node {
                 photo: peer.and_then(|peer| peer.photo.clone()),
                 motion: peer.and_then(|peer| peer.motion.clone()),
                 banner: peer.map_or_else(Look::default, |peer| peer.banner.clone()),
+                effect: peer.map_or_else(Look::default, |peer| peer.effect.clone()),
                 mood: peer.map_or_else(Mood::default, |peer| peer.mood),
                 playing: peer.and_then(|peer| peer.playing.clone()),
                 listening: peer.and_then(|peer| peer.listening.clone()),

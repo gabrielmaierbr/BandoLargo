@@ -29,8 +29,27 @@ pub fn banner(banner: &Look) -> Vec<Control> {
     std::iter::once(still).chain(motion).collect()
 }
 
-pub const fn is_banner(part: &Control) -> bool {
-    matches!(part, Control::Banner(_) | Control::MovingBanner { .. })
+/// O efeito em volta da foto.
+pub fn effect(effect: &Look) -> Vec<Control> {
+    let still = Control::Effect(write(&effect.still, MOST_PHOTO));
+    let motion = split(&effect.motion, |part, of, data| Control::MovingEffect { part, of, data });
+    std::iter::once(still).chain(motion).collect()
+}
+
+/// De qual das imagens é uma parte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Photo,
+    Banner,
+    Effect,
+}
+
+pub const fn kind(part: &Control) -> Kind {
+    match part {
+        Control::Banner(_) | Control::MovingBanner { .. } => Kind::Banner,
+        Control::Effect(_) | Control::MovingEffect { .. } => Kind::Effect,
+        _ => Kind::Photo,
+    }
 }
 
 fn split(motion: &Photo, make: impl Fn(u8, u8, String) -> Control) -> Vec<Control> {

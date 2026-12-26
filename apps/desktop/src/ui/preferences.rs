@@ -27,6 +27,7 @@ use crate::app::{
     Carry, CarryMessage, Computers, GameMessage, HubMessage, Hubs, Message, OverlayMessage,
     PhotoMessage, PinForm, PinMessage,
 };
+use crate::effect::Ready;
 use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
@@ -38,6 +39,8 @@ const TWO_COLUMNS: f32 = 1060.0;
 const THREE_COLUMNS: f32 = 1500.0;
 /// Largura da amostra da imagem larga.
 const BANNER: f32 = 200.0;
+/// O lugar da foto, com o efeito em volta dela.
+const EFFECT: f32 = 200.0;
 /// Linhas mais compridas que isto cansam a leitura.
 const ONE_COLUMN: f32 = 720.0;
 const WIDEST: f32 = 1760.0;
@@ -284,7 +287,7 @@ impl<'a> Preferences<'a> {
     /// Como os outros me veem, e como me acham.
     fn profile(self, is_wide: bool) -> Element<'a, Message> {
         let t = &self.t.settings;
-        let face = avatar(self.nickname, 0, 96.0, Voice::Quiet, self.portraits.of(None));
+        let face = avatar(self.nickname, 0, 80.0, Voice::Quiet, self.portraits.of(None));
         let send = Message::Photo;
         let choose = small(t.photo_choose, Kind::Secondary, theme::LARGE);
         let remove = self.portraits.mine().0.map(|_| {
@@ -295,7 +298,11 @@ impl<'a> Preferences<'a> {
         let trouble =
             self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
         let words = column![text(t.photo).size(14).font(super::fonts::SEMIBOLD), buttons];
-        let photo = row![face, words.push(trouble).spacing(8)].spacing(16).align_y(Center);
+        // O efeito cabe em volta da foto, do tamanho que os outros veem.
+        let face = super::halo::halo(face, self.portraits.effect(None));
+        let face = container(face).center(EFFECT).clip(true);
+        let words = column![words.push(trouble).spacing(8), self.effect()].spacing(16);
+        let photo = row![face, words.width(Fill)].spacing(16).align_y(Center);
         let banner = profile::banner(self.portraits.banner(None), 0, theme::RADIUS.into());
         let banner = container(banner).width(BANNER).height(BANNER / Shape::Wide.ratio());
         let choose = small(t.photo_choose, Kind::Secondary, theme::LARGE);
@@ -323,6 +330,29 @@ impl<'a> Preferences<'a> {
         let music = card(music).width(Fill).into();
         let right = id.into_iter().chain([music, self.others(), self.carry()]).collect();
         Self::page(title(t.profile), is_wide, [vec![who.into()], right])
+    }
+
+    /// O que há em volta da foto: nada, um pronto ou um que a pessoa criou.
+    fn effect(self) -> Element<'a, Message> {
+        let t = &self.t.settings;
+        let send = |message| Message::Photo(message);
+        let mine = self.portraits.my_effect();
+        let has_one = mine.still.is_some();
+        let ready = mine.motion.as_ref().and_then(|motion| Ready::of(motion));
+        let chip = |label, is_on, message| {
+            let kind = if is_on { Kind::Selected } else { Kind::Secondary };
+            small(label, kind, theme::SMALL).on_press(send(message)).into()
+        };
+        let none = chip(t.effect_none, !has_one, PhotoMessage::Effect(None));
+        let all = Ready::ALL
+            .map(|it| chip(it.name(self.t), ready == Some(it), PhotoMessage::Effect(Some(it))));
+        let own = chip(t.effect_own, has_one && ready.is_none(), PhotoMessage::ChooseEffect);
+        let template = small(t.effect_template, Kind::Quiet, theme::MEDIUM);
+        let template = template.on_press(send(PhotoMessage::Template)).into();
+        let all = [none].into_iter().chain(all).chain([own, template]);
+        let all = row(all).spacing(8).wrap();
+        let name = text(t.effect).size(14).font(super::fonts::SEMIBOLD);
+        column![name, all.vertical_spacing(8)].spacing(8).into()
     }
 
     /// Os outros perfis deste computador.

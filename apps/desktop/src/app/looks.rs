@@ -22,7 +22,8 @@ pub const GAME: &str = "jogo";
 pub const MUSIC: &str = "musica";
 pub const PHOTO: &str = "foto";
 pub const BANNER: &str = "banner";
-const ALL: [&str; 7] = [NAME, PHRASE, MOOD, GAME, MUSIC, PHOTO, BANNER];
+pub const EFFECT: &str = "efeito";
+const ALL: [&str; 8] = [NAME, PHRASE, MOOD, GAME, MUSIC, PHOTO, BANNER, EFFECT];
 
 /// Quem ainda está escrevendo não conta letra por letra.
 const WRITING: Duration = Duration::from_millis(1500);
@@ -49,13 +50,17 @@ pub struct Looks {
 
 impl Looks {
     /// Falta trazer a minha imagem: a daqui é velha, e não deve ser mandada a ninguém.
-    pub fn is_waiting(&self, is_banner: bool) -> bool {
-        self.wanted.contains_key(if is_banner { BANNER } else { PHOTO })
+    pub fn is_waiting(&self, part: &str) -> bool {
+        self.wanted.contains_key(part)
     }
 }
 
 fn face_of<'a>(part: &str, member: &'a Member) -> Option<&'a Face> {
-    if part == PHOTO { member.face.as_ref() } else { member.banner.as_ref() }
+    match part {
+        PHOTO => member.face.as_ref(),
+        EFFECT => member.effect.as_ref(),
+        _ => member.banner.as_ref(),
+    }
 }
 
 fn json(value: &impl serde::Serialize) -> String {
@@ -63,7 +68,7 @@ fn json(value: &impl serde::Serialize) -> String {
 }
 
 fn is_picture(part: &str) -> bool {
-    part == PHOTO || part == BANNER
+    matches!(part, PHOTO | BANNER | EFFECT)
 }
 
 fn read(seed: &[u8; 32], likeness: &Likeness) -> Option<Known> {
@@ -88,9 +93,12 @@ impl App {
             (MUSIC, json(&it.show_music)),
         ];
         let (still, motion) = self.portraits.mine();
-        let [photo, banner] =
-            self.hub_faces.my_faces(Look { still, motion }, self.portraits.my_banner());
-        words.into_iter().chain([(PHOTO, json(&photo)), (BANNER, json(&banner))]).collect()
+        let (banner, effect) = (self.portraits.my_banner(), self.portraits.my_effect());
+        let [photo, banner, effect] =
+            self.hub_faces.my_faces(Look { still, motion }, banner, effect);
+        let pictures = [(PHOTO, photo), (BANNER, banner), (EFFECT, effect)];
+        let pictures = pictures.map(|(part, face)| (part, json(&face)));
+        words.into_iter().chain(pictures).collect()
     }
 
     /// De quando é esta parte aqui, contando a imagem que ainda está para chegar.
@@ -249,7 +257,11 @@ impl App {
     }
 
     fn change_picture(&mut self, part: &str, made: Option<Made>) {
-        if part == PHOTO { self.change_photo(made) } else { self.change_banner(made) }
+        match part {
+            PHOTO => self.change_photo(made),
+            EFFECT => self.change_effect(made),
+            _ => self.change_banner(made),
+        }
     }
 
     /// Se há algo aqui mais novo que o que este servidor tem, manda.

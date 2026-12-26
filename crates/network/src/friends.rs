@@ -79,7 +79,7 @@ pub struct Book {
 
 enum Ask {
     Book(Book),
-    Me(String, Look, Look),
+    Me(String, Look, Look, Look),
     Presence(Standing),
     Phrase(String),
     Link(Option<Arc<Linked>>, Rosters),
@@ -280,8 +280,8 @@ impl Friends {
     }
 
     /// Nome, foto e a imagem larga do perfil para as próximas conversas.
-    pub fn set_me(&self, name: &str, photo: Look, banner: Look) {
-        let _ = self.asks.send(Ask::Me(name.to_owned(), photo, banner));
+    pub fn set_me(&self, name: &str, photo: Look, banner: Look, effect: Look) {
+        let _ = self.asks.send(Ask::Me(name.to_owned(), photo, banner, effect));
     }
 
     /// Como apareço nas próximas ligações.
@@ -381,10 +381,11 @@ impl Desk {
         let now = Instant::now();
         match ask {
             Ask::Book(book) => self.set_book(book),
-            Ask::Me(name, photo, banner) => {
+            Ask::Me(name, photo, banner, effect) => {
                 self.name = name;
                 (self.network.photo, self.network.motion) = (photo.still, photo.motion);
                 self.network.banner = banner;
+                self.network.effect = effect;
             }
             Ask::Presence(presence) => self.network.presence = presence,
             Ask::Phrase(phrase) => self.network.phrase = phrase,

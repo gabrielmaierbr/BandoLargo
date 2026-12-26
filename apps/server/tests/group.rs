@@ -1751,6 +1751,13 @@ fn faces_go_to_everyone_and_leave_with_their_owner() {
     assert_eq!(get(&face.still, Face::MOST_STILL).unwrap(), still);
     bia.ask(Ask::Banner(None));
     until(&ana, "o banner sair", |it| banner_of(it).is_none());
+    // O efeito em volta da foto, do mesmo jeito.
+    bia.ask(Ask::Effect(Some(face.clone())));
+    let effect_of = |it: &State| it.members.iter().find(|it| it.name == "Bia")?.effect.clone();
+    until(&ana, "ver o efeito", |it| effect_of(it) == Some(face.clone()));
+    assert_eq!(get(face.motion.as_ref().unwrap(), Face::MOST_MOTION).unwrap(), motion);
+    bia.ask(Ask::Effect(None));
+    until(&ana, "o efeito sair", |it| effect_of(it).is_none());
 
     // A imagem do servidor: só a dona troca, e todos veem, também quem chega depois.
     bia.ask(Ask::Image(Some(face.clone())));

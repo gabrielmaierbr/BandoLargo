@@ -35,13 +35,15 @@ pub enum Shape {
     /// A que fica atrás do nome de um canal.
     Strip,
     Sticker,
+    /// O que fica em volta da foto.
+    Effect,
 }
 
 impl Shape {
     /// Largura para cada ponto de altura.
     pub const fn ratio(self) -> f32 {
         match self {
-            Self::Square | Self::Sticker => 1.0,
+            Self::Square | Self::Sticker | Self::Effect => 1.0,
             Self::Wide => 2.5,
             // O lugar que ela tem na lista, sem a borda: 192 por 50.
             Self::Strip => 3.84,
@@ -52,7 +54,7 @@ impl Shape {
     /// que aparece, em uma tela com escala.
     const fn stills(self) -> [u32; 3] {
         match self {
-            Self::Square | Self::Sticker => [224, 160, 128],
+            Self::Square | Self::Sticker | Self::Effect => [224, 160, 128],
             Self::Wide | Self::Strip => [480, 360, 240],
         }
     }
@@ -60,7 +62,7 @@ impl Shape {
     /// Larguras de uma animada, da preferida ao último recurso.
     const fn motions(self) -> [u32; 3] {
         match self {
-            Self::Square | Self::Sticker => [160, 128, 96],
+            Self::Square | Self::Sticker | Self::Effect => [160, 128, 96],
             Self::Wide | Self::Strip => [400, 280, 160],
         }
     }
@@ -100,6 +102,10 @@ pub struct Portraits {
     members: HashMap<PublicKey, Portrait>,
     /// As imagens largas: sem chave, a minha. As outras, só enquanto o perfil está aberto.
     banners: HashMap<Option<PublicKey>, Portrait>,
+    /// O efeito em volta da foto: de quem está na sala e, sem `PeerId`, o meu.
+    effects: HashMap<Option<PeerId>, Portrait>,
+    /// O de quem está com o perfil aberto aqui.
+    worn: HashMap<PublicKey, Portrait>,
     /// As capas do que cada um ouve. Sem chave, a minha.
     covers: HashMap<Option<PublicKey>, Portrait>,
     /// O ícone do jogo aberto de cada um. Sem chave, o do meu.
@@ -137,7 +143,8 @@ impl Portraits {
     fn everyone(&mut self) -> impl Iterator<Item = &mut Portrait> {
         let people = self.all.values_mut().chain(self.members.values_mut());
         let wide = self.banners.values_mut().chain(self.covers.values_mut());
-        people.chain(wide).chain(self.signs.values_mut())
+        let effects = self.effects.values_mut().chain(self.worn.values_mut());
+        people.chain(wide).chain(self.signs.values_mut()).chain(effects)
     }
 
     pub fn of(&self, id: Option<PeerId>) -> Option<&Handle> {
@@ -214,8 +221,48 @@ impl Portraits {
         put(&mut self.banners, key, banner.still, banner.motion, Shape::Wide, self.is_resting);
     }
 
+    /// O efeito em volta da foto de alguém da sala, ou da minha. Parado, com outro programa na frente.
+    pub fn effect(&self, id: Option<PeerId>) -> Option<&Handle> {
+        self.around(self.effects.get(&id)?)
+    }
+
+    /// O mesmo, de quem está com o perfil aberto.
+    pub fn effect_of(&self, key: PublicKey) -> Option<&Handle> {
+        self.around(self.worn.get(&key)?)
+    }
+
+    fn around<'a>(&self, portrait: &'a Portrait) -> Option<&'a Handle> {
+        let film = portrait.film.as_ref()?;
+        if self.is_still { film.frames().first().map(|(first, _)| first) } else { Some(film.now()) }
+    }
+
+    pub fn my_effect(&self) -> Look {
+        self.effects.get(&None).map_or_else(Look::default, |mine| Look {
+            still: Some(mine.photo.clone()),
+            motion: mine.motion.clone(),
+        })
+    }
+
+    pub fn set_effect(&mut self, id: Option<PeerId>, effect: Look) {
+        let Look { still, motion } = effect;
+        put(&mut self.effects, id, still, motion, Shape::Effect, self.is_resting);
+    }
+
+    pub fn wear(&mut self, key: PublicKey, effect: Look) {
+        put(&mut self.worn, key, effect.still, effect.motion, Shape::Effect, self.is_resting);
+    }
+
+    /// Algum efeito à vista se move. O meu também aparece onde eu o escolho.
+    pub fn has_moving_effect(&self, is_in_call: bool, is_mine_seen: bool) -> bool {
+        let is_moving = |it: &Portrait| it.film.as_ref().is_some_and(|it| it.frames().len() > 1);
+        let mine =
+            self.effects.iter().filter(|(id, _)| is_in_call || (is_mine_seen && id.is_none()));
+        !self.is_still && mine.map(|(_, it)| it).chain(self.worn.values()).any(is_moving)
+    }
+
     /// Fica só a minha: cada quadro das outras ocupa memória.
     pub fn close_banners(&mut self) {
+        self.worn.clear();
         self.banners.retain(|key, _| key.is_none());
     }
 
@@ -253,7 +300,9 @@ impl Portraits {
     /// As de quem está na sala agora. A minha fica.
     pub fn follow(&mut self, people: &[Person]) {
         self.all.retain(|id, _| id.is_none_or(|id| people.iter().any(|person| person.id == id)));
+        self.effects.retain(|id, _| id.is_none_or(|id| people.iter().any(|it| it.id == id)));
         for person in people {
+            self.set_effect(Some(person.id), person.effect.clone());
             self.set(Some(person.id), person.photo.clone(), person.motion.clone());
         }
     }
@@ -327,6 +376,9 @@ fn read_frames(file: &[u8], shape: Shape) -> Option<Film> {
 }
 
 fn open_frames(file: &[u8], shape: Shape) -> Option<Film> {
+    if shape == Shape::Effect {
+        return crate::effect::open(file);
+    }
     let (count, mut rest) = file.strip_prefix(MARK)?.split_first()?;
     if usize::from(*count) > MOST_FRAMES || *count < 2 {
         return None;
@@ -427,7 +479,7 @@ impl Cut {
     pub const fn zooms(shape: Shape) -> RangeInclusive<u16> {
         match shape {
             Shape::Strip | Shape::Sticker => 25..=400,
-            Shape::Square | Shape::Wide => 100..=400,
+            Shape::Square | Shape::Wide | Shape::Effect => 100..=400,
         }
     }
 

@@ -1006,6 +1006,16 @@ impl Store {
         self.save_picture("photo", "anim", motion)
     }
 
+    /// O efeito em volta da foto: uma amostra parada, e os quadros.
+    pub fn effect(&self) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+        (self.picture("effect", "jpg"), self.picture("effect", "anim"))
+    }
+
+    pub fn save_effect(&self, still: Option<&[u8]>, motion: Option<&[u8]>) -> io::Result<()> {
+        self.save_picture("effect", "jpg", still)?;
+        self.save_picture("effect", "anim", motion)
+    }
+
     pub fn save_banner(&self, still: Option<&[u8]>, motion: Option<&[u8]>) -> io::Result<()> {
         self.save_picture("banner", "jpg", still)?;
         self.save_picture("banner", "anim", motion)

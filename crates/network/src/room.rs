@@ -352,6 +352,11 @@ impl Room {
         self.command(Command::Banner(banner));
     }
 
+    /// Troca o efeito em volta da foto.
+    pub fn set_effect(&self, effect: Look) {
+        self.command(Command::Effect(effect));
+    }
+
     pub fn set_photo(&self, photo: Photo, motion: Photo) {
         self.command(Command::Photo(photo, motion));
     }

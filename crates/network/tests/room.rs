@@ -935,6 +935,21 @@ fn photos_reach_everyone_and_change_during_the_call() {
     shows(&join("Rui", network()), &banner);
     leo.room.set_banner(Look::default());
     shows(&ana, &Look::default());
+    // E o efeito em volta da foto, também com o banner mudando no meio.
+    let effect = Look { still: photo(5), motion: Some(vec![6; MOST_MOTION].into()) };
+    leo.room.set_effect(effect.clone());
+    leo.room.set_banner(banner.clone());
+    let wears = |friend: &Friend, wanted: &Look| {
+        until("efeito", || {
+            let people = friend.room.snapshot().people;
+            people.iter().any(|it| it.name == "Leo" && it.effect == *wanted).then_some(())
+        });
+    };
+    wears(&ana, &effect);
+    shows(&ana, &banner);
+    wears(&join("Ivo", network()), &effect);
+    leo.room.set_effect(Look::default());
+    wears(&ana, &Look::default());
 }
 
 fn person() -> Arc<Identity> {

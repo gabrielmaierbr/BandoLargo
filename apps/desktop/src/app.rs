@@ -37,6 +37,7 @@ use crate::call::Call;
 use crate::camera::MyCamera;
 use crate::chat::{Attachment, Author, ChatMessage, FileCard, Line, MOST_FILES, Volume};
 use crate::crash;
+use crate::effect::Ready;
 use crate::film::{Showing, is_audio, keep_audio};
 use crate::friends::{self, Circle, Other, Talk};
 use crate::journal::{self, CallLog, Journal, What, Who, calls};
@@ -436,6 +437,14 @@ pub enum PhotoMessage {
     Stuck(Option<PathBuf>),
     Remove,
     RemoveBanner,
+    /// Um efeito pronto em volta da foto, ou nenhum.
+    Effect(Option<Ready>),
+    /// Um meu: escolher o arquivo, e pronto ou não.
+    ChooseEffect,
+    MadeEffect(Option<Made>),
+    /// Salva o modelo para criar um, e diz se deu.
+    Template,
+    TemplateSaved(bool),
 }
 
 /// De quem é a imagem sendo escolhida e recortada.
@@ -794,6 +803,9 @@ impl App {
         let (still, motion) = store.as_ref().map(Store::banner).unwrap_or_default();
         let banner = Look { still: still.map(Into::into), motion: motion.map(Into::into) };
         portraits.set_banner(None, banner);
+        let (still, motion) = store.as_ref().map(Store::effect).unwrap_or_default();
+        let effect = Look { still: still.map(Into::into), motion: motion.map(Into::into) };
+        portraits.set_effect(None, effect);
         let chosen = settings.interface.language.as_deref().and_then(Language::from_locale);
         Self {
             language: chosen.unwrap_or_else(Language::detect),
@@ -3132,6 +3144,7 @@ impl App {
             photo,
             motion,
             banner: self.portraits.my_banner(),
+            effect: self.portraits.my_effect(),
             reduced: 0,
             stun: [STUN, STUN_TOO].map(str::to_owned).to_vec(),
             meeting: self.servers.clone(),
@@ -3480,6 +3493,38 @@ impl App {
             },
             PhotoMessage::Remove => self.change_photo(None),
             PhotoMessage::RemoveBanner => self.change_banner(None),
+            PhotoMessage::Effect(ready) => self.change_effect(ready.and_then(Ready::made)),
+            PhotoMessage::ChooseEffect => {
+                let chosen = dialog(self.main, |dialog| {
+                    dialog.add_filter("GIF, WebP, PNG", pictures::KINDS).pick_file()
+                });
+                return chosen.and_then(|file| {
+                    let path = file.path().to_owned();
+                    in_background(move || crate::effect::make(&path))
+                        .map(|made| Message::Photo(PhotoMessage::MadeEffect(made.flatten())))
+                });
+            }
+            PhotoMessage::MadeEffect(Some(made)) => self.change_effect(Some(made)),
+            PhotoMessage::MadeEffect(None) => {
+                self.news = Topic::Trouble.tell(self.t().settings.photo_bad);
+            }
+            PhotoMessage::Template => {
+                let chosen = dialog(self.main, |dialog| {
+                    dialog.set_file_name("modelo.png").add_filter("PNG", &["png"]).save_file()
+                });
+                return chosen.and_then(|file| {
+                    let path = file.path().to_owned();
+                    in_background(move || {
+                        crate::effect::template().is_some_and(|it| std::fs::write(path, it).is_ok())
+                    })
+                    .map(|done| Message::Photo(PhotoMessage::TemplateSaved(done == Some(true))))
+                });
+            }
+            PhotoMessage::TemplateSaved(done) => {
+                let t = self.t();
+                let words = if done { t.settings.effect_saved } else { t.hub.export_failed };
+                self.news = Topic::done(done).tell(words);
+            }
         }
         Task::none()
     }
@@ -3505,6 +3550,17 @@ impl App {
         let banner = Look { still: still.map(Into::into), motion: motion.map(Into::into) };
         self.portraits.set_banner(None, banner.clone());
         self.with_room(|room| room.set_banner(banner.clone()));
+        self.circle.set_me(&self.settings.interface.nickname, &self.portraits);
+    }
+
+    fn change_effect(&mut self, made: Option<Made>) {
+        let (still, motion) = made.map_or((None, None), |made| (Some(made.photo), made.motion));
+        let save = |store: &Store| store.save_effect(still.as_deref(), motion.as_deref());
+        let saved = self.store.as_ref().map(save);
+        self.not_saved |= saved.is_some_and(|saved| saved.is_err());
+        let effect = Look { still: still.map(Into::into), motion: motion.map(Into::into) };
+        self.portraits.set_effect(None, effect.clone());
+        self.with_room(|room| room.set_effect(effect.clone()));
         self.circle.set_me(&self.settings.interface.nickname, &self.portraits);
     }
 
@@ -4302,6 +4358,10 @@ impl App {
             all.push(iced::time::every(FRAME).map(|_| Message::Picture));
         } else if self.is_gate_moving()
             || self.portraits.is_moving(!self.is_call_large())
+            || self.portraits.has_moving_effect(
+                self.is_call_seen(),
+                self.tab == Some(Tab::Profile) || self.is_mine(self.faced()),
+            )
             || self
                 .portraits
                 .has_moving_banner(self.tab == Some(Tab::Profile) || self.is_mine(self.faced()))

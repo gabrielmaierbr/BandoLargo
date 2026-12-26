@@ -163,6 +163,7 @@ mod tests {
             phrase: String::new(),
             face: None,
             banner: None,
+            effect: None,
             grades: Vec::new(),
             hushed: Vec::new(),
             guarded: false,

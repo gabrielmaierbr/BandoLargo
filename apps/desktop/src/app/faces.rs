@@ -8,19 +8,21 @@ use iced::Task;
 use nekoyobu_hub::{Ask, Face, Key, Member, Phase, Sign, fetch, sha256, upload_bytes};
 use nekoyobu_network::{Look, Photo, PublicKey};
 
-use super::{App, HubMessage, Message, in_background};
+use super::{App, HubMessage, Message, in_background, looks};
 use crate::portraits::Made;
-use crate::ui::hubs::{has_banners, has_faces, has_signs};
+use crate::ui::hubs::{EFFECTS, has_banners, has_faces, has_signs, version};
 
 /// Espera para tentar de novo o que não deu certo.
 const AGAIN: Duration = Duration::from_secs(60);
 
-/// As duas imagens de um perfil.
+/// As imagens de um perfil.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Photo,
     /// A larga. Só vem quando alguém abre o perfil.
     Banner,
+    /// O efeito em volta da foto. Também só com o perfil aberto: na chamada, ele vem de cada um.
+    Effect,
     /// A larga de um servidor ou de um canal dele.
     Sign(Sign),
 }
@@ -42,6 +44,7 @@ pub struct Faces {
     ready: Arc<Mutex<Vec<(Of, Face)>>>,
     /// As largas que já vieram, ainda fechadas.
     banners: HashMap<PublicKey, Look>,
+    effects: HashMap<PublicKey, Look>,
 }
 
 fn take<T>(list: &Mutex<Vec<T>>) -> Vec<T> {
@@ -58,12 +61,21 @@ fn is_same(one: &Photo, other: &Photo) -> bool {
 
 impl Kind {
     /// As de uma pessoa.
-    const ALL: [Self; 2] = [Self::Photo, Self::Banner];
+    const ALL: [Self; 3] = [Self::Photo, Self::Banner, Self::Effect];
+
+    const fn part(self) -> &'static str {
+        match self {
+            Self::Banner => looks::BANNER,
+            Self::Effect => looks::EFFECT,
+            Self::Photo | Self::Sign(_) => looks::PHOTO,
+        }
+    }
 
     const fn ask(self, face: Option<Face>) -> Ask {
         match self {
             Self::Photo => Ask::Face(face),
             Self::Banner => Ask::Banner(face),
+            Self::Effect => Ask::Effect(face),
             Self::Sign(of) => Ask::Sign { of, picture: face },
         }
     }
@@ -72,6 +84,7 @@ impl Kind {
         match self {
             Self::Photo => member.face.as_ref(),
             Self::Banner => member.banner.as_ref(),
+            Self::Effect => member.effect.as_ref(),
             Self::Sign(_) => None,
         }
     }
@@ -80,6 +93,7 @@ impl Kind {
         match self {
             Self::Photo => has_faces(running),
             Self::Banner => has_banners(running),
+            Self::Effect => version(running) >= EFFECTS,
             Self::Sign(_) => has_signs(running),
         }
     }
@@ -90,9 +104,17 @@ impl Faces {
         self.banners.get(&key)
     }
 
-    /// Os resumos da minha foto e da minha imagem larga.
-    pub fn my_faces(&mut self, photo: Look, banner: Look) -> [Option<Face>; 2] {
-        [self.mine(Kind::Photo, photo), self.mine(Kind::Banner, banner)]
+    pub fn effect(&self, key: PublicKey) -> Option<&Look> {
+        self.effects.get(&key)
+    }
+
+    /// Os resumos da minha foto, da minha imagem larga e do meu efeito.
+    pub fn my_faces(&mut self, photo: Look, banner: Look, effect: Look) -> [Option<Face>; 3] {
+        [
+            self.mine(Kind::Photo, photo),
+            self.mine(Kind::Banner, banner),
+            self.mine(Kind::Effect, effect),
+        ]
     }
 
     fn mine(&mut self, kind: Kind, look: Look) -> Option<Face> {
@@ -131,6 +153,7 @@ impl App {
             match kind {
                 Kind::Photo => self.portraits.set_member(key, look.still, look.motion),
                 Kind::Banner => _ = self.hub_faces.banners.insert(key, look),
+                Kind::Effect => _ = self.hub_faces.effects.insert(key, look),
                 Kind::Sign(of) => self.portraits.set_sign((key, of), look),
             }
             self.hub_faces.shown.insert((kind, key), face);
@@ -140,6 +163,7 @@ impl App {
         let mine = [
             (Kind::Photo, self.hub_faces.mine(Kind::Photo, Look { still, motion })),
             (Kind::Banner, self.hub_faces.mine(Kind::Banner, self.portraits.my_banner())),
+            (Kind::Effect, self.hub_faces.mine(Kind::Effect, self.portraits.my_effect())),
         ];
         let ready = take(&self.hub_faces.ready);
         let mut wanted: HashMap<Of, Face> = HashMap::new();
@@ -163,7 +187,7 @@ impl App {
                 if Some(member.key) == me {
                     for (kind, face) in &mine {
                         // A nova está vindo de outro computador meu: a daqui não a desfaz.
-                        if self.looks.is_waiting(*kind == Kind::Banner) {
+                        if self.looks.is_waiting(kind.part()) {
                             continue;
                         }
                         let of = (*kind, server);
@@ -205,7 +229,8 @@ impl App {
                     continue;
                 }
                 wanted.insert(of, face.clone());
-                let is_seen = of.0 != Kind::Banner || self.faced() == Some(of.1);
+                let is_apart = matches!(of.0, Kind::Banner | Kind::Effect);
+                let is_seen = !is_apart || self.faced() == Some(of.1);
                 let asked = self.hub_faces.asked.get(&of);
                 let is_waiting = asked.is_some_and(|(it, at)| it == face && at.elapsed() < AGAIN);
                 let is_known = self.hub_faces.shown.get(&of) == Some(face);
@@ -235,6 +260,7 @@ impl App {
         }
         self.hub_faces.shown.retain(|of, _| wanted.contains_key(of));
         self.hub_faces.banners.retain(|key, _| wanted.contains_key(&(Kind::Banner, *key)));
+        self.hub_faces.effects.retain(|key, _| wanted.contains_key(&(Kind::Effect, *key)));
         self.portraits.keep_signs(|(key, of)| wanted.contains_key(&(Kind::Sign(*of), *key)));
         self.portraits.keep_members(|key| wanted.contains_key(&(Kind::Photo, *key)));
     }

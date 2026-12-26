@@ -940,6 +940,7 @@ impl Hub {
         let store = lock(&self.store);
         let _ = store.set_face(key, None);
         let _ = store.set_banner(key, None);
+        let _ = store.set_effect(key, None);
         let _ = store.drop_likeness(key);
         let _ = store.leave_doors(key);
         drop(store);
@@ -990,6 +991,16 @@ impl Hub {
         let store = lock(&self.store);
         check_face(&store, banner)?;
         store.set_banner(key, banner).map_err(broken)?;
+        drop(store);
+        self.show_members();
+        self.drop_loose();
+        Ok(())
+    }
+
+    fn effect(&self, key: PublicKey, effect: Option<&Face>) -> Answer {
+        let store = lock(&self.store);
+        check_face(&store, effect)?;
+        store.set_effect(key, effect).map_err(broken)?;
         drop(store);
         self.show_members();
         self.drop_loose();
@@ -1911,6 +1922,7 @@ impl Hub {
             }
             Ask::Face(face) => self.face(key, face.as_ref())?,
             Ask::Banner(banner) => self.banner(key, banner.as_ref())?,
+            Ask::Effect(effect) => self.effect(key, effect.as_ref())?,
             Ask::Image(image) => {
                 needs(Role::Admin)?;
                 self.image(image.as_ref())?;

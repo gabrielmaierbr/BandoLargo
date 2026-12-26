@@ -448,8 +448,10 @@ impl<'a> Stage<'a> {
         match (tile.owner, &tile.screen) {
             (Owner::Person(id), _) => {
                 let face = self.portraits.of(id);
-                container(avatar(&tile.name, self.index(id), 68.0, Voice::Quiet, face))
+                let face = avatar(&tile.name, self.index(id), 68.0, Voice::Quiet, face);
+                container(super::halo::halo(face, self.portraits.effect(id)))
                     .center(Fill)
+                    .clip(true)
                     .into()
             }
             (Owner::Me, None) => self.mine(tile),

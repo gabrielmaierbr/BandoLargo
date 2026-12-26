@@ -153,6 +153,14 @@ impl App {
             all.find(|look| look.still.is_some()).cloned()
         };
         self.portraits.set_banner(Some(key), look.unwrap_or_else(Look::default));
+        let effect = {
+            let friend = self.circle.lives.get(&key);
+            let friend = friend.and_then(|live| live.snapshot.people.first());
+            let near = [friend, self.in_call(key)].into_iter().flatten();
+            let mut all = near.map(|person| &person.effect).chain(self.hub_faces.effect(key));
+            all.find(|look| look.still.is_some()).cloned()
+        };
+        self.portraits.wear(key, effect.unwrap_or_else(Look::default));
     }
 
     /// O nome desta pessoa, de onde ela for conhecida.
@@ -266,6 +274,7 @@ impl App {
             index: place.map_or(usize::from(key.0[0]), |place| place + 1),
             photo,
             banner: self.portraits.banner((!is_me).then_some(key)),
+            effect: if is_me { self.portraits.effect(None) } else { self.portraits.effect_of(key) },
             is_me,
             is_bot,
             screen: person

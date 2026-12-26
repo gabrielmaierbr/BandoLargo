@@ -231,7 +231,8 @@ impl App {
     /// Para as portas e os túneis: sem foto nem repasse, que são de uma pessoa.
     fn bare_network(&self) -> Network {
         let banner = Look::default();
-        Network { photo: None, motion: None, banner, ..self.network() }
+        let effect = Look::default();
+        Network { photo: None, motion: None, banner, effect, ..self.network() }
     }
 
     /// Liga os servidores que ficam aqui e os caminhos até os que ficam com alguém.

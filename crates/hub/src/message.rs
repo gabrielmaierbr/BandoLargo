@@ -120,6 +120,9 @@ pub struct Member {
     /// A imagem larga do perfil.
     #[serde(default)]
     pub banner: Option<Face>,
+    /// O efeito em volta da foto. Desde a 0.23.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Face>,
     /// Os cargos que tem.
     #[serde(default)]
     pub grades: Vec<i64>,
@@ -988,6 +991,8 @@ pub enum Ask {
     Face(Option<Face>),
     /// O mesmo com a imagem larga do perfil. Só para servidores desde a 0.13.6.
     Banner(Option<Face>),
+    /// O efeito em volta da foto. Desde a 0.23.0.
+    Effect(Option<Face>),
     /// Sai do servidor. As mensagens ficam, ou vão junto.
     Leave {
         erase: bool,

@@ -186,6 +186,13 @@ pub enum Control {
         of: u8,
         data: String,
     },
+    /// O efeito em volta da foto, como as duas de cima. Desde a 0.23.0.
+    Effect(String),
+    MovingEffect {
+        part: u8,
+        of: u8,
+        data: String,
+    },
     /// Entre amigos: vem para esta sala.
     Call {
         invite: String,
@@ -293,6 +300,8 @@ mod tests {
             Control::Motion { part: 0, of: 2, data: "QUJD".into() },
             Control::Banner("QUJD".into()),
             Control::MovingBanner { part: 1, of: 2, data: "QUJD".into() },
+            Control::Effect("QUJD".into()),
+            Control::MovingEffect { part: 1, of: 2, data: "QUJD".into() },
             Control::Reduced(50),
             Control::Call { invite: "BANDO-X".into(), room: "Sala".into() },
             Control::Ringing,

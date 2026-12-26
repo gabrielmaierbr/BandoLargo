@@ -45,6 +45,8 @@ pub struct Profile<'a> {
     pub index: usize,
     pub photo: Option<&'a Handle>,
     pub banner: Option<&'a Handle>,
+    /// Em volta da foto.
+    pub effect: Option<&'a Handle>,
     pub is_me: bool,
     /// Marcado assim no servidor por onde cheguei a ele: não se pede amizade a um bot.
     pub is_bot: bool,
@@ -157,6 +159,7 @@ impl<'a> Profile<'a> {
         let top = border::Radius::default().top(theme::RADIUS - 1.0);
         let wide = container(banner(self.banner, self.index, top)).width(Fill).height(SMALL_WIDE);
         let face = avatar(&self.name, self.index, SMALL_FACE, Voice::Quiet, self.photo);
+        let face = super::halo::halo(face, self.effect);
         let dot = container(space()).width(16).height(16).style(theme::dot(self.mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         let face = container(stack![face, dot]).width(SMALL_FACE).height(SMALL_FACE);
@@ -182,7 +185,8 @@ impl<'a> Profile<'a> {
         let body = column![].push(about).push(tune);
         let body = body.push(mine.map(|mine| self.mine(mine))).spacing(12);
         let body = container(body).padding(Padding::new(14.0).top(10));
-        let content = scrollable(column![head, body]).style(theme::scroll).height(Shrink);
+        let content = scrollable(column![head, super::halo::front(body)]);
+        let content = content.style(theme::scroll).height(Shrink);
         container(content).width(SMALL).padding(1).style(theme::panel).into()
     }
 
@@ -220,6 +224,7 @@ impl<'a> Profile<'a> {
         let wide = container(banner(self.banner, self.index, top));
         let wide = wide.width(Fill).height(WIDTH / Shape::Wide.ratio());
         let face = avatar(&self.name, self.index, FACE, Voice::Quiet, self.photo);
+        let face = super::halo::halo(face, self.effect);
         let dot = container(space()).width(18).height(18).style(theme::dot(self.mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         let face = container(stack![face, dot]).width(FACE).height(FACE);
@@ -238,7 +243,8 @@ impl<'a> Profile<'a> {
         let more = if phrase.is_some() { GAP } else { 0.0 };
         let head = stack![column![wide, space().height(rest + more)], face].push(phrase);
         let body = container(self.body()).padding(Padding::new(PADDING).top(10));
-        let content = scrollable(column![head, body]).style(theme::scroll).height(Shrink);
+        let content =
+            scrollable(column![head, super::halo::front(body)]).style(theme::scroll).height(Shrink);
         container(content).width(WIDTH).padding(1).style(theme::panel).into()
     }
 

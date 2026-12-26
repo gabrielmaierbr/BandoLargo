@@ -7,6 +7,7 @@ mod call;
 mod camera;
 mod chat;
 mod crash;
+mod effect;
 mod emoji;
 mod film;
 mod fit;

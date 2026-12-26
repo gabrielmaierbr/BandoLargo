@@ -80,6 +80,8 @@ pub struct Person {
     pub motion: Photo,
     /// A imagem larga do perfil dela.
     pub banner: Look,
+    /// O efeito em volta da foto dela.
+    pub effect: Look,
     /// Como ela quer aparecer. Só entre amigos.
     pub mood: Mood,
     pub playing: Option<Playing>,

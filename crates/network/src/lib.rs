@@ -141,6 +141,8 @@ pub struct Network {
     pub motion: Photo,
     /// A imagem larga que fica atrás da foto no perfil.
     pub banner: Look,
+    /// O efeito em volta da foto.
+    pub effect: Look,
     /// Quanto reduzi o meu áudio total, em porcentagem.
     pub reduced: u8,
     /// `servidor:porta` que contam qual é o nosso endereço público. Com dois se descobre se a

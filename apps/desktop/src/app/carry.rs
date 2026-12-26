@@ -89,6 +89,10 @@ pub struct Luggage {
     motion: Option<Vec<u8>>,
     banner: Option<Vec<u8>>,
     moving_banner: Option<Vec<u8>>,
+    #[serde(default)]
+    effect: Option<Vec<u8>>,
+    #[serde(default)]
+    moving_effect: Option<Vec<u8>>,
     friends: Vec<Friend>,
     people: Vec<KnownPerson>,
     rooms: Vec<SavedRoom>,
@@ -274,6 +278,7 @@ impl App {
     pub(super) fn luggage_with(&self, links: Option<Links>) -> Option<(Vec<u8>, String)> {
         let store = self.store.as_ref()?;
         let (banner, moving_banner) = store.banner();
+        let (effect, moving_effect) = store.effect();
         let stickers = store.folder().map(|data| stickers::pack(&data, STICKERS));
         let stickers = stickers.unwrap_or_default().into_iter();
         let luggage = Luggage {
@@ -289,6 +294,8 @@ impl App {
             motion: store.motion(),
             banner,
             moving_banner,
+            effect,
+            moving_effect,
             friends: self.settings.friends.clone(),
             people: self.settings.people.clone(),
             rooms: self.settings.rooms.clone(),
@@ -375,6 +382,9 @@ impl App {
         }
         if let Some(photo) = luggage.banner.take().filter(|_| wins(looks::BANNER)) {
             self.change_banner(Some(Made { photo, motion: luggage.moving_banner.take() }));
+        }
+        if let Some(photo) = luggage.effect.take().filter(|_| wins(looks::EFFECT)) {
+            self.change_effect(Some(Made { photo, motion: luggage.moving_effect.take() }));
         }
         let mut all = mine;
         for (part, stamp) in theirs {

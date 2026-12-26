@@ -159,6 +159,8 @@ pub struct Peer {
     pub arriving: Arriving,
     pub banner: Look,
     pub arriving_banner: Arriving,
+    pub effect: Look,
+    pub arriving_effect: Arriving,
     pub mood: Mood,
     pub playing: Option<Playing>,
     pub listening: Option<Listening>,
@@ -268,6 +270,8 @@ impl Peer {
             arriving: Arriving::default(),
             banner: Look::default(),
             arriving_banner: Arriving::default(),
+            effect: Look::default(),
+            arriving_effect: Arriving::default(),
             leaving: VecDeque::new(),
             reduced: 0,
             mood: Mood::default(),
@@ -710,9 +714,9 @@ impl Peer {
         }
     }
 
-    /// Troca o que falta mandar de uma das imagens, sem mexer no da outra.
-    pub fn leave_later(&mut self, parts: Vec<Control>, is_banner: bool) {
-        self.leaving.retain(|part| photo::is_banner(part) != is_banner);
+    /// Troca o que falta mandar de uma das imagens, sem mexer no das outras.
+    pub fn leave_later(&mut self, parts: Vec<Control>, kind: photo::Kind) {
+        self.leaving.retain(|part| photo::kind(part) != kind);
         self.leaving.extend(parts);
     }
 

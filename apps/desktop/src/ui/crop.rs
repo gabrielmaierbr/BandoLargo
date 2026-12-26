@@ -37,7 +37,7 @@ pub fn view<'a>(
     let send = Message::Photo;
     let dialog = responsive(move |space| {
         let (most, title, use_it) = match cut.shape {
-            Shape::Square => (SIDE, t.settings.photo_crop, t.settings.photo_use),
+            Shape::Square | Shape::Effect => (SIDE, t.settings.photo_crop, t.settings.photo_use),
             Shape::Wide | Shape::Strip => (WIDE, t.settings.banner_crop, t.settings.banner_use),
             Shape::Sticker => (STICKER, t.picker.make, t.picker.use_it),
         };

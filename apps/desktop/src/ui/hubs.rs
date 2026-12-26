@@ -126,6 +126,8 @@ const EXPELS: [u32; 3] = [0, 16, 0];
 const MOODS: [u32; 3] = [0, 16, 1];
 /// E desta, mudar uma mensagem já escrita.
 pub const EDITS: [u32; 3] = [0, 15, 3];
+/// E desta, o efeito em volta da foto.
+pub const EFFECTS: [u32; 3] = [0, 23, 0];
 /// E desta, contar o que falta ler.
 pub const COUNTS: [u32; 3] = [0, 23, 0];
 /// E desta, as imagens largas, e a administração também muda a do servidor.
