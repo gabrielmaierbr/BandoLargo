@@ -1,0 +1,39 @@
+{
+  "version": "0.20.0",
+  "size": 51789824,
+  "sha256": "57c48ddaf43933b627ecb84916929f2ca4be121eec3978c1d77cae834a176ab2",
+  "package": {
+    "size": 20313783,
+    "sha256": "a9e005376a419a3588396bd88f2196c5d5d237afc2a169aa70826b691b12b6a4"
+  },
+  "linux": {
+    "program": {
+      "size": 23112184,
+      "sha256": "39dd561e35484b2cb5e21db5e6fac767040f003116b684a06193a35b44ee2129"
+    },
+    "package": {
+      "size": 22765858,
+      "sha256": "5a2800c105ea5ff496e04922423a40eb2b53fb003046b08ce72e2611adb07d75"
+    }
+  },
+  "server": {
+    "program": {
+      "size": 10265600,
+      "sha256": "352eb62a2d37805ee833f04aaf568c63c93a9fa8064ae4b8bae7dcd8dde92d47"
+    },
+    "package": {
+      "size": 4580167,
+      "sha256": "a752e2d9af37f162946cded1fd5a0d28af0abdaa8d0ee463b546a978797b0c69"
+    }
+  },
+  "linux_server": {
+    "program": {
+      "size": 11542792,
+      "sha256": "fe23e9db38c3c04c3db618f0b4c52fe0dcb63c712f98c17cb137965c438f163d"
+    },
+    "package": {
+      "size": 4999968,
+      "sha256": "b97172c2abe2fb43d21850af8230fea0e443914219472c0f3878d332ade2d684"
+    }
+  }
+}
