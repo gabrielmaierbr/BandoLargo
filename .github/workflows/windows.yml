@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Montar o instalador do lançamento já publicado com esta versão
+        description: Montar o instalador do lançamento já publicado com esta versão, ou `teste` para o deste código
         type: string
         default: ''
 
@@ -83,22 +83,32 @@ jobs:
   lancamento:
     if: inputs.version != ''
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Monta com o programa publicado
         env:
           VERSAO: ${{ inputs.version }}
+          RUSTFLAGS: -Ctarget-feature=+crt-static
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($env:VERSAO -eq 'teste') {
+            choco install nasm --no-progress -y; $env:PATH += ";$env:ProgramFiles\NASM"
+            rustup toolchain install stable --profile minimal; rustup default stable
+            cargo build --release --locked -p nekoyobu; if ($LASTEXITCODE) { exit 1 }
+            $env:VERSAO = [regex]::Match((Get-Content apps\desktop\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
+            New-Item -ItemType Directory pronto\Nekoyobu | Out-Null
+            Copy-Item target\release\Nekoyobu.exe, LICENSE, THIRD-PARTY-LICENSES.txt pronto\Nekoyobu
+          } else {
           if ($env:VERSAO -notmatch '^\d+\.\d+\.\d+$') { throw 'versão estranha' }
           $name = "Nekoyobu-$env:VERSAO-windows-x64.zip"
           Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:VERSAO/$name" -OutFile $name
-          Expand-Archive $name pronto
+          Expand-Archive $name pronto; (Get-FileHash $name).Hash
+          }
           $inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $inno)) { choco install innosetup --no-progress -y }
           & $inno /Qp "/DVersion=$env:VERSAO" "/DSource=$PWD\pronto\Nekoyobu" /Osaida instalador\nekoyobu.iss; if ($LASTEXITCODE) { exit 1 }
-          (Get-FileHash $name).Hash; (Get-FileHash saida\Nekoyobu_Setup.exe).Hash
+          (Get-FileHash saida\Nekoyobu_Setup.exe).Hash
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Nekoyobu_Setup
