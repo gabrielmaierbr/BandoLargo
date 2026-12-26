@@ -166,12 +166,14 @@ impl App {
         let game = self.suggested_game().map(|game| {
             let since = Instant::now().checked_sub(game.running).unwrap_or_else(Instant::now);
             let name = nekoyobu_network::clean_name(&game.source.name);
-            (game.source.process, Playing { name, since })
+            (game.source.process, Playing { name, since, icon: game.icon.clone() })
         });
         if game.as_ref().map(|(process, _)| process)
             != self.moods.playing.as_ref().map(|(process, _)| process)
         {
             self.moods.playing = game;
+            let icon = self.moods.playing.as_ref().and_then(|(_, it)| it.icon.clone());
+            self.portraits.set_icon(None, icon);
         }
         let mood = self.mood();
         self.hubs.lives.iter().for_each(|live| live.set_mood(mood));

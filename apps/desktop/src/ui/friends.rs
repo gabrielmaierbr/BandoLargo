@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use iced::widget::image::Handle;
+use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_i18n::Texts;
@@ -16,7 +16,7 @@ use super::fonts;
 use super::icons::Icon;
 use super::menu::{Item, Target, spot, with_menu};
 use super::peek::{Whom, peek};
-use super::theme::{self, Kind, Voice};
+use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_count,
 };
@@ -393,8 +393,9 @@ impl<'a> FriendsView<'a> {
         let live = self.live(friend);
         let is_online = live.is_some_and(|(_, live)| live.is_online());
         let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
+        let icon = live.and_then(|(key, _)| self.portraits.icon(Some(key)));
         let status = match live.and_then(|(_, live)| live.playing()) {
-            Some(playing) => playing_line(playing),
+            Some(playing) => playing_line(playing, icon, 118.0),
             None => match live.and_then(|(_, live)| live.listening()) {
                 Some(tune) => tune_line(tune),
                 None => {
@@ -487,7 +488,7 @@ impl<'a> FriendsView<'a> {
         };
         let mood = live.mood().filter(|mood| mood.is_visible());
         let status = match live.playing() {
-            Some(playing) => playing_line(playing),
+            Some(playing) => playing_line(playing, self.portraits.icon(Some(key)), 118.0),
             None => {
                 let phrase = live.phrase().map(|it| phrase_line(it, 28));
                 phrase.unwrap_or_else(|| mood_line(self.t, mood, away))
@@ -559,12 +560,25 @@ pub fn played(playing: &Playing) -> String {
     }
 }
 
-/// O jogo aberto e o tempo. O nome cede lugar antes do tempo.
-pub fn playing_line<'a>(playing: &Playing) -> Element<'a, Message> {
+/// O ícone do jogo. De quem está em uma versão antiga, ou em um jogo sem um, o controle.
+pub fn game_mark<'a>(icon: Option<&Handle>, size: f32, usual: Pick) -> Element<'a, Message> {
+    match icon {
+        Some(icon) => Image::new(icon.clone()).width(size).height(size).into(),
+        None => super::icons::icon(Icon::Game, size, usual).into(),
+    }
+}
+
+/// O jogo aberto e o tempo. O nome cede lugar antes do tempo, a partir de `width`.
+pub fn playing_line<'a>(
+    playing: &Playing,
+    icon: Option<&Handle>,
+    width: f32,
+) -> Element<'a, Message> {
     let name = caption(playing.name.clone()).wrapping(text::Wrapping::None);
     let name = container(name.style(theme::tinted(|c| c.success))).clip(true);
     let time = caption(played(playing)).wrapping(text::Wrapping::None);
-    row![super::icons::icon(Icon::Game, 13.0, |c| c.success), name.max_width(118), time]
+    let size = if icon.is_some() { 16.0 } else { 13.0 };
+    row![game_mark(icon, size, |c| c.success), name.max_width(width), time]
         .spacing(6)
         .align_y(Center)
         .into()

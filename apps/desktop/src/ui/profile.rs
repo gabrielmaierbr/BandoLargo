@@ -52,7 +52,8 @@ pub struct Profile<'a> {
     pub screen: Option<(PeerId, bool)>,
     /// Como aparece. `None` para quem está fora.
     pub mood: Option<Mood>,
-    pub playing: Option<&'a Playing>,
+    /// O jogo aberto, e o ícone dele.
+    pub playing: Option<(&'a Playing, Option<&'a Handle>)>,
     /// O que ouve no Spotify, e a capa.
     pub listening: Option<(&'a Listening, Option<&'a Handle>)>,
     /// O que ela escreveu no perfil.
@@ -174,7 +175,7 @@ impl<'a> Profile<'a> {
         let head = stack![wide, face, container(who).padding(beside)];
 
         let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
-        let playing = self.playing.map(playing_line);
+        let playing = self.playing.map(|(playing, icon)| playing_line(playing, icon, 170.0));
         let about = (phrase.is_some() || playing.is_some())
             .then(|| column![].push(phrase).push(playing).spacing(3));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
@@ -247,7 +248,7 @@ impl<'a> Profile<'a> {
         let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
         let name = name.spacing(8).align_y(Center);
         let status = mood_line(self.t, self.mood, f.offline);
-        let playing = self.playing.map(playing_line);
+        let playing = self.playing.map(|(playing, icon)| playing_line(playing, icon, 170.0));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
         let copy = send(ProfileMessage::Copy);
         let copy = super::done::done(Icon::Copy, self.copied, f.copy, theme::CONTROL_SMALL, copy);

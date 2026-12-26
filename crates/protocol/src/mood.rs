@@ -46,7 +46,14 @@ pub struct Presence {
     /// O que toca no Spotify. Desde a 0.21.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listening: Option<Tune>,
+    /// O ícone do jogo, em base64: [`GAME_ICON`] pontos de lado, em RGBA, sem formato de arquivo. Quem
+    /// recebe não abre nada: só confere o tamanho. Desde a 0.22.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
+
+/// Lado do ícone de um jogo, em pontos.
+pub const GAME_ICON: u32 = 40;
 
 /// Uma faixa, como vai aos amigos.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

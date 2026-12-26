@@ -232,7 +232,7 @@ impl<'a> Shell<'a> {
             hinted(share.on_press(Message::Game(GameMessage::Share)), self.home.t.share.button)
         });
         let line = row![
-            icons::icon(Icon::Game, 16.0, |c| c.secondary),
+            super::friends::game_mark(self.home.portraits.icon(None), 18.0, |c| c.secondary),
             container(name).width(Fill).clip(true)
         ];
         let line = line.push(share).spacing(10).align_y(Center);
@@ -243,7 +243,10 @@ impl<'a> Shell<'a> {
     /// O mesmo, onde só cabe o ícone.
     fn game_tile(self, name: &str) -> Element<'a, Message> {
         let share = self.can_share_game().then_some(Message::Game(GameMessage::Share));
-        let tile = tool(Icon::Game, Kind::Quiet).on_press_maybe(share);
+        let icon = super::friends::game_mark(self.home.portraits.icon(None), 18.0, |c| c.secondary);
+        let tile = button(iced::widget::center(icon)).kind(Kind::Quiet).padding(0);
+        let tile = tile.width(theme::CONTROL_SMALL).height(theme::CONTROL_SMALL);
+        let tile = tile.on_press_maybe(share);
         spot(hint::hint(tile, name.to_owned(), hint::Side::Above), Target::Game)
     }
 

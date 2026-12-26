@@ -15,7 +15,9 @@ use iced::widget::image::Handle;
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use nekoyobu_hub::Sign;
-use nekoyobu_network::{Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey};
+use nekoyobu_network::{
+    GAME_ICON, Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey,
+};
 
 use crate::pictures::{self, Film, Reel};
 
@@ -100,6 +102,8 @@ pub struct Portraits {
     banners: HashMap<Option<PublicKey>, Portrait>,
     /// As capas do que cada um ouve. Sem chave, a minha.
     covers: HashMap<Option<PublicKey>, Portrait>,
+    /// O ícone do jogo aberto de cada um. Sem chave, o do meu.
+    icons: HashMap<Option<PublicKey>, (Arc<[u8]>, Handle)>,
     /// As largas dos servidores e dos canais, pela chave do servidor.
     signs: HashMap<(PublicKey, Sign), Portrait>,
     /// Com outro programa na frente, as animadas param, para não gastar a placa de vídeo.
@@ -155,6 +159,27 @@ impl Portraits {
     /// As de quem ainda ouve algo. A minha fica.
     pub fn keep_covers(&mut self, wants: impl Fn(&PublicKey) -> bool) {
         self.covers.retain(|key, _| key.as_ref().is_none_or(&wants));
+    }
+
+    pub fn icon(&self, key: Option<PublicKey>) -> Option<&Handle> {
+        self.icons.get(&key).map(|(_, icon)| icon)
+    }
+
+    /// Já vem em pontos, no tamanho certo: não há arquivo a abrir.
+    pub fn set_icon(&mut self, key: Option<PublicKey>, icon: Photo) {
+        let Some(icon) = icon.filter(|icon| icon.len() == (GAME_ICON * GAME_ICON * 4) as usize)
+        else {
+            self.icons.remove(&key);
+            return;
+        };
+        if self.icons.get(&key).is_none_or(|(known, _)| *known != icon) {
+            let handle = Handle::from_rgba(GAME_ICON, GAME_ICON, icon.to_vec());
+            self.icons.insert(key, (icon, handle));
+        }
+    }
+
+    pub fn keep_icons(&mut self, wants: impl Fn(&PublicKey) -> bool) {
+        self.icons.retain(|key, _| key.as_ref().is_none_or(&wants));
     }
 
     pub fn sign(&self, server: PublicKey, of: Sign) -> Option<&Handle> {

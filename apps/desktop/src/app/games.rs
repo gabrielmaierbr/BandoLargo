@@ -134,6 +134,12 @@ impl App {
             },
             program: "jogo".into(),
             running: Duration::from_secs(seconds),
+            icon: Some(
+                [9; nekoyobu_network::GAME_ICON as usize
+                    * nekoyobu_network::GAME_ICON as usize
+                    * 4]
+                    .into(),
+            ),
         });
     }
 
@@ -164,6 +170,7 @@ mod tests {
             },
             program: "cs2".into(),
             running: Duration::from_secs(4980),
+            icon: None,
         };
         let say = |app: &mut App, message| drop(app.update(Message::Game(message)));
         let _ = ana.update(Message::PrepareRoom);

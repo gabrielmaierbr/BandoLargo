@@ -39,8 +39,8 @@ pub use luggage::{open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, is_open};
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair, PeerId,
-    PublicKey, Refusal, Roster, Stream, Ticket, clean_name, clean_phrase, clean_text,
+    Codec, GAME_ICON, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair,
+    PeerId, PublicKey, Refusal, Roster, Stream, Ticket, clean_name, clean_phrase, clean_text,
 };
 /// A capa de uma faixa, em bytes, como ela vai aos amigos.
 pub const MOST_COVER: usize = nekoyobu_protocol::Tune::MOST_COVER;

@@ -3858,8 +3858,11 @@ impl App {
         for key in lives.keys() {
             let cover = tune(key).and_then(|it| it.cover.clone());
             self.portraits.set_cover(Some(*key), cover);
+            let game = lives.get(key).and_then(crate::friends::Live::playing);
+            self.portraits.set_icon(Some(*key), game.and_then(|game| game.icon.clone()));
         }
         self.portraits.keep_covers(|key| tune(key).is_some());
+        self.portraits.keep_icons(|key| lives.contains_key(key));
     }
 
     /// Quem assiste ou compartilha pode passar horas sem tocar no mouse.
@@ -5259,6 +5262,10 @@ pub mod tests {
             ana.circle.lives[&l].playing().is_some_and(|it| {
                 it.name == "Counter-Strike 2" && it.since.elapsed().as_secs() / 60 == 83
             })
+        });
+        // O ícone veio junto, e aparece dos dois lados.
+        until([&mut ana, &mut leo], "o ícone", |ana, leo| {
+            ana.portraits.icon(Some(l)).is_some() && leo.portraits.icon(None).is_some()
         });
         assert!(!seems_late(&ana) && online(&ana, l));
         until([&mut ana, &mut leo], "o aviso", |ana, _| {

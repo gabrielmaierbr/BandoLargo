@@ -116,8 +116,21 @@ fn playing() -> &'static Playing {
         since: std::time::Instant::now()
             .checked_sub(std::time::Duration::from_secs(4980))
             .unwrap_or_else(std::time::Instant::now),
+        icon: None,
     });
     &ONE
+}
+
+/// O ícone de um jogo, com as pontas transparentes.
+fn game_icon() -> Handle {
+    let side = nekoyobu_network::GAME_ICON;
+    let dot = |at: u32| {
+        let (x, y) = (f64::from(at % side) - 19.5, f64::from(at / side) - 19.5);
+        let alpha = if x.hypot(y) < 19.0 { 255 } else { 0 };
+        let is_eye = x.hypot(y) < 7.0;
+        if is_eye { [255, 240, 120, alpha] } else { [40, 110, 235, alpha] }
+    };
+    Handle::from_rgba(side, side, (0..side * side).flat_map(dot).collect::<Vec<_>>())
 }
 
 /// A tela inicial, com a pergunta sobre uma sala por cima.
@@ -4230,6 +4243,7 @@ fn photos() {
         },
         program: "cs2".into(),
         running: std::time::Duration::from_secs(4980),
+        icon: None,
     }));
     photo("jogo-inicio", true, USUAL, Home { game: Some(game), ..home(pt) }.view());
     let with_game = |t, mini| Home { game: Some(game), mini, ..home(t) };
@@ -4528,7 +4542,7 @@ fn photos() {
         screen: None,
         mood: Some(Mood::Busy),
         phrase: None,
-        playing: Some(playing()),
+        playing: Some((playing(), None)),
         listening: Some((&tune, Some(&sleeve))),
         places: vec![Place {
             server: "Toca dos gatos",
@@ -4829,7 +4843,7 @@ fn photos() {
     }
     // Os status, no meu cartão.
     let t = Language::PortugueseBrazil.texts();
-    let wide = picture((480, 192));
+    let (wide, game) = (picture((480, 192)), game_icon());
     let mine = |t: &'static Texts, at, banner| {
         let me = Profile {
             name: "Gabriel".into(),
@@ -4839,7 +4853,7 @@ fn photos() {
             banner,
             mood: Some(Mood::Busy),
             phrase: Some("Só mais uma partida"),
-            playing: Some(playing()),
+            playing: Some((playing(), None)),
             listening: Some((&tune, Some(&sleeve))),
             ..stranger(t, false)
         };
@@ -4860,7 +4874,7 @@ fn photos() {
         let card = Profile {
             banner: Some(&wide),
             mood: Some(Mood::Online),
-            playing: tune.is_none().then(playing),
+            playing: tune.is_none().then(|| (playing(), Some(&game))),
             listening: tune,
             ..stranger(t, false)
         };

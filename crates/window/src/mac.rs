@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{
-    NSDictionary, NSDistributedNotificationCenter, NSNotification, NSNumber, NSString,
+    NSActivityOptions, NSDictionary, NSDistributedNotificationCenter, NSNotification, NSNumber,
+    NSObjectProtocol, NSProcessInfo, NSString,
 };
 
 use crate::Awake;
@@ -30,8 +31,14 @@ unsafe extern "C" {
 }
 
 /// Segura a tela acesa, ou só o computador. Descartar solta.
+///
+/// Também avisa que o programa não pode esperar. Atrás de outro, como um jogo, o Mac junta os relógios
+/// dele para gastar menos energia, e uma espera de 10 ms vira 75: a voz sairia aos pedaços.
 #[derive(Debug)]
-pub struct Keeper(u32);
+pub struct Keeper {
+    hold: u32,
+    hurry: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+}
 
 impl Keeper {
     pub fn new(level: Awake) -> Option<Self> {
@@ -48,14 +55,20 @@ impl Keeper {
             let text = |text: &NSString| std::ptr::from_ref(text).cast();
             IOPMAssertionCreateWithName(text(&kind), ON, text(&reason), &raw mut id)
         };
-        (status == 0).then_some(Self(id))
+        let how = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+            | NSActivityOptions::LatencyCritical;
+        let hurry = NSProcessInfo::processInfo().beginActivityWithOptions_reason(how, &reason);
+        (status == 0).then_some(Self { hold: id, hurry })
     }
 }
 
 impl Drop for Keeper {
     fn drop(&mut self) {
-        // SAFETY: cada pedido é solto uma vez.
-        unsafe { IOPMAssertionRelease(self.0) };
+        // SAFETY: cada pedido é solto uma vez, e veio de `new`.
+        unsafe {
+            IOPMAssertionRelease(self.hold);
+            NSProcessInfo::processInfo().endActivity(&self.hurry);
+        }
     }
 }
 

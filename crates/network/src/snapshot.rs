@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
     Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Roster, Stream, Tune, clean_name,
@@ -160,6 +161,26 @@ impl Listening {
 pub struct Playing {
     pub name: String,
     pub since: Instant,
+    /// Quadrado, com [`GAME_ICON`](crate::GAME_ICON) pontos de lado, em RGBA.
+    pub icon: Photo,
+}
+
+/// Os bytes de um ícone inteiro.
+const ICON: usize = (nekoyobu_protocol::GAME_ICON * nekoyobu_protocol::GAME_ICON * 4) as usize;
+
+impl Playing {
+    pub(crate) fn write_icon(&self) -> Option<String> {
+        let icon = self.icon.as_ref().filter(|icon| icon.len() == ICON)?;
+        Some(base64::engine::general_purpose::STANDARD.encode(icon))
+    }
+
+    /// Só vale o tamanho exato: o resto não é um ícone.
+    pub(crate) fn read_icon(text: &str) -> Photo {
+        // O texto é um terço maior.
+        let text = Some(text).filter(|text| text.len() <= ICON * 4 / 3 + 4)?;
+        let icon = base64::engine::general_purpose::STANDARD.decode(text).ok()?;
+        (icon.len() == ICON).then(|| icon.into())
+    }
 }
 
 impl Person {

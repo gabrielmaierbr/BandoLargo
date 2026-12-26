@@ -5,7 +5,11 @@
 #[cfg(windows)]
 pub use system::{game, is_open};
 
+use std::sync::Arc;
 use std::time::Duration;
+
+#[cfg(windows)]
+use nekoyobu_protocol::GAME_ICON;
 
 use crate::Source;
 
@@ -17,6 +21,8 @@ pub struct Game {
     pub program: String,
     /// Há quanto tempo o programa dele está aberto.
     pub running: Duration,
+    /// O ícone do programa, com [`GAME_ICON`] pontos de lado, em RGBA.
+    pub icon: Option<Arc<[u8]>>,
 }
 
 /// Se o programa deste jogo continua aberto, mesmo com a janela minimizada.
@@ -141,10 +147,16 @@ mod system {
 
     use std::collections::HashSet;
     use std::ffi::c_void;
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
+    use fast_image_resize::images::{Image, ImageRef};
+    use fast_image_resize::{PixelType, Resizer};
     use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME, HWND};
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
+        HBITMAP, ReleaseDC,
+    };
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
         RegOpenKeyExW,
@@ -155,11 +167,12 @@ mod system {
         PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetForegroundWindow, GetWindowLongW, WS_CAPTION,
+        DestroyIcon, GWL_STYLE, GetForegroundWindow, GetIconInfo, GetWindowLongW, HICON, ICONINFO,
+        PrivateExtractIconsW, WS_CAPTION,
     };
     use windows::core::{PCWSTR, PWSTR, w};
 
-    use super::{Clues, Game, is_game, program_of};
+    use super::{Clues, GAME_ICON, Game, is_game, program_of};
     use crate::{Source, SourceId};
 
     /// A lista do Windows muda pouco, e abrir tantas chaves a toda hora seria à toa.
@@ -285,15 +298,114 @@ mod system {
                     covers: covers(&source, window),
                 };
                 let program = program_of(&path).to_owned();
-                is_game(&clues, ignored).then_some((window, Game { source, program, running }))
+                let is_one = is_game(&clues, ignored);
+                is_one.then_some((window, path, Game { source, program, running, icon: None }))
             })
             .collect();
-        let at = found.iter().position(|(window, _)| *window == front).unwrap_or(0);
-        (at < found.len()).then(|| found.swap_remove(at).1)
+        let at = found.iter().position(|(window, ..)| *window == front).unwrap_or(0);
+        (at < found.len()).then(|| {
+            let (_, path, game) = found.swap_remove(at);
+            Game { icon: icon(&path), ..game }
+        })
+    }
+
+    /// O último ícone lido, e de que programa. Ele não muda com o jogo aberto.
+    fn icon(path: &str) -> Option<Arc<[u8]>> {
+        type Last = Option<(String, Option<Arc<[u8]>>)>;
+        static LAST: Mutex<Last> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.as_ref().is_none_or(|(of, _)| of != path) {
+            *last = Some((path.to_owned(), read_icon(path).map(Into::into)));
+        }
+        last.as_ref().and_then(|(_, icon)| icon.clone())
+    }
+
+    /// O ícone que o Explorer mostra para este programa.
+    pub fn read_icon(path: &str) -> Option<Vec<u8>> {
+        /// Maior que o que se mostra, para reduzir com calma.
+        const SIDE: i32 = 64;
+        let mut name = [0_u16; 260];
+        let words: Vec<u16> = path.encode_utf16().collect();
+        name.get_mut(..words.len()).filter(|_| words.len() < 260)?.copy_from_slice(&words);
+        let mut found = [HICON::default()];
+        // SAFETY: o nome termina em zero, e o ícone e as imagens dele são soltos aqui.
+        let pixels = unsafe {
+            let count = PrivateExtractIconsW(&name, 0, SIDE, SIDE, Some(&mut found), None, 0);
+            let icon = found[0];
+            if count == 0 || count == u32::MAX || icon.is_invalid() {
+                return None;
+            }
+            let mut about = ICONINFO::default();
+            let has_about = GetIconInfo(icon, &raw mut about).is_ok();
+            let color = has_about.then(|| dots(about.hbmColor, SIDE)).flatten();
+            let mask = has_about.then(|| dots(about.hbmMask, SIDE)).flatten();
+            if has_about {
+                let _ = DeleteObject(about.hbmColor.into());
+                let _ = DeleteObject(about.hbmMask.into());
+            }
+            let _ = DestroyIcon(icon);
+            let mut color = color?;
+            // Os antigos não têm transparência na imagem: ela fica na máscara, branca onde não há nada.
+            if color.as_chunks::<4>().0.iter().all(|dot| dot[3] == 0) {
+                let mask = mask?;
+                let dots = color.as_chunks_mut::<4>().0.iter_mut();
+                for (dot, mask) in dots.zip(mask.as_chunks::<4>().0) {
+                    dot[3] = if mask[0] == 0 { 255 } else { 0 };
+                }
+            }
+            color
+        };
+        let side = SIDE.unsigned_abs();
+        let source = ImageRef::new(side, side, &pixels, PixelType::U8x4).ok()?;
+        let mut small = Image::new(GAME_ICON, GAME_ICON, PixelType::U8x4);
+        Resizer::new().resize(&source, &mut small, None).ok()?;
+        let mut small = small.into_vec();
+        // O Windows guarda em azul, verde e vermelho.
+        small.as_chunks_mut::<4>().0.iter_mut().for_each(|dot| dot.swap(0, 2));
+        // Tudo transparente não é um ícone.
+        small.as_chunks::<4>().0.iter().any(|dot| dot[3] > 0).then_some(small)
+    }
+
+    /// Os pontos de uma imagem do Windows, de cima para baixo.
+    unsafe fn dots(bitmap: HBITMAP, side: i32) -> Option<Vec<u8>> {
+        let size = u32::try_from(size_of::<BITMAPINFOHEADER>()).ok()?;
+        let mut about = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size,
+                biWidth: side,
+                biHeight: -side,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let lines = side.unsigned_abs();
+        let mut dots = vec![0_u8; (lines * lines * 4) as usize];
+        // SAFETY: o espaço é o de `side` linhas de `side` pontos, e a tela emprestada é devolvida.
+        let done = unsafe {
+            let screen = GetDC(None);
+            let to = Some(dots.as_mut_ptr().cast::<c_void>());
+            let done = GetDIBits(screen, bitmap, 0, lines, to, &raw mut about, DIB_RGB_COLORS);
+            ReleaseDC(None, screen);
+            done
+        };
+        (done == side).then_some(dots)
     }
 
     #[cfg(test)]
     mod tests {
+        /// Todo programa com ícone o mostra, com partes transparentes. Um sem ícone, não.
+        #[test]
+        fn a_program_shows_its_icon() {
+            let icon = super::read_icon("c:\\windows\\explorer.exe").unwrap();
+            assert_eq!(icon.len(), (super::GAME_ICON * super::GAME_ICON * 4) as usize);
+            let clear = icon.as_chunks::<4>().0.iter().filter(|dot| dot[3] == 0).count();
+            assert!(clear > 0 && clear < icon.len() / 4, "{clear}");
+            assert!(super::read_icon("c:\\nao\\existe.exe").is_none());
+        }
+
         /// O tempo conta desde que o programa abriu.
         #[test]
         fn a_program_tells_its_path_and_age() {

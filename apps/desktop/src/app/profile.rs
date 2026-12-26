@@ -287,10 +287,10 @@ impl App {
                 let here = person.filter(|person| person.connected).map(|_| Mood::Online);
                 friend.filter(|mood| mood.is_visible()).or(member).or(here)
             },
-            playing: if is_me {
-                self.my_playing()
-            } else {
-                live.and_then(crate::friends::Live::playing)
+            playing: {
+                let friend = live.and_then(crate::friends::Live::playing);
+                let playing = if is_me { self.my_playing() } else { friend };
+                playing.map(|it| (it, self.portraits.icon((!is_me).then_some(key))))
             },
             listening: {
                 let tune = live.and_then(crate::friends::Live::listening);

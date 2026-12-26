@@ -439,11 +439,12 @@ impl Node {
 
     fn presence(&self) -> Control {
         let Standing { mood, playing, listening } = &self.network.presence;
+        let icon = playing.as_ref().and_then(Playing::write_icon);
         let playing = playing.as_ref().map(|it| {
             (it.name.clone(), u32::try_from(it.since.elapsed().as_secs()).unwrap_or(u32::MAX))
         });
         let listening = listening.as_ref().map(Listening::write);
-        Control::Presence(Presence { mood: *mood, playing, listening })
+        Control::Presence(Presence { mood: *mood, playing, listening, icon })
     }
 
     /// A conexão caiu ou não se formou. Quem saiu de propósito se despede antes.
@@ -510,12 +511,13 @@ impl Node {
                     self.board.tell(Event::CallOff);
                     return None;
                 }
-                Control::Presence(Presence { mood, playing, listening }) => {
+                Control::Presence(Presence { mood, playing, listening, icon }) => {
                     let playing = playing.and_then(|(name, seconds)| {
                         let since = Duration::from_secs(seconds.into());
                         let since = Instant::now().checked_sub(since)?;
                         let name = clean_name(&name);
-                        (!name.is_empty()).then_some(Playing { name, since })
+                        let icon = icon.and_then(|icon| Playing::read_icon(&icon));
+                        (!name.is_empty()).then_some(Playing { name, since, icon })
                     });
                     if let Some(peer) = self.peer(from) {
                         (peer.mood, peer.playing) = (mood, playing);

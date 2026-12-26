@@ -84,7 +84,7 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/share/Nekoyobu` no Linux, e `~/Library/Application Support/Nekoyobu` no Mac. Quem já usava o programa antes da 0.21.0 continua na pasta de sempre, `BandoLargo`, no mesmo lugar. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
-- **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
+- **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome e o ícone do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
 - **O que toca no Spotify:** o programa pergunta ao sistema (no Mac, o próprio Spotify avisa) o que o Spotify deste computador está tocando (título, artista, álbum, capa e em que ponto está) para mostrar a você e aos seus amigos. Só o Spotify, e só enquanto toca: outros programas não são olhados, e nada é pedido à internet nem à sua conta. Vai direto ao computador dos amigos, e não é salvo. Dá para desligar nas Preferências.
 - **Preferências:** nome, status, frase do perfil, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
