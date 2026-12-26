@@ -32,7 +32,7 @@ use crate::preview;
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
 use crate::ui::files::size;
-use crate::ui::hubs::{carries_live, has_previews};
+use crate::ui::hubs::{COUNTS, carries_live, has_previews, version};
 use crate::ui::widgets::shorten;
 use crate::{journal, mention};
 use nekoyobu_server::copy_data;
@@ -352,6 +352,8 @@ pub struct Live {
     pub sending: Option<Arc<AtomicU32>>,
     /// Canais de que já pedi as mensagens. A ligação os mantém em dia.
     opened: Vec<i64>,
+    /// De cada canal, o que já pedi para o servidor contar.
+    asked: HashMap<i64, (i64, i64)>,
     tickets: u64,
     /// O caminho até ele, se estiver no computador de alguém.
     pub way: Option<Way>,
@@ -442,30 +444,6 @@ impl Hubs {
         self.lives
             .iter()
             .any(|live| live.sending.is_some() || live.talk.is_busy() || live.shelf.is_busy())
-    }
-}
-
-/// Mensagens por ler.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Unread {
-    pub count: usize,
-    /// Há outras, mais antigas do que as que já chegaram aqui.
-    pub more: bool,
-}
-
-impl Unread {
-    pub const fn is_some(self) -> bool {
-        self.count > 0
-    }
-}
-
-impl std::fmt::Display for Unread {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.count {
-            100.. => f.write_str("99+"),
-            count if self.more => write!(f, "{count}+"),
-            count => write!(f, "{count}"),
-        }
     }
 }
 
@@ -564,19 +542,21 @@ impl Live {
         saved: &SavedServer,
         channel: &Channel,
         (me, quiet): (Option<PublicKey>, &HashSet<PublicKey>),
-    ) -> Unread {
+    ) -> usize {
         let seen = saved.seen.get(&channel.id.to_string()).copied().unwrap_or(0);
         if channel.last <= seen || saved.is_quiet(channel.id) {
-            return Unread::default();
+            return 0;
         }
-        // Ainda não chegaram: há pelo menos uma.
+        // Por um instante, ou em um canal trancado, só se sabe que há algo novo.
         let Some(pages) = self.state.pages.get(&channel.id).filter(|it| it.ready) else {
-            return Unread { count: 1, more: true };
+            return 1;
         };
         let new = pages.all.iter().filter(|said| said.id > seen);
         let count = new.filter(|it| Some(it.author) != me && !quiet.contains(&it.author)).count();
-        let more = pages.more && pages.all.first().is_some_and(|it| it.id > seen);
-        Unread { count, more }
+        let range = pages.unread_before(seen);
+        let older = self.state.counted.get(&channel.id);
+        let older = older.filter(|(after, before, _)| Some((*after, *before)) == range);
+        count + older.map_or(0, |(.., count)| *count as usize)
     }
 
     /// Em todos os canais de texto.
@@ -584,12 +564,8 @@ impl Live {
         &self,
         saved: &SavedServer,
         who: (Option<PublicKey>, &HashSet<PublicKey>),
-    ) -> Unread {
-        let all = self.state.channels.iter().map(|it| self.unread_in(saved, it, who));
-        all.fold(Unread::default(), |sum, it| Unread {
-            count: sum.count + it.count,
-            more: sum.more || it.more,
-        })
+    ) -> usize {
+        self.state.channels.iter().map(|it| self.unread_in(saved, it, who)).sum()
     }
 
     /// O nome de um canal de texto, ou da conversa de um canal de voz.
@@ -817,6 +793,19 @@ impl App {
                 live.ask(Ask::History { channel: id, before: None });
                 live.opened.push(id);
             }
+            // As que não couberam no que veio, o servidor só conta.
+            if version(&live.state.running) >= COUNTS {
+                let pages = live.state.pages.iter().filter(|(_, pages)| pages.ready);
+                let missing =
+                    pages.filter_map(|(id, it)| Some((*id, it.unread_before(seen(*id))?)));
+                let missing = missing.filter(|(id, range)| live.asked.get(id) != Some(range));
+                for (channel, (after, before)) in missing.collect::<Vec<_>>() {
+                    live.ask(Ask::Count { channel, after, before });
+                    live.asked.insert(channel, (after, before));
+                }
+            }
+        } else {
+            live.asked.clear();
         }
         let has_changed = *saved != before;
         if over {
@@ -1874,7 +1863,7 @@ mod tests {
             texts(ana) == ["cheguei <3"] && texts(leo) == ["cheguei <3"]
         });
         // Lida, porque está à vista. Fora dela, fica por ler.
-        let unread = |app: &App| app.home().unread(0, &app.settings.servers[0]).count;
+        let unread = |app: &App| app.home().unread(0, &app.settings.servers[0]);
         assert_eq!(unread(&ana), 0);
         // O botão de voltar do mouse também sai do servidor, e o de avançar volta a ele.
         let _ = ana.handle(Message::Go(false));
@@ -1957,7 +1946,7 @@ mod tests {
         assert!(tell(&mut ana, &mut leo, "@Leo!") && marks(&leo) == 3);
 
         // Canal silenciado: não avisa nem fica por ler, e a marca continua contada.
-        let unread = |leo: &App| leo.home().unread(0, &leo.settings.servers[0]).count;
+        let unread = |leo: &App| leo.home().unread(0, &leo.settings.servers[0]);
         assert_eq!(unread(&leo), 4, "cada mensagem conta, e não o canal");
         press(&mut leo, HubMessage::QuietChannel(0, channel, Some(3600)));
         assert!(!tell(&mut ana, &mut leo, "@Leo, cadê?") && marks(&leo) == 4);
@@ -2355,13 +2344,13 @@ mod tests {
         write(&mut leo, ChatMessage::Send);
         // Quem não está com ela aberta vê que há algo novo.
         until([&mut ana, &mut leo], "a novidade", |ana, _| {
-            ana.home().voice_talk().is_some_and(|(.., it)| it.is_some())
+            ana.home().voice_talk().is_some_and(|(.., it)| it > 0)
         });
         let _ = ana.update(Message::ToggleSide(Side::Chat));
         until([&mut ana, &mut leo], "ler", |ana, _| {
             let live = &ana.hubs.lives[0];
             live.talk.chat.lines.iter().any(|line| line.text == "começou")
-                && ana.home().voice_talk().is_some_and(|(.., it)| !it.is_some())
+                && ana.home().voice_talk().is_some_and(|(.., it)| it == 0)
         });
         // Um canal de texto abre na página, e a chamada vai para o canto.
         let text = ana.hubs.lives[0].state.channels[0].id;

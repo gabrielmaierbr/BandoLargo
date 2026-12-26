@@ -1,10 +1,11 @@
 //! Tela, webcam e vídeo no Linux e no Mac.
 //!
-//! A imagem vem pela memória e o processador a codifica e decodifica em H.264, que todos os
-//! programas entendem. A janela a desenha com a placa, pelo Vulkan ou pelo Metal.
+//! A imagem vem pela memória. A placa de vídeo a codifica em H.264, que todos os programas entendem, ou
+//! o processador, se não houver uma que saiba, e ele a decodifica. A janela a desenha com a placa, pelo Vulkan ou pelo Metal.
 
 #[cfg_attr(target_os = "macos", path = "mac/camera.rs")]
 mod camera;
+mod card;
 #[cfg_attr(target_os = "macos", path = "mac/cast.rs")]
 mod cast;
 mod codec;
@@ -31,7 +32,7 @@ pub fn playable() -> Vec<Codec> {
     vec![Codec::H264]
 }
 
-/// Só o processador codifica por enquanto.
+/// Com mais de uma, o programa usa a primeira que aceitar: não há o que escolher.
 pub const fn cards() -> Vec<String> {
     Vec::new()
 }

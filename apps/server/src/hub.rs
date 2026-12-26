@@ -13,9 +13,9 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard,
-    Invitation, Likeness, Limits, LinkPreview, Member, Mode, Music, Named, Piece, Poll, Post,
-    Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said, Setup, Sign, Sound,
-    Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
+    Invitation, Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Music, Named, Piece,
+    Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said, Setup, Sign,
+    Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -1208,6 +1208,13 @@ impl Hub {
                 let page = lock(&self.store).page(channel, before, rights.eyes());
                 let (all, more) = page.map_err(broken)?;
                 reply(Tell::Page { channel, all, more });
+            }
+            Ask::Count { channel, after, before } => {
+                sees(Kind::Text, channel)?;
+                let range = (after, before);
+                let count = lock(&self.store).count(channel, range, rights.eyes(), MOST_COUNTED);
+                let count = count.map_err(broken)?;
+                reply(Tell::Counted { channel, after, before, count });
             }
             Ask::Search { text } => {
                 let voices = lock(&self.store).voices().map_err(broken)?;

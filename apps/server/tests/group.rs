@@ -236,6 +236,17 @@ fn everything_is_there_after_a_restart() {
     until(&ana, "ver quem espera", |it| it.waiting.len() == 1);
     ana.ask(Ask::Admit { key: key(5).public(), yes: true });
     until(&leo, "entrar", |it| it.phase == Phase::Open);
+    // O que falta ler e não coube na página, o servidor só conta. As minhas não faltam.
+    leo.ask(Ask::History { channel: 1, before: None });
+    until(&leo, "ler o fim", |it| it.pages.get(&1).is_some_and(|it| it.ready));
+    let page = leo.with(|it| it.pages[&1].all[0].id);
+    for (client, seen, count) in [(&leo, 0, 11), (&leo, page - 5, 4), (&ana, 0, 0)] {
+        assert!(client.with(|it| it.pages[&1].unread_before(page).is_none()));
+        client.ask(Ask::Count { channel: 1, after: seen, before: page });
+        let wanted = Some((seen, page, count));
+        until(client, "contar", |it| it.counted.get(&1).copied() == wanted);
+    }
+    assert_eq!(leo.with(|it| it.pages[&1].unread_before(0)), Some((0, page)));
     ana.ask(Ask::SetRole { key: key(5).public(), role: Role::Owner });
     until(&leo, "ser o dono", |it| it.role == Role::Owner);
     drop(server);

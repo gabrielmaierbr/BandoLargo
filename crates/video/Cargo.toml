@@ -19,6 +19,8 @@ openh264-sys2 = "0.9"
 yuv = "0.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+kodecs-nvenc = "=0.6.1"
+kodecs-vaapi = "=0.7.1"
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "screencast"] }
 nekoyobu-clock = { path = "../clock" }
 openh264 = "0.9"

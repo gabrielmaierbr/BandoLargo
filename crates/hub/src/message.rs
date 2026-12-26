@@ -758,6 +758,9 @@ impl Record {
     pub const DAYS: u64 = 180;
 }
 
+/// Acima de 999, ninguém quer saber o número.
+pub const MOST_COUNTED: u32 = 1000;
+
 /// O que o programa pede.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Ask {
@@ -770,6 +773,13 @@ pub enum Ask {
     History {
         channel: i64,
         before: Option<i64>,
+    },
+    /// Quantas de outras pessoas há neste canal depois de `after` e antes de `before`, para o que falta
+    /// ler não depender de tudo chegar aqui. Desde a 0.23.0.
+    Count {
+        channel: i64,
+        after: i64,
+        before: i64,
     },
     Search {
         text: String,
@@ -1190,6 +1200,13 @@ pub enum Tell {
         channel: i64,
         all: Vec<Said>,
         more: bool,
+    },
+    /// Responde a [`Ask::Count`]. Nunca mais que [`MOST_COUNTED`].
+    Counted {
+        channel: i64,
+        after: i64,
+        before: i64,
+        count: u32,
     },
     Found {
         text: String,

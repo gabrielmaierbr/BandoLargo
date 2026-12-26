@@ -129,7 +129,7 @@ impl<'a> HubView<'a> {
     }
 
     fn stands_out(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> bool {
-        self.unread_in(saved, live, channel).is_some()
+        self.unread_in(saved, live, channel) > 0
             || live.channel == Some(channel.id)
             || self.marks(saved, live, channel.id) > 0
     }

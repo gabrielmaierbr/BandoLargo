@@ -149,6 +149,7 @@ struct Format {
     fps: u32,
     codecs: Vec<Codec>,
     bitrate: u32,
+    device: Device,
 }
 
 impl Publisher {
@@ -159,6 +160,7 @@ impl Publisher {
             fps: wanted.quality.fps,
             codecs: wanted.codecs,
             bitrate: wanted.bitrate,
+            device: wanted.device,
         };
         let (id, region, fps) = (wanted.source.id, wanted.region, format.fps);
         let open = move |mut intake: Intake| {
@@ -180,10 +182,11 @@ impl Publisher {
         camera: &Camera,
         codecs: Vec<Codec>,
         bitrate: u32,
-        _: Device,
+        device: Device,
         on_frame: impl FnMut(Encoded) + Send + 'static,
     ) -> Option<Self> {
-        let format = Format { output: camera.output()?, fps: camera.quality.fps, codecs, bitrate };
+        let (output, fps) = (camera.output()?, camera.quality.fps);
+        let format = Format { output, fps, codecs, bitrate, device };
         let shared = camera.shared.clone();
         let open = move |intake| {
             shared.connect(intake);
@@ -304,7 +307,7 @@ fn encode(
     if !format.codecs.contains(&Codec::H264) {
         return Err("nenhum formato de vídeo em comum".into());
     }
-    let mut encoder = Encoder::new(format.output, format.fps, format.bitrate)?;
+    let mut encoder = Encoder::new(format.output, format.fps, format.bitrate, &format.device)?;
     let (mut held, mut last, mut beat) = (None, None::<Planar>, Beat::default());
     let mut meter = (Instant::now(), 0_u32, Duration::ZERO);
     loop {

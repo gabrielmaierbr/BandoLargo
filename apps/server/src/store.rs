@@ -1462,6 +1462,21 @@ impl Store {
         Ok((all.into_iter().flatten().collect(), more))
     }
 
+    /// Quantas há depois de uma e antes de outra, sem as desta pessoa. Para em `most`.
+    pub fn count(
+        &self,
+        channel: i64,
+        (after, before): (i64, i64),
+        eyes: Eyes,
+        most: u32,
+    ) -> Answer<u32> {
+        let query = "SELECT count(*) FROM (SELECT 1 FROM messages \
+            WHERE channel = ?1 AND id > ?2 AND id < ?3 AND author != ?5 \
+            AND (whose IS NULL OR ?4 OR whose = ?5) LIMIT ?6)";
+        let values = params![channel, after, before, eyes.all, eyes.key.to_string(), most];
+        self.0.prepare_cached(query)?.query_row(values, |row| row.get(0))
+    }
+
     /// As mais novas com todas estas palavras, ou com o começo delas.
     pub fn search(&self, text: &str, channels: &[i64], eyes: Eyes) -> Answer<Vec<Said>> {
         // Entre aspas, nada do que a pessoa digitar vira comando da busca.

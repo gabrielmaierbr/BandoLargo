@@ -26,8 +26,8 @@ pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
     Access, Ask, Attached, Channel, Deed, Doing, Edit, Face, Grade, Hello, Likeness, Limits,
-    LinkPreview, Member, Mode, Named, Post, Power, Purpose, Record, Refusal, Role, Rules, Said,
-    Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
+    LinkPreview, MOST_COUNTED, Member, Mode, Named, Post, Power, Purpose, Record, Refusal, Role,
+    Rules, Said, Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
 };
 
 pub use more::{BotKey, Invitation, Music, Piece, Rest, Stream};

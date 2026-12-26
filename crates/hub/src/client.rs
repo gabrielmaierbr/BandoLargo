@@ -75,6 +75,14 @@ pub struct Pages {
     pub ready: bool,
 }
 
+impl Pages {
+    /// Entre a última que li e a mais antiga daqui, se faltam algumas.
+    pub fn unread_before(&self, seen: i64) -> Option<(i64, i64)> {
+        let first = self.all.first().filter(|first| self.more && first.id > seen)?;
+        Some((seen, first.id))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct State {
     /// Ver [`Phase::Unlinked`]. Quem recebe confere se foi mesmo a conta que a fez.
@@ -115,6 +123,8 @@ pub struct State {
     pub members: Vec<Member>,
     pub waiting: Vec<Member>,
     pub pages: HashMap<i64, Pages>,
+    /// De cada canal, quantas mensagens de outras pessoas há entre estas duas, sem contá-las.
+    pub counted: HashMap<i64, (i64, i64, u32)>,
     pub found: Option<(String, Vec<Said>)>,
     /// Os textos que esta mensagem já teve, da última que se quis ver.
     pub edits: Option<(i64, Vec<Edit>)>,
@@ -727,6 +737,9 @@ impl Worker {
                 pages.all.splice(0..0, all);
                 pages.all.sort_by_key(|said| said.id);
                 (pages.more, pages.ready) = (more, true);
+            }
+            Tell::Counted { channel, after, before, count } => {
+                state.counted.insert(channel, (after, before, count));
             }
             Tell::Found { text, all } => {
                 let all = all.into_iter().filter_map(|said| said.proven(line.other));

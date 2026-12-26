@@ -6,9 +6,11 @@
 mod camera;
 mod screen;
 pub mod sound;
+mod video;
 
 pub use camera::{Eye, Lens, Trouble, eyes};
 pub use screen::{Capture, Listening, Shown, Target, can_capture, shown};
+pub use video::Coder;
 
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{

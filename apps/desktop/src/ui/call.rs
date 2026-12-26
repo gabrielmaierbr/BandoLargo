@@ -678,7 +678,7 @@ impl<'a> CallView<'a> {
                 .on_press(Message::ToggleSide(side))
                 .into()
         };
-        let talk = self.home.voice_talk().and_then(|(.., waiting)| super::home::badge(waiting));
+        let talk = self.home.voice_talk().and_then(|(.., waiting)| widgets::count(waiting));
         let unread = talk.or_else(|| widgets::count(self.chat.unread));
         let (is_friends, open) =
             (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));

@@ -24,9 +24,7 @@ use super::theme::{self, Kind, Voice};
 use super::veil::{blurred, reveal};
 use super::widgets::{action, avatar, caption, card, faces, footer, input, shorten, title};
 use super::{dialog, fonts, hint, widgets};
-use crate::app::{
-    CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, Unread, my_menu,
-};
+use crate::app::{CallPlace, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, my_menu};
 use crate::chat::Author;
 use crate::portraits::Portraits;
 
@@ -134,11 +132,6 @@ const fn open(dialog: HubDialog) -> Message {
     Message::Hub(HubMessage::Open(Some(dialog)))
 }
 
-/// Quantas mensagens há por ler, em amarelo.
-pub fn badge<'a>(waiting: Unread) -> Option<Element<'a, Message>> {
-    waiting.is_some().then(|| widgets::tally(waiting.to_string()))
-}
-
 fn live_dot<'a>() -> Element<'a, Message> {
     container(space()).width(10).height(10).style(theme::dot(Some(Mood::Online))).into()
 }
@@ -202,9 +195,9 @@ impl<'a> Home<'a> {
         if saved.address.is_empty() { HubPage::Manage(index) } else { HubPage::Talk(index) }
     }
 
-    pub fn unread(self, index: usize, saved: &SavedServer) -> Unread {
+    pub fn unread(self, index: usize, saved: &SavedServer) -> usize {
         let who = (self.me, &self.friends.circle.quiet);
-        self.hubs.lives.get(index).map_or(Unread::default(), |live| live.unread(saved, who))
+        self.hubs.lives.get(index).map_or(0, |live| live.unread(saved, who))
     }
 
     /// O canal de voz em que estou.
@@ -213,7 +206,7 @@ impl<'a> Home<'a> {
     }
 
     /// A conversa escrita do canal de voz em que estou: o servidor, o canal, e quanto há por ler.
-    pub fn voice_talk(self) -> Option<(usize, &'a Channel, Unread)> {
+    pub fn voice_talk(self) -> Option<(usize, &'a Channel, usize)> {
         let (index, voice) = self.mini?.place?;
         let live = self.hubs.lives.get(index)?;
         let voice = live.state.voices.iter().find(|it| it.id == voice)?;
@@ -379,7 +372,7 @@ impl<'a> Home<'a> {
             }
         };
         let detail = detail.wrapping(text::Wrapping::None).into();
-        let unread = badge(self.unread(index, saved));
+        let unread = widgets::count(self.unread(index, saved));
         let quiet = || icons::icon(Icon::BellOff, 14.0, |c| c.secondary).into();
         let end = unread.or_else(|| saved.is_all_quiet().then(quiet));
         let face = self.server_face(index, saved, SMALL);
@@ -427,7 +420,7 @@ impl<'a> Home<'a> {
             let face = self.server_face(index, saved, LARGE);
             let press = Some(go(Some(Self::page_of(index, saved))));
             let view = tile(face, shown == Some(index), shorten(&saved.name, 40), press);
-            let badge = badge(self.unread(index, saved))
+            let badge = widgets::count(self.unread(index, saved))
                 .map(|badge| container(badge).align_right(LARGE + 8.0).align_bottom(LARGE + 8.0));
             let view = iced::widget::stack![view].push(badge);
             rows.push(center(menu::spot(view, Target::Server(index))));

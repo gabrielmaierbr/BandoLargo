@@ -128,7 +128,7 @@ use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
-pub use hubs::{Editing, Going, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Unread};
+pub use hubs::{Editing, Going, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive};
 pub use leaving::{Leaving, passing, slot};
 pub use mood::{mood_name, my_menu};
 pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};

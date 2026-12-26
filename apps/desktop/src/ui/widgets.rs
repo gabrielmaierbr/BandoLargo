@@ -57,9 +57,9 @@ pub fn with_icon<'a, Message: 'a>(
     face(content, kind, width, height)
 }
 
-/// Quantas coisas há por ler, em amarelo. `None` se não há nenhuma.
+/// Quantas coisas há por ler, em amarelo, até 999. `None` se não há nenhuma.
 pub fn count<'a, Message: 'a>(unread: usize) -> Option<Element<'a, Message>> {
-    let words = if unread > 9 { "9+".to_owned() } else { unread.to_string() };
+    let words = if unread > 999 { "999+".to_owned() } else { unread.to_string() };
     (unread > 0).then(|| tally(words))
 }
 

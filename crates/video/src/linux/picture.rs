@@ -42,6 +42,44 @@ impl Planar {
     pub fn size(&self) -> (u32, u32) {
         (self.0.width, self.0.height)
     }
+
+    /// Como as placas pedem: a luz inteira e depois as duas cores alternadas, sem espaço entre as
+    /// linhas.
+    pub fn nv12(&self, into: &mut Vec<u8>) {
+        let (width, height) = (self.0.width as usize, self.0.height as usize);
+        into.clear();
+        into.reserve(width * height * 3 / 2);
+        for line in slice(&self.0.y_plane).chunks(self.0.y_stride as usize).take(height) {
+            into.extend_from_slice(&line[..width]);
+        }
+        let blue = slice(&self.0.u_plane).chunks(self.0.u_stride as usize);
+        let red = slice(&self.0.v_plane).chunks(self.0.v_stride as usize);
+        for (blue, red) in blue.zip(red).take(height / 2) {
+            let pairs = blue[..width / 2].iter().zip(&red[..width / 2]);
+            into.extend(pairs.flat_map(|(blue, red)| [*blue, *red]));
+        }
+    }
+
+    /// O contrário de [`Self::nv12`].
+    #[cfg(test)]
+    pub fn fill(&mut self, nv12: &[u8]) {
+        let (width, height) = (self.0.width as usize, self.0.height as usize);
+        let strides = [self.0.y_stride, self.0.u_stride, self.0.v_stride].map(|it| it as usize);
+        let (light, color) = nv12.split_at(width * height);
+        let light = light.chunks(width);
+        for (to, from) in self.0.y_plane.borrow_mut().chunks_mut(strides[0]).zip(light) {
+            to[..width].copy_from_slice(from);
+        }
+        for (part, plane, stride) in
+            [(0, &mut self.0.u_plane, strides[1]), (1, &mut self.0.v_plane, strides[2])]
+        {
+            for (to, from) in plane.borrow_mut().chunks_mut(stride).zip(color.chunks(width)) {
+                for (to, from) in to.iter_mut().zip(from.chunks(2)) {
+                    *to = from[part];
+                }
+            }
+        }
+    }
 }
 
 fn slice<'a>(plane: &'a BufferStoreMut<'static, u8>) -> &'a [u8] {

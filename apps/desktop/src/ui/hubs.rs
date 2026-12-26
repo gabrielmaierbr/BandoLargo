@@ -36,7 +36,7 @@ use super::widgets::{
 use super::{fonts, hint};
 use crate::app::{
     Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, MoreMessage,
-    ProfileMessage, Unread, passing, read_place, to_other,
+    ProfileMessage, passing, read_place, to_other,
 };
 use crate::chat::ChatMessage;
 use crate::emoji::flat;
@@ -126,6 +126,8 @@ const EXPELS: [u32; 3] = [0, 16, 0];
 const MOODS: [u32; 3] = [0, 16, 1];
 /// E desta, mudar uma mensagem já escrita.
 pub const EDITS: [u32; 3] = [0, 15, 3];
+/// E desta, contar o que falta ler.
+pub const COUNTS: [u32; 3] = [0, 23, 0];
 /// E desta, as imagens largas, e a administração também muda a do servidor.
 const SIGNS: [u32; 3] = [0, 15, 4];
 /// Largura da lista de canais, para a altura da imagem do alto.
@@ -366,15 +368,15 @@ pub fn text_room<'a>(
     let is_covered = view.home.mini.is_some_and(|mini| mini.is_large)
         || matches!(view.hubs.page, Some(HubPage::Manage(_)));
     let is_shown = live.channel == Some(channel.id) && live.state.found.is_none() && !is_covered;
-    let waiting = if is_shown { Unread::default() } else { view.unread_in(saved, live, channel) };
+    let waiting = if is_shown { 0 } else { view.unread_in(saved, live, channel) };
     let is_quiet = saved.quiet.contains_key(&channel.id.to_string());
     let marks = if is_shown { 0 } else { view.marks(saved, live, channel.id) };
-    let font = if waiting.is_some() { fonts::BOLD } else { fonts::MEDIUM };
+    let font = if waiting > 0 { fonts::BOLD } else { fonts::MEDIUM };
     let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
     let lock = lock(channel.access.as_ref(), channel.circle.as_ref(), channel.locked);
     let mode = mode_mark(channel.mode, 12.0);
     // Marcado, vale a marca: é o que mais importa saber.
-    let count = if marks > 0 { Some(marked(marks)) } else { super::home::badge(waiting) };
+    let count = if marks > 0 { Some(marked(marks)) } else { super::widgets::count(waiting) };
     let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
     let line = row![].push(grip(is_free));
     let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
@@ -805,7 +807,7 @@ impl<'a> HubView<'a> {
         column![list].push(done).into()
     }
 
-    pub fn unread_in(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> Unread {
+    pub fn unread_in(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> usize {
         live.unread_in(saved, channel, (self.me, &self.home.friends.circle.quiet))
     }
 
@@ -1065,7 +1067,7 @@ impl<'a> HubView<'a> {
         let talk = voice.talk.as_ref();
         let known = self.servers.get(index).zip(self.hubs.lives.get(index));
         let count = talk.zip(known).and_then(|(talk, (saved, live))| {
-            super::home::badge(self.unread_in(saved, live, talk))
+            super::widgets::count(self.unread_in(saved, live, talk))
         });
         let of = Sign::Voice(voice.id);
         // Recolhido, a seta fica sempre ali: se só aparecesse com gente, contaria que há alguém.
