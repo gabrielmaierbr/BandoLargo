@@ -28,11 +28,21 @@ use objc2_video_toolbox::{
     kVTCompressionPropertyKey_ProfileLevel, kVTCompressionPropertyKey_RealTime,
     kVTCompressionPropertyKey_TransferFunction, kVTCompressionPropertyKey_YCbCrMatrix,
     kVTEncodeFrameOptionKey_ForceKeyFrame, kVTProfileLevel_H264_High_AutoLevel,
+    kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
     kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
 };
 
 /// O começo de cada parte do vídeo, como os outros programas esperam.
 const START: [u8; 4] = [0, 0, 0, 1];
+
+/// Como o sistema codifica.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Na placa, no modo das chamadas.
+    Call,
+    Card,
+    Any,
+}
 
 type Finished = Mutex<Option<Result<Vec<u8>, String>>>;
 
@@ -52,12 +62,15 @@ fn check(step: &str, status: i32) -> Result<(), String> {
 
 impl Coder {
     /// `on_card`: só na placa. Sem ela, o sistema também aceita o processador.
-    pub fn new(
-        (width, height): (u32, u32),
-        fps: u32,
-        bitrate: u32,
-        on_card: bool,
-    ) -> Result<Self, String> {
+    pub fn new(size: (u32, u32), fps: u32, bitrate: u32, on_card: bool) -> Result<Self, String> {
+        // O modo das chamadas obedece à taxa em meio segundo, e pula quadros se for preciso. Nos
+        // outros, uma cena difícil passa do dobro. Nem todo Mac o tem.
+        let quick = on_card.then(|| Self::open(size, fps, bitrate, Way::Call).ok()).flatten();
+        let usual = if on_card { Way::Card } else { Way::Any };
+        quick.map_or_else(|| Self::open(size, fps, bitrate, usual), Ok)
+    }
+
+    fn open((width, height): (u32, u32), fps: u32, bitrate: u32, way: Way) -> Result<Self, String> {
         let wrong = |_| "tamanho grande demais".to_owned();
         let (across, down) =
             (i32::try_from(width).map_err(wrong)?, i32::try_from(height).map_err(wrong)?);
@@ -66,10 +79,16 @@ impl Coder {
         // sessão, que `drop` encerra antes.
         let session = unsafe {
             let yes = kCFBooleanTrue.ok_or("sem o sim do sistema")?;
-            let only = CFDictionary::<CFString, CFBoolean>::from_slices(
-                &[kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder],
-                &[yes],
-            );
+            let card = kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder;
+            let quick = kVTVideoEncoderSpecification_EnableLowLatencyRateControl;
+            let wanted = match way {
+                Way::Call => Some(CFDictionary::<CFString, CFBoolean>::from_slices(
+                    &[card, quick],
+                    &[yes, yes],
+                )),
+                Way::Card => Some(CFDictionary::from_slices(&[card], &[yes])),
+                Way::Any => None,
+            };
             let format =
                 CFNumber::new_i32(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange.cast_signed());
             let pictures = CFDictionary::<CFString, CFNumber>::from_slices(
@@ -86,7 +105,7 @@ impl Coder {
                 across,
                 down,
                 kCMVideoCodecType_H264,
-                on_card.then(|| only.as_opaque()),
+                wanted.as_ref().map(|wanted| wanted.as_opaque()),
                 Some(pictures.as_opaque()),
                 None,
                 Some(done),

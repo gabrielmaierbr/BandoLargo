@@ -19,8 +19,12 @@ pub struct Encoder {
     size: (u32, u32),
     fps: u32,
     bitrate: u32,
-    is_first: bool,
+    /// Quantos quadros a placa já deixou de mandar no começo, ou [`PROVEN`].
+    proof: u32,
 }
+
+/// A placa já mandou um quadro que abre.
+const PROVEN: u32 = 30;
 
 enum Way {
     Card {
@@ -43,14 +47,14 @@ impl Encoder {
             Some(card) => Way::Card { card, picture: Vec::new(), needs_whole: true },
             None => Way::Processor(Box::new(Processor::new(fps, bitrate)?)),
         };
-        Ok(Self { way, size, fps, bitrate, is_first: true })
+        Ok(Self { way, size, fps, bitrate, proof: 0 })
     }
 
     pub fn encode(&mut self, planar: &Planar) -> Result<Vec<u8>> {
         if planar.size() != self.size {
             return Err("a imagem mudou de tamanho".into());
         }
-        let is_first = std::mem::take(&mut self.is_first);
+        let is_first = self.proof < PROVEN;
         let Way::Card { card, picture, needs_whole } = &mut self.way else {
             return self.on_processor(planar);
         };
@@ -58,11 +62,14 @@ impl Encoder {
         let done = card.encode(picture, *needs_whole);
         let done = done.and_then(|data| match is_first {
             // Antes de confiar na placa: o que ela fez precisa abrir do outro lado.
+            // Pode deixar algum de lado, mas não todos.
+            true if data.is_empty() && self.proof < PROVEN - 1 => Ok(data),
             true => opens(&data, self.size).map(|()| data),
             false => Ok(data),
         });
         match done {
             Ok(data) => {
+                self.proof = if data.is_empty() { self.proof + 1 } else { PROVEN };
                 // Um quadro que ela deixou de lado não conta como o completo.
                 *needs_whole &= data.is_empty();
                 Ok(data)
@@ -300,19 +307,19 @@ mod tests {
     #[ignore = "usa a placa de vídeo deste computador"]
     fn the_card_of_this_computer() {
         let (size, fps) = ((1280, 720), 60);
-        let card = card::open(size, fps, 4_000_000);
+        let card = card::open(size, fps, 8_000_000);
         println!("há uma placa que codifica: {}", card.is_some());
         // O mesmo caminho do sistema, também nas máquinas do GitHub, que podem não ter a placa.
         #[cfg(target_os = "macos")]
         let card = card.or_else(|| {
-            let coder = nekoyobu_mac::Coder::new(size, fps, 4_000_000, false).unwrap();
+            let coder = nekoyobu_mac::Coder::new(size, fps, 8_000_000, false).unwrap();
             Some(Box::new(coder))
         });
         let Some(card) = card else {
             println!("nenhuma placa que codifique");
             return;
         };
-        let mut encoder = Encoder::with(Some(card), size, fps, 4_000_000).unwrap();
+        let mut encoder = Encoder::with(Some(card), size, fps, 8_000_000).unwrap();
         let mut decoder = Decoder::new().unwrap();
         let (mut planar, mut scaler) = (Planar::new(size), Scaler::default());
         let (mut sums, mut shown, mut spent) = ([0_usize; 2], 0, 0.0);
@@ -321,7 +328,7 @@ mod tests {
             let image = Image { data: &image, pitch: 1280 * 4, size, order: Order::Bgrx };
             scaler.convert(image, None, &mut planar).unwrap();
             if index == 120 {
-                encoder.set_bitrate(1_000_000);
+                encoder.set_bitrate(3_000_000);
                 encoder.request_keyframe();
             }
             let start = Instant::now();
@@ -334,7 +341,8 @@ mod tests {
             }
         }
         println!("{spent:.1} ms por quadro, {shown} vistos, bits em um segundo: {sums:?}");
-        assert!(shown > 200 && sums[1] < sums[0] * 2 / 3);
+        // Alguns quadros podem ficar de lado para a taxa caber.
+        assert!(shown > 160 && sums[1] < sums[0] * 2 / 3);
     }
 
     /// `cargo test --release -p nekoyobu-video speed -- --ignored --nocapture`
