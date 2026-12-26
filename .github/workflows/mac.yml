@@ -19,7 +19,7 @@ env:
 
 jobs:
   testes:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -34,7 +34,7 @@ jobs:
         run: cargo test --locked --no-fail-fast -p 'nekoyobu*' -p brand -p moment -p ogg
 
   programa:
-    runs-on: macos-14
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
