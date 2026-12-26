@@ -34,7 +34,7 @@ Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas de
 
 ## Quem está na sua chamada
 
-Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner e do ID. Quando quem cria a sala tem um servidor de grupo na internet, ela passa por ele, já cifrada, e só recebe o seu IP quem é seu amigo ou quem você conferiu, se a pessoa também fez o mesmo com você. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
+Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner, do efeito em volta da foto e do ID. Quando quem cria a sala tem um servidor de grupo na internet, ela passa por ele, já cifrada, e só recebe o seu IP quem é seu amigo ou quem você conferiu, se a pessoa também fez o mesmo com você. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
 
 No computador de cada participante ficam salvos, por **6 meses**:
 
@@ -48,7 +48,7 @@ Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permi
 
 ## Servidores de grupo
 
-Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto e o banner de cada membro, e as imagens do servidor e dos canais. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
+Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto, o banner e o efeito de cada membro, e as imagens do servidor e dos canais. **Quem o hospeda não é o autor do programa**, e é quem responde pelos dados que estão lá.
 
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
 - Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Em um servidor na internet, como uma VPS, voz, tela e câmera passam por ele, já cifradas, para um membro não ver o IP do outro, e nada disso fica salvo nele. **Duas pessoas que são amigas, ou que se conferiram uma à outra,** se ligam direto, e uma pode ver o IP da outra, como na lista de amigos. Os dois lados precisam ter escolhido.
@@ -86,7 +86,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/s
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
 - **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome e o ícone do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
 - **O que toca no Spotify:** o programa pergunta ao sistema (no Mac, o próprio Spotify avisa) o que o Spotify deste computador está tocando (título, artista, álbum, capa e em que ponto está) para mostrar a você e aos seus amigos. Só o Spotify, e só enquanto toca: outros programas não são olhados, e nada é pedido à internet nem à sua conta. Vai direto ao computador dos amigos, e não é salvo. Dá para desligar nas Preferências.
-- **Preferências:** nome, status, frase do perfil, foto, banner, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
+- **Preferências:** nome, status, frase do perfil, foto, banner, efeito, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
@@ -105,9 +105,9 @@ Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você ac
 A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apagar os seus dados. Como eles ficam com você, dá para fazer isso sem pedir a ninguém:
 
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
-- **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, o banner, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
+- **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, o banner, o efeito, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
 - **Usar em mais de um computador:** Preferências, Meu perfil, Vincular computador. O arquivo é cifrado e leva o mesmo que o de exportar. O nome de cada computador fica só nos seus. Seus amigos e os servidores recebem uma chave de cada um, que não diz o nome nem o modelo, para recusar o que você desvincular. Desvincular não apaga o que já está salvo no outro computador.
-- **Corrigir:** nome, foto e banner em Preferências, Meu perfil.
+- **Corrigir:** nome, foto, banner e efeito em Preferências, Meu perfil.
 - **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para apagar tudo, para ninguém perder uma prova sem querer.
 - **Apagar a conversa com um amigo:** botão direito no amigo, Apagar conversa. Ela sai da tela e do registro deste computador, e deixa de servir de prova.
 - **Apagar tudo:** feche o programa e apague a pasta `Nekoyobu` ou `BandoLargo` indicada acima.
